@@ -67,6 +67,7 @@ import {
 } from './wording.js';
 import { blockMarkdown } from './markdown.js';
 import { isPlaceholderName } from './import/identity-copies.js';
+import { writtenDateSpec } from './import/dates.js';
 import { plainText, runsOf } from './content.js';
 import type { MarkdownContext } from './markdown.js';
 import type { Db } from '../db/open.js';
@@ -671,9 +672,27 @@ export class WikiService {
    * The context the Markdown writer needs: names and values as they stand now, and how each mention is written (W3a:
    * by name only when that name finds its entity alone, else by uid). Cached for its own life: make one per read.
    */
-  markdownContext(): MarkdownContext {
+  markdownContext(wiki?: string): MarkdownContext {
     const targets = new Map<string, string>();
+    // W5b.2 (ADR 0141): a timeline block's range in words, in the wiki's calendar (the only wiki, when none is named).
+    let slug = wiki;
+    if (slug === undefined) {
+      const all = this.db.prepare<[], { slug: string }>('SELECT slug FROM wikis LIMIT 2').all();
+      if (all.length === 1) slug = all[0]!.slug;
+    }
+    const dates: Pick<MarkdownContext, 'dateText' | 'readDate'> = {};
+    if (slug !== undefined) {
+      const at = slug;
+      let say: ReturnType<typeof describer> | null = null;
+      dates.dateText = (d) => (say ??= describer(this.store, this.wiki(at).id)).date(d);
+      dates.readDate = (t) => {
+        const r = writtenDateSpec(this.calendar(at), t, null, { world: this.wiki(at).name });
+        if ('why' in r) throw new WikiError('INVALID', `I can’t read “${t}” as a date (${r.why}).`);
+        return r.date;
+      };
+    }
     return {
+      ...dates,
       entityName: (uid) => {
         try {
           return this.store.entity(uid).display_name;
@@ -734,7 +753,7 @@ export class WikiService {
       ...input,
       blocks: d.blocks,
       resolve: (t) => this.mentionOrLocal(wiki, t, locals),
-      ctx: this.markdownContext(),
+      ctx: this.markdownContext(wiki),
       ...(taken ? { taken } : {}),
     });
   }
@@ -756,7 +775,7 @@ export class WikiService {
       section: document,
       blocks: [],
       resolve: (t) => this.mentionOrLocal(wiki, t, locals),
-      ctx: this.markdownContext(),
+      ctx: this.markdownContext(wiki),
     });
     if (!prefix) return plan;
     const re = (x: unknown) => (typeof x === 'string' && x.startsWith('$n') ? `$${prefix}${x.slice(1)}` : x);

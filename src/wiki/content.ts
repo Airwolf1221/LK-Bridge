@@ -9,6 +9,9 @@
  * - A fact reference stores the fact; its words are rendered from the fact (W4).
  */
 import * as z from 'zod';
+import { dateSpecSchema, type DateSpec } from './dates.js';
+import type { LaneSpec } from './timeline-lanes.js';
+import { laneSpecSchema, TIMELINE_LANES_MAX } from './timeline-spec.js';
 
 /** W1's marks, and W2a's (ADR 0105): underline, subscript and superscript, which LegendKeeper's runs carry. */
 export const MARKS = ['bold', 'italic', 'strike', 'code', 'underline', 'sub', 'sup'] as const;
@@ -161,8 +164,39 @@ export const blockContentSchema = z
         frames,
       })
       .strict(),
+    /**
+     * W5b.2 (ADR 0141): a timeline drawn in the document, read-only: a saved timeline (`timeline`, its uid), or the
+     * block's own lanes and range. The range is kept as calendar dates; a date as written (`string`) is what the
+     * Markdown parser reads before the wiki reads it in the calendar, and is never stored.
+     */
+    z
+      .object({
+        type: z.literal('timeline'),
+        timeline: z.string().min(1).optional(),
+        lanes: z.array(laneSpecSchema).min(1).max(TIMELINE_LANES_MAX).optional(),
+        from: z.union([dateSpecSchema, z.string().min(1).max(200)]).optional(),
+        to: z.union([dateSpecSchema, z.string().min(1).max(200)]).optional(),
+        caption: z.string().max(2000).optional(),
+        frames,
+      })
+      .strict(),
   ])
   .superRefine((c, ctx) => {
+    if (c.type === 'timeline') {
+      if ((c.timeline === undefined) === (c.lanes === undefined))
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'A timeline block shows either a saved timeline or its own lanes, not both.',
+          path: ['timeline'],
+        });
+      if (c.timeline !== undefined && (c.from !== undefined || c.to !== undefined))
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'A saved timeline keeps its own range: only a block’s own lanes take a range.',
+          path: ['from'],
+        });
+      return;
+    }
     if (c.type !== 'image') return;
     if (c.state === 'local' && !c.file)
       ctx.addIssue({
@@ -205,6 +239,7 @@ export function runsOf(c: BlockContent): Inline[][] {
       return c.text === '' ? [[]] : [[{ type: 'text', text: c.text }]];
     case 'rule':
     case 'image':
+    case 'timeline':
       return [];
   }
 }
@@ -219,6 +254,7 @@ const runText = (run: readonly Inline[]) =>
 /** Plain text of a block (the full-text index's column): inline words joined; runs on separate lines; an image's alt. */
 export function plainText(c: BlockContent): string {
   if (c.type === 'image') return [c.alt, c.title].filter((x): x is string => !!x).join('\n');
+  if (c.type === 'timeline') return c.caption ?? '';
   if (c.type === 'code') return c.text;
   return runsOf(c).map(runText).join('\n');
 }
@@ -267,8 +303,37 @@ export function mapReferences(
     case 'code':
     case 'rule':
     case 'image':
+    case 'timeline':
       return c;
   }
+}
+
+/**
+ * W5b.2 (ADR 0141): a timeline block with the entities its lanes name and its range rewritten (names as written to
+ * uids, dates as written to calendar dates); any other block as it is. `date` is given only what is still written.
+ */
+export function mapTimeline(
+  c: BlockContent,
+  entity: (ref: string) => string,
+  date: (written: string) => DateSpec | string,
+): BlockContent {
+  if (c.type !== 'timeline') return c;
+  const lanes = c.lanes?.map((l): LaneSpec => {
+    if (l.kind === 'entity') return { ...l, entity: entity(l.entity) };
+    if (l.kind === 'query' && l.query.memberOf)
+      return { ...l, query: { ...l.query, memberOf: entity(l.query.memberOf) } };
+    if (l.kind === 'all' && l.participant) return { ...l, participant: entity(l.participant) };
+    return l;
+  });
+  const at = (d: DateSpec | string | undefined) => (typeof d === 'string' ? date(d) : d);
+  const from = at(c.from);
+  const to = at(c.to);
+  return {
+    ...c,
+    ...(lanes ? { lanes: lanes } : {}),
+    ...(from !== undefined ? { from } : {}),
+    ...(to !== undefined ? { to } : {}),
+  };
 }
 
 // ---------------------------------------------------------------------------------------- tokens for merging
@@ -345,6 +410,7 @@ export function shapeOf(c: BlockContent): string {
       return sortedJson({ ...c, text: RUN });
     case 'rule':
     case 'image':
+    case 'timeline':
       return sortedJson(c);
   }
 }
@@ -460,6 +526,7 @@ export function mapRuns(c: BlockContent, f: (run: Inline[]) => Inline[]): BlockC
     case 'code':
     case 'rule':
     case 'image':
+    case 'timeline':
       return c;
   }
 }

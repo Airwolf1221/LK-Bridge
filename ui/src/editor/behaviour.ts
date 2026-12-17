@@ -473,6 +473,32 @@ export const insertTable: Command = (state, dispatch) => {
   return true;
 };
 
+/**
+ * W5b.2 (ADR 0141): a timeline block (a saved timeline, or its own lanes) after the block the selection is in, selected.
+ * Its words and range are read and checked by the server when the document is saved.
+ */
+export function insertTimeline(attrs: {
+  timeline?: string;
+  lanes?: readonly unknown[];
+  caption?: string;
+}): Command {
+  return (state, dispatch) => {
+    const b = blockAt(state.selection.$from);
+    const at = b ? b.pos + b.node.nodeSize : state.doc.content.size;
+    if (dispatch) {
+      const node = state.schema.nodes.timeline!.create({
+        timeline: attrs.timeline ?? null,
+        lanes: attrs.lanes ?? null,
+        caption: attrs.caption?.trim() ? attrs.caption.trim() : null,
+      });
+      const tr = state.tr.insert(at, node);
+      tr.setSelection(NodeSelection.create(tr.doc, at));
+      dispatch(tr.scrollIntoView());
+    }
+    return true;
+  };
+}
+
 // ---------------------------------------------------------------------------------------------------- the keys
 
 /** A mark toggled on the selection (the editor's own mark type, by name). */

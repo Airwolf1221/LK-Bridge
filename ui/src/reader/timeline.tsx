@@ -226,6 +226,11 @@ export interface ChartProps {
   to?: string | null;
   /** What the chart shows, for a screen reader. */
   label: string;
+  /**
+   * W5b.2 (ADR 0141): drawn in a document (a timeline block): read-only, its range its own (the page's address is
+   * neither read nor written), the as-of date not set from it, and the wheel zooms only with Ctrl (else the page scrolls).
+   */
+  embedded?: boolean;
 }
 
 /** A timeline: its axis and lanes, the panel of the mark chosen, and each lane's undated items. */
@@ -242,7 +247,7 @@ interface Tip {
   y: number;
 }
 
-function Chart({ lanes, onLanes, removable, from, to, label, cal, scale }: ChartProps & Built) {
+function Chart({ lanes, onLanes, removable, from, to, label, embedded, cal, scale }: ChartProps & Built) {
   const { query } = useRoute();
   const setAddress = useSetAddress();
   const outer = useEdit();
@@ -261,7 +266,11 @@ function Chart({ lanes, onLanes, removable, from, to, label, cal, scale }: Chart
   }, []);
 
   // The range first asked for: the address's, else the timeline's own (as written; the server reads them).
-  const initial = useRef({ from: query.get('from') ?? from ?? null, to: query.get('to') ?? to ?? null });
+  const initial = useRef(
+    embedded
+      ? { from: from ?? null, to: to ?? null }
+      : { from: query.get('from') ?? from ?? null, to: query.get('to') ?? to ?? null },
+  );
   const [view, setView] = useState<View | null>(null);
   const viewRef = useRef<View | null>(null);
   viewRef.current = view;
@@ -313,7 +322,7 @@ function Chart({ lanes, onLanes, removable, from, to, label, cal, scale }: Chart
 
   // The range in the address, as the calendar writes it, once the view settles.
   useEffect(() => {
-    if (!view || !axis) return;
+    if (!view || !axis || embedded) return;
     const t = setTimeout(() => {
       const whole = view.u0 <= 1e-9 && view.u1 >= scale.extent - 1e-9;
       setAddress((q) => {
@@ -396,6 +405,8 @@ function Chart({ lanes, onLanes, removable, from, to, label, cal, scale }: Chart
     if (!el) return;
     const wheel = (e: WheelEvent) => {
       if (!(e.target as Element | null)?.closest?.('.tl-plot')) return;
+      // In a document the page scrolls past it; Ctrl (or a pinch, which browsers send with Ctrl) zooms.
+      if (embedded && !e.ctrlKey && !e.metaKey) return;
       e.preventDefault();
       const dx = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.shiftKey ? e.deltaY : 0;
       if (dx) panBy(dx);
@@ -403,11 +414,11 @@ function Chart({ lanes, onLanes, removable, from, to, label, cal, scale }: Chart
     };
     el.addEventListener('wheel', wheel, { passive: false });
     return () => el.removeEventListener('wheel', wheel);
-  }, [panBy, zoomBy]);
+  }, [panBy, zoomBy, embedded]);
 
   // ---- the as-of date from the axis
   const setAsOf = (p: number) => {
-    if (!axis) return;
+    if (!axis || embedded) return;
     try {
       const text = cal.format(p, axis.detail);
       setAddress((q) => q.set('asOf', text));
@@ -482,13 +493,13 @@ function Chart({ lanes, onLanes, removable, from, to, label, cal, scale }: Chart
 
   const edit = useMemo(
     () => ({
-      writable: info?.writable === true,
+      writable: info?.writable === true && !embedded,
       saved: (s: Saved | null) => {
         if (s) r.reload();
         outer.saved(s);
       },
     }),
-    [info?.writable, outer, r],
+    [info?.writable, embedded, outer, r],
   );
 
   const changeLane = (i: number, l: LaneSpec | null) => {
@@ -542,7 +553,7 @@ function Chart({ lanes, onLanes, removable, from, to, label, cal, scale }: Chart
           ref={box}
           className="tl-box"
           role="group"
-          aria-label={`${label}. Arrow keys move it, + and − zoom, 0 shows the whole span; Tab visits the marks in date order.`}
+          aria-label={`${label}. Arrow keys move it, + and − zoom${embedded ? ' (or Ctrl and the wheel)' : ''}, 0 shows the whole span; Tab visits the marks in date order.`}
           tabIndex={0}
           onKeyDown={onKeyDown}
           onPointerDown={onPointerDown}
@@ -559,9 +570,13 @@ function Chart({ lanes, onLanes, removable, from, to, label, cal, scale }: Chart
                 className="tl-plot tl-axis"
                 width={v.width}
                 height={AXIS_H}
-                role="button"
-                tabIndex={0}
-                aria-label={`The axis${data.cursor ? `, as of ${data.cursor.text}` : ''}: choose a point to read the wiki as of that date (Enter: the middle of the view).`}
+                role={embedded ? 'img' : 'button'}
+                {...(embedded ? {} : { tabIndex: 0 })}
+                aria-label={
+                  embedded
+                    ? `The axis${data.cursor ? `, as of ${data.cursor.text}` : ''}`
+                    : `The axis${data.cursor ? `, as of ${data.cursor.text}` : ''}: choose a point to read the wiki as of that date (Enter: the middle of the view).`
+                }
                 data-testid="timeline-axis"
                 onClick={(e) => {
                   if (dragged.current) return;
@@ -1836,5 +1851,35 @@ function AddToTimelinePanel({
         </button>
       </p>
     </section>
+  );
+}
+
+/**
+ * W5b.2 (ADR 0141): a timeline block, drawn where it stands in a document: read-only, its title (a saved timeline's)
+ * and its caption around it, and “Open in Timelines”. The server's HTML says what to draw (`render.ts`).
+ */
+export function TimelineBlock({
+  lanes,
+  from,
+  to,
+  title,
+  href,
+}: {
+  lanes: readonly LaneSpec[];
+  from: string | null;
+  to: string | null;
+  title: string | null;
+  href: string;
+}) {
+  return (
+    <div className="tl-block" data-testid="timeline-block">
+      <div className="tl-block-head">
+        {title && <strong>{title}</strong>}
+        <WLink href={href} className="small-text">
+          Open in Timelines
+        </WLink>
+      </div>
+      <TimelineChart lanes={lanes} from={from} to={to} label={title ?? 'A timeline'} embedded />
+    </div>
   );
 }

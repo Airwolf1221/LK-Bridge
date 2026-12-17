@@ -34,6 +34,7 @@ import {
   type BlockContent,
 } from './content.js';
 import { dateSpecSchema, mapAnchors, POS_MAX, type DateSpec } from './dates.js';
+import { writtenDateSpec } from './import/dates.js';
 import { fieldOf, type FieldDef } from './types.js';
 import {
   addFieldSchema,
@@ -2587,25 +2588,7 @@ class Applier {
    * filters as given.
    */
   private timeline(o: Extract<Op, { op: 'create_timeline' | 'change_timeline' | 'delete_timeline' }>): void {
-    const entityUid = (r: string) => {
-      const e = this.store.follow(this.store.entity(this.u(r)));
-      if (e.wiki_id !== this.wiki || e.deleted) throw new WikiError('NOT_FOUND', `No entity ${r}.`);
-      return e.uid;
-    };
-    const lanes = (ls: readonly LaneSpec[]): LaneSpec[] =>
-      ls.map((l) => {
-        if (l.kind === 'entity') return { ...l, entity: entityUid(l.entity) };
-        if (l.kind === 'collection') {
-          const c = collectionRow(this.store, this.u(l.collection));
-          if (c.wiki_id !== this.wiki || c.deleted)
-            throw new WikiError('NOT_FOUND', `No collection ${l.collection}.`);
-          return { ...l, collection: c.uid };
-        }
-        if (l.kind === 'query' && l.query.memberOf)
-          return { ...l, query: { ...l.query, memberOf: entityUid(l.query.memberOf) } };
-        if (l.kind === 'all' && l.participant) return { ...l, participant: entityUid(l.participant) };
-        return l;
-      });
+    const lanes = (ls: readonly LaneSpec[]) => this.boundLanes(ls);
     if (o.op === 'create_timeline') {
       if (o.uid !== undefined && this.db.prepare('SELECT 1 FROM timelines WHERE uid = ?').get(o.uid))
         throw new WikiError('INVALID', `${o.uid} already exists: a uid is never reused.`);
@@ -3352,7 +3335,7 @@ class Applier {
   private content(c: BlockContent): BlockContent {
     const out = normalContent(
       mapReferences(
-        this.placedImage(c),
+        this.placedTimeline(this.placedImage(c)),
         (x) => this.u(x),
         (x) => this.u(x),
       ),
@@ -3374,6 +3357,77 @@ class Applier {
    * either becomes that image, held locally (its stored file and its entity), as the reader embeds one. Any other address
    * stays an image awaiting download, as before. An image entity with no stored file, or not an image, is refused.
    */
+  /** W5b.1, W5b.2: lanes with the entities and collections they name bound to this wiki's (refused when there is none). */
+  private boundLanes(ls: readonly LaneSpec[]): LaneSpec[] {
+    const entityUid = (r: string) => {
+      let e;
+      try {
+        e = this.store.follow(this.store.entity(this.u(r)));
+      } catch {
+        throw new WikiError(
+          'NOT_FOUND',
+          `No entity ${r}: a lane names an entity by its uid, or by a name that finds it alone.`,
+        );
+      }
+      if (e.wiki_id !== this.wiki || e.deleted) throw new WikiError('NOT_FOUND', `No entity ${r}.`);
+      return e.uid;
+    };
+    return ls.map((l) => {
+      if (l.kind === 'entity') return { ...l, entity: entityUid(l.entity) };
+      if (l.kind === 'collection') {
+        const c = collectionRow(this.store, this.u(l.collection));
+        if (c.wiki_id !== this.wiki || c.deleted)
+          throw new WikiError('NOT_FOUND', `No collection ${l.collection}.`);
+        return { ...l, collection: c.uid };
+      }
+      if (l.kind === 'query' && l.query.memberOf)
+        return { ...l, query: { ...l.query, memberOf: entityUid(l.query.memberOf) } };
+      if (l.kind === 'all' && l.participant) return { ...l, participant: entityUid(l.participant) };
+      return l;
+    });
+  }
+
+  /**
+   * W5b.2 (ADR 0141): a timeline block as stored. A saved timeline is named by its uid, and anything that is not one of
+   * this wiki's saved timelines is refused (`INVALID`); one deleted since stays named (the reader says it is gone). Its
+   * own lanes are bound as a saved timeline's are, and a range still in words is read in the world's calendar.
+   */
+  private placedTimeline(c: BlockContent): BlockContent {
+    if (c.type !== 'timeline') return c;
+    if (c.timeline !== undefined) {
+      const uid = this.u(c.timeline);
+      const row = this.db
+        .prepare<[string], { wiki_id: number }>('SELECT wiki_id FROM timelines WHERE uid = ?')
+        .get(uid);
+      if (!row || row.wiki_id !== this.wiki)
+        throw new WikiError(
+          'INVALID',
+          `${c.timeline} is not a saved timeline of this wiki: a timeline block names one by its uid (tl_…; wiki_timeline lists them), or gives its own lanes.`,
+        );
+      return { ...c, timeline: uid };
+    }
+    const cal = this.store.calendar(this.wiki);
+    const world = this.db
+      .prepare<[number], { name: string }>('SELECT name FROM wikis WHERE id = ?')
+      .get(this.wiki)?.name;
+    const date = (d: DateSpec | string | undefined) => {
+      if (d === undefined) return undefined;
+      if (typeof d !== 'string') return this.date(d)!;
+      const r = writtenDateSpec(cal, d, null, world !== undefined ? { world } : {});
+      if ('why' in r)
+        throw new WikiError('INVALID', `A timeline’s range: I can’t read “${d}” as a date (${r.why}).`);
+      return r.date;
+    };
+    const from = date(c.from);
+    const to = date(c.to);
+    return {
+      ...c,
+      lanes: this.boundLanes(c.lanes ?? []),
+      ...(from !== undefined ? { from } : {}),
+      ...(to !== undefined ? { to } : {}),
+    };
+  }
+
   private placedImage(c: BlockContent): BlockContent {
     if (c.type !== 'image' || c.state !== 'awaiting_download' || !c.source) return c;
     const src = c.source.trim();
