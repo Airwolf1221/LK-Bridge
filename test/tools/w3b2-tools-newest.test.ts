@@ -71,9 +71,15 @@ describe('the stage each tool arrived in', () => {
     }
   });
 
-  it('the newest are those of the latest stage: W5b.3’s; before them W5c.2’s maps, W5b.2’s, W5b.1’s timelines, W5a.3’s, W4f’s, W5a’s, W4e’s, W4d’s, W4c’s and W4b’s', () => {
-    // W5b.3 (ADR 0144): occasions listed apart, and the queue of answers to carry out with its mark.
+  it('the newest are those of the latest stage: FB-072’s; before them W5b.3’s, W5c.2’s maps, W5b.2’s, W5b.1’s timelines, W5a.3’s, W4f’s, W5a’s, W4e’s, W4d’s, W4c’s and W4b’s', () => {
+    // FB-072 (ADR 0149): wiki_image's file, prepare and upload.
     expect(newestOfAll(everyTool())).toEqual({
+      stage: 'FB-072',
+      words: ['wiki_image’s file (ChatGPT’s attachment), prepare and import’s upload; either may be a ZIP'],
+    });
+    const lo = LATER_OPTIONS.filter((o) => o.stage !== 'FB-072');
+    // W5b.3 (ADR 0144): occasions listed apart, and the queue of answers to carry out with its mark.
+    expect(newestOfAll(everyTool(), lo)).toEqual({
       stage: 'W5b.3',
       words: [
         'wiki_findings’ group (same_event pairs or occasions) and an occasion’s resolve',
@@ -84,7 +90,7 @@ describe('the stage each tool arrived in', () => {
     expect(
       newestOfAll(
         everyTool(),
-        LATER_OPTIONS.filter((o) => o.stage !== 'W5b.3'),
+        lo.filter((o) => o.stage !== 'W5b.3'),
       ),
     ).toEqual({
       stage: 'W5c.2',
@@ -99,7 +105,7 @@ describe('the stage each tool arrived in', () => {
     expect(
       newestOfAll(
         beforeW5c2(),
-        LATER_OPTIONS.filter((o) => o.stage !== 'W5c.2' && o.stage !== 'W5b.3'),
+        lo.filter((o) => o.stage !== 'W5c.2' && o.stage !== 'W5b.3'),
       ),
     ).toEqual({
       stage: 'W5b.2',
@@ -113,7 +119,7 @@ describe('the stage each tool arrived in', () => {
     expect(
       newestOfAll(
         beforeW5c2(),
-        LATER_OPTIONS.filter((o) => o.stage !== 'W5b.2' && o.stage !== 'W5c.2' && o.stage !== 'W5b.3'),
+        lo.filter((o) => o.stage !== 'W5b.2' && o.stage !== 'W5c.2' && o.stage !== 'W5b.3'),
       ),
     ).toEqual({
       stage: 'W5b.1',
@@ -123,7 +129,7 @@ describe('the stage each tool arrived in', () => {
     expect(
       newestOfAll(
         beforeW5b(),
-        LATER_OPTIONS.filter(
+        lo.filter(
           (o) => o.stage !== 'W5b.1' && o.stage !== 'W5b.2' && o.stage !== 'W5c.2' && o.stage !== 'W5b.3',
         ),
       ),
@@ -140,7 +146,7 @@ describe('the stage each tool arrived in', () => {
     expect(
       newestOfAll(
         beforeW5b(),
-        LATER_OPTIONS.filter(
+        lo.filter(
           (o) =>
             o.stage !== 'W5a.3' &&
             o.stage !== 'W5b.1' &&
@@ -161,7 +167,7 @@ describe('the stage each tool arrived in', () => {
     expect(
       newestOfAll(
         beforeW4f(),
-        LATER_OPTIONS.filter(
+        lo.filter(
           (o) =>
             o.stage !== 'W4f' &&
             o.stage !== 'W5a.3' &&
@@ -186,7 +192,7 @@ describe('the stage each tool arrived in', () => {
     expect(
       newestOfAll(
         beforeW4f(),
-        LATER_OPTIONS.filter(
+        lo.filter(
           (o) =>
             o.stage !== 'W5a' &&
             o.stage !== 'W4f' &&
@@ -204,7 +210,7 @@ describe('the stage each tool arrived in', () => {
     const newestOf = (tools: Parameters<typeof newestOfAll>[0]) =>
       newestOfAll(
         tools,
-        LATER_OPTIONS.filter(
+        lo.filter(
           (o) =>
             o.stage !== 'W4e' &&
             o.stage !== 'W5a' &&

@@ -240,7 +240,7 @@ export const PROJECT_SETTING_KEYS: readonly {
     kind: 'on/off',
     default: true,
     editable: true,
-    help: 'On: upload_image and the setting-pack tools download a ChatGPT attachment (`file`), through the same guarded download as a `url` (https, public addresses, the port allow-list). Off: refused before anything is fetched (UPLOAD_FILE_SOURCE_DISABLED). Separate from UPLOAD_ALLOW_URL_SOURCE, which covers `url` only. Switching it on asks for your password again.',
+    help: 'On: wiki_image (and the setting-pack tools) download a ChatGPT attachment (`file`), one image or a ZIP, through the same guarded download as a `url` (https, public addresses, the port allow-list). Off: refused before anything is fetched (UPLOAD_FILE_SOURCE_DISABLED). Separate from UPLOAD_ALLOW_URL_SOURCE, which covers `url` only. Switching it on asks for your password again.',
   },
   {
     key: 'lmrWritePage',

@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased — FB-072 Art from attached files and uploads, ZIPs included
+
+Agents can import the art you attach, ZIPs of a wardrobe included
+([ADR 0149](adr/0149-fb072-art-from-a-chatgpt-file-or-a-prepared-upload.md)).
+
+- **ChatGPT's attachments**: `wiki_image` takes a conversation file (`file`), which ChatGPT fills in when you attach one.
+  The bridge downloads it through its guarded transport, and only while the project's setting “Images: ChatGPT’s file source” is on (it is by default).
+- **Files in an agent's sandbox**: `wiki_image` `prepare` gives a single-use upload link and a ready-made script, as
+  `prepare_image_upload` did; the agent sends the file and imports it with `import.images[].upload`. The upload
+  endpoint and its rules are unchanged: five minutes to send, bound to the file's hash, length and type, and this
+  connection's alone.
+- **ZIPs**: either may be a ZIP, read with the same safe reader and limits as your Gallery import. Each image is named
+  from its file name, and the report gives its folder. Where a folder's name matches an outfit of the character the art
+  depicts (by its name or an alias), the outfit is **suggested** in the report, never applied unless the agent gave it.
+- **The same import as before**: each image converted once and duplicates kept once, one revision on Wiki review with
+  Revert, Unreviewed unless you ruled otherwise, the credit recorded (now once for a whole batch too), and a large batch
+  in the background.
+- **A local path is refused in words**: a url that is not a public https address (an agent's `/mnt/data/…`) is refused
+  before anything is fetched, naming the two ways that work. Before, it failed with an internal error.
+- The LegendKeeper tools that used these ways in (`prepare_image_upload`, `upload_image`, `upload_image_archive`,
+  `bridge_archive_status`) still go in W7a.2; ADR 0145 is amended to keep the endpoint, its capability store and the
+  file download.
+- **Deploy:** nothing to do. No migration, no new setting (the existing upload, archive and file-source settings
+  apply), no re-import.
+
 ## Unreleased — W4h: what the third round of agents found (FB-058 to FB-071)
 
 Fourteen reports from the nightly and enrichment agents, fixed in two parts

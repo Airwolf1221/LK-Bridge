@@ -24,7 +24,7 @@
  */
 import { createHash, randomBytes } from 'node:crypto';
 import { createWriteStream, existsSync } from 'node:fs';
-import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -105,7 +105,16 @@ export interface AgentSource {
   readonly host: string | null;
   /** The artist and source as the agent was given them; null when none was known. */
   readonly credit: string | null;
-  readonly load: () => Promise<Buffer>;
+  /** The image's bytes (data given in the conversation, or a public address). One of `load` or `toFile`. */
+  readonly load?: () => Promise<Buffer>;
+  /**
+   * FB-072 (ADR 0149): a file that may be one image or a ZIP of images (a ChatGPT conversation file, or a prepared
+   * upload), put at `path`: a file of the import's own, removed when the batch ends. A ZIP is read with the safe reader
+   * the owner's import uses; each of its images is named from its file name, its folder kept for the report.
+   */
+  readonly toFile?: (path: string) => Promise<void>;
+  /** FB-072: how the file is named in the report (its file name, or what it is). */
+  readonly label?: string;
 }
 
 /** What the agent's batch records beside the images: who brought it in, and with which tool. */
@@ -138,17 +147,27 @@ export interface Provenance {
   readonly credit?: string | null;
 }
 
+/**
+ * FB-072 (ADR 0149): an image of an agent's ZIP: the folder it was in (null at the top level), and the outfit that
+ * folder's name matches, among the outfits of what the batch depicts: suggested, never applied.
+ */
+export interface InFolder {
+  readonly folder?: string | null;
+  readonly suggestedOutfit?: { readonly outfit: string; readonly name: string };
+}
+
 export interface ArtReport {
   readonly files: number;
   readonly images: number;
-  readonly created: ({ image: string; name: string; file: string; sha?: string } & Provenance)[];
+  readonly created: ({ image: string; name: string; file: string; sha?: string } & Provenance & InFolder)[];
   readonly held: ({
     file: string;
     image: string;
     name: string;
     applied: boolean;
     sha?: string;
-  } & Provenance)[];
+  } & Provenance &
+    InFolder)[];
   readonly duplicates: { file: string; sameAs: string }[];
   readonly skipped: { file: string; reason: string; code?: string }[];
   /** Files the wiki held once, whose image was since removed (a revert): not made again. */
@@ -196,6 +215,8 @@ interface Entry {
   readonly imageName?: string | null;
   readonly host?: string | null;
   readonly credit?: string | null;
+  /** FB-072: the ZIP folder it was in (null at the top level); absent for a loose image. */
+  readonly folder?: string | null;
 }
 
 interface Progress {
@@ -312,7 +333,7 @@ export class ArtImports {
     if (!existsSync(this.o.uploadDir)) return;
     const cutoff = this.now() - 24 * 3600_000;
     for (const d of await readdir(this.o.uploadDir)) {
-      if (!UPLOAD_ID.test(d)) continue;
+      if (!UPLOAD_ID.test(d) && !AGENT_FILE.test(d)) continue;
       const p = join(this.o.uploadDir, d);
       try {
         if ((await stat(p)).mtimeMs < cutoff) await rm(p, { recursive: true, force: true });
@@ -377,7 +398,8 @@ export class ArtImports {
     const label =
       o.name?.trim().slice(0, 200) ||
       `${sources.length === 1 ? (sources[0]!.name ?? '1 image') : `${sources.length} images`} from an agent, ${new Date(this.now()).toISOString().slice(0, 10)}`;
-    return this.begin(svc, slug, label, choices, o, sources.length, async (uid) => {
+    const files: string[] = [];
+    const r = this.begin(svc, slug, label, choices, o, sources.length, async (uid) => {
       const prog = this.progress.get(uid)!;
       prog.phase = 'fetching';
       prog.total = sources.length;
@@ -386,12 +408,14 @@ export class ArtImports {
       const taken = new Set<string>();
       const entries: Entry[] = [];
       let total = 0;
+      let unpacked = 0;
       const loaded = await mapLimit(
         sources.map((src, i) => ({ src, i })),
         Math.max(1, Math.min(4, this.o.concurrency())),
         async ({ src, i }) => {
           try {
-            return { bytes: await src.load(), src, i };
+            if (src.toFile) return { file: await this.fetchFile(src, files), src, i };
+            return { bytes: await src.load!(), src, i };
           } catch (e) {
             const r = e as Partial<SourceRefusal>;
             return { error: { code: r.code, message: r.message ?? String(e) }, src, i };
@@ -402,7 +426,9 @@ export class ArtImports {
       );
       for (const x of loaded) {
         const shown = uniqueName(
-          x.src.name ?? (x.src.host ? `image ${x.i + 1} from ${x.src.host}` : `image ${x.i + 1}`),
+          x.src.label ??
+            x.src.name ??
+            (x.src.host ? `image ${x.i + 1} from ${x.src.host}` : `image ${x.i + 1}`),
           taken,
         );
         if ('error' in x && x.error) {
@@ -413,14 +439,18 @@ export class ArtImports {
           });
           continue;
         }
+        if ('file' in x && x.file) {
+          // FB-072 (ADR 0149): a file: one image, or a ZIP whose images are each an entry.
+          const got = await this.fileEntries(x.file, x.src, shown, skipped);
+          entries.push(...got.entries);
+          total += got.loose;
+          unpacked += got.unpacked;
+          if (total > o.maxBytes) throw tooLargeAgent(o.maxBytes);
+          continue;
+        }
         const bytes = (x as { bytes: Buffer }).bytes;
         total += bytes.length;
-        if (total > o.maxBytes)
-          throw new ArtImportError(
-            'TOO_LARGE',
-            `The images come to more than ${o.maxBytes} bytes in all (WIKI_ART_IMPORT_MAX_BYTES): nothing was imported. Import them in smaller calls.`,
-            413,
-          );
+        if (total > o.maxBytes) throw tooLargeAgent(o.maxBytes);
         entries.push({
           name: shown,
           read: () => Promise.resolve(bytes),
@@ -429,8 +459,109 @@ export class ArtImports {
           credit: x.src.credit,
         });
       }
-      return { entries, unpacked: total, skipped };
+      return { entries, unpacked: total + unpacked, skipped };
     });
+    void r.done.finally(() => Promise.all(files.map((f) => rm(f, { force: true }))).catch(() => undefined));
+    return r;
+  }
+
+  /** FB-072 (ADR 0149): a source's file, put where the import keeps its own files (removed when the batch ends). */
+  private async fetchFile(src: AgentSource, files: string[]): Promise<{ path: string; bytes: number }> {
+    await mkdir(this.o.uploadDir, { recursive: true, mode: 0o700 });
+    await this.sweepOld();
+    const path = join(this.o.uploadDir, `af_${randomId()}`);
+    files.push(path);
+    await src.toFile!(path);
+    return { path, bytes: (await stat(path)).size };
+  }
+
+  /**
+   * FB-072 (ADR 0149): a fetched file as entries: one image (named as the agent named it, else from its file name), or
+   * a ZIP's images (each named from its file name, its folder kept), read with the owner's import's safe reader and
+   * limits. Anything else is skipped and listed.
+   */
+  private async fileEntries(
+    f: { path: string; bytes: number },
+    src: AgentSource,
+    shown: string,
+    skipped: ArtReport['skipped'],
+  ): Promise<{ entries: Entry[]; loose: number; unpacked: number }> {
+    const limits = this.o.limits();
+    const head = Buffer.alloc(16);
+    const fd = await open(f.path, 'r');
+    try {
+      await fd.read(head, 0, 16, 0);
+    } finally {
+      await fd.close();
+    }
+    if (ZIP_MAGIC.every((b, i) => head[i] === b)) {
+      let listing;
+      try {
+        listing = await listArchive(f.path, f.bytes, {
+          maxEntries: limits.maxEntries,
+          maxUncompressedBytes: limits.maxTotalBytes,
+          maxEntryBytes: limits.maxFileBytes,
+          maxPixels: limits.maxPixels,
+          maxFrames: limits.maxFrames,
+        });
+      } catch (e) {
+        skipped.push({
+          file: shown,
+          reason: e instanceof ArchiveError ? e.message : 'The ZIP could not be read.',
+          code: e instanceof ArchiveError ? e.code : 'ARCHIVE_INVALID',
+        });
+        return { entries: [], loose: 0, unpacked: 0 };
+      }
+      const entries: Entry[] = [];
+      for (const x of listing.entries) {
+        const name = `${shown} › ${x.path}`;
+        if (x.refused || !x.sha256) {
+          skipped.push({ file: name, reason: x.refused?.message ?? 'Not an image.' });
+          continue;
+        }
+        const want = { seq: x.seq, path: x.path, sha256: x.sha256 };
+        const slash = x.path.lastIndexOf('/');
+        entries.push({
+          name,
+          read: () => readArchiveEntry(f.path, want, limits.maxFileBytes),
+          imageName: tidyName(x.path),
+          host: null,
+          credit: src.credit,
+          folder: slash > 0 ? x.path.slice(0, slash) : null,
+        });
+      }
+      return { entries, loose: 0, unpacked: listing.uncompressedBytes };
+    }
+    if (sniffImageType(Uint8Array.from(head)) === null) {
+      skipped.push({
+        file: shown,
+        reason: 'Not an image (PNG, JPEG, GIF or WebP) or a ZIP of images.',
+        code: 'UPLOAD_NOT_AN_IMAGE',
+      });
+      return { entries: [], loose: 0, unpacked: 0 };
+    }
+    if (f.bytes > limits.maxFileBytes) {
+      skipped.push({
+        file: shown,
+        reason: `It is ${f.bytes} bytes, more than one image may be (UPLOAD_MAX_BYTES, ${limits.maxFileBytes}).`,
+        code: 'UPLOAD_TOO_LARGE',
+      });
+      return { entries: [], loose: 0, unpacked: 0 };
+    }
+    const bytes = await readFile(f.path);
+    return {
+      entries: [
+        {
+          name: shown,
+          read: () => Promise.resolve(bytes),
+          imageName: src.name ?? tidyName(src.label ?? shown),
+          host: null,
+          credit: src.credit,
+        },
+      ],
+      loose: bytes.length,
+      unpacked: 0,
+    };
   }
 
   /**
@@ -662,11 +793,20 @@ export class ArtImports {
         entryOf.set(s.name, s.entry);
       }
     // W5a.3: an agent's image says where it came from (the host only) and its credit, when known.
-    const provenance = (file: string): Provenance => {
+    const provenance = (file: string): Provenance & InFolder => {
       const e = entryOf.get(file);
       if (!agent || !e) return {};
-      return { host: e.host ?? null, credit: e.credit ?? null };
+      // FB-072 (ADR 0149): a ZIP's image says its folder, and the outfit the folder's name suggests (never applied).
+      const outfit = e.folder ? suggest(e.folder) : null;
+      return {
+        host: e.host ?? null,
+        credit: e.credit ?? null,
+        ...(e.folder !== undefined ? { folder: e.folder } : {}),
+        ...(outfit ? { suggestedOutfit: outfit } : {}),
+      };
     };
+    const suggest =
+      agent && !choices.outfit && choices.depicts?.length ? outfitByFolder(svc, choices.depicts) : () => null;
     const created: ArtReport['created'] = [];
     const held: ArtReport['held'] = [];
     const duplicates: ArtReport['duplicates'] = [];
@@ -825,6 +965,59 @@ function newImageOps(
   ];
 }
 
+/** The words of a folder's or an outfit's name, compared without case, separators or spacing. */
+const folderWords = (s: string) =>
+  s
+    .normalize('NFKC')
+    .replace(/[_\-.+]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLocaleLowerCase('en-GB');
+
+/**
+ * FB-072 (ADR 0149): the outfit a ZIP folder's name suggests: one worn by what the batch depicts (or its person or its
+ * lives) whose name or an alias matches the folder's last part. Suggested in the report, never applied.
+ */
+export function outfitByFolder(
+  svc: WikiService,
+  depicts: readonly string[],
+): (folder: string) => { outfit: string; name: string } | null {
+  const family = new Set<number>();
+  for (const u of depicts) {
+    const d = svc.store.follow(svc.store.entity(u));
+    family.add(d.id);
+    if (d.person_id !== null) family.add(d.person_id);
+    for (const l of svc.db
+      .prepare<[number], { id: number }>('SELECT id FROM entities WHERE person_id = ? AND deleted = 0')
+      .all(d.person_id ?? d.id))
+      family.add(l.id);
+  }
+  const byWords = new Map<string, { outfit: string; name: string } | null>();
+  const add = (words: string, o: { outfit: string; name: string }) => {
+    if (!words) return;
+    const had = byWords.get(words);
+    // Two outfits answering to the same words suggest neither.
+    byWords.set(words, had === undefined || had?.outfit === o.outfit ? o : null);
+  };
+  for (const wearer of family)
+    for (const o of svc.db
+      .prepare<[number], { id: number; uid: string; name: string }>(
+        `SELECT DISTINCT o.id, o.uid, o.display_name AS name FROM facts f JOIN entities o ON o.id = f.subject_id
+          WHERE f.property = 'worn_by' AND f.deleted = 0 AND f.value_entity = ? AND o.deleted = 0 AND o.type_key = 'outfit'`,
+      )
+      .all(wearer)) {
+      const shown = { outfit: o.uid, name: o.name };
+      add(folderWords(o.name), shown);
+      for (const a of svc.db
+        .prepare<[number], { value_text: string | null }>(
+          "SELECT value_text FROM facts WHERE subject_id = ? AND property = 'alias' AND deleted = 0",
+        )
+        .all(o.id))
+        if (a.value_text) add(folderWords(a.value_text), shown);
+    }
+  return (folder) => byWords.get(folderWords(folder.split('/').filter(Boolean).pop() ?? '')) ?? null;
+}
+
 /** A name not yet taken in this batch (`portrait`, `portrait (2)`, …). */
 function uniqueName(name: string, taken: Set<string>): string {
   const base = name.trim().slice(0, 200) || 'image';
@@ -846,6 +1039,16 @@ const emptyReport = (files: number): ArtReport => ({
   convertMs: 0,
   ms: 0,
 });
+
+const tooLargeAgent = (max: number) =>
+  new ArtImportError(
+    'TOO_LARGE',
+    `The images come to more than ${max} bytes in all (WIKI_ART_IMPORT_MAX_BYTES): nothing was imported. Import them in smaller calls.`,
+    413,
+  );
+
+/** FB-072 (ADR 0149): an agent's fetched file, waiting in the upload folder while its batch runs. */
+const AGENT_FILE = /^af_[0-9a-z]{20}$/;
 
 const tooLarge = (l: ArtImportLimits) =>
   `A batch is at most ${l.maxTotalBytes} bytes in all (IMAGE_ARCHIVE_MAX_UNCOMPRESSED_BYTES): import the rest as another batch.`;

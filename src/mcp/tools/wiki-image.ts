@@ -14,6 +14,8 @@
  * - W5a.3 (ADR 0139): `import` brings images in from the conversation (base64) or the web (a public https address),
  *   through the owner's import pipeline, as one revision by the agent (src/mcp/tools/wiki-art.ts). So the tool is a
  *   write tool now (as wiki_feedback and wiki_collection, its reads run at read access); it reaches the open web.
+ * - FB-072 (ADR 0149): `file`, ChatGPT's conversation file (declared in `openai/fileParams`), and `prepare`, a link and
+ *   script for the binary endpoint whose upload id `import` then takes. Either may be one image or a ZIP of images.
  *
  * Paged (a few images a call). Each image is returned as MCP image content after the JSON, scaled for the model (its
  * longest side at most 1,568 px, never enlarged; src/art/view/derive.ts), from the stored file, which is never altered.
@@ -38,7 +40,7 @@ import type { McpToolProvider, McpToolResult } from '../server.js';
 import { defineTool } from './define.js';
 import { errorResult, projectArg, withProject, type ToolDeps } from './shape.js';
 import { dateOf, wikiCall } from './wiki.js';
-import { importArg, importArt, type WikiArtRuntime } from './wiki-art.js';
+import { fileArg, importArg, importArt, prepareArg, prepareUpload, type WikiArtRuntime } from './wiki-art.js';
 import { SHADOW_REFUSAL } from './wiki-write.js';
 
 /** The most images one call returns (each is image content the model reads). */
@@ -126,7 +128,7 @@ export function wikiImageTool(
     title: 'See the wiki’s images, or import art',
     access: 'write',
     description:
-      'SEE images from the wiki’s store, as image content after the JSON. Call it before describing appearance: approved reference art is literal canon. entity (any name): images depicting it or its lives, approved first; unreviewed and retired only when asked. An image entity: that image. queue unidentified or unreviewed, oldest first, optionally one batch. asOf: dated periods apply only then. Each with authority, depicts, outfit, period, batch, notes; nextCursor for more. import: bring art in from the conversation (base64) or a public https url, with name and credit, optional depicts, outfit, period; one revision, revertible; unreviewed unless rulings; answers each image’s uid and thumbnail, or a jobId for bridge_job_status (wait_seconds). Topic gallery. Never describe an image you could not see. Cost: none.',
+      'SEE images from the wiki’s store, as image content after the JSON. Call it before describing appearance: approved reference art is literal canon. entity (any name): images depicting it or its lives, approved first; unreviewed and retired only when asked. An image entity: that image. queue unidentified or unreviewed, oldest first, optionally one batch. asOf: dated periods apply only then. nextCursor for more. import: art from base64, a public https url, file (ChatGPT’s attachment) or an upload (prepare gives a link and script for a file in your sandbox); a file or upload may be a ZIP. With credit, depicts, outfit, period; one revision, revertible; unreviewed unless rulings; each image’s uid and thumbnail, or a jobId for bridge_job_status. Never a local path as url. Topics gallery, art. Never describe an image you could not see. Cost: none.',
     inputSchema: z.object({
       entity: z
         .string()
@@ -168,15 +170,46 @@ export function wikiImageTool(
       import: importArg
         .optional()
         .describe(
-          'W5a.3: import images instead of reading: {images: [{base64 | url, name, credit}], depicts, outfit, period, alsoHeld, waitSeconds}.',
+          'Import instead of reading: {images: [{base64 | url | upload, name, credit}], credit, depicts, outfit, period, alsoHeld, waitSeconds}.',
+        ),
+      file: fileArg
+        .optional()
+        .describe(
+          'In ChatGPT: an attached image or ZIP of images to import (ChatGPT fills it in); with import’s choices, or alone.',
+        ),
+      prepare: prepareArg
+        .optional()
+        .describe(
+          'For a file in your sandbox: its sha256, bytes, type and name; answers an upload id, a link and a script. Run it, then import { images: [{ upload }] }.',
         ),
       project: projectArg,
     }),
     // W5a.3 (ADR 0139): import writes the wiki and fetches from the open web.
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    // FB-072 (ADR 0149): ChatGPT fills `file` in with the conversation's attachment.
+    meta: { 'openai/fileParams': ['file'] },
     handler: async (a, ctx) => {
-      if (a.import !== undefined) {
-        const imp = a.import;
+      if (a.prepare !== undefined) {
+        const p = a.prepare;
+        if (a.entity !== undefined || a.queue !== undefined || a.import !== undefined || a.file !== undefined)
+          return withProject(deps, a.project, 'read', (pd) =>
+            errorResult(
+              {
+                code: 'INVALID',
+                message: 'prepare stands alone: send the file with its script, then import its upload.',
+              },
+              pd,
+            ),
+          );
+        return withProject(deps, a.project, 'write', (pd) =>
+          o.mode === 'primary'
+            ? prepareUpload(deps, pd, p, ctx)
+            : errorResult({ code: 'WIKI_SHADOW', message: SHADOW_REFUSAL }, pd),
+        );
+      }
+      if (a.import !== undefined || a.file !== undefined) {
+        const imp = a.import ?? {};
+        const file = a.file;
         if (a.entity !== undefined || a.queue !== undefined)
           return withProject(deps, a.project, 'read', (pd) =>
             errorResult(
@@ -186,7 +219,7 @@ export function wikiImageTool(
           );
         return withProject(deps, a.project, 'write', (pd) =>
           o.mode === 'primary'
-            ? importArt(deps, pd, rt, imp, ctx)
+            ? importArt(deps, pd, rt, imp, ctx, file)
             : errorResult({ code: 'WIKI_SHADOW', message: SHADOW_REFUSAL }, pd),
         );
       }

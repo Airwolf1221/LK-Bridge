@@ -66,6 +66,7 @@ export const STAGES = [
   'W5b.2',
   'W5c.2',
   'W5b.3',
+  'FB-072',
 ] as const;
 
 export type Stage = (typeof STAGES)[number];
@@ -347,6 +348,12 @@ export const LATER_OPTIONS: readonly {
     tool: 'wiki_open_questions',
     words: 'wiki_open_questions’ to_carry_out queue (answeredBefore) and mark',
     stage: 'W5b.3',
+  },
+  // FB-072 (ADR 0149): files an agent holds, a ZIP of images included.
+  {
+    tool: 'wiki_image',
+    words: 'wiki_image’s file (ChatGPT’s attachment), prepare and import’s upload; either may be a ZIP',
+    stage: 'FB-072',
   },
 ];
 
