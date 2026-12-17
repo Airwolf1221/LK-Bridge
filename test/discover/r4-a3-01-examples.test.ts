@@ -2,15 +2,21 @@
  * R4 A3-01: every JSON example in a tool description is a call an agent can copy. It parses through its tool's own input
  * schema, and no key of it is silently stripped (the schemas strip unknown keys, so `subfolders` at the top level of
  * upload_image's example used to vanish and misfile the image).
+ *
+ * W7a.2 (ADR 0145): the tools whose descriptions had examples (upload_image, arkona_create_owner, get_resource,
+ * set_facts and the rest) are withdrawn, so this now checks all 42 tools an agent sees, and the reader of examples is
+ * checked on its own so the rule still holds for the next example a description gains.
  */
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_TOOLS_SETTINGS } from '../../src/config/index.js';
 import { createBridgeTools } from '../../src/mcp/tools/index.js';
 import type { ToolDeps } from '../../src/mcp/tools/index.js';
+import { toolsOf } from '../wiki/w5a-tools.js';
 
-const tools = createBridgeTools({ settings: DEFAULT_TOOLS_SETTINGS } as unknown as ToolDeps, {
-  exposePerOpTools: false,
-});
+const tools = [
+  ...createBridgeTools({ settings: DEFAULT_TOOLS_SETTINGS } as unknown as ToolDeps, { wiki: () => null }),
+  ...toolsOf(null as never).values(),
+];
 
 /** The balanced `{ … }` that starts at `from` (strings and escapes respected), or null. */
 function objectAt(text: string, from: number): string | null {
@@ -68,11 +74,19 @@ describe('the JSON examples in tool descriptions (R4 A3-01)', () => {
     .map((t) => ({ t, examples: examplesOf(t.description) }))
     .filter((x) => x.examples.length > 0);
 
-  it('are found, and every one is JSON', () => {
-    expect(withExamples.reduce((n, x) => n + x.examples.length, 0)).toBeGreaterThanOrEqual(14);
-    expect(withExamples.map((x) => x.t.name)).toEqual(
-      expect.arrayContaining(['upload_image', 'arkona_create_owner', 'get_resource', 'set_facts']),
+  it('covers the 42 tools, and reads an example and its alternative as an agent would', () => {
+    expect(tools).toHaveLength(42);
+    const read = examplesOf(
+      'Pass a page. Example: {"page":"Asagiri Miyabi","detail":{"depth":2}} or {"page":"Ilsari"}. Example: {not json}',
     );
+    expect(read.map((x) => x.value ?? x.error !== undefined)).toEqual([
+      { page: 'Asagiri Miyabi', detail: { depth: 2 } },
+      { page: 'Ilsari' },
+      true,
+    ]);
+  });
+
+  it('every one is JSON', () => {
     for (const { t, examples } of withExamples)
       for (const [i, ex] of examples.entries())
         expect(ex.error, `${t.name} example ${i + 1}: ${ex.raw.slice(0, 120)}`).toBeUndefined();
@@ -89,15 +103,5 @@ describe('the JSON examples in tool descriptions (R4 A3-01)', () => {
         expect(stripped(ex, r.data), `${t.name} example ${i + 1}`).toEqual([]);
       }
     }
-  });
-
-  it('upload_image’s example puts subfolders inside destination, and stage says where the image waits', () => {
-    const t = tools.find((x) => x.name === 'upload_image')!;
-    const ex = examplesOf(t.description)[0]!.value as Record<string, unknown>;
-    expect(ex).not.toHaveProperty('subfolders');
-    expect(ex.destination).toMatchObject({ subfolders: 'Wardrobe / Qipao' });
-    const stage = (t.inputSchema.shape as Record<string, { description?: string }>).stage!.description!;
-    expect(stage).toMatch(/bridge’s server/);
-    expect(stage).not.toMatch(/staging folder/);
   });
 });

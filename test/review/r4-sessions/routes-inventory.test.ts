@@ -10,6 +10,9 @@
  *   each must answer 403 REAUTH_REQUIRED; and each `was-asked` route, with the body the review gave it, must not.
  * - SE-14: the routes that asked only for a loosening under ADR 0062, both directions: a connection's scope asks both
  *   ways now; the others ask neither way.
+ *
+ * W7a.2 (ADR 0145): the LegendKeeper-era areas' routes went with their pages (snapshots, staging, audits, automation,
+ * chronology, clean-up, inconsistencies, tagging, packs, the tree and assets among them); their entries went with them.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startAdminStack, type AdminStack } from '../../admin/helpers.js';
@@ -37,13 +40,6 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/jobs/:id/resume': { kind: 'was-asked', params: { id: 'job_r4x' } }, // a paused job's brake released (asked before ADR 0081)
   'POST /api/admin/jobs/:id/steps/:stepNo/retry': { kind: 'was-asked' }, // a forced retry asked: SE-14
   'POST /api/admin/errors/resolve': { kind: 'no' },
-  'POST /api/admin/jobs/:id/revert': {
-    kind: 'was-asked',
-    params: { id: 'job_r4x' },
-    body: { confirm: true },
-  },
-  // R4 A1-21: a revert's follow-ups run again (the Review card's "Bring back the rest"); never a credential change.
-  'POST /api/admin/jobs/:id/revert/follow-ups': { kind: 'no' },
   // ---- budgets and writers
   'PUT /api/admin/budgets/reserve-floors': { kind: 'was-asked', body: { reset: true, confirm: true } },
   // v3 F9 amendment 1 (ADR 0074): the daily tier's floors, a setting.
@@ -104,10 +100,6 @@ const ROUTES: Record<string, Route> = {
     params: { key: 'RETIRED_TERM_STOPLIST' },
   },
   'POST /api/admin/bridge/restart': { kind: 'was-asked', body: { confirm: true } },
-  // ---- maintenance
-  'POST /api/admin/maintenance/assign-block-ids-sweep/dry-run': { kind: 'no' },
-  'PUT /api/admin/maintenance/assign-block-ids-sweep/override': { kind: 'was-asked' },
-  'PUT /api/admin/maintenance/assign-block-ids-sweep/limit': { kind: 'was-asked', body: { maxPerRun: 500 } },
   'POST /api/admin/maintenance/:id/enable': { kind: 'was-asked', params: { id: 'journal-prune' } },
   'POST /api/admin/maintenance/:id/disable': { kind: 'was-asked' },
   'PUT /api/admin/maintenance/:id/schedule': {
@@ -118,19 +110,6 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/maintenance/:id/run': { kind: 'no' },
   // OPS2 (ADR 0112): measures the database's largest tables (read-only, in a worker thread).
   'POST /api/admin/maintenance/database/measure': { kind: 'no' },
-  // ---- mappings (chunk 6 scaffold: the owner's own records)
-  'POST /api/admin/mappings/sets': { kind: 'no' },
-  'PUT /api/admin/mappings/sets/:id': { kind: 'no' },
-  'POST /api/admin/mappings/sets/:id/delete': { kind: 'no' },
-  'POST /api/admin/mappings/sets/:id/activate': { kind: 'no' },
-  'POST /api/admin/mappings/sets/:id/deactivate': { kind: 'no' },
-  'POST /api/admin/mappings/sets/:id/rules': { kind: 'no' },
-  'PUT /api/admin/mappings/rules/:id': { kind: 'no' },
-  'POST /api/admin/mappings/rules/:id/delete': { kind: 'no' },
-  'POST /api/admin/mappings/sets/:id/fields': { kind: 'no' },
-  'PUT /api/admin/mappings/fields/:id': { kind: 'no' },
-  'POST /api/admin/mappings/fields/:id/delete': { kind: 'no' },
-  'POST /api/admin/mappings/import': { kind: 'no' },
   // ---- projects and keys
   'POST /api/admin/projects/check': { kind: 'asks', body: { name: 'r4x', apiKey: 'not-a-key' } },
   'POST /api/admin/projects/:name/key/check': { kind: 'asks', body: { apiKey: 'not-a-key' } },
@@ -140,22 +119,7 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/projects/:name/default': { kind: 'was-asked', body: { confirm: true } },
   'PUT /api/admin/projects/:name/read-only': { kind: 'was-asked' },
   'PUT /api/admin/projects/:name/settings': { kind: 'was-asked' },
-  'PUT /api/admin/projects/:name/canon': { kind: 'was-asked', body: { rules: null, confirm: true } },
   'POST /api/admin/projects/:name/verify': { kind: 'no' }, // a read
-  'PUT /api/admin/projects/:name/lifecycle': { kind: 'was-asked', body: { confirm: true, reset: true } },
-  // the project's chronology settings: stored as the project setting `chronology` (SE-15)
-  'PUT /api/admin/projects/:name/chronology': { kind: 'no' },
-  'POST /api/admin/projects/:name/chronology/lookup': { kind: 'no' }, // a read
-  // ---- the repository tree and the asset tree (reads, and the owner's confirmation of a read's cost)
-  'POST /api/admin/tree/build': { kind: 'no' },
-  'POST /api/admin/tree/build/confirm': { kind: 'no' },
-  'POST /api/admin/tree/build/cancel': { kind: 'no' },
-  'POST /api/admin/tree/suggest-root': { kind: 'no' },
-  'POST /api/admin/asset-tree/build': { kind: 'no' },
-  'POST /api/admin/asset-tree/build/confirm': { kind: 'no' },
-  'POST /api/admin/asset-tree/build/cancel': { kind: 'no' },
-  'POST /api/admin/asset-tree/refresh': { kind: 'no' },
-  'POST /api/admin/asset-tree/plan': { kind: 'no' },
   // ---- the owner's account
   'POST /api/admin/security/reauth': { kind: 'no' },
   'POST /api/admin/security/sessions/revoke-all': { kind: 'no' },
@@ -167,43 +131,6 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/security/totp/confirm': { kind: 'asks', body: { code: '123456' } },
   'POST /api/admin/security/totp/remove': { kind: 'asks', body: { confirm: true } },
   'POST /api/admin/security/recovery-codes': { kind: 'asks', body: { confirm: true } },
-  // ---- the type registry
-  'POST /api/admin/registry/types': { kind: 'no' },
-  'PUT /api/admin/registry/types/:id': { kind: 'no' },
-  'POST /api/admin/registry/types/:id/delete': { kind: 'no' },
-  'POST /api/admin/registry/seed-character': { kind: 'no' },
-  'POST /api/admin/registry/templates/refresh': { kind: 'no' }, // a read
-  'POST /api/admin/registry/types/:id/taxonomy/seed': { kind: 'no' },
-  'POST /api/admin/registry/types/:id/taxonomy/add-missing': { kind: 'no' },
-  'PUT /api/admin/registry/taxonomy/:id': { kind: 'no' },
-  'POST /api/admin/registry/taxonomy/:id/delete': { kind: 'no' },
-  'POST /api/admin/registry/drift/run': { kind: 'no' }, // a read
-  // ---- chronology
-  'POST /api/admin/chronology/records/:id/resolve': { kind: 'no' },
-  'POST /api/admin/chronology/check': { kind: 'no' },
-  'POST /api/admin/chronology/propose-fix': { kind: 'no' }, // makes a proposal
-  'POST /api/admin/chronology/table-only': { kind: 'no' },
-  // v3 F14 (ADR 0084): the migration map (built from snapshots, discarded), the prose check run now, and E3's pairing.
-  'POST /api/admin/chronology/migration-map': { kind: 'no' },
-  'POST /api/admin/chronology/migration-map/discard': { kind: 'no' },
-  'POST /api/admin/chronology/prose/run': { kind: 'no' },
-  'POST /api/admin/chronology/undated/run': { kind: 'no' },
-  'POST /api/admin/chronology/event-row': { kind: 'no' },
-  // v3 F15 (ADR 0090): a split of an age's table, confirmed in its dialog (as a fix is: ADR 0081), and its resume and
-  // cancel.
-  'POST /api/admin/chronology/split': { kind: 'no' },
-  'POST /api/admin/chronology/splits/:id/resume': { kind: 'no' },
-  'POST /api/admin/chronology/splits/:id/cancel': { kind: 'no' },
-  // ---- staging
-  'POST /api/admin/staging/upload': { kind: 'no' },
-  'POST /api/admin/staging/preview': { kind: 'no' },
-  'POST /api/admin/staging/:id/place': { kind: 'no' },
-  'POST /api/admin/staging/:id/discard': { kind: 'no' }, // a staged image never placed
-  'POST /api/admin/staging/allow-delete': { kind: 'was-asked', body: { assetId: 'r4x', confirm: true } },
-  // ---- v3 F7c (ADR 0075): image archives
-  'POST /api/admin/archives/:id/discard': { kind: 'was-asked' },
-  // ---- snapshots
-  'POST /api/admin/snapshots/full': { kind: 'no' },
   // W2b.1 (ADR 0109)'s "Catch up now" went with the shadow sync's Wiki page (W4f, ADR 0135).
   // W3a (ADR 0113): the Wiki review page; wiki writes, each revertible, never a credential change. (W4f, ADR 0135: the
   // trial wiki's clone and discard routes went with the trial.)
@@ -264,21 +191,6 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/wiki/gallery/import/file': { kind: 'no' },
   'POST /api/admin/wiki/gallery/import/discard': { kind: 'no' },
   'POST /api/admin/wiki/gallery/import/start': { kind: 'no' },
-  'POST /api/admin/snapshots/runs/:id/abandon': { kind: 'no' },
-  'POST /api/admin/snapshots/restores/:id/finish': { kind: 'no' }, // makes a proposal
-  'POST /api/admin/snapshots/restore': { kind: 'no' }, // makes a proposal
-  'POST /api/admin/snapshots/restore-image': { kind: 'no' }, // makes a proposal
-  'POST /api/admin/snapshots/rehearsals/plan': { kind: 'no' },
-  // A rehearsal writes into a sandbox project (ADR 0066 part B, question 4: its start asked, before ADR 0081).
-  'POST /api/admin/snapshots/rehearsals': {
-    kind: 'was-asked',
-    body: { target: 'r4x', snapshot: '20261121T000000Z-full-0a1b2c', mode: 'sampled', confirm: true },
-  },
-  'POST /api/admin/snapshots/rehearsals/:id/delete-root': {
-    kind: 'was-asked',
-    params: { id: 'rh_0123456789abcdef' },
-    body: { confirm: true },
-  },
   // ---- the off-site copy (ADR 0081: its credentials ask; its settings and folders do not)
   'PUT /api/admin/offsite/client': { kind: 'asks', body: { clientId: 'x', clientSecret: 'y' } },
   'POST /api/admin/offsite/connect': { kind: 'asks' },
@@ -296,151 +208,7 @@ const ROUTES: Record<string, Route> = {
     body: { confirm: true },
   },
   'POST /api/admin/offsite/adopt': { kind: 'was-asked', body: { confirm: true } },
-  // ---- audits
-  'POST /api/admin/audits/run': { kind: 'no' },
-  'POST /api/admin/audits/findings/:id/acknowledge': { kind: 'no' },
-  'POST /api/admin/audits/findings/:id/unacknowledge': { kind: 'no' },
-  'POST /api/admin/audits/acknowledge-shown': { kind: 'no' },
-  'POST /api/admin/audits/findings/:id/allow-name': { kind: 'no' }, // ADR 0063 A7: none
-  'POST /api/admin/audits/findings/:id/propose-fix': { kind: 'no' }, // makes a proposal
-  'POST /api/admin/audits/findings/:id/recheck': { kind: 'no' },
-  'PUT /api/admin/audits/config': { kind: 'was-asked', body: { confirm: true } },
-  'POST /api/admin/audits/findings/:id/consistency-pick': {
-    kind: 'was-asked',
-    params: { id: '1' },
-    body: { confirm: true, side: 'r4x' },
-  },
-  // ---- v3 F7 (ADR 0070, G3): the outfit record. A seeding only reads and lists; saving records it.
-  'POST /api/admin/art/outfits/seed': { kind: 'no' },
-  'POST /api/admin/art/outfits/seed/:id/save': { kind: 'was-asked', params: { id: 'seed_r4x' } },
-  'POST /api/admin/art/outfits/seed/:id/discard': { kind: 'no' },
-  'POST /api/admin/art/outfits/:id/aliases': { kind: 'no' },
-  'POST /api/admin/art/outfits/:id/aliases/remove': { kind: 'no' },
   'PUT /api/admin/tool-calls/retention': { kind: 'was-asked', body: { days: 30, confirm: true } },
-  // ---- evaluation (the owner's notes)
-  'POST /api/admin/evaluation/runs': { kind: 'no' },
-  'POST /api/admin/evaluation/runs/:id/finish': { kind: 'no' },
-  'POST /api/admin/evaluation/runs/:id/delete': { kind: 'no' },
-  'POST /api/admin/evaluation/runs/:id/scenarios/:scenario/start': { kind: 'no' },
-  'POST /api/admin/evaluation/runs/:id/scenarios/:scenario/done': { kind: 'no' },
-  'POST /api/admin/evaluation/runs/:id/scenarios/:scenario/reset': { kind: 'no' },
-  'PUT /api/admin/evaluation/runs/:id/scenarios/:scenario/grade': { kind: 'no' },
-  // ---- packs (every change asked before ADR 0081)
-  'POST /api/admin/packs/:id/approve': { kind: 'was-asked', body: { confirm: true } },
-  'POST /api/admin/packs/:id/sections': { kind: 'was-asked' },
-  'PUT /api/admin/packs/:id/tokens': { kind: 'was-asked' },
-  // ---- appraisal (reports and proposals)
-  'POST /api/admin/appraisal/run': { kind: 'no' },
-  'POST /api/admin/appraisal/findings/:id/propose-fix': { kind: 'no' },
-  'POST /api/admin/appraisal/index/rebuild': { kind: 'no' },
-  // ---- tagging
-  'POST /api/admin/tagging/audit': { kind: 'no' },
-  'POST /api/admin/tagging/classify': { kind: 'was-asked' },
-  'POST /api/admin/tagging/unclassify': { kind: 'was-asked' },
-  'POST /api/admin/tagging/batches': { kind: 'was-asked' },
-  // v3 F5a (ADR 0067, H2 and H4): the owner's rulings on exceptions, and the bulk apply.
-  'POST /api/admin/tagging/keep-here': { kind: 'was-asked' },
-  'POST /api/admin/tagging/unkeep': { kind: 'no' }, // a tightening: the ruling withdrawn
-  'POST /api/admin/tagging/allow-everywhere': { kind: 'was-asked' }, // the edit asked before ADR 0081
-  'POST /api/admin/tagging/apply-all': { kind: 'was-asked' }, // more than 10 pages in all asked before ADR 0081
-  // v3 F5b (ADR 0068, H5): the automation settings and the brake's release asked before ADR 0081.
-  'POST /api/admin/automation/codes/:code': {
-    kind: 'was-asked',
-    params: { code: 'blank_paragraphs' },
-    body: { mode: 'apply', confirm: true },
-  },
-  'POST /api/admin/automation/codes/:code/resume': {
-    kind: 'was-asked',
-    params: { code: 'blank_paragraphs' },
-    body: { confirm: true },
-  },
-  'POST /api/admin/automation/pause': { kind: 'no' }, // a brake
-  'POST /api/admin/automation/resume': { kind: 'was-asked', body: { confirm: true } },
-  'POST /api/admin/automation/run': { kind: 'was-asked', body: { confirm: true } },
-  'POST /api/admin/tagging/reconciliations': { kind: 'no' }, // an audit (free) only
-  'POST /api/admin/tagging/reconciliations/:id/resume': {
-    kind: 'was-asked',
-    params: { id: 'rtr_0123456789abcdef' },
-    body: { confirm: true },
-  },
-  // v3 F6a (ADR 0076): the Reference Type decisions and publishing (asked before ADR 0081).
-  'POST /api/admin/reference-types/decide': {
-    kind: 'was-asked',
-    body: { value: 'Cultural Reference', category: 'Culture', action: 'accept', confirm: true },
-  },
-  'POST /api/admin/reference-types/bulk-accept': { kind: 'was-asked', body: { confirm: true } },
-  'POST /api/admin/reference-types/undo': {
-    kind: 'was-asked',
-    body: { id: 'rtd_0123456789abcdef', confirm: true },
-  },
-  'POST /api/admin/reference-types/publish': { kind: 'was-asked' }, // the write asked before ADR 0081
-  // v3 F6b (ADR 0079): the index classification decisions, the bulk approve and the structural lists (asked before).
-  'POST /api/admin/index-classification/decide': {
-    kind: 'was-asked',
-    body: { pageId: 'idx00001', action: 'approve', confirm: true },
-  },
-  'POST /api/admin/index-classification/bulk-approve': { kind: 'was-asked', body: { confirm: true } },
-  'PUT /api/admin/index-classification/structural': { kind: 'was-asked', body: { confirm: true } },
-  // v3 F6c (ADR 0080): the Nation Subindexes decisions, the mapping for every page of a name, an undo, the seed of a
-  // structural type and "Keep it here" (asked before ADR 0081).
-  'POST /api/admin/nation-subindexes/decide': {
-    kind: 'was-asked',
-    body: { pageId: 'idx00001', action: 'accept', confirm: true },
-  },
-  'POST /api/admin/nation-subindexes/map-all': {
-    kind: 'was-asked',
-    body: { pageId: 'idx00001', role: 'Institutions', confirm: true },
-  },
-  'POST /api/admin/nation-subindexes/undo': {
-    kind: 'was-asked',
-    body: { pageId: 'idx00001', confirm: true },
-  },
-  'POST /api/admin/nation-subindexes/accept-all': { kind: 'was-asked', body: { confirm: true } },
-  'POST /api/admin/registry/structural/:kind/seed': { kind: 'was-asked', body: { confirm: true } },
-  'POST /api/admin/registry/structural/:kind/add-missing': { kind: 'was-asked', body: { confirm: true } },
-  'POST /api/admin/audits/findings/:id/keep-home': {
-    kind: 'was-asked',
-    body: { reason: 'here', confirm: true },
-  },
-  // R4 B8: "Keeps its own identity" (never asked: after ADR 0081).
-  'POST /api/admin/audits/findings/:id/keep-identity': { kind: 'no' },
-  // v3 F6d (ADR 0082): "Keep this name" and its undo (never asked: after ADR 0081).
-  'POST /api/admin/templated-names/keep': { kind: 'no' },
-  'POST /api/admin/templated-names/undo': { kind: 'no' },
-  // ---- I1 (ADR 0094): the Inconsistencies page (the Fix is the owner's confirmed action: one job, ADR 0081)
-  'POST /api/admin/inconsistencies/decide': { kind: 'no' },
-  'POST /api/admin/inconsistencies/reopen': { kind: 'no' },
-  'POST /api/admin/inconsistencies/fix': { kind: 'no' },
-  'POST /api/admin/inconsistencies/declarations': { kind: 'no' },
-  'POST /api/admin/inconsistencies/declarations/:id': { kind: 'no' },
-  'POST /api/admin/inconsistencies/declarations/:id/delete': { kind: 'no' },
-  'POST /api/admin/inconsistencies/declarations/:id/active': { kind: 'no' },
-  // ---- I1.2 (ADR 0097): the decided side, queue priority, legacy dates and the clean-up (accepts: the owner's action)
-  'POST /api/admin/inconsistencies/flip': { kind: 'no' },
-  'POST /api/admin/inconsistencies/answer': { kind: 'no' },
-  'POST /api/admin/inconsistencies/prioritise': { kind: 'no' },
-  'POST /api/admin/inconsistencies/unprioritise': { kind: 'no' },
-  'POST /api/admin/legacy-dates/scan': { kind: 'no' },
-  'POST /api/admin/legacy-dates/accept': { kind: 'no' },
-  'POST /api/admin/legacy-dates/bulk-accept': { kind: 'no' },
-  'POST /api/admin/legacy-dates/reject': { kind: 'no' },
-  'POST /api/admin/legacy-dates/reopen': { kind: 'no' },
-  'POST /api/admin/cleanup/scan': { kind: 'no' },
-  'POST /api/admin/cleanup/proposals/:id/accept': { kind: 'no' },
-  'POST /api/admin/cleanup/proposals/:id/reject': { kind: 'no' },
-  'POST /api/admin/cleanup/bulk-accept': { kind: 'no' },
-  // C1.1 (ADR 0099): Edit and apply (drafts and the owner's own text, each one job with Revert), "Not design history".
-  'POST /api/admin/cleanup/proposals/:id/draft': { kind: 'no' },
-  'POST /api/admin/cleanup/proposals/:id/edit-apply': { kind: 'no' },
-  'POST /api/admin/cleanup/findings/:key/not-design-history': { kind: 'no' },
-  'POST /api/admin/cleanup/exclusions/:id/remove': { kind: 'no' },
-  'POST /api/admin/inconsistencies/draft': { kind: 'no' },
-  'POST /api/admin/inconsistencies/edit-apply': { kind: 'no' },
-  'POST /api/admin/legacy-dates/draft': { kind: 'no' },
-  'POST /api/admin/legacy-dates/edit-apply': { kind: 'no' },
-  // ---- review
-  'POST /api/admin/review/mark': { kind: 'no' },
-  'POST /api/admin/review/mark-all': { kind: 'no' },
 };
 
 let s: AdminStack;

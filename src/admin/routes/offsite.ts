@@ -7,6 +7,8 @@
  *
  * - `GET /offsite`: everything the page shows (never a secret: the client ID, the secret's last four characters, the
  *   account, whether keys are set and when).
+ * - `GET /offsite/backups`: the database copies on the server (`deploy/backup.sh`), newest first. It answers whether
+ *   or not the off-site copy is running (W7a.2, ADR 0145: moved here with the Snapshots page's card).
  * - `PUT /offsite/client`, `POST /offsite/connect`, `POST /offsite/disconnect`, `POST /offsite/check`.
  * - `POST /offsite/keys/generate` (shown once), `POST /offsite/keys/confirm`, `PUT /offsite/keys` (the owner's own).
  * - `PUT /offsite/settings`, `POST /offsite/copy`, `POST /offsite/verify`, `POST /offsite/folders/:generation/delete`,
@@ -18,6 +20,7 @@
  * Every change is audited (`offsite.*`), never with a value.
  */
 import * as z from 'zod';
+import { listLocalCopies } from '../../offsite/local-copies.js';
 import { OffsiteError, type OffsiteService } from '../../offsite/service.js';
 import { requireReauth } from '../guard.js';
 import { AdminHttpError } from '../http.js';
@@ -51,6 +54,16 @@ export const registerOffsite: Register = (api, ctx) => {
   };
 
   api.get('/offsite', async () => svc().status());
+
+  api.get('/offsite/backups', async () => {
+    if (!rt.localCopiesDir)
+      throw new AdminHttpError(
+        503,
+        'BACKUPS_UNAVAILABLE',
+        'This bridge has no database file to keep copies of.',
+      );
+    return listLocalCopies(rt.localCopiesDir);
+  });
 
   api.put('/offsite/client', async (req) => {
     requireReauth(ctx.deps.services, req);

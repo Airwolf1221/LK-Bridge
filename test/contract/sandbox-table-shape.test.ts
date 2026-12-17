@@ -3,14 +3,14 @@
  * The owner's run of assumptions-r4 (20 November 2026): Y2 failed before testing anything ("Invalid params for
  * replaceDocumentBlocks: body.blocks.2: Invalid input"): its table was built with `rows` and `cells` arrays. Against the
  * mock LegendKeeper, through the bridge's job engine and governor: that malformed shape is refused by the registry
- * before anything is sent, and the shape Y2 now sends (test/sandbox/r4-blocks.ts, assumptions-r3 X2's: `tableRow` and
+ * before anything is sent, and the shape Y2 now sends (test/contract/y2-blocks.ts, assumptions-r3 X2's: `tableRow` and
  * `tableCell` children) is accepted and reads back as sent. Keeps the sandbox case from drifting again.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { mintClientId } from '../../src/jobs/index.js';
 import { operationInputSchema } from '../../src/lk/registry.js';
 import { pagesWorld, FIXTURE_PAGES, type PagesWorld } from '../pages/world.js';
-import { y2Blocks } from '../sandbox/r4-blocks.js';
+import { y2Blocks } from './y2-blocks.js';
 import { PROJECT } from '../tools/helpers.js';
 
 let w: PagesWorld;

@@ -1,18 +1,16 @@
 /**
- * v3 F2 (ADR 0049 decision 11): `upload_image`'s fifth source, `file`: a ChatGPT conversation attachment, as ChatGPT
+ * v3 F2 (ADR 0049 decision 11), FB-072 (ADR 0149): ChatGPT's conversation file, now `wiki_image`'s `file`, as ChatGPT
  * fills it in (`{ download_url, file_id, mime_type?, file_name? }`; OpenAI Apps SDK, "Define file inputs"). The tool's
  * descriptor carries `_meta["openai/fileParams"]: ["file"]`. The bridge downloads the file during the call through the
  * guarded transport of the `url` source (https, public addresses, the port allow-list, pinned DNS, the size capped while
- * streaming, a timeout, at most 3 redirects each re-checked), at every scope; the magic bytes decide what it is. The
- * download_url is a capability: never logged, stored, journalled or returned. Against a mock file server only.
+ * streaming, a timeout, at most 3 redirects each re-checked); the magic bytes decide what it is. The download_url is a
+ * capability: never logged, stored or returned. Against a mock file server only.
  */
 import { Writable } from 'node:stream';
-import type { Client } from '@modelcontextprotocol/client';
 import { afterEach, describe, expect, it } from 'vitest';
-import { PROJECT } from '../tools/helpers.js';
-import { fixture, imagesWorld, type ImagesWorld } from './world.js';
+import { codeOf, fixture, wikiUploadWorld, type WikiUploadWorld } from './wiki-world.js';
 
-let w: ImagesWorld | undefined;
+let w: WikiUploadWorld | undefined;
 let logs: string[] = [];
 afterEach(async () => {
   await w?.close();
@@ -28,28 +26,23 @@ const sink = () =>
     },
   });
 
-async function world(o: Parameters<typeof imagesWorld>[0] = {}) {
-  w = await imagesWorld({ logStream: sink(), ...o });
+async function world(o: Parameters<typeof wikiUploadWorld>[0] = {}) {
+  w = await wikiUploadWorld({ logStream: sink(), ...o });
   return w;
 }
-const fileUrl = (name: string, host = 'assets.test') => `https://${host}:${w!.port}/f/${name}`;
-async function call(args: Record<string, unknown>, token?: string) {
-  const c: Client = await w!.stack.connect(token);
-  return w!.stack.call(c, 'upload_image', { project: 'test', ...args });
-}
 const file = (name: string, extra: Record<string, unknown> = {}) => ({
-  download_url: fileUrl(name),
+  download_url: w!.fileUrl(name),
   file_id: `file-${name}`,
   ...extra,
 });
-const code = (r: { body: Record<string, unknown> }) => (r.body.error as { code?: string } | undefined)?.code;
+const message = (r: { body: Record<string, unknown> }) =>
+  String((r.body.error as { message?: string }).message);
 
 describe('the tool descriptor', () => {
   it('tools/list shows _meta["openai/fileParams"] as ["file"], and the file schema has exactly the four properties', async () => {
     await world();
     const c = await w!.stack.connect();
-    const tools = (await c.listTools()).tools;
-    const t = tools.find((x) => x.name === 'upload_image')!;
+    const t = (await c.listTools()).tools.find((x) => x.name === 'wiki_image')!;
     expect(t._meta).toEqual({ 'openai/fileParams': ['file'] });
     const schema = (t.inputSchema.properties as Record<string, Record<string, unknown>>).file!;
     expect(Object.keys(schema.properties as object).sort()).toEqual([
@@ -64,52 +57,42 @@ describe('the tool descriptor', () => {
 });
 
 describe('the download', () => {
-  it('direct scope: downloaded, staged on the server, then placed; the name comes from file_name, extension dropped', async () => {
+  it('is downloaded and imported: one new image, named from file_name without its extension', async () => {
     await world();
+    const before = w!.images();
     w!.files.set('portrait', { status: 200, type: 'application/octet-stream', body: fixture('alpha.png') });
-    const r = await call({ file: file('portrait', { file_name: 'Portrait of Rhea.PNG' }), stage: true });
-    expect(r.body, r.text).toMatchObject({ status: 'staged', onServer: true, name: 'Portrait of Rhea' });
-    expect(r.body.file).toEqual({ id: 'file-portrait', host: `assets.test:${w!.port}` });
-    const row = w!.stack.runtime.images.staged(PROJECT, String(r.body.staged_id))!;
-    expect(row.source).toBe('chatgpt_file');
-    const p = await call({ staged_id: row.id, destination: { folder: 'Characters / Humans' } });
-    expect(p.body).toMatchObject({ status: 'placed', placementVerified: true });
+    const r = await w!.call({ file: file('portrait', { file_name: 'Portrait of Rhea.PNG' }) });
+    expect(r.isError, r.text).toBe(false);
+    expect((r.body.images as { name: string; new: boolean }[]).map((i) => [i.name, i.new])).toEqual([
+      ['Portrait of Rhea', true],
+    ]);
+    expect(w!.images()).toBe(before + 1);
+    expect(w!.fileStats.requests).toHaveLength(1);
   });
 
-  it('propose scope: the bytes are fetched and staged at once; only the placement waits for approval', async () => {
+  it('a read-only connection is refused before anything is fetched', async () => {
     await world();
     w!.files.set('later', { status: 200, type: 'image/png', body: fixture('alpha.png') });
-    const { token } = w!.stack.newToken('chatgpt', 'propose');
-    const r = await call(
-      { file: file('later'), name: 'Later', destination: { folder: 'Characters / Dwarves' } },
-      token,
-    );
-    expect(r.body).toMatchObject({ status: 'proposal_captured', onServer: true });
-    expect(w!.fileStats.requests).toHaveLength(1);
-    // The link is dead now; approval still places it (the bytes are on the server).
-    w!.files.set('later', { status: 403 });
-    const id = String(r.body.proposalId);
-    await w!.stack.runtime.policy.commands.approve('owner', id);
-    const pol = w!.stack.runtime.policy.proposals;
-    for (let i = 0; i < 300 && !['executed', 'failed', 'conflicted'].includes(pol.get(id)!.state); i++)
-      await new Promise((res) => setTimeout(res, 20));
-    expect(pol.get(id)!.state).toBe('executed');
+    const { token } = w!.stack.newToken('reader', 'read');
+    const r = await w!.call({ file: file('later') }, token);
+    expect(r.isError).toBe(true);
+    expect(w!.fileStats.requests).toEqual([]);
   });
 
   it('a redirect to another public host is followed; to a private address it is refused; the fourth is refused', async () => {
     await world();
-    w!.files.set('hop', { status: 302, location: fileUrl('blob', 'storage.test') });
+    w!.files.set('hop', { status: 302, location: w!.fileUrl('blob', 'storage.test') });
     w!.files.set('blob', { status: 200, body: fixture('alpha.png') });
-    const ok = await call({ file: file('hop'), name: 'Hopped', stage: true });
-    expect(ok.body, ok.text).toMatchObject({ status: 'staged' });
+    const ok = await w!.call({ file: file('hop', { file_name: 'Hopped.png' }) });
+    expect(ok.isError, ok.text).toBe(false);
     expect(w!.fileStats.requests.map((x) => x.split(':')[0])).toEqual(['assets.test', 'storage.test']);
 
     w!.files.set('private', { status: 302, location: 'https://10.0.0.7/f/blob' });
-    expect(code(await call({ file: file('private'), name: 'P', stage: true }))).toBe('UPLOAD_URL_REFUSED');
+    expect(codeOf(await w!.call({ file: file('private') }))).toBe('UPLOAD_URL_REFUSED');
 
-    for (let i = 1; i <= 4; i++) w!.files.set(`r${i}`, { status: 302, location: fileUrl(`r${i + 1}`) });
+    for (let i = 1; i <= 4; i++) w!.files.set(`r${i}`, { status: 302, location: w!.fileUrl(`r${i + 1}`) });
     w!.files.set('r5', { status: 200, body: fixture('alpha.png') });
-    expect(code(await call({ file: file('r1'), name: 'Far', stage: true }))).toBe('UPLOAD_URL_REFUSED');
+    expect(codeOf(await w!.call({ file: file('r1') }))).toBe('UPLOAD_URL_REFUSED');
   });
 
   it('an http URL, and a private or loopback address, are refused before anything is fetched', async () => {
@@ -119,85 +102,86 @@ describe('the download', () => {
       'https://192.168.1.4/f/x',
       'https://127.0.0.2/f/x',
     ]) {
-      const r = await call({ file: { download_url, file_id: 'f1' }, name: 'X', stage: true });
-      expect(code(r), download_url).toBe('UPLOAD_URL_REFUSED');
+      const r = await w!.call({ file: { download_url, file_id: 'f1' } });
+      expect(codeOf(r), download_url).toBe('UPLOAD_URL_REFUSED');
     }
     expect(w!.fileStats.requests).toEqual([]);
   });
 
   it('an oversize file is refused part-way, before the whole body is read', async () => {
-    await world({ tools: { upload: { maxBytes: 64 * 1024 } } as never });
+    // A file may be a ZIP, so its cap is IMAGE_ARCHIVE_MAX_UNCOMPRESSED_BYTES.
+    await world({ images: { archiveMaxUncompressedBytes: 64 * 1024 } });
     const big = Buffer.concat([fixture('alpha.png'), Buffer.alloc(8 * 1024 * 1024, 7)]);
     w!.files.set('big', { status: 200, body: big });
-    const r = await call({ file: file('big'), name: 'Big', stage: true });
-    expect(code(r)).toBe('UPLOAD_TOO_LARGE');
+    const r = await w!.call({ file: file('big') });
+    expect(codeOf(r)).toBe('UPLOAD_TOO_LARGE');
     await new Promise((res) => setTimeout(res, 100));
     expect(w!.fileStats.bytesSent).toBeLessThan(big.length);
   });
 
   it('mime_type is never trusted: the magic bytes decide', async () => {
     await world();
+    const before = w!.images();
     w!.files.set('fake', {
       status: 200,
       type: 'image/png',
       body: Buffer.from('not an image at all, honest'),
     });
-    const r = await call({ file: file('fake', { mime_type: 'image/png' }), name: 'Fake', stage: true });
-    expect(code(r)).toBe('UPLOAD_NOT_AN_IMAGE');
+    const r = await w!.call({ file: file('fake', { mime_type: 'image/png' }) });
+    expect(codeOf(r)).toBe('UPLOAD_NOT_AN_IMAGE');
+    expect(w!.images()).toBe(before);
   });
 
-  it('a 403 is FILE_URL_EXPIRED, with the hint, and is never retried', async () => {
+  it('a 403 is FILE_URL_EXPIRED, saying how to get a fresh link, and is never retried', async () => {
     await world();
     w!.files.set('gone', { status: 403 });
-    const r = await call({ file: file('gone'), name: 'Gone', stage: true });
-    expect(code(r)).toBe('FILE_URL_EXPIRED');
-    expect((r.body.error as { hint?: string }).hint).toBe(
-      'Call upload_image again with the same attachment so ChatGPT issues a fresh link; if that fails, ask the user to attach the image again.',
+    const r = await w!.call({ file: file('gone') });
+    expect(codeOf(r)).toBe('FILE_URL_EXPIRED');
+    expect(message(r)).toContain(
+      'Call wiki_image import again with the same attachment so ChatGPT issues a fresh link; if that fails, ask the user to attach the image again.',
     );
     expect(w!.fileStats.requests).toHaveLength(1);
   });
 });
 
 describe('the request', () => {
-  it('file with another source is refused; a missing name is refused', async () => {
+  it('a file with no download_url or file_id is refused before anything is fetched', async () => {
     await world();
-    const both = await call({
-      file: file('x'),
-      data_base64: fixture('alpha.png').toString('base64'),
-      name: 'B',
-    });
-    expect(code(both)).toBe('INVALID_REQUEST');
-    expect(String((both.body.error as { message: string }).message)).toMatch(/exactly one source/);
-    const nameless = await call({ file: file('x'), stage: true });
-    expect(code(nameless)).toBe('INVALID_REQUEST');
-    expect(String((nameless.body.error as { message: string }).message)).toMatch(/give name/);
+    expect((await w!.call({ file: { download_url: w!.fileUrl('x') } })).isError).toBe(true);
+    expect((await w!.call({ file: { file_id: 'f' } })).isError).toBe(true);
     expect(w!.fileStats.requests).toEqual([]);
   });
 
-  it('download_url appears in no log line, result, journal entry or audit row', async () => {
+  it('download_url appears in no log line, answer, audit row, tool-call row or error row', async () => {
     await world();
     w!.files.set('secret', { status: 200, body: fixture('alpha.png') });
-    const url = `${fileUrl('secret')}?sig=capability-token-123`;
-    const r = await call({
-      file: { download_url: url, file_id: 'file-secret', file_name: 'Secret.png' },
-      destination: { folder: 'Characters / Humans' },
-    });
-    expect(r.body.status, r.text).toBe('uploaded');
+    w!.files.set('gone', { status: 403 });
     const needle = 'capability-token-123';
-    expect(r.text).not.toContain(needle);
+    const ok = await w!.call({
+      file: {
+        download_url: `${w!.fileUrl('secret')}?sig=${needle}`,
+        file_id: 'file-secret',
+        file_name: 'Secret.png',
+      },
+    });
+    expect(ok.isError, ok.text).toBe(false);
+    const failed = await w!.call({
+      file: { download_url: `${w!.fileUrl('gone')}?sig=${needle}`, file_id: 'file-gone' },
+    });
+    expect(codeOf(failed)).toBe('FILE_URL_EXPIRED');
+    for (const r of [ok, failed]) expect(r.text).not.toContain(needle);
     expect(logs.length).toBeGreaterThan(0);
     expect(logs.join('\n')).not.toContain(needle);
     const db = w!.stack.db;
-    const journal = JSON.stringify(db.prepare('SELECT * FROM write_journal').all());
-    const audit = JSON.stringify(db.prepare('SELECT * FROM audit_log').all());
-    const calls = JSON.stringify(db.prepare('SELECT * FROM tool_calls').all());
-    const uploads = JSON.stringify(db.prepare('SELECT * FROM image_uploads').all());
-    for (const [what, text] of [
-      ['journal', journal],
-      ['audit', audit],
-      ['tool calls', calls],
-      ['uploads', uploads],
-    ] as const)
-      expect(text.includes(needle), what).toBe(false);
+    for (const table of ['audit_log', 'tool_calls', 'errors'])
+      expect(JSON.stringify(db.prepare(`SELECT * FROM ${table}`).all()).includes(needle), table).toBe(false);
+    // Nor in the wiki: its revisions, batches and image facts.
+    const wiki = w!.x.svc.db;
+    for (const { name } of wiki
+      .prepare<[], { name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .all())
+      expect(JSON.stringify(wiki.prepare(`SELECT * FROM "${name}"`).all()).includes(needle), name).toBe(
+        false,
+      );
   });
 });

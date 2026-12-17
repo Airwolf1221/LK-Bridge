@@ -3,6 +3,10 @@
 **Status** Proposed, 14 December 2026. The second of W4b's two PRs ("the switch-over, with fiction moved into the
 wiki"), after [ADR 0120](0120-w4b1-fiction-in-the-wiki.md). The editor and collections are W4c.
 
+**Amended 17 December 2026** (W7a.2, [ADR 0145](0145-w7a-retiring-the-legendkeeper-era-code.md)): the 110 withdrawn
+tools below are removed from the code, with `src/wiki/primary-tools.ts`; an agent sees the 42 tools
+[docs/tools.md](../tools.md) lists. The table is kept as history.
+
 ## Context
 
 W3b (ADR 0114) made `WIKI_MODE=primary` possible: the live wiki takes the writes, the shadow sync stops, and

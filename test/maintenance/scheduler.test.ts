@@ -56,18 +56,9 @@ describe('the registry', () => {
       'proposal-expiry',
       'proposal-prune',
       'connection-removal',
-      'templates-refresh', // R4 B5
       'sqlite-optimise',
-      'tree-sweep',
-      'tree-check',
-      'assign-block-ids-sweep',
-      'automation-run', // v3 F5b (ADR 0068)
-      'asset-refresh',
-      'asset-check',
-      'link-sweep', // v2 C2c
-      'chronology-check', // v2 D1
-      'audit-run', // v2 E2 (it replaced the two audit placeholders)
-      'snapshot-full', // v2 E1a
+      // W7a.2 (ADR 0145): the LegendKeeper jobs (templates, tree, block ids, automation, assets, links, chronology,
+      // audits, full snapshots) went with their areas.
       'snapshot-prune',
       'snapshot-verify',
       'database-prune',
@@ -92,50 +83,9 @@ describe('the registry', () => {
     });
     expect(view('proposal-prune').nextRunAt).toBe(nextDailyRun(now, '03:45'));
     expect(view('sqlite-optimise').scheduleText).toBe('Weekly');
-    // v2 A2: the repository tree's sweep (hourly) and check (nightly) replaced the `tree-snapshot` placeholder.
-    expect(view('tree-sweep')).toMatchObject({
-      implemented: true,
-      enabled: true,
-      scope: 'project',
-      scheduleText: 'Hourly',
-    });
-    expect(view('tree-check')).toMatchObject({
-      implemented: true,
-      enabled: true,
-      scope: 'project',
-      scheduleText: 'Daily at 02:30 (London time)',
-    });
-    // v2 A4: the asset tree's regular refresh (every 6 hours) and its nightly check, next to the tree's.
-    expect(view('asset-refresh')).toMatchObject({
-      implemented: true,
-      enabled: true,
-      scope: 'project',
-      scheduleText: 'Every 6 hours',
-    });
-    expect(view('asset-check')).toMatchObject({
-      implemented: true,
-      enabled: true,
-      scope: 'project',
-      scheduleText: 'Daily at 02:50 (London time)',
-    });
-    // v3 F3.5 (ADR 0056): the block-id sweep, implemented, off by default, nightly after the snapshot; it writes.
-    expect(view('assign-block-ids-sweep')).toMatchObject({
-      implemented: true,
-      enabled: false,
-      writes: true,
-      scope: 'project',
-      scheduleText: 'Daily at 05:30 (London time)',
-      nextRunAt: null,
-      note: null,
-    });
-    // v2 E2: the audits (they read the snapshots only; off here because one runs after each full snapshot).
-    expect(view('audit-run')).toMatchObject({
-      implemented: true,
-      enabled: false,
-      writes: false,
-      scope: 'project',
-      scheduleText: 'Daily at 06:00 (London time)',
-    });
+    // W7a.2 (ADR 0145): the per-project LegendKeeper jobs (tree, assets, block ids, audits and the rest) went.
+    for (const id of ['tree-sweep', 'asset-refresh', 'assign-block-ids-sweep', 'audit-run'])
+      expect(() => view(id), id).toThrow(/No maintenance job/);
   });
 });
 
@@ -555,7 +505,7 @@ describe('enable and disable', () => {
     m = await maintenanceRig({ settings: { enabled: false } });
     await m.rig.h.clock.advance(60_000);
     expect(history('budget-sampler')).toHaveLength(0);
-    expect(m.maintenance.scheduler.list()).toHaveLength(20); // R4 B5: templates-refresh; OPS2: database-prune
+    expect(m.maintenance.scheduler.list()).toHaveLength(9); // W7a.2 (ADR 0145): the LegendKeeper jobs went
   });
 });
 

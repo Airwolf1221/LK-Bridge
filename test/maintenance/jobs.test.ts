@@ -5,8 +5,11 @@ import { WriteJournal } from '../../src/jobs/journal.js';
 import { ALL_PROJECTS } from '../../src/projects/index.js';
 import { PROJECT, maintenanceRig, sampleCount, type MaintenanceRig } from './helpers.js';
 
-/** v2 E1a: the snapshot jobs are on by default; a test that moves the clock by days switches them off with the rest. */
-const SNAPSHOT_JOBS = ['snapshot-full', 'snapshot-prune', 'snapshot-verify'];
+/**
+ * v2 E1a: the snapshot jobs are on by default; a test that moves the clock by days switches them off with the rest.
+ * W7a.2 (ADR 0145): `snapshot-full` went with the other LegendKeeper jobs; pruning and verifying the store stay.
+ */
+const SNAPSHOT_JOBS = ['snapshot-prune', 'snapshot-verify'];
 
 let m: MaintenanceRig | undefined;
 afterEach(async () => {
@@ -212,21 +215,17 @@ describe('sqlite-optimise', () => {
 });
 
 describe('placeholders', () => {
-  it('are registered as not implemented, and do nothing', async () => {
+  it('none is left (v3 F3.5), and W7a.2 removed the LegendKeeper jobs rather than stop them', async () => {
     m = await maintenanceRig();
-    for (const id of PLACEHOLDER_IDS) {
-      const v = m.maintenance.scheduler.get(id);
-      expect(v).toMatchObject({ implemented: false, enabled: false, note: 'Not implemented yet' });
-    }
-    // v2 A2: `tree-snapshot` became the real `tree-sweep` and `tree-check` jobs.
-    // v2 E2: the two audit placeholders became the real `audit-run` job.
-    // v3 F3.5 (ADR 0056): `assign-block-ids-sweep` became the block-id sweep: no placeholder is left.
     expect(PLACEHOLDER_IDS).toEqual([]);
-    expect(m.maintenance.scheduler.get('assign-block-ids-sweep')).toMatchObject({
-      implemented: true,
-      enabled: false,
-      note: null,
-    });
+    for (const id of [
+      'assign-block-ids-sweep',
+      'snapshot-full',
+      'tree-sweep',
+      'audit-run',
+      'chronology-check',
+    ])
+      expect(() => m!.maintenance.scheduler.get(id), id).toThrow(/No maintenance job/);
   });
 });
 
@@ -261,8 +260,6 @@ describe('proposal-prune (v1.0.1, F-16)', () => {
         'sqlite-optimise',
         'journal-prune',
         'proposal-prune',
-        'asset-refresh', // v2 A4: not under test here
-        'asset-check',
         ...SNAPSHOT_JOBS,
       ])
         m.maintenance.commands.disable('owner', id);

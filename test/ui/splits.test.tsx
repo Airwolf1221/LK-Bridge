@@ -9,28 +9,11 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { baseRoutes, installApi, job, renderApp, step, useDom, type Call } from './helpers';
+import { baseRoutes, installApi, job, renderApp, useDom } from './helpers';
 
 useDom();
 
 const SOURCE = '[BSRC] Zahra al-Rashid - Character Reference';
-
-/** ADR 0081: the bridge asks no fresh code for these actions: the route answers at once, and no step-up is sent. */
-function answersAtOnce(then: (c: Call) => unknown) {
-  return {
-    route: then,
-    reauth: () => ({
-      status: 500,
-      body: { error: { code: 'NOT_ASKED', message: 'ADR 0081: no step-up here.' } },
-    }),
-  };
-}
-
-/** ADR 0081: no step-up dialog: the action goes straight on. */
-const reauthenticate = async (_user: ReturnType<typeof userEvent.setup>) => {
-  await Promise.resolve();
-  expect(screen.queryByRole('dialog', { name: 'Confirm it’s you' })).toBeNull();
-};
 
 const dest = (key: string, label: string, sections: string) => ({
   id: `dest:${key}`,
@@ -128,83 +111,6 @@ describe('a split’s phase 1 on its job page', () => {
     approvedBy: 'owner',
     status: 'failed',
     finishedAt: Date.now() - 10_000,
-  });
-  const stop = {
-    projectId: 'lkp_baisheng',
-    jobId: 'job_sp',
-    kind: 'split',
-    lastVerifiedStep: 40,
-    lastVerifiedLabel: 'the pages’ text',
-    stoppedStep: 41,
-    stoppedLabel: 'check the destinations before anything leaves the source',
-    reason: 'SPLIT_DESTINATIONS_UNVERIFIED',
-    status: 'failed',
-    stoppedAt: Date.now() - 5000,
-    resumes: 0,
-    lastResumedAt: null,
-    lastResumedBy: null,
-  };
-
-  it('names the split where it stopped, and Revert only deletes the pages it made (at once, by a job)', async () => {
-    const message =
-      'Nothing of job job_sp had left the source, so there is nothing to put back: the pages it made are being deleted (job job_del), each only while it is as the split made it.';
-    const gate = answersAtOnce(() => ({
-      revert: {
-        status: 'proposed',
-        deletionProposalId: null,
-        deletionJobId: 'job_del',
-        targets: [],
-        message,
-      },
-    }));
-    const api = installApi({
-      ...baseRoutes(),
-      'GET /jobs/job_sp': {
-        job: { ...stopped, steps: [step({ jobId: 'job_sp', status: 'failed', stepNo: 41 })], artifacts: [] },
-        stop,
-        resume: {
-          resumable: true,
-          reason: null,
-          kind: 'split',
-          stop,
-          left: [],
-          recheck: [1],
-          approvedBy: 'owner',
-        },
-        split: { id: 'sp_1', state: 'stopped', retire: true },
-      },
-      'GET /jobs/job_sp/revert': {
-        preview: {
-          jobId: 'job_sp',
-          projectId: 'lkp_baisheng',
-          eligible: { ok: true },
-          ready: 0,
-          notReverted: 0,
-          targets: [],
-          split: { pagesMade: 7 },
-        },
-      },
-      'POST /jobs/job_sp/revert': gate.route,
-      'POST /security/reauth': gate.reauth,
-    });
-    const user = userEvent.setup();
-    renderApp('/ui/jobs/job_sp');
-    const card = await screen.findByRole('region', { name: 'Stopped part-way' });
-    expect(card).toHaveTextContent('This split (phase 1) stopped at step 41');
-    // Approved by the owner, and still revertible: it is a split's phase 1.
-    await user.click(screen.getByRole('button', { name: 'Revert…' }));
-    const dialog = await screen.findByRole('alertdialog');
-    expect(dialog).toHaveTextContent('Revert this split?');
-    expect(dialog).toHaveTextContent('The 7 pages it made are deleted');
-    expect(dialog).toHaveTextContent('a copy is kept first');
-    expect(dialog).not.toHaveTextContent(/proposal/i);
-    await user.click(within(dialog).getByRole('button', { name: 'Delete them' }));
-    await reauthenticate(user);
-    await screen.findByText(message);
-    expect(api.find('POST', '/jobs/job_sp/revert').at(-1)!.body).toEqual({
-      confirm: true,
-      confirmPartial: false,
-    });
   });
 
   it('a job that is not a split’s, approved by the owner, offers no Revert', async () => {

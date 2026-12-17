@@ -16,7 +16,6 @@ import type { ToolDeps } from '../../src/mcp/tools/shape.js';
 import { wikiTools } from '../../src/mcp/tools/wiki.js';
 import { WikiImageFiles } from '../../src/wiki/images/store.js';
 import type { WikiService } from '../../src/wiki/service.js';
-import { keptInPrimary, PRIMARY_TOOLS } from '../../src/wiki/primary-tools.js';
 import { importTypedWiki, WIKI } from './helpers.js';
 
 const FIX = join(import.meta.dirname, '../fixtures/images');
@@ -149,12 +148,9 @@ const imagesIn = (r: McpToolResult) =>
   r.content.filter((c): c is { type: 'image'; data: string; mimeType: string } => c.type === 'image');
 
 describe('wiki_image', () => {
-  it('is a wiki tool (a write tool since W5a.3 imports art), kept in primary and in the tool table; arkona_get_art stays withdrawn', () => {
+  // W7a.2 (ADR 0145): the primary tool table went with the withdrawn tools; arkona_get_art is gone.
+  it('is a wiki tool (a write tool since W5a.3 imports art)', () => {
     expect(tool.access).toBe('write');
-    expect(keptInPrimary('wiki_image')).toBe(true);
-    expect(PRIMARY_TOOLS.wiki_image).toMatchObject({ verdict: 'kept', group: 'Images and character art' });
-    expect(keptInPrimary('arkona_get_art')).toBe(false);
-    expect(PRIMARY_TOOLS.arkona_get_art!.why).toMatch(/wiki_image replaces it/);
   });
 
   it('gives an entity’s approved reference images first, then alternatives and mood; unreviewed and retired left out', async () => {

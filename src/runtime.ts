@@ -1,3 +1,4 @@
+import { localCopiesDir } from './offsite/local-copies.js';
 import { allTableDocumentIds } from './chronology/parts.js';
 import { IndexClassifyService } from './packs/indextax/service.js';
 import { approvedIndexTaxonomy, navOrderingInForce } from './packs/indextax/rules.js';
@@ -6,7 +7,6 @@ import { mapAnchorsFor, withMapAnchors } from './maps/pages.js';
 import { compareSiblings, compareSiblingsNav } from './registry/ordering.js';
 import { loggedTask, type TaskLogger } from './maintenance/task-log.js';
 import { AutomationService } from './automation/service.js';
-import { EXPLICIT_PACK_TOOLS, genericPackTool, genericPackToolNames } from './mcp/tools/packs.js';
 import { createPacks, type Packs } from './packs/service.js';
 import { findPageByName } from './packs/find-page.js';
 import { ToolListWatch } from './mcp/tool-list.js';
@@ -21,8 +21,6 @@ import { narrativeCalendar } from './narrative/calendar.js';
 import { pageTemplateReader } from './narrative/templates.js';
 import { narrativeBlindAppraisal } from './narrative/authority.js';
 import { narrativeCompare } from './narrative/names.js';
-import { governanceAuditHook } from './packs/governance-audit.js';
-import { knownNamesOf } from './mcp/tools/known-names.js';
 import { registerPackEngine } from './packs/engine/checks.js';
 import { OutfitStore } from './art/store.js';
 import { PACK_CHECKS } from './packs/engine/job.js';
@@ -47,7 +45,8 @@ import { INFOBOX_VERIFY, infoboxVerifier } from './facts/infobox.js';
 import { METER_STYLE_STORE, MeterStyles } from './facts/meters.js';
 import type { ConfigSettingsRuntime } from './admin/config-settings.js';
 import { createRestartControl } from './admin/restart.js';
-import { createLiveOverrides, liveToolsSettings } from './config/live.js';
+import { createLiveOverrides, liveToolsSettings, readConfigOverrides } from './config/live.js';
+import { retiredSavedWarnings } from './config/retired.js';
 import {
   DEFAULT_IMAGE_SETTINGS,
   defaultMaintenanceSettings,
@@ -70,12 +69,10 @@ import {
   createBridgeTools,
   createUploadPutHandler,
   createUploadVerifyHandler,
-  guideResources,
   createUploadTransport,
   type ToolDeps,
 } from './mcp/tools/index.js';
 import type { GuardOptions } from './mcp/tools/upload-http.js';
-import { footerFor } from './mcp/tools/shape.js';
 import { ReviewService } from './review/service.js';
 import { RevertService } from './review/revert.js';
 import { ResumeService } from './resume/service.js';
@@ -107,8 +104,7 @@ import { sourceOf } from './audits/reader.js';
 import { wikiTools } from './mcp/tools/wiki.js';
 import { wikiWriteTools } from './mcp/tools/wiki-write.js';
 import { WIKI_PRIMARY_INSTRUCTIONS } from './wiki/mode.js';
-import { keptInPrimary } from './wiki/primary-tools.js';
-import { FROZEN_JOBS, FROZEN_JOB_REASON, FROZEN_JOB_STOPPED, primarySinceOf } from './wiki/freeze.js';
+import { primarySinceOf } from './wiki/freeze.js';
 import { LkArchiveView } from './db/lk-archive-record.js';
 import { createWikiRuntime, type WikiRuntime } from './wiki/runtime.js';
 import { Consistency } from './consistency/service.js';
@@ -249,6 +245,8 @@ export interface Runtime {
   readonly images: ImageService;
   /** v2 E1a (ADR 0042): snapshots (the store, full and change snapshots, retention, verify, restore, rehearsal). */
   readonly snapshots: SnapshotService;
+  /** W7a.2 (ADR 0145): where `deploy/backup.sh` keeps the database copies (the Off-site copy page lists them). */
+  readonly localCopiesDir: string;
   /** W2a (ADR 0105): the wiki (attached once open, WIKI_ENABLED) and its shadow sync (WIKI_SHADOW_SYNC). */
   readonly wiki: WikiRuntime;
   /** v2 E2 (ADR 0044): the audits: findings only, read from the snapshots. */
@@ -451,6 +449,8 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     if (secretsUnused && masterKeyWarnings.has(w)) log.debug({}, w);
     else log.warn({}, w);
   }
+  // W7a.2 (ADR 0145): a value saved on the Settings page for a retired setting is ignored and kept, with a warning.
+  for (const w of retiredSavedWarnings(readConfigOverrides(o.db).ignored)) log.warn({}, w);
   // ADR 0023: exactly one bridge process serves a database (and so its projects). Refuses a second one.
   const guard = o.instanceGuard === false ? null : new InstanceGuard({ db: o.db, taskLog });
   const took = guard?.acquire();
@@ -493,7 +493,6 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     ...(o.lkAllowedOperations ? { allowedOperations: o.lkAllowedOperations } : {}),
   });
   const selector = new ProjectSelector(projects, config.lk.requireProjectForWrites);
-  const footer = (p: { id: string | null; name: string }) => footerFor({ projects }, p.id, p.name);
   const maintenanceSettings = o.maintenanceSettings ?? defaultMaintenanceSettings();
   const policySettings = o.policySettings ?? defaultPolicySettings();
   const policy = createPolicy({
@@ -504,7 +503,6 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     externalExpirySweep: maintenanceSettings.enabled,
     allowMemberAdmin: config.lk.allowMemberAdmin,
     log,
-    proposalTools: { selector, footer },
     ...(o.clock ? { clock: o.clock } : {}),
   });
   // v3 F8 (ADR 0073 decision 7): "Restart the bridge". createBridge attaches the stop-and-exit; this start records a
@@ -528,6 +526,8 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     ...(o.clock ? { clock: o.clock } : {}),
     // v2 D1.1 (ADR 0039): the project setting `useEtagVersions` (default on), read when a write's version is wanted.
     etagVersions: (projectId) => projectStore.byId(projectId)?.settings?.useEtagVersions !== false,
+    // The image upload's PUT and check. W7a.2 (ADR 0145) withdrew the tools that queued them, but the engine stays until
+    // W7a.5: a job or proposal queued before still runs these steps (and the snapshot rehearsal does).
     customSteps: {
       [UPLOAD_PUT_STEP]: createUploadPutHandler({
         // v3 F8: read on each PUT (UPLOAD_PUT_TIMEOUT_MS applies at once).
@@ -1081,7 +1081,6 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   // v3 F5b (ADR 0068): the automation framework (made after the retag; Revert asks it about governance writes).
   const automationRef: { current: AutomationService | null } = { current: null };
   // v3 F4a (ADR 0063): the governance check compares the governance pages with the bridge's tool list, made below.
-  const toolsRef: { current: readonly McpToolProvider[] } = { current: [] };
   // v3 F4b (ADR 0064): the consistency check (made below, over the appraisal's overlay) feeds the audits' category.
   const consistencyRef: { current: Consistency | null } = { current: null };
   // I1 (ADR 0094): the retired-description check (made below, over the consistency world) feeds its own category.
@@ -1190,14 +1189,6 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     lifecycleTags: (projectId) => packs.lifecycleRules(projectId),
     // v3 F3f (ADR 0060): the tag findings from the retag engine, where the approved pack has retag rules.
     retag: (projectId) => retagRef.current?.auditHook(projectId) ?? null,
-    // v3 F4a (ADR 0063): the governance documents against the bridge, where an attached pack has drift rules.
-    governance: (projectId) =>
-      governanceAuditHook({
-        packs: packs.forProject(projectId),
-        rulesAt: (id, version) => packs.store.rulesAt(id, version),
-        projectName: projectStore.byId(projectId)?.name ?? null,
-        known: () => knownNamesOf(toolsRef.current),
-      }),
     // v3 F5a (ADR 0067, H10): the writes whose outcome the reconciler could not settle.
     unknownWrites: (projectId) => outcomes.unresolved(projectId),
     // v3 F6a (ADR 0076): the Reference Type vocabulary in force and the owner's decisions.
@@ -2021,10 +2012,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   const maintenance = createMaintenance({
     db: o.db,
     upkeep,
-    // W4b.2 (ADR 0121): LegendKeeper frozen in primary: its automation, audits and checks stop.
-    ...(config.wiki.mode === 'primary'
-      ? { frozen: { jobs: FROZEN_JOBS, reason: FROZEN_JOB_REASON, stopped: FROZEN_JOB_STOPPED } }
-      : {}),
+    // W7a.2 (ADR 0145): the LegendKeeper jobs W4b.2 and W5a.3 stopped are gone; nothing left here is frozen.
     engine,
     projects,
     policy,
@@ -2033,41 +2021,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     expirySweepMs: policySettings.expirySweepMs,
     proposalRetentionMs: policySettings.proposalRetentionMs,
     log: { warn: (obj, msg) => log.warn(obj, msg), info: (obj, msg) => log.info(obj, msg) },
-    tree,
-    assets,
-    links: lifecycle,
-    chronology,
     snapshots,
-    audits: {
-      run: (projectId, trigger) => audits.run(projectId, trigger),
-      running: (projectId) => audits.isRunning(projectId),
-    },
-    blockIds,
-    // R4 B5: the daily template list refresh, at P3 (the registry's own refresh, saved and audited as the system's).
-    templates: {
-      refresh: async (projectId) => {
-        const t = registry.forProject(projectId);
-        const before = new Map(t.store.templates().templates.map((x) => [x.id, x.name]));
-        const s = await t.commands.refreshTemplatesNow({ priority: 'P3', reason: 'the daily refresh' });
-        const after = new Set(s.templates.map((x) => x.id));
-        return {
-          templates: s.templates.length,
-          added: s.error ? [] : s.templates.filter((x) => !before.has(x.id)).map((x) => x.name),
-          gone: s.error ? [] : [...before].filter(([id]) => !after.has(id)).map(([, name]) => name),
-          error: s.error,
-        };
-      },
-    },
-    automation: {
-      run: async (projectId, trigger) => {
-        const r = await automation.run(projectId, trigger);
-        return {
-          summary: r.summary ?? r.state,
-          changed: r.state !== 'skipped',
-          ...(r.state === 'skipped' ? { skipped: true } : {}),
-        };
-      },
-    },
   });
   maintenance.start();
   // CR-2026-11-R3 (R3-65): the process's memory in the log every 10 minutes (and once at start), so a long run shows which
@@ -2142,9 +2096,12 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   });
   // OPS4 (ADR 0137): the LegendKeeper-era archive, for the dashboard and the tools.
   const lkArchive = new LkArchiveView(o.db);
+  // W7a.2 (ADR 0145): the tool-call log, made after the tools, for bridge_errors_recent.
+  let toolCallLog: ToolCallLog | null = null;
   const toolDeps: ToolDeps = {
     engine,
     lkArchive,
+    toolCalls: () => toolCallLog,
     // W5a.3 (ADR 0139): bridge_job_status follows an agent's art import (its batch, ib_…).
     wikiArt: {
       wiki: () => wikiRuntime.wiki(),
@@ -2256,17 +2213,13 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   cleanup.setOwnerWriter(ownerCleanupWriter(toolDeps));
   // C1.1 (ADR 0099): the owner's Edit and apply (on the Clean-up and Inconsistencies pages).
   cleanup.setOwnerEditor(ownerCleanupEditor(toolDeps));
-  const bridgeTools = createBridgeTools(toolDeps, { exposePerOpTools: config.mcp.exposePerOpTools });
-  // The agent-facing proposal tools (read-only, own proposals only, per project), with the budget footer like every
-  // tool.
-  // W3b (ADR 0114), W4b.2 (ADR 0121): in primary the wiki holds the canon and LegendKeeper's AI REPOSITORY is frozen:
-  // only the tools the classification keeps (src/wiki/primary-tools.ts) stay on the list, besides the wiki's own; the
-  // rest stay in the code until W7.
-  const primary = config.wiki.mode === 'primary';
-  const inPrimary = (t: McpToolProvider) => !primary || keptInPrimary(t.name);
+  // W7a.2 (ADR 0145 decision 8): besides the wiki's own tools, only the bridge tools a wiki workflow or the guide uses.
+  // LegendKeeper's tools (withdrawn in primary since W4b.2, ADR 0121) and the proposal tools went with W7a.2.
+  const bridgeTools = createBridgeTools(toolDeps, {
+    ...(config.wiki.enabled ? { wiki: () => wikiRuntime.wiki() } : {}),
+  });
   const tools: McpToolProvider[] = [
-    ...bridgeTools.filter(inPrimary),
-    ...policy.tools.filter(inPrimary),
+    ...bridgeTools,
     // W2a (ADR 0105): the wiki's read tools, only when WIKI_ENABLED; W3a (ADR 0113): its write tools.
     ...(config.wiki.enabled
       ? [
@@ -2283,23 +2236,6 @@ export function createRuntime(o: RuntimeOptions): Runtime {
         ]
       : []),
   ];
-  // v3 F4a (ADR 0063): the same array, kept current as pack tools join and leave it.
-  toolsRef.current = tools;
-  // v3 F3a (ADR 0050): a pack's tools follow its data: every tool name its types name besides the explicit ones gets the
-  // generic pack tool, added (and removed) in this same list when the pack's rules change, so a new type needs no code.
-  const syncPackTools = () => {
-    // W4b.2 (ADR 0121): a pack's generic creation tools write to LegendKeeper, so primary lists none.
-    const want = primary ? [] : genericPackToolNames(packs.list(), EXPLICIT_PACK_TOOLS);
-    for (let i = tools.length - 1; i >= 0; i--) {
-      const t = tools[i] as McpToolProvider & { packGeneric?: boolean };
-      if (t.packGeneric === true && !want.some((x) => x.name === t.name)) tools.splice(i, 1);
-    }
-    for (const x of want)
-      if (!tools.some((t) => t.name === x.name))
-        tools.push(genericPackTool(toolDeps, x.packId, x.prefix, x.tool));
-  };
-  syncPackTools();
-  const detachPackTools = packs.onChange(syncPackTools);
   // The owner's report (20 November 2026): a pack approval (or any setting) that changes what is listed tells every
   // connected session (`notifications/tools/list_changed`, sent by the transport); each list is worked out afresh.
   const toolList = new ToolListWatch({
@@ -2328,7 +2264,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   ];
   // v2 E3 (ADR 0045): the tool-call log. Its budget probe sums every project's hourly request and write counters, so a
   // call's budget use is how far they moved while it ran (approximate: another call in the same moment counts too).
-  const toolCalls = new ToolCallLog({
+  const toolCalls: ToolCallLog = new ToolCallLog({
     db: o.db,
     settings: policy.store,
     budget: () => {
@@ -2346,6 +2282,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     ...(o.clock ? { now: () => o.clock!.now() } : {}),
     warn: (message, err) => log.warn({ err }, message),
   });
+  toolCallLog = toolCalls;
   const evaluation = new Evaluation({
     db: o.db,
     log: toolCalls,
@@ -2389,6 +2326,10 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     chronology,
     images,
     snapshots,
+    localCopiesDir: localCopiesDir(
+      (toolsSettings.snapshots ?? DEFAULT_SNAPSHOT_SETTINGS).backupDir,
+      runtimeDbPath,
+    ),
     wiki: wikiRuntime,
     audits,
     appraisal,
@@ -2421,7 +2362,8 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     identity,
     tools,
     toolList,
-    resources: guideResources(),
+    // W7a.2 (ADR 0145): the LegendKeeper-era guides went with the tools they described.
+    resources: [],
     // W3b (ADR 0114): in primary, the MCP instructions point to the wiki guide.
     instructions: config.wiki.mode === 'primary' ? WIKI_PRIMARY_INSTRUCTIONS : BRIDGE_INSTRUCTIONS,
     config,
@@ -2558,7 +2500,6 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     detachRestores();
     unregisterPackEngine();
     unregisterRoleRecords();
-    detachPackTools();
     detachNarrativeKinds();
     for (const off of detachToolList) off();
     await run('the repository tree', tree.stop(), w.treesMs);

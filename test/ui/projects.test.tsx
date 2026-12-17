@@ -164,7 +164,6 @@ describe('the project switcher', () => {
     ['/ui/errors', 'GET /errors', { groups: [] }],
     ['/ui/journal', 'GET /journal', { entries: [], hasMore: false, nextBefore: null }],
     ['/ui/proposals', 'GET /proposals', { proposals: [], hasMore: false }],
-    ['/ui/mappings', 'GET /mappings', { sets: [], expectedKinds: [], suggestedTypes: [] }],
     ['/ui', 'GET /overview', overview()],
     ['/ui/writers', 'GET /writers', writersJson],
   ] as const)('scopes %s to the chosen project', async (path, route, body) => {

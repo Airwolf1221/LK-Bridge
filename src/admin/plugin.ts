@@ -3,8 +3,6 @@
  * Register it with a plain `app.register` after the auth plugin (it needs the same services). See docs/dashboard.md.
  */
 import { needsBounce, queryOf, sendBounce } from './bounce.js';
-import { registerPacks } from './routes/packs.js';
-import { registerReview } from './routes/review.js';
 import fastifyCookie from '@fastify/cookie';
 import type { FastifyInstance } from 'fastify';
 import { createAdminActions } from './actions.js';
@@ -14,36 +12,13 @@ import { AdminHttpError, describeError } from './http.js';
 import { registerBudgets } from './routes/budgets.js';
 import { registerJobs } from './routes/jobs.js';
 import { registerMaintenance } from './routes/maintenance.js';
-import { registerMappings } from './routes/mappings.js';
 import { registerOverview } from './routes/overview.js';
 import { registerPolicy } from './routes/policy.js';
 import { registerProjects } from './routes/projects.js';
 import { registerSecurity } from './routes/security.js';
 import { registerSettings } from './routes/settings.js';
-import { registerStaging } from './routes/staging.js';
-import { registerAssets } from './routes/assets.js';
-import { registerArchives } from './routes/archives.js';
-import { registerTree } from './routes/tree.js';
-import { registerRegistry } from './routes/registry.js';
-import { registerLifecycle } from './routes/lifecycle.js';
-import { registerAudits } from './routes/audits.js';
-import { registerAppraisal } from './routes/appraisal.js';
-import { registerConsistency } from './routes/consistency.js';
-import { registerTagging } from './routes/tagging.js';
-import { registerReferenceTypes } from './routes/reference-types.js';
-import { registerIndexClassification } from './routes/index-classification.js';
-import { registerNationSubindexes } from './routes/nation-subindexes.js';
-import { registerTemplatedNames } from './routes/templated-names.js';
-import { registerArt } from './routes/art.js';
-import { registerAutomation } from './routes/automation.js';
-import { registerWorkstreams } from './routes/workstreams.js';
 import { registerToolCalls } from './routes/toolcalls.js';
-import { registerEvaluation } from './routes/evaluation.js';
-import { registerChronology } from './routes/chronology.js';
-import { registerSnapshots } from './routes/snapshots.js';
 import { registerOffsite } from './routes/offsite.js';
-import { registerInconsistencies } from './routes/inconsistencies.js';
-import { registerCleanup } from './routes/cleanup.js';
 import { registerWikiReview } from './routes/wiki.js';
 import { registerWikiFeedback } from './routes/wiki-feedback.js';
 import { registerWikiRead } from './routes/wiki-read.js';
@@ -145,41 +120,16 @@ export async function adminPlugin(app: FastifyInstance, deps: AdminDeps): Promis
       registerPolicy(api, ctx);
       registerSettings(api, ctx);
       registerMaintenance(api, ctx); // chunk 6
-      registerMappings(api, ctx); // chunk 6
       registerProjects(api, ctx); // v2 A1
-      registerTree(api, ctx); // v2 A2
       registerSecurity(api, ctx); // OPS2
-      registerRegistry(api, ctx); // v2 A3
-      registerLifecycle(api, ctx); // v2 C2c
-      registerChronology(api, ctx); // v2 D1
-      registerAssets(api, ctx); // v2 A4
-      registerStaging(api, ctx); // v2 D3
-      registerArchives(api, ctx); // v3 F7c (ADR 0075)
-      registerSnapshots(api, ctx); // v2 E1a
       registerOffsite(api, ctx); // v2 E1b
-      registerAudits(api, ctx); // v2 E2
       registerToolCalls(api, ctx); // v2 E3
-      registerEvaluation(api, ctx); // v2 E3: the Evaluation helper
-      registerPacks(api, ctx); // v3 F3a: setting packs
-      registerAppraisal(api, ctx); // v3 F3c: the appraisal tools (read-only; fixes are proposals)
       registerWikiReview(api, ctx); // Review and Wiki Questions (W4f, ADR 0135: the live wiki only)
       registerWikiFeedback(api, ctx); // W4d.4 (ADR 0131): the feedback log's page
       registerWikiRead(api, ctx); // W4a (ADR 0119): the reading view's endpoints
       registerWikiEdit(api, ctx); // W4c.1 (ADR 0122): the owner's editor in the reader
       registerWikiGallery(api, ctx); // W5a.2 (ADR 0134): the gallery, its edits and the art import
       registerWikiTypes(api, ctx); // W4f (ADR 0135): the reader's Types page
-      registerConsistency(api, ctx); // v3 F4b: the owner's "Pick the right value" (one proposal)
-      registerTagging(api, ctx); // v3 F3f: the retag audit, holds, batches and reconciliations
-      registerReferenceTypes(api, ctx); // v3 F6a: the Reference Type report, decisions and publication
-      registerIndexClassification(api, ctx); // v3 F6b: the index classification report and decisions
-      registerNationSubindexes(api, ctx); // v3 F6c: territories, nations and their subindexes
-      registerTemplatedNames(api, ctx); // v3 F6d: templated source names
-      registerArt(api, ctx); // v3 F7: the outfit record (seeding, aliases)
-      registerAutomation(api, ctx); // v3 F5b (ADR 0068)
-      registerWorkstreams(api, ctx); // v3 F5c (ADR 0069, H8): the workstreams and their reports (read-only)
-      registerReview(api, ctx); // v3 F3.4: the Review page and Revert (ADR 0055)
-      registerInconsistencies(api, ctx); // I1: the Inconsistencies page (ADR 0094)
-      registerCleanup(api, ctx); // I1.2: the current-canon clean-up (ADR 0097)
 
       /**
        * The one live stream (docs/dashboard.md › Stream). CR-2026-11-R4: opening it is not a use of the session either

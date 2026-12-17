@@ -10,10 +10,7 @@ import * as z from 'zod';
 import { policyOpMeta } from '../../src/jobs/index.js';
 import { getOperation } from '../../src/lk/registry.js';
 import type { McpToolProvider } from '../../src/mcp/server.js';
-import { defaultGovernorSettings } from '../../src/config/lk.js';
-import { createLkClient } from '../../src/lk/client.js';
 import { createPolicy, mcpOrigin } from '../../src/policy/index.js';
-import { ProjectSelector, StaticProjects } from '../../src/projects/index.js';
 import {
   Browser,
   type TestBridge,
@@ -77,25 +74,7 @@ const PROJECT = 'proj_mock';
 beforeAll(async () => {
   bridge = await startBridge({
     tools: [whoami, writeStub(), mislabelled()],
-    policy: (db) => {
-      const projects = new StaticProjects(db, [
-        {
-          name: 'mock',
-          // Never called: the proposal tools only read the database.
-          client: createLkClient({
-            apiKey: 'unused',
-            projectId: PROJECT,
-            baseUrl: 'http://127.0.0.1:9',
-            governor: defaultGovernorSettings(),
-          }),
-        },
-      ]);
-      return createPolicy({
-        db,
-        allowMemberAdmin: false,
-        proposalTools: { selector: new ProjectSelector(projects, true) },
-      });
-    },
+    policy: (db) => createPolicy({ db, allowMemberAdmin: false }),
   });
 });
 afterAll(() => bridge.close());
@@ -197,7 +176,7 @@ describe('consent screen: profile and scope', () => {
     const grants = bridge.policy.commands.listGrantsAndPats('owner').filter((x) => x.type === 'grant');
     const grant = grants.find((x) => x.clientId === c.clientId)!;
     expect(grant).toMatchObject({ profile: 'claude', scope: 'read', active: true });
-    expect(await toolNames(t.access)).toEqual(['bridge_proposal_status', 'stub_mislabelled', 'stub_whoami']);
+    expect(await toolNames(t.access)).toEqual(['stub_mislabelled', 'stub_whoami']);
     const r = await tokenRequest(bridge, {
       grant_type: 'refresh_token',
       refresh_token: t.refresh,
@@ -525,45 +504,6 @@ describe('tool lists and calls per scope', () => {
       expect(who).toMatchObject({ principal: { principalId: p.id, profile: 'spoofer' }, scope: 'read' });
     } finally {
       await c.close();
-    }
-  });
-
-  it('an agent sees only its own proposals', async () => {
-    const a = pat('agent-a');
-    const b = pat('agent-b');
-    const now = Date.now();
-    bridge.db
-      .prepare(
-        `INSERT INTO proposals (id, project_id, principal_id, principal_label, profile, origin, job_kind, title,
-           priority, summary, state, created_at, updated_at, expires_at, reject_reason)
-         VALUES ('prop_a1', ?, ?, 'A', 'agent-a', '{"kind":"mcp"}', 'single_op', 't', 'P1', 'Proposed x', 'rejected',
-           ?, ?, ?, 'No thanks')`,
-      )
-      .run(PROJECT, a.pat.id, now, now, now + 1000);
-    const ca = await connect(a.token);
-    const cb = await connect(b.token);
-    try {
-      expect(
-        json(await ca.callTool({ name: 'bridge_proposal_status', arguments: {} })).proposals,
-      ).toHaveLength(1);
-      expect(
-        json(await ca.callTool({ name: 'bridge_proposal_status', arguments: { proposalId: 'prop_a1' } })),
-      ).toMatchObject({
-        state: 'rejected',
-        rejectReason: 'No thanks',
-      });
-      expect(json(await cb.callTool({ name: 'bridge_proposal_status', arguments: {} })).proposals).toEqual(
-        [],
-      );
-      const other = await cb.callTool({
-        name: 'bridge_proposal_status',
-        arguments: { proposalId: 'prop_a1' },
-      });
-      expect(other.isError).toBe(true);
-      expect(JSON.stringify(other.content)).not.toContain('No thanks');
-    } finally {
-      await ca.close();
-      await cb.close();
     }
   });
 });

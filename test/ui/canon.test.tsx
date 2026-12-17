@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 /**
  * v2 C2a (ADR 0032) on the dashboard: a proposal that touches protected canon (its banner, "Approve and accept as
- * canon", the ordinary Approve disabled, Reject as normal), the page-level summary shown first, set_facts' facts table
- * and links, and the Canon card on the Projects page (audited, with a confirmation).
+ * canon", the ordinary Approve disabled, Reject as normal), the page-level summary shown first, and set_facts' facts
+ * table and links. (The Projects page's Canon card went in W7a.2, ADR 0145.)
  */
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -155,48 +155,6 @@ describe('a proposal that touches protected canon', () => {
       'Accepted as canon by owner',
     );
     expect(screen.queryByRole('button', { name: 'Approve and accept as canon' })).toBeNull();
-  });
-});
-
-describe('the Canon card on the Projects page', () => {
-  const canon = {
-    project: 'baisheng',
-    rules: [
-      { id: 'status-authoritative', key: 'Status', kind: 'value', values: ['Authoritative'] },
-      { id: 'continuity', key: 'Continuity', kind: 'change' },
-    ],
-    defaults: true,
-    agentDefaultStatus: 'Working',
-    problem: null,
-    defaultRules: [],
-  };
-  it('lists the protected facts and saves a change only after a confirmation', async () => {
-    const api = installApi({
-      ...baseRoutes(),
-      'GET /projects/baisheng/canon': canon,
-      'GET /projects/test/canon': { ...canon, project: 'test' },
-      'PUT /projects/baisheng/canon': { ...canon, rules: [canon.rules[0]], defaults: false },
-    });
-    const user = userEvent.setup();
-    renderApp('/ui/projects');
-    const card = await screen.findByRole('region', { name: 'Canon of baisheng' });
-    const list = await within(card).findByRole('list', { name: 'Protected facts of baisheng' });
-    expect(list).toHaveTextContent('Status = Authoritative');
-    expect(list).toHaveTextContent('Continuity: changing an existing value needs canonical approval');
-    // v2 C2c: the Status of new pages follows the page lifecycle (the Lifecycle section), not a canon setting.
-    expect(within(card).queryByRole('textbox', { name: 'Status of pages agents create' })).toBeNull();
-    expect(card).toHaveTextContent('follows the page lifecycle');
-    await user.click(within(card).getByRole('button', { name: 'Remove the rule Continuity of baisheng' }));
-    await user.click(within(card).getByRole('button', { name: 'Save' }));
-    const dialog = screen.getByRole('alertdialog');
-    expect(dialog).toHaveTextContent('1 rule will protect canon');
-    expect(api.find('PUT', '/projects/baisheng/canon')).toHaveLength(0);
-    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(api.find('PUT', '/projects/baisheng/canon')).toHaveLength(1));
-    expect(api.find('PUT', '/projects/baisheng/canon')[0]!.body).toEqual({
-      rules: [canon.rules[0]],
-      confirm: true,
-    });
   });
 });
 

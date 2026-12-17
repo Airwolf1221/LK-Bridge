@@ -50,8 +50,9 @@ describe('RV1-4: off-site settings that switch a protection off', () => {
     expect(stack.audit('offsite.settings').length).toBeGreaterThanOrEqual(3);
   });
 
-  it('switching off the nightly full snapshot or the snapshot verify (E1a jobs) needs no fresh code either', async () => {
-    for (const id of ['snapshot-full', 'snapshot-verify']) {
+  it('switching off the snapshot verify (an E1a job) needs no fresh code either', async () => {
+    // W7a.2 (ADR 0145): the nightly full snapshot went with the LegendKeeper jobs; the verify stays.
+    for (const id of ['snapshot-verify']) {
       expect((await stack.get(`/api/admin/maintenance/${id}`)).json.job.enabled, id).toBe(true);
       const r = await stack.post(`/api/admin/maintenance/${id}/disable`, {});
       expect.soft(r.status, id).toBe(200);

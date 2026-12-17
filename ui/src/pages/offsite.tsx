@@ -179,7 +179,13 @@ export function OffsitePage() {
     return () => clearInterval(t);
   }, [running, s.data?.pending.length, s.reload]);
 
-  if (s.error) return <ErrorNote error={s.error} onRetry={s.reload} />;
+  if (s.error)
+    return (
+      <>
+        <ErrorNote error={s.error} onRetry={s.reload} />
+        <CopiesCard />
+      </>
+    );
   if (!s.data) return <Loading />;
   const d = s.data;
   return (
@@ -224,7 +230,68 @@ export function OffsitePage() {
       <FolderCard d={d} onChanged={s.reload} />
       <SettingsCard d={d} onChanged={s.reload} />
       <HistoryCard d={d} />
+      <CopiesCard />
     </>
+  );
+}
+
+// ================================================================================================ Database copies
+
+interface LocalCopies {
+  dir: string;
+  files: { name: string; label: string; size: number; at: number }[];
+  error?: string;
+}
+
+/**
+ * The database copies on the server (deploy/backup.sh), with a warning when the newest nightly copy is over 36 hours
+ * old. W7a.2 (ADR 0145) moved this card here from the Snapshots page, which went.
+ */
+function CopiesCard() {
+  const r = useApi<LocalCopies>('/offsite/backups');
+  const now = useNow(60_000);
+  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (!r.data) return null;
+  const b = r.data;
+  const newest = b.files.find((f) => f.label === 'nightly');
+  const stale = !newest || now - newest.at > 36 * 3_600_000;
+  return (
+    <section className="card table-wrap" aria-labelledby="off-copies-h" data-testid="copies-card">
+      <h2 id="off-copies-h">Database copies on the server</h2>
+      <p className="muted">
+        The nightly and pre-deploy copies of the bridge’s database (deploy/backup.sh), which the off-site copy
+        sends to Drive. <span className="mono small-text">{b.dir}</span>
+      </p>
+      {stale && (
+        <p className="note note-warn" role="alert">
+          {newest
+            ? `The newest nightly copy is ${fmtAgo(newest.at, now)} old.`
+            : `No nightly copy found${b.error ? ` (${b.error})` : ''}.`}
+        </p>
+      )}
+      {b.files.length > 0 && (
+        <table aria-label="Database copies">
+          <thead>
+            <tr>
+              <th>Copy</th>
+              <th>Taken</th>
+              <th>Age</th>
+              <th>Size</th>
+            </tr>
+          </thead>
+          <tbody>
+            {b.files.slice(0, 20).map((f) => (
+              <tr key={f.name}>
+                <td className="mono small-text">{f.name}</td>
+                <td>{fmtTime(f.at)}</td>
+                <td>{fmtAgo(f.at, now)}</td>
+                <td>{fmtBytes(f.size)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
   );
 }
 

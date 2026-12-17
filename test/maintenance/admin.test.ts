@@ -83,18 +83,9 @@ describe('the registry', () => {
       'proposal-expiry',
       'proposal-prune',
       'connection-removal',
-      'templates-refresh', // R4 B5
       'sqlite-optimise',
-      'tree-sweep',
-      'tree-check',
-      'assign-block-ids-sweep',
-      'automation-run', // v3 F5b (ADR 0068)
-      'asset-refresh',
-      'asset-check',
-      'link-sweep', // v2 C2c
-      'chronology-check', // v2 D1
-      'audit-run', // v2 E2 (it replaced the two audit placeholders)
-      'snapshot-full', // v2 E1a
+      // W7a.2 (ADR 0145): the LegendKeeper jobs (templates, tree, block ids, automation, assets, links, chronology,
+      // audits, full snapshots) went with their areas.
       'snapshot-prune',
       'snapshot-verify',
       'database-prune',
@@ -106,15 +97,8 @@ describe('the registry', () => {
       scheduleText: 'Every 10 seconds',
       lastRun: null,
     });
-    expect(r.json.jobs[7]).toMatchObject({ id: 'tree-sweep', implemented: true, scope: 'project' }); // R4 B5: one more before it
-    // v3 F3.5 (ADR 0056): the last placeholder became the block-id sweep (off by default, writes).
-    expect(r.json.jobs[9]).toMatchObject({
-      id: 'assign-block-ids-sweep',
-      implemented: true,
-      enabled: false,
-      writes: true,
-      note: null,
-    });
+    // W7a.2: every job left is the bridge's own (no per-project LegendKeeper job).
+    expect(r.json.jobs.map((j: any) => j.scope)).not.toContain('project');
   });
 
   it('404s an unknown job', async () => {
@@ -168,23 +152,6 @@ describe('changes', () => {
     });
     expect((await stack.put('/api/admin/maintenance/journal-prune/schedule', {})).status).toBe(400); // no schedule given
     expect(stack.audit('maintenance.set_schedule').length).toBe(2);
-  });
-
-  it('v3 F3.5: refuses to enable the block-id sweep without a sandbox PASS or the override, and changes nothing', async () => {
-    const before = stack.audit().length;
-    const r = await stack.post('/api/admin/maintenance/assign-block-ids-sweep/enable');
-    expect(r.status).toBe(409);
-    expect(r.json.error.code).toBe('PREREQUISITE_MISSING');
-    expect(r.json.error.message).toMatch(
-      /no recorded PASS for bridge version .* and the override is not set/,
-    );
-    expect(stack.runtime.maintenance.scheduler.get('assign-block-ids-sweep').enabled).toBe(false);
-    // Disabling it while it is off is harmless.
-    expect((await stack.post('/api/admin/maintenance/assign-block-ids-sweep/disable')).json.job.enabled).toBe(
-      false,
-    );
-    const added = stack.audit().slice(0, stack.audit().length - before);
-    expect(added.map((a: { action: string }) => a.action)).toEqual(['maintenance.disable']);
   });
 
   it('Run now answers at once, runs the job, records the run and audits it', async () => {

@@ -81,12 +81,13 @@ describe('the sandbox command with a read-only node_modules', () => {
     expect(cfg.test.cache).toBe(false);
   });
 
-  it('starts, loads the config and skips its suites without writing outside a temporary directory', () => {
+  it('starts, loads the config and finds no suites (W7a.2) without writing outside a temporary directory', () => {
     const r = runRestricted(sandboxArgs());
     const out = `${r.stdout}\n${r.stderr}`;
     expect(out).not.toMatch(/ERR_ACCESS_DENIED|Access to this API has been restricted|EACCES/);
     expect(out).not.toMatch(/could not create .*vitest-cache/i);
-    expect(out).toMatch(/skipped/);
+    // W7a.2 (ADR 0145) retired the LegendKeeper sandbox suite; W6's sync tests will come here.
+    expect(out).toMatch(/No test files found/);
     expect(r.status, out).toBe(0);
   }, 120_000);
 

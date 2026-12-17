@@ -185,24 +185,7 @@ describe('no MCP tool can change policy, tokens or proposal decisions', () => {
     expect(names).toHaveLength(listed.length);
   }, 90_000);
 
-  it('the same with MCP_EXPOSE_PER_OP_TOOLS=true: every one of the 89 lk_op_* tools too (chunk 8, F-12)', async () => {
-    const perOp = await startStack({ respond: specRespond(), env: { MCP_EXPOSE_PER_OP_TOOLS: 'true' } });
-    try {
-      const names = await attack({
-        db: perOp.db,
-        policy: perOp.policy,
-        pats: perOp.services.pats,
-        mcpUrl: `${perOp.base}/mcp`,
-        registered: perOp.runtime.tools,
-      });
-      expect(names.filter((n) => n.startsWith('lk_op_'))).toHaveLength(89);
-      const listed = perOp.runtime.tools.filter((t) => t.retired !== true);
-      expect(names).toEqual(expect.arrayContaining(listed.map((t) => t.name)));
-      expect(names).toHaveLength(listed.length);
-    } finally {
-      await perOp.close();
-    }
-  }, 120_000);
+  // W7a.2 (ADR 0145): the 89 lk_op_* tools are withdrawn, so MCP_EXPOSE_PER_OP_TOOLS=true lists nothing more.
 
   it('no MCP module imports the owner command layer or mints approval tokens', () => {
     const files = [

@@ -4,7 +4,7 @@ import { budgetPayload } from '../stream.js';
 import { redactDeep } from '../redact.js';
 import type { Health } from '../health.js';
 import { limitSchema, parseInput, projectParam, type Register } from './util.js';
-import { LK_JOBS_STOPPED_NOTE, LK_SWEEP_JOBS, primarySinceOf } from '../../wiki/freeze.js';
+import { primarySinceOf } from '../../wiki/freeze.js';
 import { Feedback } from '../../wiki/feedback.js';
 import { unreviewedImages } from '../../wiki/gallery-page.js';
 import { reviewList } from '../../wiki/review.js';
@@ -110,12 +110,6 @@ export const registerOverview: Register = (api, ctx) => {
             unresolved: deps.runtime.outcomes?.list(id, { state: 'unresolved', limit: 1000 }).length ?? 0,
           }
         : { pending: 0, unresolved: 0 },
-      // v3 F5b (ADR 0068, H5): what automation did overnight (the last 24 hours), per code, with its jobs and proposals.
-      automation:
-        id && deps.runtime.automation ? deps.runtime.automation.overnight(id, now() - 86_400_000) : null,
-      // v3 F3.4 (ADR 0055): agents' direct writes at scope `write` the owner has not reviewed yet.
-      unreviewedDirectWrites:
-        id && deps.runtime.review ? deps.runtime.review.store.count(id, { state: 'unreviewed' }) : 0,
       writes: {
         state: controls.draining ? 'draining' : controls.writesPaused ? 'paused' : 'running',
         perMinute: budget?.writesPerMinute ?? 0,
@@ -202,13 +196,9 @@ export const registerOverview: Register = (api, ctx) => {
 };
 
 /**
- * W5a.3 (ADR 0139): the session's LegendKeeper history in primary (OPS4's stopped snapshot and archive), with the
- * LegendKeeper jobs stopped and why; null outside primary.
+ * W5a.3 (ADR 0139): the session's LegendKeeper history in primary (OPS4's stopped snapshot and archive); null outside
+ * primary. W7a.2 (ADR 0145): the stopped jobs are gone, so it no longer lists them.
  */
-function lkHistoryOf<T extends object>(mode: string, archive: T | null) {
-  if (mode !== 'primary' || archive === null) return null;
-  return {
-    ...archive,
-    stoppedJobs: { jobs: LK_SWEEP_JOBS.map((j) => j.name), note: LK_JOBS_STOPPED_NOTE },
-  };
+function lkHistoryOf<T extends object>(mode: string, archive: T | null): T | null {
+  return mode !== 'primary' ? null : archive;
 }

@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-member-access -- parsed JSON replies */
 /**
  * R4 A5-05: a running or failed chronology check no longer hides the chronology from the audit, and a check a stop left
  * `running` is closed at start.
@@ -132,7 +131,7 @@ describe('a check a stop left running is closed at start', () => {
   const dbPath = join(dir, 'bridge.db');
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-  it('after a restart, "Check now" is not refused as already running', async () => {
+  it('after a restart, the check is closed as interrupted, not left running', async () => {
     const respond = new LkModel(() => systemClock.now()).respond;
     const before = await startAdminStack({ respond, dbPath });
     // A check the stop cut short (its row still says running).
@@ -141,14 +140,12 @@ describe('a check a stop left running is closed at start', () => {
 
     const after = await startAdminStack({ respond, dbPath });
     try {
-      const shown = await after.get('/api/admin/chronology/check');
-      expect(shown.json).toMatchObject({
-        running: false,
-        last: { id: cut.id, state: 'failed', error: 'interrupted (the bridge stopped)' },
+      // W7a.2 (ADR 0145): the Chronology page's routes are gone; the store says what the page said.
+      expect(after.runtime.chronology.store.lastCheck(ADMIN_PROJECT)).toMatchObject({
+        id: cut.id,
+        state: 'failed',
+        error: 'interrupted (the bridge stopped)',
       });
-      // "Check now" goes on to its real answer (this project's chronology is not confirmed), not CHECK_RUNNING.
-      const now = await after.post('/api/admin/chronology/check', { confirm: true });
-      expect(now.json.error?.code).toBe('CHRONOLOGY_NOT_CONFIGURED');
     } finally {
       await after.close();
     }

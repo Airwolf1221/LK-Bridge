@@ -24,17 +24,23 @@ count). Each count updates live, as Review's does, and is labelled for screen re
 other page is in an expandable group; the code sorts the groups by name and their pages by label (locale-aware, ignoring
 case), so a new page only needs its group named in `NAV` (`ui/src/app.tsx`):
 
-| Group              | Pages                                                                                                                                               |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Access & Account   | Account · Clients & Access                                                                                                                          |
-| Assets             | Asset Tree · Staging                                                                                                                                |
-| Backups & Recovery | Off-site copy · Snapshots                                                                                                                           |
-| LegendKeeper       | LegendKeeper review · Proposals (with its pending count)                                                                                            |
-| Limits             | Concurrent Writers · Request Budgets                                                                                                                |
-| Monitoring         | Audit log · Errors · Jobs · Journal · Tool calls · Workstreams                                                                                      |
-| Quality            | Appraisal · Audits · Automation · Clean-up · Evaluation · Inconsistencies                                                                           |
-| Repository         | Archive and lifecycle · Chronology · Repository Tree · Tagging                                                                                      |
-| Setup              | Index Classification · Maintenance Jobs · Nation Subindexes · Packs · Projects · Reference Types · Repository Mappings · Settings · Templated Names |
+| Group              | Pages                                            |
+| ------------------ | ------------------------------------------------ |
+| Access & Account   | Account · Clients & Access                       |
+| Backups & Recovery | Off-site copy                                    |
+| LegendKeeper       | Proposals (with its pending count)               |
+| Limits             | Concurrent Writers · Request Budgets             |
+| Monitoring         | Audit log · Errors · Jobs · Journal · Tool calls |
+| Setup              | Maintenance Jobs · Projects · Settings           |
+
+**W7a.2 ([ADR 0145](adr/0145-w7a-retiring-the-legendkeeper-era-code.md)) removed the LegendKeeper-era pages**, their
+admin routes and their sidebar entries: Appraisal, Archive and lifecycle, Asset Tree, Audits, Automation, Chronology,
+Clean-up, Evaluation, Inconsistencies, Index Classification, LegendKeeper review, Nation Subindexes, Packs, Reference
+Types, Repository Mappings, Repository Tree, Snapshots, Staging, Tagging, Templated Names and Workstreams, with the
+pages reached only from them (outfits, territories, undated events, the chronology's prose and ties, the evaluation's
+runs, the archives; the Assets, Quality and Repository groups went with them). Jobs, Errors, Journal and Proposals
+stay until W7a.5. The sections of this page about the removed pages are kept below as history; the routes that went
+are listed in the ADR.
 
 The shadow sync's **Wiki** page is gone (W4f): the wiki is primary, and the date it became so is on the Overview's
 Wiki card. In the reader, the browser's tab names the page from the wiki's name ("Arkona", an entity's name as of the
@@ -1356,6 +1362,10 @@ every few seconds while a run is going.
   bandwidth limit, parallel transfers, the monthly verify (on or off, day, time, sample percentage and minimum), and the
   Overview's staleness warning (2 days).
 - **Runs**: every copy, verify and folder deletion.
+- **Database copies on the server** (W7a.2, [ADR 0145](adr/0145-w7a-retiring-the-legendkeeper-era-code.md); on the
+  Snapshots page before): the nightly and pre-deploy copies `deploy/backup.sh` keeps in `BACKUP_DIR` (default `backups/`
+  next to the database), newest first, with their age and size, and a warning when the newest nightly copy is more than
+  36 hours old or there is none. The card shows even when the off-site copy is not running.
 - OPS3 (ADR 0115): each time the page reads the runs it checks the process of every run marked running. One whose
   process has gone (a zombie or a reused pid included) is marked **Interrupted** there and then; one stopped with Ctrl-Z
   shows **Frozen**, with since when and the command that ends it.
@@ -1370,7 +1380,7 @@ The **Overview** shows a red card when the connection is broken, when no good co
 setting, or when the last verify found problems; amber for a failed copy or an unfinished set-up; and a short note while
 the copy is not set up at all.
 
-**Admin API** (owner session, Origin and CSRF as everywhere): `GET /api/admin/offsite`; `PUT /offsite/client`,
+**Admin API** (owner session, Origin and CSRF as everywhere): `GET /api/admin/offsite`, `GET /offsite/backups`; `PUT /offsite/client`,
 `POST /offsite/connect`, `POST /offsite/disconnect`, `POST /offsite/check`; `POST /offsite/keys/generate`,
 `POST /offsite/keys/confirm`, `PUT /offsite/keys`; `PUT /offsite/settings`; `POST /offsite/copy`, `POST /offsite/verify`;
 `POST /offsite/folders/:generation/delete`, `POST /offsite/adopt`. Google's answer arrives at `GET /admin/drive/callback`

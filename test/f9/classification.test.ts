@@ -61,7 +61,6 @@ function sites(file: string, literal: string): string[] {
 const BULK_FILES: Record<string, { readonly bulk: string; readonly routineP3: readonly string[] }> = {
   'src/snapshots/service.ts': { bulk: 'FULL_SNAPSHOT_PRIORITY', routineP3: [] },
   'src/lifecycle/index.ts': { bulk: 'LINK_SWEEP_PRIORITY', routineP3: [] },
-  'src/maintenance/asset-jobs.ts': { bulk: "budgetClass: 'P4'", routineP3: [] },
   'src/assets/service.ts': {
     bulk: 'ASSET_PASS_PRIORITY',
     // A finished build's job record (a job row, P0 to P3), and the re-reads after a bridge write (retried).

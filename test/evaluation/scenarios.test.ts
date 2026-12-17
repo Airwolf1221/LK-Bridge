@@ -14,16 +14,6 @@ import { startStack, type Stack } from '../tools/helpers.js';
 const file = loadScenarios();
 const byId = (id: number) => file.scenarios.find((s) => s.id === id)!;
 
-/** Names the lead is merging away, and tools that may be hidden from a profile: a prompt may not name these either. */
-const OLD_OR_HIDDEN = [
-  'get_resources',
-  'bridge_proposals_mine',
-  'bridge_job_wait',
-  'prepare_image_upload',
-  'lk_upload_image',
-  'create_bare_resource',
-];
-
 let stack: Stack;
 beforeAll(async () => {
   stack = await startStack();
@@ -63,29 +53,9 @@ describe('docs/reviews/scenarios.json', () => {
     expect(core).toEqual([1, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 16, 18, 21, 26, 28, 29]);
   });
 
-  it('never names a tool in a prompt or in the preamble', () => {
-    const real = stack.runtime.tools.map((t) => t.name);
-    expect(real).toContain('search');
-    const names = [...new Set([...real, ...OLD_OR_HIDDEN, ...Object.keys(TOOL_ALIASES)])];
-    const texts = [
-      file.preamble,
-      ...file.scenarios.flatMap((s) => [...s.prompts, ...promptsToCopy(file, s)]),
-    ];
-    for (const name of names) {
-      const re = new RegExp(`(?<![A-Za-z0-9_])${name}(?![A-Za-z0-9_])`, 'i');
-      for (const t of texts) expect(re.test(t), `“${name}” appears in: ${t.slice(0, 80)}`).toBe(false);
-    }
-  });
-
-  it('names only tools that exist (or aliases of them) in expected and mistake lists', () => {
-    const real = new Set(stack.runtime.tools.map((t) => t.name));
-    const known = new Set([...real, ...Object.keys(TOOL_ALIASES)]);
-    for (const s of file.scenarios) {
-      const expected = s.expectedTools.flat();
-      for (const t of [...expected, ...s.optionalTools, ...s.mistakeTools])
-        expect(known.has(t), `scenario ${s.id}: ${t}`).toBe(true);
-    }
-  });
+  // W7a.2 (ADR 0145): the scenarios are the LegendKeeper-era tool review's, and those tools are withdrawn (the
+  // Evaluation helper went with them; its engine goes in W7a.4). The checks that every tool they name is registered,
+  // and that a prompt names none of the registered ones, went with the tools.
 
   it('expects the merged tools’ new names: get_resource for scenario 5 and bridge_proposal_status for scenario 25', () => {
     expect(byId(5).expectedTools).toEqual(['get_resource']);
