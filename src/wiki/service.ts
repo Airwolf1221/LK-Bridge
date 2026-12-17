@@ -2580,7 +2580,15 @@ export class WikiService {
       entityName: e?.display_name ?? null,
       item:
         f.item_kind !== null && f.item_id !== null
-          ? { kind: f.item_kind, uid: this.store.uidOf(f.item_kind, f.item_id) }
+          ? {
+              kind: f.item_kind,
+              uid:
+                f.item_kind === 'feature'
+                  ? (this.db
+                      .prepare<[number], { uid: string }>('SELECT uid FROM map_features WHERE id = ?')
+                      .get(f.item_id)?.uid ?? '')
+                  : this.store.uidOf(f.item_kind, f.item_id),
+            }
           : null,
       raisedBy: revUid(f.revision_id),
       ...(resolvedBy ? { resolvedBy } : {}),

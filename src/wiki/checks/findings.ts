@@ -25,12 +25,15 @@ export const FINDING_KINDS = [
   // two values, or one value twice, over the same time (FB-048).
   'mention',
   'overlap',
+  // W5c.2 (ADR 0143, migration 0031): a map feature that disagrees with the facts (src/wiki/maps/findings.ts).
+  'map',
 ] as const;
 /** W4e (ADR 0132): the reason an open finding on a retired document's block is resolved with. */
 export const RETIRED_FINDING_REASON = 'document retired';
 
 export type FindingKind = (typeof FINDING_KINDS)[number];
-export type FindingItemKind = 'entity' | 'fact' | 'block';
+/** W5c.2: `feature`, a map feature (`map_features`). */
+export type FindingItemKind = 'entity' | 'fact' | 'block' | 'feature';
 
 /** What a check found, before it is stored. */
 export interface Found {

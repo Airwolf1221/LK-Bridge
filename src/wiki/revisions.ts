@@ -105,6 +105,7 @@ import { narrativeSchema, supersededSchema } from './narrative.js';
 import { isHousekeeping } from './wording.js';
 import { wikiChanged } from './events.js';
 import { stillCompeting } from './contests.js';
+import { checkMapFeatures, featuresConcerned } from './maps/findings.js';
 import { overlapFindings, overlapsOf, type Overlap } from './checks/overlaps.js';
 import { between, spread } from './order.js';
 import { Findings, type FindingRow } from './checks/findings.js';
@@ -1448,6 +1449,8 @@ export class Revisions {
       rev.wiki_id,
       changed.filter((c) => c.kind === 'fact').map((c) => c.id),
     );
+    // W5c.2 (ADR 0143): the map features this revision concerns, against the facts at each one's own moment.
+    const maps = checkMapFeatures(this.store, rev.wiki_id, this.mapFeaturesConcerned(rev.id, changed));
     const items = new Set([
       ...lives.examined,
       ...deductions.examined,
@@ -1455,6 +1458,7 @@ export class Revisions {
       ...unlinked.examined,
       ...mentions.examined,
       ...overlaps.examined,
+      ...maps.examined,
     ]);
     for (const c of [...changed, ...restored])
       if (c.kind === 'block' || c.kind === 'fact') items.add(`${c.kind}:${c.id}`);
@@ -1462,7 +1466,7 @@ export class Revisions {
     const rec = new Findings(this.store).reconcile(
       rev.wiki_id,
       rev.id,
-      { kinds: [...REVISION_KINDS, 'unlinked_name', 'mention', 'overlap'], items },
+      { kinds: [...REVISION_KINDS, 'unlinked_name', 'mention', 'overlap', 'map'], items },
       [
         ...lives.found,
         ...deductions.found,
@@ -1470,9 +1474,37 @@ export class Revisions {
         ...unlinked.found,
         ...mentions.found,
         ...overlaps.found,
+        ...maps.found,
       ],
     );
     return { ...rec, names, alsoUnlinked };
+  }
+
+  /**
+   * W5c.2 (ADR 0143): the map features a revision concerns: the features it changed (every feature of a map it made,
+   * deleted or brought back), and those linked to an entity whose facts it changed.
+   */
+  private mapFeaturesConcerned(revId: number, changed: readonly Changed[]): number[] {
+    const db = this.db;
+    const rows = db
+      .prepare<[number], { kind: 'map' | 'feature'; item_id: number }>(
+        'SELECT kind, item_id FROM map_changes WHERE revision_id = ?',
+      )
+      .all(revId);
+    const features = rows.filter((r) => r.kind === 'feature').map((r) => r.item_id);
+    const ofMap = db.prepare<[number], { id: number }>('SELECT id FROM map_features WHERE map_id = ?');
+    for (const r of rows) if (r.kind === 'map') for (const f of ofMap.all(r.item_id)) features.push(f.id);
+    const fact = db.prepare<[number], { subject_id: number; value_entity: number | null }>(
+      'SELECT subject_id, value_entity FROM facts WHERE id = ?',
+    );
+    const entities: number[] = [];
+    for (const c of changed) {
+      if (c.kind === 'entity') entities.push(c.id);
+      if (c.kind !== 'fact') continue;
+      const f = fact.get(c.id);
+      if (f) entities.push(f.subject_id, ...(f.value_entity !== null ? [f.value_entity] : []));
+    }
+    return featuresConcerned(this.store, features, entities);
   }
 
   /** W4e (ADR 0132): the standing blocks of documents this revision brought back, each as a block brought back. */

@@ -34,8 +34,10 @@ const tool = (name: string) =>
   }) as unknown as McpToolProvider;
 
 /** Every tool the bridge can make: its own, the per-operation tools, the wiki's, the proposal tools and a pack's. */
-/** Every tool but W4f's own (the stages before it). */
-const beforeW4f = () => everyTool().filter((t) => t.name !== 'wiki_type');
+/** Every tool but W5c.2's own (the stages before it). */
+const beforeW5c2 = () => everyTool().filter((t) => t.name !== 'wiki_map');
+/** Every tool but W4f's and later (the stages before it). */
+const beforeW4f = () => beforeW5c2().filter((t) => t.name !== 'wiki_type');
 
 function everyTool(): McpToolProvider[] {
   const deps = { settings: DEFAULT_TOOLS_SETTINGS } as unknown as ToolDeps;
@@ -67,9 +69,24 @@ describe('the stage each tool arrived in', () => {
     }
   });
 
-  it('the newest are those of the latest stage: W5a.3’s art import; before them W4f’s, W5a’s, W4e’s, W4d’s, W4c’s and W4b’s', () => {
-    // W5a.3 (ADR 0139): agents import art, place it by its uid, and the guide's topic art.
+  it('the newest are those of the latest stage: W5c.2’s maps; before them W5a.3’s, W4f’s, W5a’s, W4e’s, W4d’s, W4c’s and W4b’s', () => {
+    // W5c.2 (ADR 0143): maps for agents, maps in documents, the map finding and the guide's topic maps.
     expect(newestOfAll(everyTool())).toEqual({
+      stage: 'W5c.2',
+      words: [
+        'wiki_map',
+        'wiki_edit’s map block (<!-- map m_… --> on its own line)',
+        'wiki_findings’s kind map',
+        'wiki_guide’s topic maps',
+      ],
+    });
+    // W5a.3 (ADR 0139): agents import art, place it by its uid, and the guide's topic art.
+    expect(
+      newestOfAll(
+        beforeW5c2(),
+        LATER_OPTIONS.filter((o) => o.stage !== 'W5c.2'),
+      ),
+    ).toEqual({
       stage: 'W5a.3',
       words: [
         'wiki_image’s import (base64, a data: URI or an https url; name, credit, depicts, outfit, period, alsoHeld)',
@@ -81,8 +98,8 @@ describe('the stage each tool arrived in', () => {
     // types topic for one type.
     expect(
       newestOfAll(
-        everyTool(),
-        LATER_OPTIONS.filter((o) => o.stage !== 'W5a.3'),
+        beforeW5c2(),
+        LATER_OPTIONS.filter((o) => o.stage !== 'W5a.3' && o.stage !== 'W5c.2'),
       ),
     ).toEqual({
       stage: 'W4f',
@@ -96,7 +113,7 @@ describe('the stage each tool arrived in', () => {
     expect(
       newestOfAll(
         beforeW4f(),
-        LATER_OPTIONS.filter((o) => o.stage !== 'W4f' && o.stage !== 'W5a.3'),
+        LATER_OPTIONS.filter((o) => o.stage !== 'W4f' && o.stage !== 'W5a.3' && o.stage !== 'W5c.2'),
       ),
     ).toEqual({
       stage: 'W5a',
@@ -113,7 +130,9 @@ describe('the stage each tool arrived in', () => {
     expect(
       newestOfAll(
         beforeW4f(),
-        LATER_OPTIONS.filter((o) => o.stage !== 'W5a' && o.stage !== 'W4f' && o.stage !== 'W5a.3'),
+        LATER_OPTIONS.filter(
+          (o) => o.stage !== 'W5a' && o.stage !== 'W4f' && o.stage !== 'W5a.3' && o.stage !== 'W5c.2',
+        ),
       ),
     ).toEqual({
       stage: 'W4e',
@@ -123,7 +142,12 @@ describe('the stage each tool arrived in', () => {
       newestOfAll(
         tools,
         LATER_OPTIONS.filter(
-          (o) => o.stage !== 'W4e' && o.stage !== 'W5a' && o.stage !== 'W4f' && o.stage !== 'W5a.3',
+          (o) =>
+            o.stage !== 'W4e' &&
+            o.stage !== 'W5a' &&
+            o.stage !== 'W4f' &&
+            o.stage !== 'W5a.3' &&
+            o.stage !== 'W5c.2',
         ),
       );
     // W4d (ADRs 0130, 0131): the feedback log's tool, a retrospective rename and the guide's topic types.
@@ -182,13 +206,13 @@ describe('the stage each tool arrived in', () => {
 
 describe('what bridge_info can know about the tool list', () => {
   it('names the newest tools and options the connection is shown, with their stage', () => {
-    // wiki_delete left out: its document option (W4e) would be the newest.
-    const v = toolsVersionOf(['wiki_findings', 'wiki_merge', 'wiki_revert', 'search'].map(tool), '1.0.0');
-    expect(v.newest).toEqual([
-      'wiki_findings',
-      'wiki_merge’s as: "documents" (fold-in)',
-      'wiki_revert’s together',
-    ]);
+    // wiki_delete left out: its document option (W4e) would be the newest; wiki_findings too, for its kind map (W5c.2).
+    expect(toolsVersionOf(['wiki_findings', 'search'].map(tool), '1.0.0')).toMatchObject({
+      newest: ['wiki_findings’s kind map'],
+      newestStage: 'W5c.2',
+    });
+    const v = toolsVersionOf(['wiki_merge', 'wiki_revert', 'search'].map(tool), '1.0.0');
+    expect(v.newest).toEqual(['wiki_merge’s as: "documents" (fold-in)', 'wiki_revert’s together']);
     expect(v.newestStage).toBe('W3b');
     const r = versionReport(v, v.id);
     expect(r).toMatchObject({
@@ -199,7 +223,7 @@ describe('what bridge_info can know about the tool list', () => {
     });
     expect(r.knows).toMatch(/the list this connection last fetched/);
     expect(r.note).toMatch(
-      /The newest tools and options \(W3b\) are wiki_findings, .*: if your tool list lacks any of them, it is older\./,
+      /The newest tools and options \(W3b\) are wiki_merge’s as: "documents" \(fold-in\), .*: if your tool list lacks any of them, it is older\./,
     );
   });
 
