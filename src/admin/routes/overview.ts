@@ -4,7 +4,7 @@ import { budgetPayload } from '../stream.js';
 import { redactDeep } from '../redact.js';
 import type { Health } from '../health.js';
 import { limitSchema, parseInput, projectParam, type Register } from './util.js';
-import { primarySinceOf } from '../../wiki/freeze.js';
+import { LK_JOBS_STOPPED_NOTE, LK_SWEEP_JOBS, primarySinceOf } from '../../wiki/freeze.js';
 import { Feedback } from '../../wiki/feedback.js';
 import { unreviewedImages } from '../../wiki/gallery-page.js';
 import { reviewList } from '../../wiki/review.js';
@@ -33,9 +33,9 @@ export const registerOverview: Register = (api, ctx) => {
       primarySince:
         deps.runtime.config.wiki.mode === 'primary' ? primarySinceOf(deps.runtime.wiki?.wiki()?.db) : null,
       // OPS4 (ADR 0137): in primary, the stopped nightly snapshot (the last full one kept) and the LegendKeeper-era
-      // archive, for the Jobs, Maintenance and LegendKeeper-era pages.
-      lkHistory:
-        deps.runtime.config.wiki.mode === 'primary' ? (deps.runtime.lkArchive?.session() ?? null) : null,
+      // archive, for the Jobs, Maintenance and LegendKeeper-era pages; W5a.3 (ADR 0139): and the LegendKeeper jobs
+      // stopped, and why.
+      lkHistory: lkHistoryOf(deps.runtime.config.wiki.mode, deps.runtime.lkArchive?.session() ?? null),
     };
   });
 
@@ -200,3 +200,15 @@ export const registerOverview: Register = (api, ctx) => {
     };
   });
 };
+
+/**
+ * W5a.3 (ADR 0139): the session's LegendKeeper history in primary (OPS4's stopped snapshot and archive), with the
+ * LegendKeeper jobs stopped and why; null outside primary.
+ */
+function lkHistoryOf<T extends object>(mode: string, archive: T | null) {
+  if (mode !== 'primary' || archive === null) return null;
+  return {
+    ...archive,
+    stoppedJobs: { jobs: LK_SWEEP_JOBS.map((j) => j.name), note: LK_JOBS_STOPPED_NOTE },
+  };
+}

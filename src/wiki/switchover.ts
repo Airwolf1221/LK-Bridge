@@ -20,7 +20,7 @@ import { completenessReport } from './images/completeness.js';
 import { shadowCompare } from './import/shadow.js';
 import { BridgeReader, openBridgeReadOnly, storeSource } from './import/source.js';
 import { primaryRevisions, type WikiMode } from './mode.js';
-import { FROZEN_JOBS, LK_STOPS } from './freeze.js';
+import { FROZEN_JOBS, LK_STOPS, STOPPED_AFTER_SWITCH_OVER } from './freeze.js';
 import { WikiService } from './service.js';
 import { LOCKED_EXIT, lockForCommand } from './writer-lock.js';
 
@@ -399,9 +399,9 @@ function lkSince(
   source: ReturnType<typeof storeSource>,
 ): NonNullable<SwitchoverFacts['lkSincePrimary']> | null {
   try {
-    // OPS4 (ADR 0137): the nightly full snapshot was kept in primary until OPS4 stopped it, so its runs since the
-    // switch-over are not automation that should have stopped.
-    const jobs = [...FROZEN_JOBS].filter((j) => j !== 'snapshot-full');
+    // OPS4 (ADR 0137): the nightly full snapshot was kept in primary until OPS4 stopped it, and W5a.3 (ADR 0139) the
+    // tree, asset and template sweeps, so their runs since the switch-over are not automation that should have stopped.
+    const jobs = [...FROZEN_JOBS].filter((j) => !STOPPED_AFTER_SWITCH_OVER.has(j));
     const rows = db
       .prepare<unknown[], { job_id: string; n: number }>(
         `SELECT job_id, COUNT(*) AS n FROM maintenance_runs

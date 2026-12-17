@@ -10,6 +10,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TOOL_STAGES } from '../../src/mcp/tool-stages.js';
 import {
   FROZEN_JOB_REASON,
+  FROZEN_JOB_STOPPED,
+  LK_JOBS_STOPPED_NOTE,
+  LK_SWEEP_JOBS,
   FROZEN_JOBS,
   frozenAdminWrite,
   frozenNotice,
@@ -175,6 +178,35 @@ describe('the running bridge in primary', () => {
     expect(stack.db.prepare('SELECT COUNT(*) AS n FROM snapshot_runs').get()).toEqual(runsBefore);
     const sampler = stack.runtime.maintenance.scheduler.runNow('budget-sampler');
     expect(JSON.stringify(await sampler.done)).not.toContain(FROZEN_JOB_REASON);
+  });
+
+  it('W5a.3: the Maintenance page shows the LegendKeeper sweeps stopped, and the session says which and why', async () => {
+    const jobs = (
+      (await stack.get('/api/admin/maintenance')).json as {
+        jobs: { id: string; stopped?: string; nextRunAt: unknown }[];
+      }
+    ).jobs;
+    for (const id of [
+      'tree-sweep',
+      'tree-check',
+      'asset-refresh',
+      'asset-check',
+      'templates-refresh',
+      'audit-run',
+    ])
+      expect(
+        jobs.find((j) => j.id === id),
+        id,
+      ).toMatchObject({ stopped: FROZEN_JOB_STOPPED, nextRunAt: null });
+    for (const id of ['database-prune', 'snapshot-verify', 'budget-sampler'])
+      expect(jobs.find((j) => j.id === id)?.stopped, id).toBeUndefined();
+    const s = (await stack.get('/api/admin/session')).json as {
+      lkHistory: { stoppedJobs: { jobs: string[]; note: string } } | null;
+    };
+    expect(s.lkHistory?.stoppedJobs).toEqual({
+      jobs: LK_SWEEP_JOBS.map((j) => j.name),
+      note: LK_JOBS_STOPPED_NOTE,
+    });
   });
 
   it('refuses the LegendKeeper-era actions with the notice, and still reads their pages', async () => {

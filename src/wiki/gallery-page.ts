@@ -578,6 +578,11 @@ export function choiceOps(
   imageIds: readonly number[],
   c: Omit<BulkChange, 'images' | 'summary'>,
   subjectOf: (id: number) => string = (id) => svc.store.entity(id).uid,
+  /**
+   * W5a.3 (ADR 0139): an agent's change cites the owner's rulings for an authority other than unreviewed; its authority
+   * then comes after the image's other facts, so the revision checks the rulings against what the image depicts.
+   */
+  o: { rulings?: readonly string[] } = {},
 ): unknown[] {
   const ops: unknown[] = [];
   const facts = svc.db.prepare<
@@ -595,15 +600,26 @@ export function choiceOps(
   for (const o of [...addOutfits, ...removeOutfits])
     if (o.type_key !== 'outfit') throw new WikiError('INVALID', `${o.display_name} is not an outfit.`);
   const wikiOf = (id: number) => svc.store.entity(id).wiki_id;
+  const cites = (o.rulings?.length ?? 0) > 0 && c.authority !== undefined && c.authority !== 'unreviewed';
   for (const id of imageIds) {
     const subject = subjectOf(id);
+    const authority: unknown[] = [];
     if (c.authority) {
       const had = facts.all(id, 'authority');
       const last = had[had.length - 1];
-      if (!last) ops.push({ op: 'set_fact', subject, property: 'authority', value: { enum: c.authority } });
+      const rulings = cites ? { rulings: [...o.rulings!] } : {};
+      if (!last)
+        authority.push({
+          op: 'set_fact',
+          subject,
+          property: 'authority',
+          value: { enum: c.authority },
+          ...rulings,
+        });
       else if (last.value_text !== c.authority)
-        ops.push({ op: 'set_fact', fact: last.uid, value: { enum: c.authority } });
+        authority.push({ op: 'set_fact', fact: last.uid, value: { enum: c.authority }, ...rulings });
     }
+    if (!cites) ops.push(...authority);
     for (const [prop, add, remove] of [
       ['depicts', addDepicts, removeDepicts],
       ['outfit', addOutfits, removeOutfits],
@@ -630,6 +646,7 @@ export function choiceOps(
         for (const f of had.filter((x) => x.value_text === c.period!.remove))
           ops.push({ op: 'retract_fact', fact: f.uid });
     }
+    if (cites) ops.push(...authority);
   }
   return ops;
 }

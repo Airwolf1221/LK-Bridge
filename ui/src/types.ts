@@ -43,6 +43,8 @@ export interface LkHistory {
   lkArchive: { file: string; createdAt: number; cutoff: number; note: string } | null;
   lastFullSnapshotAt: number | null;
   snapshotNote: string;
+  /** W5a.3 (ADR 0139): the LegendKeeper jobs stopped in primary, and why. */
+  stoppedJobs?: { jobs: string[]; note: string };
 }
 
 export interface Controls {

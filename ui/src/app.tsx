@@ -244,7 +244,8 @@ function LkFrozen({
 
 /**
  * OPS4 (ADR 0137): the Jobs and Maintenance pages in primary say the nightly full snapshot has stopped (naming the last
- * full one, which is kept) and, once the archive is made, where LegendKeeper's history before it went.
+ * full one, which is kept) and, once the archive is made, where LegendKeeper's history before it went. W5a.3 (ADR
+ * 0139): and which LegendKeeper jobs are stopped, and why.
  */
 const LK_HISTORY_PAGES = ['/jobs', '/maintenance'];
 
@@ -254,6 +255,11 @@ function LkHistoryNotes({ history }: { history: LkHistory }) {
       <p className="note" data-testid="lk-snapshot-stopped">
         {history.snapshotNote}
       </p>
+      {history.stoppedJobs ? (
+        <p className="note" data-testid="lk-jobs-stopped">
+          {history.stoppedJobs.note}
+        </p>
+      ) : null}
       {history.lkArchive ? (
         <p className="note" data-testid="lk-archived">
           {history.lkArchive.note}

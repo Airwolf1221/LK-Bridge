@@ -18,7 +18,6 @@ const WIKI_TOOLS = [
   'wiki_why',
   'wiki_open_questions',
   'wiki_findings',
-  'wiki_image',
 ];
 const WIKI_WRITE_TOOLS = [
   'wiki_revision',
@@ -33,6 +32,8 @@ const WIKI_WRITE_TOOLS = [
   'wiki_workstream',
   'wiki_ask',
   'wiki_ruling',
+  // W5a.3 (ADR 0139): it imports art too.
+  'wiki_image',
 ];
 
 describe('with WIKI_ENABLED', () => {

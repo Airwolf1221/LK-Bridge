@@ -1230,6 +1230,26 @@ const SPECS: readonly Spec[] = [
     unit: UNITS.count,
     applies: 'now',
   },
+  {
+    key: 'WIKI_ART_IMPORT_MAX_IMAGES',
+    schema: 'tools',
+    group: 'wiki',
+    label: 'Agents’ art import: images per call',
+    description:
+      'W5a.3 (ADR 0139): the most images one call of wiki_image’s import may bring in (each given as data or a public https address). A call with more is refused whole; the agent imports the rest in another call.',
+    unit: UNITS.count,
+    applies: 'now',
+  },
+  {
+    key: 'WIKI_ART_IMPORT_MAX_BYTES',
+    schema: 'tools',
+    group: 'wiki',
+    label: 'Agents’ art import: bytes per call',
+    description:
+      'W5a.3 (ADR 0139): the most bytes one call of wiki_image’s import may bring in, all its images together (as received, before conversion). Each image is also held to UPLOAD_MAX_BYTES. Past it the call stops and imports nothing.',
+    unit: UNITS.bytesAsMb,
+    applies: 'now',
+  },
 
   // ---------------------------------------------------------------- Dashboard and auth
   {

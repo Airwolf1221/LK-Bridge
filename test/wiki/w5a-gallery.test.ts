@@ -475,7 +475,9 @@ describe('the art import', () => {
     const s = await importing([['again.png', art1Bytes]], { authority: 'alternative', depicts: [tarek] });
     expect(imageCount()).toBe(before);
     expect(s.report!.created).toEqual([]);
-    expect(s.report!.held).toEqual([{ file: 'again.png', image: art1, name: 'Court dress', applied: false }]);
+    expect(s.report!.held).toEqual([
+      { file: 'again.png', image: art1, name: 'Court dress', applied: false, sha: expect.any(String) },
+    ]);
     expect(s.report!.revision).toBeNull();
     expect(imagePage(x.svc, WIKI, art1, null).authority).toBe('unreviewed');
 

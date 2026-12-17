@@ -61,6 +61,7 @@ export const STAGES = [
   'W4e',
   'W5a',
   'W4f',
+  'W5a.3',
 ] as const;
 
 export type Stage = (typeof STAGES)[number];
@@ -306,6 +307,15 @@ export const LATER_OPTIONS: readonly {
     stage: 'W4f',
   },
   { tool: 'wiki_guide', words: 'wiki_guide’s topic types for one type', stage: 'W4f' },
+  // W5a.3 (ADR 0139): agents import art, and place it by its uid.
+  {
+    tool: 'wiki_image',
+    words:
+      'wiki_image’s import (base64, a data: URI or an https url; name, credit, depicts, outfit, period, alsoHeld)',
+    stage: 'W5a.3',
+  },
+  { tool: 'wiki_edit', words: 'wiki_edit’s image by its uid (![caption](e_…))', stage: 'W5a.3' },
+  { tool: 'wiki_guide', words: 'wiki_guide’s topic art', stage: 'W5a.3' },
 ];
 
 /** A tool's stage: its own (`since`, for tools made from data), else the table's; undefined when neither has one. */

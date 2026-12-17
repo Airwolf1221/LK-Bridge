@@ -108,7 +108,7 @@ import { wikiTools } from './mcp/tools/wiki.js';
 import { wikiWriteTools } from './mcp/tools/wiki-write.js';
 import { WIKI_PRIMARY_INSTRUCTIONS } from './wiki/mode.js';
 import { keptInPrimary } from './wiki/primary-tools.js';
-import { FROZEN_JOBS, FROZEN_JOB_REASON, primarySinceOf } from './wiki/freeze.js';
+import { FROZEN_JOBS, FROZEN_JOB_REASON, FROZEN_JOB_STOPPED, primarySinceOf } from './wiki/freeze.js';
 import { LkArchiveView } from './db/lk-archive-record.js';
 import { createWikiRuntime, type WikiRuntime } from './wiki/runtime.js';
 import { Consistency } from './consistency/service.js';
@@ -2022,7 +2022,9 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     db: o.db,
     upkeep,
     // W4b.2 (ADR 0121): LegendKeeper frozen in primary: its automation, audits and checks stop.
-    ...(config.wiki.mode === 'primary' ? { frozen: { jobs: FROZEN_JOBS, reason: FROZEN_JOB_REASON } } : {}),
+    ...(config.wiki.mode === 'primary'
+      ? { frozen: { jobs: FROZEN_JOBS, reason: FROZEN_JOB_REASON, stopped: FROZEN_JOB_STOPPED } }
+      : {}),
     engine,
     projects,
     policy,
@@ -2143,6 +2145,12 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   const toolDeps: ToolDeps = {
     engine,
     lkArchive,
+    // W5a.3 (ADR 0139): bridge_job_status follows an agent's art import (its batch, ib_…).
+    wikiArt: {
+      wiki: () => wikiRuntime.wiki(),
+      art: () => wikiRuntime.art,
+      thumbs: () => wikiRuntime.thumbs,
+    },
     projects,
     selector,
     settings: toolsSettings,
@@ -2265,6 +2273,8 @@ export function createRuntime(o: RuntimeOptions): Runtime {
           ...wikiTools(toolDeps, () => wikiRuntime.wiki(), {
             mode: config.wiki.mode,
             imageDir: () => wikiRuntime.imageDir,
+            art: () => wikiRuntime.art,
+            thumbs: () => wikiRuntime.thumbs,
           }),
           ...wikiWriteTools(toolDeps, () => wikiRuntime.wiki(), {
             mode: config.wiki.mode,

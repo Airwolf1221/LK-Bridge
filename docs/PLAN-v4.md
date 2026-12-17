@@ -290,6 +290,10 @@ first; an agent's suggestions land as facts, revertible; authority stays Unrevie
   revision, keys for each authority level), an image's own page and the lightbox; thumbnails, served owner-only in both
   modes and kept out of the off-site sync; art import (files or a ZIP, a background job, deduplicated, safe); every
   owner edit one revertible revision, live on the wiki event, refused when the wiki is not writable.
+- **W5a.3** ([ADR 0139](adr/0139-w5a3-agents-import-art-and-the-last-lk-sweeps-stop.md)): agents import art with
+  `wiki_image` (base64 or a public https URL, the owner's pipeline and the upload guard, a credit and host kept, one
+  revertible revision per call, authority Unreviewed without a cited ruling) and place it by uid; in primary the last
+  scheduled LegendKeeper reads (the tree and asset sweeps and checks, the template refresh) stop.
 - No re-import; every change to stored data a migration or a once-only start-up pass, tested on the imported fixture
   world; the W5a budgets below pass on the perf world with images at three times Arkona's count (406 page images and
   384 library assets).

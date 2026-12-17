@@ -1,3 +1,4 @@
+import type { WikiArtRuntime } from './wiki-art.js';
 import type { LkArchiveView } from '../../db/lk-archive-record.js';
 import type { UndatedEvents } from '../../chronology/undated.js';
 /**
@@ -217,6 +218,11 @@ export interface ToolDeps {
    * the file it is in, and bridge_info names it. Absent in tests of the tool layer alone.
    */
   readonly lkArchive?: LkArchiveView | undefined;
+  /**
+   * W5a.3 (ADR 0139): the wiki's art import, so bridge_job_status follows an agent's import batch (`ib_…`) as a job.
+   * Absent without the wiki.
+   */
+  readonly wikiArt?: WikiArtRuntime | undefined;
 }
 
 /** A tool call's deps, bound to the project the call resolved to (every result names it). */

@@ -86,7 +86,11 @@ export interface CreateMaintenanceOptions {
   /** Test seam: extra job definitions registered after the built-in ones. */
   readonly extraJobs?: readonly MaintenanceJobDef[];
   /** W4b.2 (ADR 0121): the jobs LegendKeeper's freeze stops in primary, and their skip reason. */
-  readonly frozen?: { readonly jobs: ReadonlySet<string>; readonly reason: string };
+  readonly frozen?: {
+    readonly jobs: ReadonlySet<string>;
+    readonly reason: string;
+    readonly stopped?: string;
+  };
 }
 
 export function createMaintenance(o: CreateMaintenanceOptions): Maintenance {

@@ -30,6 +30,8 @@ export async function maintenanceRig(
     rig?: Parameters<typeof policyRig>[0];
     /** POLICY_PROPOSAL_RETENTION_DAYS in ms for `proposal-prune` (default 90 days). */
     proposalRetentionMs?: number;
+    /** W5a.3 (ADR 0139): the jobs frozen in primary, as the runtime passes them. */
+    frozen?: { jobs: ReadonlySet<string>; reason: string; stopped?: string };
   } = {},
 ): Promise<MaintenanceRig> {
   const rig = await policyRig({ externalExpirySweep: true, ...o.rig });
@@ -47,6 +49,7 @@ export async function maintenanceRig(
         expirySweepMs: 300_000,
         ...(o.proposalRetentionMs !== undefined ? { proposalRetentionMs: o.proposalRetentionMs } : {}),
         extraJobs: mo.extraJobs ?? o.extraJobs ?? [],
+        ...(o.frozen ? { frozen: o.frozen } : {}),
       });
       if (mo.start ?? o.start ?? true) m.maintenance.start();
       return m.maintenance;

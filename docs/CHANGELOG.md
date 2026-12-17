@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased — W5a.3 Agents import art, and the last LegendKeeper sweeps stop
+
+Agents can bring art into the wiki again, and nothing reads LegendKeeper on a schedule in primary
+([ADR 0139](adr/0139-w5a3-agents-import-art-and-the-last-lk-sweeps-stop.md)).
+
+- **`wiki_image` imports art** (`import`): images as base64 (a `data:` URI is fine) or a public https URL, each with a
+  name and a credit; for the whole call what they depict, an outfit and a period. The owner's pipeline: WebP at quality
+  90 (a WebP kept as it is), deduplicated, one batch and one revertible revision per call, by the agent, on the Wiki
+  review page. An image already held makes no new one: the answer names it, and the call's choices apply to it only
+  with `alsoHeld: true`. The answer gives each image's uid and its thumbnail. A long import is a job that
+  `bridge_job_status` follows.
+- **Authority stays Unreviewed** unless the call cites your ruling, recorded in the conversation, whose scope covers
+  what the image depicts.
+- **Safe fetching, unchanged:** the upload guard's checks (https, public addresses checked at connection, port 443,
+  every redirect, `UPLOAD_MAX_BYTES`); only a source URL's host is stored, with the credit (migration 0024).
+- **Caps per call:** `WIKI_ART_IMPORT_MAX_IMAGES` (20) and `WIKI_ART_IMPORT_MAX_BYTES` (64 MB), on the Settings page.
+- **Placing art:** `wiki_edit` with `![caption](e_…)`, an image's uid, makes an image block of it.
+- **`wiki_guide` topic `art`**, and `bridge_info` lists the new options as the newest (W5a.3). `wiki_image` is now a
+  write tool, so a read-only connection no longer lists it.
+- **The last LegendKeeper sweeps stop in primary:** the repository tree sweep and check, the asset tree refresh and
+  check, and the template list refresh. A stopped job no longer fires (nor records a skip each time); its row on the
+  Maintenance page says "stopped: LegendKeeper is frozen (primary)", enabled or paused, and the Jobs and Maintenance
+  pages and `bridge_info` say which are stopped and why. The backups, their off-site copy, the wiki's own jobs and
+  the nightly wiki sweep go on.
+- **Deploy:** migration 0024 runs at start (three new columns, nothing rewritten); no re-import.
+
 ## Unreleased — W4g.2 What the second enrichment found: your model decisions
 
 Your decisions of 16 December 2026 on how the wiki models what the enrichment could not say, the undated overlaps, the
