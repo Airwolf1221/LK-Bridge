@@ -123,6 +123,8 @@ describe('the wiki write tools', () => {
       'wiki_feedback',
       // W4f (ADR 0135)
       'wiki_type',
+      // W5c.2 (ADR 0143)
+      'wiki_map',
     ]);
     const readers = ['wiki_guide', 'wiki_story', 'wiki_chapter_context', 'wiki_chapter_check'];
     for (const n of names) {
