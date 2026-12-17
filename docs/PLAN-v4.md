@@ -315,8 +315,9 @@ draws, agents link, date, set meaning and fix names; all the extras):
   editor (draw, move, style, group, link, date, mean, hide, delete; new moment; a painted political image with its
   period; a new map with its tiles' progress; one owner revision a save, an old version refused); `wiki_map` (read,
   where, at, held, distance; link, date, rename; drawing refused; cost none; topic maps); the `map` block in documents
-  (`::map {…}`, the timeline block's form and parser, lossless, checked, "Open map", a deleted map said); the `map` finding (a, b, c against dated
-  facts, live and once for the maps held, calibrated on the fixture).
+  (`::map {…}`, the timeline block's form and parser, lossless, checked, "Open map", a deleted map said); the `map`
+  finding (a, b, c against dated facts, live and once for the maps held, calibrated on the fixture); the import's dated
+  thematic tabs (`<theme> - <date>` or a date at the end, each theme its own chain, counted in the report).
 
 (The completeness report, once this stage's, is W2b's since the changes of 12 December 2026: images arrive in W2.)
 

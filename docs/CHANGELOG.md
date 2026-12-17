@@ -17,12 +17,15 @@ and the dated facts disagree ([ADR 0143](adr/0143-w5c2-the-map-editor-wiki-map-t
   and the places inside, distances and travel times; link, date and rename features. Drawing stays yours: anything else
   is refused. `wiki_guide` topic `maps`.
 - **Maps in documents:** `::map {"map":"e_…"}` on its own line, written as the timeline block is, optionally with a
-  caption, the date, centre, zoom and layers; shown
-  with "Open map" at that view, or "This map is no longer in the wiki." The document editor's Map button inserts one.
+  caption, the date, centre, zoom and layers; shown with "Open map" at that view, or "This map is no longer in the wiki." The document editor's Map button inserts one.
 - **The `map` finding:** a political region of a polity that did not exist then; a place's pin in a polity's control
   region when the place's own dated facts name another; a control region when the polity's own dated facts put it under
   another's control. Raised as things change and once for the maps already held. Agents fix a plainly wrong link,
   period or meaning, else ask you; never the facts, never the drawing.
+- **Dated thematic tabs:** the map import (which first runs at this deploy) now reads a date in a thematic tab's name,
+  `<theme> - <date>` or a date at the end (`Civilisation Band 4A 350`), as your Source Formatting guide names them: its
+  features are certain then and possibly until the next tab of the same theme, or until the present. A theme with no
+  readable date stays undated and asks nothing. The import's report counts and lists them.
 - **Deploy:** migration 0031 (the findings table admits the kind); once-only pass `w5c2-map-findings`, logged as
   `wiki: map findings raised (W5c.2)`. No re-import; no new setting (very large images: `UPLOAD_MAX_BYTES`,
   `IMAGE_MAX_PIXELS`).

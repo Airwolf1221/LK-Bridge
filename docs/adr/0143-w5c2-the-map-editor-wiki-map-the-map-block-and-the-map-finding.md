@@ -167,6 +167,27 @@ The finding is on the feature (`item_kind` `feature`) and shown on its linked en
 LegendKeeper labels are features; folders become named groups; hidden features stay hidden but are kept; deriving
 facts from maps is not in this brief.
 
+### 6. Dated thematic tabs in the import
+
+The owner's Source Formatting guide names a thematic tab "for its theme, with a date when it depicts one moment" (a
+Civilisation Band map, say). W5c.1's import left every thematic tab undated; it runs once, at the deploy that brings
+W5c.1 and W5c.2 together, so it is changed before it ever runs (`src/wiki/maps/lk-import.ts`, `tabKindOf`):
+
+- **The date** is read from the name as a political tab's is, by the calendar engine: from `<theme> - <date>` (a
+  spaced hyphen, a dash or a colon; the longest text after one that reads whole), or else from a date at the end of the
+  name (`Civilisation Band 4A 350`: the longest run of its last words that reads, leaving a theme before it). A bare
+  number at the end is part of the theme (`Trade Routes 2`), and a date the calendar cannot place (`Unknown`) is no
+  moment.
+- **The period**, as decision 1 has it: the tab's features are certain at its moment and "possibly" until the next tab
+  **of the same theme** (its theme's words, case and spacing aside), or after the last until the present. Political
+  tabs and each theme are separate chains: a political moment does not end a theme's tab, nor one theme another's.
+- **No date read:** the tab stays undated, as before. A theme is not a question: nothing is asked of the owner.
+- **The report** counts them (`tabs.thematicDated`) and lists each (`datedThemes`: "map › tab: theme “…”, from <date>
+  until <date | the present>"), in the log line `wiki: LegendKeeper maps imported (W5c.1)` and in `wiki_upgrades`.
+- **Fixture case** (`importedMapWorld({ themes: true })`, `test/wiki/maps/import-themes.test.ts`): one theme dated
+  twice (`Civilisation Band - 4A 250`, `Civilisation Band 4A 350`), another once (`Trade Routes: 4A 320`), and two
+  left undated (`Trade Routes 2`, `Harvests - The Long Night`).
+
 ## Consequences
 
 - The owner draws and keeps maps in the wiki; agents read maps by date and put right what a map says about the world,
