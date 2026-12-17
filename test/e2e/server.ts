@@ -24,6 +24,7 @@ import {
 } from '../wiki/reader-world.js';
 import { addTimelineWorld, type TimelineWorld } from '../wiki/w5b1-timeline-world.js';
 import { makeTimeline } from '../../src/wiki/timelines.js';
+import { addE2eMap } from '../wiki/maps/e2e-map.js';
 import { randomBytes } from 'node:crypto';
 import { MockLk, type MockRequest, type MockResponse } from '../contract/mock-lk.js';
 import { SidebarModel } from '../facts/sidebar-model.js';
@@ -153,6 +154,8 @@ const wikiPaths = {
     addManyDocuments(w, slug, world);
     // W4c.4: the world's largest document, for the editor's panels deep in a long page.
     addLongDocument(w, slug, world);
+    // W5c.1 (ADR 0142): a map of Arka with four political moments, for test/e2e/maps.spec.ts (tiles cut at start).
+    await addE2eMap(w, slug, wikiPaths.images);
     w.db
       .prepare('UPDATE image_files SET bytes = ?, width = 320, height = 400 WHERE sha256 = ?')
       .run(webp.length, sha);

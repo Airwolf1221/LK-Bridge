@@ -18,6 +18,9 @@ import { WikiError } from './store.js';
 import { startupPasses } from './startup.js';
 import { Thumbnails } from './images/thumbs.js';
 import { ArtImports, DEFAULT_ART_LIMITS, type ArtImportLimits } from './images/art-import.js';
+import { MapTiler, type TilingProgress } from './maps/tiles.js';
+import { runMapImport } from './maps/lk-import.js';
+import { onWikiChange } from './events.js';
 import { dirname, join } from 'node:path';
 
 export interface WikiRuntimeOptions {
@@ -68,6 +71,10 @@ export interface WikiRuntime {
   readonly imageConcurrency: () => number;
   /** W5a.2 (ADR 0134): the gallery's art import, when there is an image directory. */
   readonly art: ArtImports | null;
+  /** W5c.1 (ADR 0142): the maps' tile cutter, when there is an image directory. */
+  readonly tiles: MapTiler | null;
+  /** W5c.1: resolves when the once-only map import (started at attach) has finished. */
+  mapsImported(): Promise<void>;
   readonly assetHosts: readonly string[] | null;
   /** W3b (ADR 0114): who holds the canon (WIKI_MODE, read at start). */
   readonly mode: WikiMode;
@@ -112,9 +119,39 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
         ...(o.now ? { now: o.now } : {}),
       })
     : null;
+  // W5c.1 (ADR 0142): tiles cut in the background, for every image a live map uses; old ones taken away.
+  const tiles = o.imageDir
+    ? new MapTiler({
+        dir: o.imageDir,
+        db: () => current?.db ?? null,
+        ...(o.now ? { now: o.now } : {}),
+        ...(o.log ? { log: o.log } : {}),
+      })
+    : null;
+  let mapImport: Promise<void> = Promise.resolve();
+  let unlisten: (() => void) | null = null;
+  const syncTiles = (why: string) => {
+    if (!tiles) return;
+    try {
+      const r = tiles.sync();
+      if (r.queued || r.collected) {
+        o.log?.info({ why, ...r }, 'wiki maps: tiles queued and old ones taken away');
+        const t0 = Date.now();
+        const p = tiles.idle().then(() => {
+          const pr: TilingProgress = tiles.progress();
+          o.log?.info({ why, ...pr, wallMs: Date.now() - t0 }, 'wiki maps: tiling finished');
+        });
+        o.track?.('wiki map tiles', p);
+      }
+    } catch (e) {
+      o.log?.warn({ err: e instanceof Error ? e.message : String(e) }, 'wiki maps: queuing tiles failed');
+    }
+  };
   return {
     wiki: () => current,
     attach: (svc) => {
+      unlisten?.();
+      unlisten = null;
       current = svc;
       if (!svc) return;
       // W3b (ADR 0114): the first start in primary is recorded. W4f (ADR 0135): a start in shadow after primary is
@@ -162,6 +199,21 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
       } catch (e) {
         o.log?.warn({ err: e instanceof Error ? e.message : String(e) }, 'wiki: counting points failed');
       }
+      // W5c.1 (ADR 0142): the once-only map import, from the kept full snapshot (reading it is async: in the
+      // background, each map one revision); then the tiles of every map's images, and again whenever the wiki changes.
+      mapImport = runMapImport(svc, o.source, o.log)
+        .then(() => undefined)
+        .catch((e: unknown) => {
+          o.log?.warn(
+            { err: e instanceof Error ? e.message : String(e) },
+            'wiki: the map import failed (it runs again at the next start)',
+          );
+        })
+        .finally(() => syncTiles('start'));
+      o.track?.('wiki map import', mapImport);
+      unlisten = onWikiChange((c) => {
+        if (current && c.wiki && (c.change === 'applied' || c.change === 'reverted')) syncTiles('change');
+      });
     },
     sync,
     imageDir: o.imageDir ?? null,
@@ -169,9 +221,15 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
     thumbs,
     imageConcurrency,
     art,
+    tiles,
+    mapsImported: () => mapImport,
     assetHosts: o.assetHosts ?? null,
     mode: o.mode ?? 'shadow',
     close: async () => {
+      unlisten?.();
+      await mapImport;
+      tiles?.stop();
+      await tiles?.idle();
       sync?.stop();
       await sync?.idle();
       readOnly?.close();

@@ -1049,7 +1049,19 @@ export function search(
         status: factStatus(f) || undefined,
       };
     });
-  return { names: [...names.values()].slice(0, limit), passages, facts };
+  // W5c.1 (ADR 0142): map features by name, each opening its map at the feature.
+  const features = o.type
+    ? []
+    : (hit.mapFeatures ?? []).map((f) => ({
+        ...f,
+        href: `/ui/w/map/${f.map}?feature=${f.feature}`,
+      }));
+  return {
+    names: [...names.values()].slice(0, limit),
+    passages,
+    facts,
+    ...(features.length ? { features } : {}),
+  };
 }
 
 // ------------------------------------------------------------------------------------------------ browse

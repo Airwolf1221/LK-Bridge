@@ -205,6 +205,12 @@ export type Authority = (typeof AUTHORITIES)[number];
  * (ADR 0133): its outfit is an outfit entity (it was free text), and a period (or form: mortal, vampiric) is dated where
  * the dates are known, so the image applies only within them.
  */
+/**
+ * W5c.1 (ADR 0142): a map, an entity whose record (src/wiki/maps/model.ts) holds its base image, place, scale and
+ * features; its name and aliases are its facts, searched like any other.
+ */
+export const MAP: TypeDefinition = simple('Map');
+
 export const IMAGE: TypeDefinition = {
   label: 'Image',
   fields: [

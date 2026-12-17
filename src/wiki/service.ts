@@ -9,6 +9,7 @@
 import type { RecurringSpec } from './recurring.js';
 import { fieldRows, nameOrder, orderOf, type NameOrder, type OrderStanding } from './name-order.js';
 import { collectionChangeWords } from './collection-store.js';
+import { mapChangeWords } from './maps/model.js';
 import { timelineChangeWords } from './timeline-store.js';
 import { typeChangeWords } from './type-changes.js';
 import { previewConvert, type ConvertPreview } from './convert-field.js';
@@ -205,6 +206,15 @@ export interface SearchHit {
     entity: string | null;
     entityName: string | null;
     scope: readonly string[];
+  }[];
+  /** W5c.1 (ADR 0142): map features by name (a pin, label, region or path), with their map. */
+  readonly mapFeatures?: readonly {
+    feature: string;
+    name: string;
+    type: string;
+    map: string;
+    mapName: string;
+    entity: string | null;
   }[];
 }
 
@@ -1436,7 +1446,34 @@ export class WikiService {
             scope: JSON.parse(d.scope) as string[],
           }))
       : [];
-    return { blocks, facts, ...(scopes.length ? { scopes } : {}) };
+    // W5c.1 (ADR 0142): map features by name (hidden ones too: the owner sees them; never a deleted map's).
+    const mapFeatures = this.db
+      .prepare<
+        [string, number, number],
+        { uid: string; name: string; type: string; muid: string; mname: string; euid: string | null }
+      >(
+        `SELECT f.uid, f.name, f.type, me.uid AS muid, me.display_name AS mname, e.uid AS euid
+           FROM map_features_fts JOIN map_features f ON f.id = map_features_fts.rowid
+           JOIN maps m ON m.entity_id = f.map_id JOIN entities me ON me.id = m.entity_id
+           LEFT JOIN entities e ON e.id = f.entity_id
+          WHERE map_features_fts MATCH ? AND f.wiki_id = ? AND f.deleted = 0 AND m.deleted = 0 AND me.deleted = 0
+          ORDER BY rank LIMIT ?`,
+      )
+      .all(q, w.id, limit)
+      .map((r) => ({
+        feature: r.uid,
+        name: r.name,
+        type: r.type,
+        map: r.muid,
+        mapName: r.mname,
+        entity: r.euid,
+      }));
+    return {
+      blocks,
+      facts,
+      ...(scopes.length ? { scopes } : {}),
+      ...(mapFeatures.length ? { mapFeatures } : {}),
+    };
   }
 
   /** A record's history: every change, oldest first, with the revision that made it. */
@@ -2487,6 +2524,14 @@ export class WikiService {
       }),
       // W4f (ADR 0135): type changes keep their own records too.
       ...typeChangeWords(this.store, rev.id),
+      // W5c.1 (ADR 0142): maps and features keep their own records.
+      ...mapChangeWords(this.store, rev.id, (uid) => {
+        try {
+          return this.store.follow(this.store.entity(uid)).display_name;
+        } catch {
+          return uid;
+        }
+      }),
       // W5b.1 (ADR 0140): and saved timelines.
       ...timelineChangeWords(this.store, rev.id),
     ];
