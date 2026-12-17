@@ -37,7 +37,11 @@ export interface TimelineWorld extends ReaderWorld {
 }
 
 export function buildTimelineWorld(svc: WikiService, slug: string): TimelineWorld {
-  const base = buildReaderWorld(svc, slug, { create: false });
+  return addTimelineWorld(svc, slug, buildReaderWorld(svc, slug, { create: false }));
+}
+
+/** The timeline's additions on top of a reader world already written (the browser tests add them to theirs). */
+export function addTimelineWorld(svc: WikiService, slug: string, base: ReaderWorld): TimelineWorld {
   const cal = svc.calendar(slug);
   const d = (text: string): DateSpec => {
     const r = textDate(cal, text);

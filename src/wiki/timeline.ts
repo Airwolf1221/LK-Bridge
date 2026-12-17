@@ -1470,6 +1470,8 @@ export interface TimelineRequest {
 export interface TimelineView {
   readonly lanes: readonly Lane[];
   readonly range: Range;
+  /** The reader's date, where the as-of cursor stands (null: it cannot be placed). */
+  readonly cursor: { readonly lo: number; readonly hi: number; readonly text: string } | null;
 }
 
 /** The lanes of a timeline, their rows and marks in the range. */
@@ -1510,7 +1512,14 @@ export function timelineView(svc: WikiService, slug: string, r: TimelineRequest)
         return allLane(c, l);
     }
   });
-  return { lanes, range };
+  let cursor: TimelineView['cursor'] = null;
+  try {
+    const at = svc.asOfRange(slug, r.asOf.spec);
+    if (finite(at.lo) && finite(at.hi)) cursor = { lo: at.lo, hi: at.hi, text: r.asOf.text };
+  } catch {
+    cursor = null;
+  }
+  return { lanes, range, cursor };
 }
 
 // ------------------------------------------------------------------------------------------------------ together

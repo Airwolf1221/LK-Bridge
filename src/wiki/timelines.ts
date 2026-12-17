@@ -10,7 +10,7 @@
  *   canon. A change made on a version the timeline has since moved past is refused (`CONFLICT`).
  */
 import * as z from 'zod';
-import { rangeOf, type DateSpec } from './dates.js';
+import { POS_MAX, POS_MIN, rangeOf, type DateSpec } from './dates.js';
 import { applyOwner } from './owner-facts.js';
 import { readDate, type ReaderDate } from './reader.js';
 import type { WikiService } from './service.js';
@@ -132,7 +132,8 @@ export function readTimeline(
   slug: string,
   ref: string,
   asOf: ReaderDate,
-  o: { lo?: number; hi?: number; width?: number } = {},
+  /** `view: false`: its summary and state alone (the reader draws the lanes itself), with an empty view. */
+  o: { lo?: number; hi?: number; width?: number; view?: boolean } = {},
 ): TimelineSummary & {
   readonly state: {
     lanes: readonly LaneSpec[];
@@ -145,13 +146,16 @@ export function readTimeline(
   const r = rowIn(svc, slug, ref);
   const s = timelineStateOf(r);
   const own = rangeOfTimeline(svc, slug, s.from, s.to);
-  const view = timelineView(svc, slug, {
-    lanes: s.lanes,
-    ...(o.lo !== undefined ? { lo: o.lo } : own.lo !== undefined ? { lo: own.lo } : {}),
-    ...(o.hi !== undefined ? { hi: o.hi } : own.hi !== undefined ? { hi: own.hi } : {}),
-    ...(o.width !== undefined ? { width: o.width } : {}),
-    asOf,
-  });
+  const view: TimelineView =
+    o.view === false
+      ? { lanes: [], range: { lo: own.lo ?? POS_MIN, hi: own.hi ?? POS_MAX }, cursor: null }
+      : timelineView(svc, slug, {
+          lanes: s.lanes,
+          ...(o.lo !== undefined ? { lo: o.lo } : own.lo !== undefined ? { lo: own.lo } : {}),
+          ...(o.hi !== undefined ? { hi: o.hi } : own.hi !== undefined ? { hi: own.hi } : {}),
+          ...(o.width !== undefined ? { width: o.width } : {}),
+          asOf,
+        });
   return {
     ...summaryOf(svc, slug, r),
     state: { lanes: s.lanes, params: s.lanes.map(laneParam), from: s.from, to: s.to },

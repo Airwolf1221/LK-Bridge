@@ -18,10 +18,10 @@
  *   collections. `collection?uid=&offset=`: one, with a page of its entities and their headers as of the date.
  *   `collections-of?entity=`: the lists an entity is in, or could be added to.
  * - W5b.1 (ADR 0140): `timeline-scale`: the calendar's definition, the Ages and the present, so the reader draws with
- *   the same scale and calendar engine. `timeline-view?lane=…&lane=…&lo=&hi=&width=`: the lanes' rows and marks in a
- *   range of positions (bins where a row has too many). `timeline-mark?ref=`: one mark's panel (an event's participants
+ *   the same scale and calendar engine. `timeline-view?lane=…&lane=…&from=&to=&lo=&hi=&width=`: the lanes' rows and marks in
+ *   a range (as written, or as positions) (bins where a row has too many). `timeline-mark?ref=`: one mark's panel (an event's participants
  *   by side and where it is told; a fact). `timelines`: the saved timelines. `saved-timeline?ref=&lo=&hi=&width=`: one,
- *   with its lanes drawn. `timelines-of?entity=`: those an entity has a lane in, or could be added to.
+ *   with its lanes drawn (`view=0`: without). `timelines-of?entity=`: those an entity has a lane in, or could be added to.
  */
 import {
   Ambiguous,
@@ -44,7 +44,7 @@ import {
   timelineView,
   type LaneSpec,
 } from '../../wiki/timeline.js';
-import { listTimelines, readTimeline, timelinesOf } from '../../wiki/timelines.js';
+import { listTimelines, rangeOfTimeline, readTimeline, timelinesOf } from '../../wiki/timelines.js';
 import { Fiction } from '../../wiki/fiction.js';
 import { datelineOf, narrativeDoc } from '../../wiki/narrative.js';
 import { renderDocument } from '../../wiki/render.js';
@@ -274,7 +274,11 @@ export const registerWikiRead: Register = (api, ctx) => {
       const lanes = (Array.isArray(raw) ? raw : raw ? [raw] : [])
         .map(laneFromParam)
         .filter((l): l is LaneSpec => l !== null);
-      return timelineView(svc, slug, { lanes, ...range(q), asOf: dateOf(svc, slug, q) });
+      // The range as written (`from`, `to`: the page's address), else as positions (`lo`, `hi`: while panning).
+      const from = q.from?.trim() ? readDate(svc, slug, q.from.trim()).spec : null;
+      const to = q.to?.trim() ? readDate(svc, slug, q.to.trim()).spec : null;
+      const written = rangeOfTimeline(svc, slug, from, to);
+      return timelineView(svc, slug, { lanes, ...written, ...range(q), asOf: dateOf(svc, slug, q) });
     }),
   );
 
@@ -290,7 +294,12 @@ export const registerWikiRead: Register = (api, ctx) => {
 
   api.get(
     '/wiki/read/saved-timeline',
-    read(({ svc, slug, q }) => readTimeline(svc, slug, needRef(q), dateOf(svc, slug, q), range(q))),
+    read(({ svc, slug, q }) =>
+      readTimeline(svc, slug, needRef(q), dateOf(svc, slug, q), {
+        ...range(q),
+        ...(q.view === '0' ? { view: false } : {}),
+      }),
+    ),
   );
 
   api.get(

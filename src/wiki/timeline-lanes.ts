@@ -136,13 +136,16 @@ export interface TimelineAddress {
   readonly asOf?: string | undefined;
 }
 
-/** A timeline's address as a query string: `lane=e:e_…&lane=all&from=5A 800&to=5A 931&date=Isar 5A 910`. */
+/**
+ * A timeline's address as a query string: `lane=e:e_…&lane=all&from=5A 800&to=5A 931&asOf=Isar 5A 910` (the as-of date is
+ * the reader's own `asOf`, carried from page to page).
+ */
 export function timelineSearch(a: TimelineAddress): string {
   const q = new URLSearchParams();
   for (const l of a.lanes) q.append('lane', laneParam(l));
   if (a.from) q.set('from', a.from);
   if (a.to) q.set('to', a.to);
-  if (a.asOf) q.set('date', a.asOf);
+  if (a.asOf) q.set('asOf', a.asOf);
   return q.toString();
 }
 
@@ -155,6 +158,6 @@ export function readTimelineSearch(search: string | URLSearchParams): TimelineAd
     .filter((l): l is LaneSpec => l !== null);
   const from = q.get('from') ?? undefined;
   const to = q.get('to') ?? undefined;
-  const asOf = q.get('date') ?? undefined;
+  const asOf = q.get('asOf') ?? undefined;
   return { lanes, ...(from ? { from } : {}), ...(to ? { to } : {}), ...(asOf ? { asOf } : {}) };
 }
