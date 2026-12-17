@@ -349,6 +349,9 @@ switch (cmd) {
           Name: e.name,
           Size: e.isFile() ? statSync(join(dir, e.name)).size : -1,
           IsDir: e.isDirectory(),
+          // OPS5 (ADR 0148): a Drive file id, as rclone's lsjson gives it. A file updated in place (copyFileSync over
+          // it, as Drive's files.update) keeps its inode, so its id; a new file gets a new one.
+          ID: `fake-${statSync(join(dir, e.name)).ino}`,
         }));
     process.stdout.write(JSON.stringify(list));
     process.exit(0);

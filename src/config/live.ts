@@ -208,6 +208,9 @@ export const LIVE_TOOL_SETTINGS: Readonly<Record<string, readonly [Section, stri
   // W5a.3 (ADR 0139): read by wiki_image's import on each call.
   WIKI_ART_IMPORT_MAX_IMAGES: [null, 'wikiArtImportMaxImages'],
   WIKI_ART_IMPORT_MAX_BYTES: [null, 'wikiArtImportMaxBytes'],
+  // OPS5 (ADR 0148): read by the bridge on each write of the feedback export, and by the off-site runner at each start.
+  FEEDBACK_DRIVE_EXPORT: [null, 'feedbackDriveExport'],
+  FEEDBACK_DRIVE_FOLDER: [null, 'feedbackDriveFolder'],
 };
 
 /** The registry's `now` settings that are read through {@link liveToolsSettings} (the rest are the pre-F8 ones). */

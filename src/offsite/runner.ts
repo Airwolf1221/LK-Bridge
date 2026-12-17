@@ -51,6 +51,16 @@ import {
   type RcloneRunner,
 } from './rclone.js';
 import { takeRequests, type OffsiteRequest } from './requests.js';
+import {
+  FEEDBACK_EXPORT_FILE,
+  FeedbackExportDb,
+  feedbackExportPath,
+  feedbackExportSettings,
+  feedbackFolderProblem,
+  fileFingerprint,
+  driveLink,
+  type FeedbackExportSettings,
+} from './feedback-export.js';
 import { isDue, latestDailySlot, latestMonthlySlot } from './schedule.js';
 import { serverNameOf, type OffsiteSettings } from './settings.js';
 import { hostname } from 'node:os';
@@ -94,7 +104,17 @@ export interface RunnerOptions {
    * copied with `--ignore-existing`: sent once, never again, and never deleted from Drive.
    */
   readonly wikiImageDir?: string;
+  /**
+   * OPS5 (ADR 0148): the env file's values (the CLI's), for the feedback export's settings with the Settings page's
+   * values on top; and test seams for the export's file and settings.
+   */
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly feedbackExportPath?: string;
+  readonly feedbackSettings?: () => FeedbackExportSettings;
 }
+
+/** OPS5 (ADR 0148): what one feedback upload did. */
+export type FeedbackUploadOutcome = 'uploaded' | 'unchanged' | 'off' | 'missing' | 'failed';
 
 /**
  * OPS1 (ADR 0111): the fresh database copy's time limit, from the size of the files it copies (the bridge's database and
@@ -288,6 +308,8 @@ export const WIKI_IMAGE_FILTERS: readonly string[] = ['- thumbs/**', '- tiles/**
 
 export class OffsiteRunner {
   readonly store: OffsiteDb;
+  /** OPS5 (ADR 0148): the feedback export's row (migration 5890). */
+  readonly feedback: FeedbackExportDb;
   private readonly now: () => number;
   private readonly log: (line: string) => void;
   private readonly google: GoogleOAuth;
@@ -296,6 +318,7 @@ export class OffsiteRunner {
   constructor(readonly o: RunnerOptions) {
     this.now = o.now ?? Date.now;
     this.store = new OffsiteDb(o.db, this.now);
+    this.feedback = new FeedbackExportDb(o.db, this.now);
     this.log = o.log ?? ((l) => process.stdout.write(`${l}\n`));
     this.google = new GoogleOAuth({ ...o.google, now: this.now });
     this.serverName = serverNameOf(o.publicUrl, hostname());
@@ -364,7 +387,94 @@ export class OffsiteRunner {
       await this.verify(verifyReq ? 'request' : 'schedule');
       did.push('verify');
     }
+    // OPS5 (ADR 0148): the feedback log's export, after the backup's own work, so it never delays or fails it.
+    const fb = await this.uploadFeedback({ force: requests.some((r) => r.kind === 'feedback_upload') });
+    if (fb === 'uploaded' || fb === 'failed') did.push(`feedback_upload ${fb}`);
     return { did };
+  }
+
+  // ============================================================================================ the feedback export
+
+  /**
+   * OPS5 (ADR 0148): uploads the feedback log's export (written by the bridge beside the database) when its fingerprint
+   * differs from the last one uploaded, or at once on request: `rclone copyto` through the plain drive remote to
+   * `<FEEDBACK_DRIVE_FOLDER>/LK-Bridge feedback log.md`, a top-level folder of its own. It is the only unencrypted file
+   * the bridge puts on Drive; the crypt remote and the copy's folder are never named. rclone updates a Drive file that
+   * is already there in place (its drive backend's Update is Drive's `files.update` on the same id), so the link never
+   * changes; the runner reads the id back each time (`lsjson`), records it and its link, and says so if it ever changed.
+   * Never throws: a failure is recorded in `feedback_export` (and the log) and touches no run of the backup.
+   */
+  async uploadFeedback(o: { force?: boolean } = {}): Promise<FeedbackUploadOutcome> {
+    try {
+      const fs = (this.o.feedbackSettings ?? (() => feedbackExportSettings(this.o.env ?? {}, this.o.db)))();
+      if (!fs.enabled) return 'off';
+      const path = this.o.feedbackExportPath ?? feedbackExportPath(this.o.dbPath);
+      const fingerprint = await fileFingerprint(path);
+      if (!fingerprint) {
+        if (o.force)
+          this.log('Feedback log: no export to upload yet (the bridge writes it when the wiki is open).');
+        return 'missing';
+      }
+      const before = this.feedback.state();
+      if (
+        !o.force &&
+        before.uploadedFingerprint === fingerprint &&
+        before.driveFolder === fs.folder &&
+        before.driveFileId
+      )
+        return 'unchanged';
+      if (!this.configured()) {
+        this.feedback.failed(
+          'Google Drive is not connected: set up the off-site copy first (Off-site copy page).',
+        );
+        return 'failed';
+      }
+      const settings = this.settings();
+      const problem = feedbackFolderProblem(fs.folder, settings.folder);
+      if (problem) throw new RunnerRefusal(problem);
+      const target = `${DRIVE_REMOTE}:${fs.folder}`;
+      const fileId = await this.session(this.store.currentFolder(settings.folder).path, async (s) => {
+        const r = await s.rc(['copyto', path, `${target}/${FEEDBACK_EXPORT_FILE}`, ...s.common]);
+        if (r.code !== 0)
+          throw new Error(
+            `rclone could not upload it (exit ${r.code ?? r.signal ?? '?'})${r.logTail.length ? `: ${r.logTail.slice(-2).join(' / ')}` : ''}`,
+          );
+        const l = await s.rc(['lsjson', '--files-only', target, ...s.common]);
+        if (l.code !== 0) return null;
+        let list: { Name?: unknown; ID?: unknown }[] = [];
+        try {
+          list = JSON.parse(l.stdout) as typeof list;
+        } catch {
+          return null;
+        }
+        const ids = list
+          .filter((x) => x.Name === FEEDBACK_EXPORT_FILE && typeof x.ID === 'string' && x.ID !== '')
+          .map((x) => x.ID as string);
+        if (ids.length > 1)
+          this.log(
+            `Feedback log: ${ids.length} files named "${FEEDBACK_EXPORT_FILE}" in "${fs.folder}" on Drive; keeping the one already recorded.`,
+          );
+        return before.driveFileId && ids.includes(before.driveFileId) ? before.driveFileId : (ids[0] ?? null);
+      });
+      if (before.driveFileId && before.driveFolder === fs.folder && fileId && fileId !== before.driveFileId)
+        this.log(
+          `Feedback log: its Drive file changed (was ${before.driveFileId}); the link is now ${driveLink(fileId)}.`,
+        );
+      this.feedback.uploaded({ fingerprint, folder: fs.folder, fileId });
+      this.log(
+        `Feedback log: uploaded to Drive "${fs.folder}/${FEEDBACK_EXPORT_FILE}"${fileId ? `, ${driveLink(fileId)}` : ' (its id could not be read back)'}${before.uploadedAt === null ? ' (first upload)' : ''}.`,
+      );
+      return 'uploaded';
+    } catch (e) {
+      const message = redactSecrets(e instanceof Error ? e.message : String(e));
+      try {
+        this.feedback.failed(message);
+      } catch {
+        // the row cannot be written: the log line below still says it
+      }
+      this.log(`Feedback log: the upload failed: ${message}`);
+      return 'failed';
+    }
   }
 
   /**

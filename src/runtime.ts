@@ -172,6 +172,10 @@ import { mapCheckers } from './maps/index.js';
 import { OffsiteService } from './offsite/service.js';
 import type { GoogleOAuthOptions } from './offsite/google.js';
 import { requestDir as offsiteRequestDir } from './offsite/requests.js';
+import { FeedbackExportDb, feedbackExportPath } from './offsite/feedback-export.js';
+import { FeedbackExport } from './wiki/feedback-export.js';
+import { credentialValues } from './config/check.js';
+import { buildIdOf } from './mcp/tools-version.js';
 import { FactsVersions } from './facts/version.js';
 import { ToolCallLog } from './toolcalls/index.js';
 import { Evaluation } from './evaluation/index.js';
@@ -270,6 +274,11 @@ export interface Runtime {
   readonly rehearsals: Rehearsals;
   /** v2 E1b (ADR 0043): the off-site copy to Google Drive (its settings, the Google connection, the runner's requests). */
   readonly offsite: OffsiteService;
+  /**
+   * OPS5 (ADR 0148): the feedback log's export for Google Drive (written here, uploaded by the off-site runner). Started
+   * by the server once the wiki is attached (`start`).
+   */
+  readonly feedbackExport: FeedbackExport;
   /** v3 F3a (ADR 0050): the setting packs (rules, attachments, governance, the owner's approval). */
   readonly packs: Packs;
   /** v3 F3.4 (ADR 0055): the review queue of agents' direct writes at scope `write`. */
@@ -997,6 +1006,29 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     // W3b (ADR 0114): who holds the canon (WIKI_MODE).
     mode: config.wiki.mode,
     now: () => (o.clock ?? systemClock).now(),
+  });
+  // OPS5 (ADR 0148): the feedback log's export for Google Drive, beside the database (none for an in-memory one).
+  const feedbackExport = new FeedbackExport({
+    path: runtimeDbPath === ':memory:' ? null : feedbackExportPath(runtimeDbPath),
+    state: new FeedbackExportDb(o.db, () => (o.clock ?? systemClock).now()),
+    enabled: () => toolsSettings.feedbackDriveExport ?? true,
+    folder: () => toolsSettings.feedbackDriveFolder ?? 'LK-Bridge feedback',
+    wiki: () => {
+      const svc = wikiRuntime.wiki();
+      if (!svc) return null;
+      const slug = projects.agentDefault().name;
+      try {
+        svc.wiki(slug);
+      } catch {
+        return null; // no wiki for the project yet
+      }
+      return { svc, slug };
+    },
+    version: o.version,
+    build: buildIdOf(o.version),
+    secrets: () => credentialValues(process.env),
+    now: () => (o.clock ?? systemClock).now(),
+    log: { info: (obj, msg) => log.info(obj, msg), warn: (obj, msg) => log.warn(obj, msg) },
   });
   const snapshots = new SnapshotService({
     db: o.db,
@@ -2302,6 +2334,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
       runtimeDbPath,
     ),
     wiki: wikiRuntime,
+    feedbackExport,
     audits,
     appraisal,
     consistency,
@@ -2366,7 +2399,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
         chronology.stop();
         // R4 A5-04: the snapshot store's start (its reindex) and the image service's work (the archive worker's pass,
         // the sweeps) are waited for with the rest, inside this bound: each writes the database.
-        const stores = [snapshots.stop(), images.stop(), wikiRuntime.close()];
+        const stores = [snapshots.stop(), images.stop(), feedbackExport.stop(), wikiRuntime.close()];
         await Promise.allSettled([
           ...stores,
           automation.stop(o.backgroundMs ?? 10_000),
@@ -2405,7 +2438,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
       await maintenance.stop(); // stops cleanly, before the engine and database wind down
       // R4 A5-04: the snapshot store's start (its reindex) and the image service's work (the archive worker's pass, the
       // sweeps, a CLI-requested migrate-staging): each writes the database, so each ends first (bounded).
-      await within(Promise.allSettled([snapshotsStopped, images.stop()]), 10_000);
+      await within(Promise.allSettled([snapshotsStopped, images.stop(), feedbackExport.stop()]), 10_000);
       let timer: NodeJS.Timeout | undefined;
       await Promise.race([
         engine.controls.drain(),

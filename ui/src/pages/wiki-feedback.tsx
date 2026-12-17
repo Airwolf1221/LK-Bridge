@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Badge, Button, copyText, Empty, ErrorNote, Loading, PageHeader, useAction } from '../components';
-import { fmtAgo } from '../format';
-import { useNow, useReloadOn } from '../hooks';
+import { api as plainApi } from '../api';
+import { fmtAgo, fmtTime } from '../format';
+import { useApi, useNow, useReloadOn } from '../hooks';
 import { useProject, useProjectApi, useScopedApi } from '../project';
 import { Link } from '../router';
 import { authorText } from './wiki-review';
@@ -207,6 +208,8 @@ export function WikiFeedbackPage() {
         </label>
       </div>
 
+      <DriveExport now={now} />
+
       <section className="card" aria-labelledby="fb-h">
         <h2 id="fb-h">
           Entries{list.data ? ` (${list.data.total})` : ''}
@@ -275,6 +278,109 @@ export function WikiFeedbackPage() {
 }
 
 /** One entry: its report, its items (opening in the reader), its notes, and the owner's note and status. */
+/** OPS5 (ADR 0148): what the off-site runner uploads, from the feedback log, for build sessions. */
+interface ExportPayload {
+  enabled: boolean;
+  folder: string;
+  file: string;
+  written: boolean;
+  pendingWrite: boolean;
+  link: string | null;
+  uploadRequested: boolean;
+  state: {
+    writtenAt: number | null;
+    uploadedAt: number | null;
+    attemptedAt: number | null;
+    driveFolder: string | null;
+    error: string | null;
+    errorAt: number | null;
+  };
+  drive: { ready: boolean; connection: string; missing: string[]; brokenReason: string | null };
+}
+
+/**
+ * OPS5 (ADR 0148): the log on Google Drive. The bridge keeps it as one Markdown file; the off-site runner uploads it when
+ * it changes, so build sessions read the entries a brief names there. The link, the last upload, "Upload now" and any
+ * error; when Drive is not connected, a pointer to the Off-site copy page.
+ */
+function DriveExport({ now }: { now: number }) {
+  const x = useApi<ExportPayload>('/wiki/feedback/export');
+  useReloadOn(['wiki'], x.reload, 2000);
+  const { run, busy } = useAction();
+  const d = x.data;
+  const upload = async () => {
+    const r = await run(
+      () => plainApi.post<{ message: string }>('/wiki/feedback/export/upload', { confirm: true }),
+      'Upload requested: the off-site runner sends it within a minute or so.',
+    );
+    if (r) x.reload();
+  };
+  return (
+    <section className="card" aria-labelledby="fb-drive-h" data-testid="feedback-drive">
+      <h2 id="fb-drive-h">On Google Drive, for build sessions</h2>
+      {x.error && <ErrorNote error={x.error} onRetry={x.reload} />}
+      {!d && !x.error && <Loading />}
+      {d && !d.enabled && (
+        <p className="muted" data-testid="drive-off">
+          Off (FEEDBACK_DRIVE_EXPORT on the <Link to="/settings">Settings</Link> page): the file is no longer
+          written or uploaded, and stays where it is.
+        </p>
+      )}
+      {d && d.enabled && !d.drive.ready && (
+        <p className="note note-warn" data-testid="drive-not-connected">
+          Google Drive is not connected
+          {d.drive.connection === 'broken' && d.drive.brokenReason ? ` (${d.drive.brokenReason})` : ''}, so
+          the log is not uploaded. Connect it on the <Link to="/offsite">Off-site copy</Link> page.
+        </p>
+      )}
+      {d && d.enabled && (
+        <>
+          <dl className="facts">
+            <dt>The file</dt>
+            <dd data-testid="drive-link">
+              {d.link ? (
+                <a href={d.link} target="_blank" rel="noreferrer">
+                  {d.state.driveFolder ?? d.folder}/{d.file}
+                </a>
+              ) : (
+                `Not uploaded yet (it goes to “${d.folder}/${d.file}”).`
+              )}
+            </dd>
+            <dt>Last uploaded</dt>
+            <dd data-testid="drive-uploaded">
+              {d.state.uploadedAt
+                ? `${fmtTime(d.state.uploadedAt)} (${fmtAgo(d.state.uploadedAt, now)})`
+                : 'Never.'}
+            </dd>
+            <dt>Last written here</dt>
+            <dd>
+              {d.state.writtenAt
+                ? `${fmtTime(d.state.writtenAt)} (${fmtAgo(d.state.writtenAt, now)})`
+                : 'Not yet.'}
+              {d.pendingWrite ? ' A change is waiting to be written (within a minute).' : ''}
+            </dd>
+          </dl>
+          {d.state.error && (
+            <p className="note note-bad" role="alert" data-testid="drive-error">
+              The last upload failed{d.state.errorAt ? ` (${fmtTime(d.state.errorAt)})` : ''}: {d.state.error}
+            </p>
+          )}
+          <div className="actions">
+            <Button
+              busy={busy}
+              disabled={!d.drive.ready || d.uploadRequested}
+              onClick={() => void upload()}
+              data-testid="drive-upload"
+            >
+              {d.uploadRequested ? 'Upload requested' : 'Upload now'}
+            </Button>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
 function Detail(props: { entry: string; now: number; onChanged: () => void }) {
   const e = useScopedApi<Entry>(`/wiki/feedback/${props.entry}`);
   useReloadOn(['wiki'], e.reload, 500);

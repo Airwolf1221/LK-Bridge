@@ -6,7 +6,8 @@
  * starts the service again while a file exists).
  *
  * Kinds: `copy` ("Copy now", or after a nightly full snapshot), `verify` ("Verify now"), `delete_folder` (an old Drive
- * folder the owner chose to delete). No request ever carries a secret.
+ * folder the owner chose to delete), `feedback_upload` (OPS5, ADR 0148: "Upload now" on the Feedback page, the feedback
+ * log's export uploaded at once). No request ever carries a secret.
  */
 import { randomBytes } from 'node:crypto';
 import { chmod, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
@@ -14,7 +15,7 @@ import { dirname, join } from 'node:path';
 import * as z from 'zod';
 
 export const requestSchema = z.object({
-  kind: z.enum(['copy', 'verify', 'delete_folder']),
+  kind: z.enum(['copy', 'verify', 'delete_folder', 'feedback_upload']),
   trigger: z.enum(['request', 'after_full']).default('request'),
   generation: z.number().int().min(1).optional(),
   at: z.number().int(),

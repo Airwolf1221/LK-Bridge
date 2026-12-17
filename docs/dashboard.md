@@ -1331,6 +1331,13 @@ content, so you can note and set statuses while the wiki is a shadow too. It upd
   change names the revision that settled it.
 - **Copy for a build brief** (`POST /api/admin/wiki/feedback/brief`, `{entries}`): the chosen entries (or all shown) as
   Markdown, copied to the clipboard.
+- **On Google Drive, for build sessions** (OPS5, [ADR 0148](adr/0148-ops5-the-feedback-log-on-google-drive.md);
+  `GET /api/admin/wiki/feedback/export`): the bridge keeps the whole log as `LK-Bridge feedback log.md` (rewritten
+  within a minute of a change), and the off-site runner uploads it, when it has changed, to the Drive folder
+  `FEEDBACK_DRIVE_FOLDER` ("LK-Bridge feedback"), its own and never the encrypted copy's. The card shows the file's link,
+  when it was last uploaded and written, and the last error in plain words. **Upload now**
+  (`POST /api/admin/wiki/feedback/export/upload`) asks the runner to upload at once. While Google Drive is not connected
+  it says so and links to the Off-site copy page; with `FEEDBACK_DRIVE_EXPORT` off it says so.
 
 ## Off-site copy (v2 E1b)
 
