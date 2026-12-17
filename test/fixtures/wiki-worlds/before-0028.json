@@ -1,0 +1,620 @@
+{
+ "name": "before-0028",
+ "about": "the fixture imported at every schema of W5c.2 but 0028 (migration-0028)",
+ "slug": "arkona",
+ "schema": [
+  "0001",
+  "0002",
+  "0003",
+  "0004",
+  "0005",
+  "0006",
+  "0007",
+  "0008",
+  "0009",
+  "0010",
+  "0011",
+  "0012",
+  "0013",
+  "0014",
+  "0015",
+  "0016",
+  "0017",
+  "0018",
+  "0019",
+  "0020",
+  "0021",
+  "0022",
+  "0023",
+  "0024",
+  "0025",
+  "0026",
+  "0027",
+  "0030",
+  "0031"
+ ],
+ "report": {
+  "wiki": "arkona",
+  "project": "arkona",
+  "kind": "full",
+  "startedAt": "2026-12-17T17:17:01.813Z",
+  "finishedAt": "2026-12-17T17:17:01.849Z",
+  "ms": 36,
+  "createdWiki": true,
+  "snapshot": {
+   "base": "20261210T000000Z-full-000000",
+   "newest": "20261210T000000Z-full-000000",
+   "changes": 0,
+   "takenAt": "2026-12-12T00:00:00.000Z"
+  },
+  "pages": {
+   "total": 23,
+   "byDisposition": {
+    "root": 1,
+    "navigation": 5,
+    "index": 2,
+    "canon": 8,
+    "generated": 1,
+    "working": 1,
+    "archived": 2,
+    "legacy": 2,
+    "governance": 1
+   }
+  },
+  "notImported": [
+   {
+    "disposition": "archived",
+    "reason": "Archived",
+    "count": 2,
+    "pages": [
+     "[BARC] Old Mehrana Notes",
+     "[INDEX] Archived"
+    ]
+   },
+   {
+    "disposition": "generated",
+    "reason": "a Chronology Reference: generated from the chronology, not imported (its timeline events are)",
+    "count": 1,
+    "pages": [
+     "[BSRC] Fifth Age Chronology - Chronology Reference"
+    ]
+   },
+   {
+    "disposition": "legacy",
+    "reason": "in the Legacy Canon Archive",
+    "count": 2,
+    "pages": [
+     "[BSRC] The Old Canon",
+     "[INDEX] Legacy Canon Archive"
+    ]
+   },
+   {
+    "disposition": "navigation",
+    "reason": "a [NAV] index",
+    "count": 1,
+    "pages": [
+     "[NAV] Guides"
+    ]
+   },
+   {
+    "disposition": "navigation",
+    "reason": "an index none of whose pages says it is about it (it groups them)",
+    "count": 2,
+    "pages": [
+     "[INDEX] Events",
+     "[INDEX] Polities"
+    ]
+   },
+   {
+    "disposition": "navigation",
+    "reason": "the root index of the registry type Character",
+    "count": 1,
+    "pages": [
+     "[INDEX] Characters"
+    ]
+   },
+   {
+    "disposition": "navigation",
+    "reason": "the Working area’s index",
+    "count": 1,
+    "pages": [
+     "[INDEX] Working"
+    ]
+   },
+   {
+    "disposition": "root",
+    "reason": "the AI REPOSITORY’s root: navigation",
+    "count": 1,
+    "pages": [
+     "AI REPOSITORY"
+    ]
+   }
+  ],
+  "unclassified": [
+   {
+    "page": "[BSRC] Mysterious Thing",
+    "why": "no Reference Type, and no registry type above it"
+   }
+  ],
+  "unknownReferenceTypes": {},
+  "enrichment": [],
+  "types": [
+   "character: a draft version with the fields the import needs",
+   "incarnation: a draft version with the fields the import needs",
+   "polity: a draft version with the fields the import needs",
+   "place: a draft version with the fields the import needs",
+   "office: a draft version with the fields the import needs",
+   "relationship: a draft version with the fields the import needs",
+   "event: a draft version with the fields the import needs",
+   "institution: a draft version with the fields the import needs",
+   "artefact: a draft version with the fields the import needs",
+   "culture: a draft version",
+   "religion: a draft version",
+   "magic: a draft version",
+   "technology: a draft version",
+   "programme: a draft version",
+   "equipment: a draft version",
+   "material: a draft version",
+   "law: a draft version",
+   "species: a draft version",
+   "creature: a draft version",
+   "condition: a draft version",
+   "ceremony: a draft version",
+   "unclassified: a draft version",
+   "vessel: a draft version",
+   "image: a draft version",
+   "outfit: a draft version"
+  ],
+  "entities": {
+   "created": 10,
+   "written": 10,
+   "updated": 0,
+   "unchanged": 0,
+   "byType": {
+    "character": 2,
+    "relationship": 1,
+    "polity": 1,
+    "event": 4,
+    "place": 1,
+    "unclassified": 1
+   }
+  },
+  "documents": {
+   "total": 9,
+   "deleted": 0
+  },
+  "blocks": {
+   "total": 23,
+   "written": 23,
+   "reborn": 0
+  },
+  "links": 2,
+  "typedLinks": {
+   "collections": 2,
+   "items": 2,
+   "byRel": {
+    "depends_on": 1,
+    "related": 1
+   },
+   "toDocuments": 0,
+   "toView": 0,
+   "unknownTitles": {},
+   "unresolved": [],
+   "self": 0,
+   "duplicates": 0
+  },
+  "tags": {
+   "source": {
+    "tree": 0,
+    "snapshot": 23
+   },
+   "groups": {},
+   "imported": 0,
+   "entities": 0,
+   "notBackedByFact": [],
+   "typeDisagrees": [],
+   "skippedPages": 0
+  },
+  "collections": {
+   "converted": 0,
+   "items": 0,
+   "navigation": {}
+  },
+  "wikiDocuments": [
+   {
+    "kind": "governance",
+    "name": "Source Formatting",
+    "folder": "",
+    "page": "Repository Governance",
+    "tab": "Source Formatting"
+   },
+   {
+    "kind": "governance",
+    "name": "Tagging Standard",
+    "folder": "",
+    "page": "Repository Governance",
+    "tab": "Tagging Standard"
+   }
+  ],
+  "unlistedTabs": [],
+  "eventPairs": [],
+  "governance": [
+   "Source Formatting",
+   "Tagging Standard"
+  ],
+  "working": [
+   {
+    "page": "[BWRK] Mehrana al-Khalid - Personality & Lifestyle",
+    "subject": "Mehrana al-Khalid"
+   }
+  ],
+  "drafts": 1,
+  "content": {
+   "notImported": [
+    {
+     "page": "[BSRC] Mehrana al-Khalid - Character Core",
+     "kind": "embed",
+     "reason": "an embedded player: the wiki has no embed block yet (W4 decides)",
+     "count": 1
+    },
+    {
+     "page": "[BSRC] Mehrana al-Khalid - Character Core",
+     "kind": "unsupported",
+     "reason": "content the LegendKeeper API cannot show (kept in LegendKeeper)",
+     "count": 1
+    }
+   ],
+   "droppedMarks": {
+    "colour": 1
+   },
+   "flattened": {},
+   "mergedCells": 1,
+   "images": 1,
+   "links": 1,
+   "pageLinks": 1,
+   "viewLinks": 0,
+   "proseAddresses": 0
+  },
+  "sidebarImages": [
+   {
+    "page": "[BSRC] Mehrana al-Khalid - Character Core",
+    "asset": null,
+    "local": false
+   }
+  ],
+  "images": {
+   "inDocuments": 1,
+   "inSidebars": 1,
+   "library": 1
+  },
+  "identity": {
+   "rulings": [],
+   "candidates": []
+  },
+  "grouping": {
+   "rejoined": [],
+   "likelySplits": [],
+   "joins": [],
+   "declined": [],
+   "rulings": [],
+   "types": [
+    {
+     "referenceType": "Character Biography",
+     "defines": false,
+     "source": "pack",
+     "why": "the pack: a Character's document (only its identity Reference Types define one)"
+    },
+    {
+     "referenceType": "Character Core",
+     "defines": true,
+     "source": "pack",
+     "why": "the pack: a character identity Reference Type"
+    },
+    {
+     "referenceType": "Map Reference",
+     "defines": true,
+     "source": "import",
+     "why": "the import: 1 of its 1 pages stand as an entity's own page, 0 are further documents of an entity"
+    },
+    {
+     "referenceType": "Polity Reference",
+     "defines": true,
+     "source": "import",
+     "why": "the import: 1 of its 1 pages stand as an entity's own page, 0 are further documents of an entity"
+    }
+   ]
+  },
+  "relationships": {
+   "short": []
+  },
+  "questions": {
+   "created": 0,
+   "pages": []
+  },
+  "points": {
+   "created": 0,
+   "pages": []
+  },
+  "mentions": {
+   "total": 4,
+   "resolved": 3,
+   "unresolved": [
+    {
+     "page": "[BSRC] Mehrana al-Khalid - Character Core",
+     "words": "old notes",
+     "target": "[BARC] Old Mehrana Notes (archived)",
+     "why": "target not imported (archived)"
+    }
+   ]
+  },
+  "facts": {
+   "mapped": 4,
+   "written": 12,
+   "structure": 17,
+   "unestablished": 1,
+   "dropped": {},
+   "unknownFields": {},
+   "unmapped": [],
+   "identityCopies": {
+    "dropped": 0,
+    "placeholders": 0,
+    "deferrals": 0,
+    "disagree": [],
+    "notCompared": [],
+    "grouped": [],
+    "enrichment": []
+   }
+  },
+  "lifeDates": {
+   "imported": 2,
+   "conflicting": [],
+   "unreadable": [],
+   "legacy": [
+    {
+     "subject": "Tarek Voss",
+     "kind": "birth",
+     "converted": "3E 200 → 4A 200"
+    }
+   ],
+   "gaps": 0,
+   "other": [
+    {
+     "kind": "identity",
+     "count": 1
+    }
+   ]
+  },
+  "names": {
+   "former": 1
+  },
+  "events": {
+   "total": 3,
+   "dated": 2,
+   "undated": [
+    {
+     "event": "An undated rumour",
+     "why": "no date"
+    }
+   ],
+   "fromTableRows": 0,
+   "placeholders": 0
+  },
+  "rulings": {
+   "imported": 2,
+   "skipped": []
+  },
+  "retired": 1,
+  "revisions": 13,
+  "failures": [],
+  "retried": [],
+  "redirected": 0,
+  "drift": [],
+  "warnings": [],
+  "plan": {
+   "pages": 23,
+   "dispositions": {
+    "root": {
+     "count": 1,
+     "examples": [
+      "AI REPOSITORY"
+     ]
+    },
+    "navigation": {
+     "count": 5,
+     "examples": [
+      "[INDEX] Characters",
+      "[INDEX] Polities",
+      "[INDEX] Events",
+      "[INDEX] Working",
+      "[NAV] Guides"
+     ]
+    },
+    "index": {
+     "count": 2,
+     "examples": [
+      "[INDEX] Mehrana al-Khalid",
+      "[INDEX] Tarek Voss"
+     ]
+    },
+    "canon": {
+     "count": 8,
+     "examples": [
+      "[BSRC] Mehrana al-Khalid - Character Core",
+      "[BSRC] Mehrana al-Khalid - Biography",
+      "[BSRC] Mehrana al-Khalid & Tarek Voss - Relationship",
+      "[BSRC] Tarek Voss - Character Core",
+      "[BSRC] Kingdom of Ashar - Polity Reference"
+     ]
+    },
+    "generated": {
+     "count": 1,
+     "examples": [
+      "[BSRC] Fifth Age Chronology - Chronology Reference"
+     ]
+    },
+    "working": {
+     "count": 1,
+     "examples": [
+      "[BWRK] Mehrana al-Khalid - Personality & Lifestyle"
+     ]
+    },
+    "archived": {
+     "count": 2,
+     "examples": [
+      "[INDEX] Archived",
+      "[BARC] Old Mehrana Notes"
+     ]
+    },
+    "legacy": {
+     "count": 2,
+     "examples": [
+      "[INDEX] Legacy Canon Archive",
+      "[BSRC] The Old Canon"
+     ]
+    },
+    "governance": {
+     "count": 1,
+     "examples": [
+      "Repository Governance"
+     ]
+    }
+   },
+   "types": {
+    "none": {
+     "count": 11,
+     "examples": [
+      "AI REPOSITORY",
+      "[INDEX] Characters",
+      "[INDEX] Polities",
+      "[INDEX] Events",
+      "[INDEX] Working"
+     ]
+    },
+    "character": {
+     "count": 6,
+     "examples": [
+      "[INDEX] Mehrana al-Khalid",
+      "[BSRC] Mehrana al-Khalid - Character Core",
+      "[BSRC] Mehrana al-Khalid - Biography",
+      "[INDEX] Tarek Voss",
+      "[BSRC] Tarek Voss - Character Core"
+     ]
+    },
+    "relationship": {
+     "count": 1,
+     "examples": [
+      "[BSRC] Mehrana al-Khalid & Tarek Voss - Relationship"
+     ]
+    },
+    "polity": {
+     "count": 1,
+     "examples": [
+      "[BSRC] Kingdom of Ashar - Polity Reference"
+     ]
+    },
+    "event": {
+     "count": 1,
+     "examples": [
+      "[BSRC] Battle of Red Ford - Conflict Reference"
+     ]
+    },
+    "generated": {
+     "count": 1,
+     "examples": [
+      "[BSRC] Fifth Age Chronology - Chronology Reference"
+     ]
+    },
+    "place": {
+     "count": 1,
+     "examples": [
+      "[BSRC] Reading Guide"
+     ]
+    },
+    "unclassified": {
+     "count": 1,
+     "examples": [
+      "[BSRC] Mysterious Thing"
+     ]
+    }
+   },
+   "table": {
+    "root": {
+     "none": 1
+    },
+    "navigation": {
+     "none": 5
+    },
+    "index": {
+     "character": 2
+    },
+    "canon": {
+     "character": 3,
+     "relationship": 1,
+     "polity": 1,
+     "event": 1,
+     "place": 1,
+     "unclassified": 1
+    },
+    "generated": {
+     "generated": 1
+    },
+    "working": {
+     "character": 1
+    },
+    "archived": {
+     "none": 2
+    },
+    "legacy": {
+     "none": 2
+    },
+    "governance": {
+     "none": 1
+    }
+   },
+   "entities": {
+    "total": 7,
+    "byType": {
+     "character": 2,
+     "relationship": 1,
+     "polity": 1,
+     "event": 1,
+     "place": 1,
+     "unclassified": 1
+    }
+   },
+   "events": {
+    "total": 3,
+    "dated": 2,
+    "fromTableRows": 0,
+    "placeholders": 0
+   },
+   "governance": [
+    {
+     "page": "Repository Governance",
+     "id": "gov",
+     "claimedBy": {
+      "id": "gov",
+      "name": "Repository Governance",
+      "how": "itself",
+      "tabs": null
+     }
+    }
+   ]
+  },
+  "refused": [],
+  "narrative": {
+   "stories": 0,
+   "acts": 0,
+   "plans": 0,
+   "chapters": 0,
+   "lifeMaps": 0,
+   "unstructured": []
+  },
+  "containment": {
+   "derived": 0,
+   "given": 0,
+   "examples": []
+  }
+ },
+ "images": []
+}

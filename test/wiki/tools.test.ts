@@ -7,10 +7,8 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import type { McpToolProvider } from '../../src/mcp/server.js';
 import type { ToolDeps } from '../../src/mcp/tools/shape.js';
 import { WIKI_READ_MAX_CHARS, wikiTools } from '../../src/mcp/tools/wiki.js';
-import { runImport } from '../../src/wiki/import/importer.js';
-import { BridgeReader } from '../../src/wiki/import/source.js';
 import { WikiService } from '../../src/wiki/service.js';
-import { buildFixture, PROJECT } from './import/fixture.js';
+import { frozenWiki, PROJECT } from './frozen/worlds.js';
 
 const deps = {
   selector: { select: () => ({ ok: true, project: { id: PROJECT, name: 'arkona', isDefault: true } }) },
@@ -20,10 +18,8 @@ const deps = {
 let svc: WikiService;
 let tools: Map<string, McpToolProvider>;
 
-beforeAll(async () => {
-  const f = buildFixture();
-  svc = WikiService.open(':memory:');
-  await runImport(svc, new BridgeReader(f.db), f.world, { wiki: 'arkona' });
+beforeAll(() => {
+  svc = frozenWiki('fixture');
   tools = new Map(wikiTools(deps, () => svc).map((t) => [t.name, t]));
 });
 
@@ -227,48 +223,10 @@ describe('wiki_read on a block larger than a page (W2a.1)', () => {
   // The real data has single blocks of up to 203,688 characters (a table): never served whole.
   const ROWS = 2_000;
   let big: Map<string, McpToolProvider>;
-  beforeAll(async () => {
-    const cell = (id: string, text: string) => ({
-      id,
-      kind: 'tableCell',
-      ...(id.startsWith('h') ? { header: true } : {}),
-      children: [{ id: `${id}p`, kind: 'paragraph', content: [{ text }] }],
-    });
-    const rows = [
-      { id: 'hr', kind: 'tableRow', children: [cell('h1', 'Event'), cell('h2', 'Date')] },
-      ...Array.from({ length: ROWS }, (_, i) => ({
-        id: `r${i}`,
-        kind: 'tableRow',
-        children: [
-          cell(`r${i}a`, `Row ${i + 1}: ${'a long description of what happened '.repeat(2)}`),
-          cell(`r${i}b`, `5A ${i}`),
-        ],
-      })),
-    ];
-    const f = buildFixture({
-      specs: [
-        { id: 'root', parentId: null, name: 'AI REPOSITORY' },
-        {
-          id: 'big',
-          parentId: 'root',
-          name: '[BSRC] Big Ledger',
-          docs: [
-            {
-              id: 'd-big',
-              name: 'Main',
-              blocks: [
-                { id: 'before', kind: 'paragraph', content: [{ text: 'Before the table.' }] },
-                { id: 'tbl', kind: 'table', children: rows },
-                { id: 'long', kind: 'paragraph', content: [{ text: 'word '.repeat(5_000) }] },
-                { id: 'after', kind: 'paragraph', content: [{ text: 'After it all.' }] },
-              ],
-            },
-          ],
-        },
-      ],
-    });
-    const s = WikiService.open(':memory:');
-    await runImport(s, new BridgeReader(f.db), f.world, { wiki: 'arkona' });
+  beforeAll(() => {
+    // W7a.1 (ADR 0145): the frozen `big-ledger` world: a table of ROWS rows under its head, and a block of 25,000
+    // characters, as the import made them.
+    const s = frozenWiki('big-ledger');
     big = new Map(wikiTools(deps, () => s).map((t) => [t.name, t]));
   });
   const read = async (args: Record<string, unknown>) => {

@@ -10,16 +10,15 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { importLkMaps, MAP_IMPORT } from '../../src/wiki/maps/lk-import.js';
+import { MAP_IMPORT } from '../../src/wiki/maps/lk-import.js';
 import { tileDirOf, tileUrlOf } from '../../src/wiki/maps/tiles.js';
-import { PROJECT } from '../wiki/import/fixture.js';
-import { importedMapWorld, type MapWorld } from '../wiki/maps/map-world.js';
+import { mapWorld, type FrozenMapWorld } from '../wiki/maps/map-world.js';
 import { startAdminStack, type AdminStack } from './helpers.js';
 
 const R = '/api/admin/wiki/read';
 const imageDir = mkdtempSync(join(tmpdir(), 'lkb-w5c1-maps-'));
 let stack: AdminStack;
-let w: MapWorld;
+let w: FrozenMapWorld;
 let mapUid: string;
 
 beforeAll(async () => {
@@ -27,8 +26,7 @@ beforeAll(async () => {
     env: { WIKI_ENABLED: 'true', WIKI_MODE: 'primary', WIKI_IMAGE_DIR: imageDir },
   });
   const name = stack.runtime.projects.agentDefault().name;
-  w = await importedMapWorld({ wiki: name, dir: imageDir });
-  await importLkMaps(w.svc, name, w.f.world, PROJECT);
+  w = mapWorld({ wiki: name, dir: imageDir });
   mapUid = w.svc.db
     .prepare<[], { uid: string }>(
       "SELECT uid FROM entities WHERE type_key = 'map' AND display_name = 'Ranalore - Map'",

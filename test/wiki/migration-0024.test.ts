@@ -4,33 +4,22 @@
  * was, with the new provenance columns empty (the owner's and the LegendKeeper import's batches have no agent, host or
  * credit), and an agent's batch can then record them. Nothing needs a re-import.
  */
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, it } from 'vitest';
 import { runMigrations } from '../../src/db/migrate.js';
-import { openDatabase } from '../../src/db/open.js';
-import { WIKI_APPLICATION_ID, wikiMigrationsDir } from '../../src/wiki/db.js';
-import { runImport } from '../../src/wiki/import/importer.js';
-import { BridgeReader } from '../../src/wiki/import/source.js';
+import { wikiMigrationsDir } from '../../src/wiki/db.js';
 import { WikiService } from '../../src/wiki/service.js';
-import { buildFixture } from './import/fixture.js';
+import { frozenDb } from './frozen/worlds.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'wiki-0024-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-it('keeps every image batch and item of an imported wiki, then records an agent’s provenance', async () => {
-  const before = join(dir, 'before');
-  mkdirSync(before);
-  for (const f of readdirSync(wikiMigrationsDir()).filter((f) => /^\d{4}_.*\.sql$/.test(f) && f < '0024'))
-    copyFileSync(join(wikiMigrationsDir(), f), join(before, f));
-  const db = openDatabase(join(dir, 'wiki.db'), { allowWiki: true });
-  db.pragma(`application_id = ${WIKI_APPLICATION_ID}`);
-  runMigrations(db, before);
-
+it('keeps every image batch and item of an imported wiki, then records an agent’s provenance', () => {
+  // W7a.1 (ADR 0145): the fixture world as the import made it at this schema, frozen (before-0024).
+  const db = frozenDb('before-0024', { path: join(dir, 'wiki.db') });
   const svc = new WikiService(db);
-  const f = buildFixture();
-  await runImport(svc, new BridgeReader(f.db), f.world, { wiki: 'arkona', guard: false });
   const w = svc.wiki('arkona');
   const ent = db.prepare<[], { id: number }>('SELECT id FROM entities ORDER BY id LIMIT 1').get()!.id;
   db.prepare(

@@ -6,21 +6,18 @@
  * undo it. Reproduced and retested keep working as before. A `duplicate` names the entry it duplicates. Migration 0021
  * carries every entry, note and item of the log forward on the imported fixture world.
  */
-import { cpSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../src/db/migrate.js';
-import { openDatabase } from '../../src/db/open.js';
 import type { McpToolProvider } from '../../src/mcp/server.js';
 import type { ToolDeps } from '../../src/mcp/tools/shape.js';
 import { WIKI_GUIDE, wikiWriteTools } from '../../src/mcp/tools/wiki-write.js';
-import { WIKI_APPLICATION_ID, wikiMigrationsDir } from '../../src/wiki/db.js';
+import { wikiMigrationsDir } from '../../src/wiki/db.js';
 import { Feedback, type FeedbackReport } from '../../src/wiki/feedback.js';
-import { runImport } from '../../src/wiki/import/importer.js';
-import { BridgeReader } from '../../src/wiki/import/source.js';
 import { WikiService } from '../../src/wiki/service.js';
-import { buildFixture } from './import/fixture.js';
+import { frozenDb } from './frozen/worlds.js';
 import { importTypedWiki, WIKI } from './helpers.js';
 
 const AGENT = { author: 'mcp:Claude desktop/writer' };
@@ -212,19 +209,11 @@ describe('migration 0021 carries the log forward', () => {
   const dir = mkdtempSync(join(tmpdir(), 'wiki-0021-'));
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-  it('rebuilds the log’s tables for duplicate on the imported fixture world, every entry, note and item kept', async () => {
-    // The wiki at schema 0020, exactly: its migrations up to 0020 only.
-    const old = join(dir, 'migrations');
-    cpSync(wikiMigrationsDir(), old, { recursive: true });
-    for (const f of readdirSync(old)) if (f >= '0021') rmSync(join(old, f));
-    const db = openDatabase(join(dir, 'wiki.db'), { allowWiki: true });
-    db.pragma(`application_id = ${WIKI_APPLICATION_ID}`);
-    runMigrations(db, `${old}/`);
-    // W4g.2 (ADR 0138): the side columns of 0023, which today's code writes as it imports.
-    db.exec('ALTER TABLE facts ADD COLUMN side_text TEXT; ALTER TABLE facts ADD COLUMN side_entity INTEGER;');
+  it('rebuilds the log’s tables for duplicate on the imported fixture world, every entry, note and item kept', () => {
+    // W7a.1 (ADR 0145): the fixture world as the import made it at schema 0020, exactly (with 0023's side columns,
+    // which the import wrote), frozen.
+    const db = frozenDb('before-0021', { path: join(dir, 'wiki.db') });
     const svc = new WikiService(db);
-    const f = buildFixture();
-    await runImport(svc, new BridgeReader(f.db), f.world, { wiki: 'arkona', guard: false });
     const ins = db.prepare(
       `INSERT INTO feedback (wiki_id, number, title, kind, severity, status, tool, report, fixed_in, author, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,

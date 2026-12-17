@@ -13,11 +13,9 @@ import type { McpToolProvider } from '../../src/mcp/server.js';
 import type { ToolDeps } from '../../src/mcp/tools/shape.js';
 import { wikiTools } from '../../src/mcp/tools/wiki.js';
 import { WIKI_GUIDE, wikiWriteTools } from '../../src/mcp/tools/wiki-write.js';
-import { runImport } from '../../src/wiki/import/importer.js';
-import { BridgeReader } from '../../src/wiki/import/source.js';
 import { questionsTab } from '../../src/wiki/reader.js';
-import { WikiService } from '../../src/wiki/service.js';
-import { buildFixture, PROJECT } from './import/fixture.js';
+import type { WikiService } from '../../src/wiki/service.js';
+import { frozenWiki, PROJECT } from './frozen/worlds.js';
 
 const deps = {
   selector: { select: () => ({ ok: true, project: { id: PROJECT, name: 'arkona', isDefault: true } }) },
@@ -30,11 +28,9 @@ let dir: string;
 let svc: WikiService;
 let tools: Map<string, McpToolProvider>;
 
-beforeAll(async () => {
+beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), 'w4c6-'));
-  const f = buildFixture();
-  svc = WikiService.open(join(dir, 'wiki.db'));
-  await runImport(svc, new BridgeReader(f.db), f.world, { wiki: 'arkona' });
+  svc = frozenWiki('fixture', { path: join(dir, 'wiki.db') });
   const primary = { mode: 'primary' as const };
   tools = new Map(
     [...wikiTools(deps, () => svc, primary), ...wikiWriteTools(deps, () => svc, primary)].map((t) => [

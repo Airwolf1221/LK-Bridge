@@ -11,10 +11,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { McpToolProvider } from '../../../src/mcp/server.js';
 import type { ToolDeps } from '../../../src/mcp/tools/shape.js';
 import { wikiWriteTools } from '../../../src/mcp/tools/wiki-write.js';
-import { importLkMaps } from '../../../src/wiki/maps/lk-import.js';
 import { travelText } from '../../../src/wiki/maps/agent.js';
-import { PROJECT } from '../import/fixture.js';
-import { importedMapWorld, WIKI, type MapWorld } from './map-world.js';
+import { PROJECT } from '../frozen/worlds.js';
+import { mapWorld, WIKI, type FrozenMapWorld } from './map-world.js';
 
 const deps = {
   selector: { select: () => ({ ok: true, project: { id: PROJECT, name: 'arkona', isDefault: true } }) },
@@ -22,13 +21,12 @@ const deps = {
 } as unknown as ToolDeps;
 const CTX = { principal: { principalId: 'grant_1', profile: 'writer', label: 'Claude desktop' } } as never;
 
-let w: MapWorld;
+let w: FrozenMapWorld;
 let tool: McpToolProvider;
 const MAP = 'Ranalore - Map';
 
-beforeAll(async () => {
-  w = await importedMapWorld();
-  await importLkMaps(w.svc, WIKI, w.f.world, PROJECT);
+beforeAll(() => {
+  w = mapWorld();
   tool = wikiWriteTools(deps, () => w.svc, { mode: 'primary' }).find((t) => t.name === 'wiki_map')!;
 });
 afterAll(() => {

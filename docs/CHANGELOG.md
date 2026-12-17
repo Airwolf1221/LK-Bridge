@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased — W7a.1 The test worlds, frozen
+
+The first step of retiring the LegendKeeper-era code ([ADR 0145](adr/0145-w7a-retiring-the-legendkeeper-era-code.md)):
+the tests stop needing the importer, so it can go.
+
+- **Nothing changes on the bridge.** This is a change to the tests: the worlds they built by running the one-off import
+  (and the map import) over a LegendKeeper snapshot are stored once, as the import made them, and each test opens its
+  world and migrates it forward as your wiki is migrated at each start. So every later migration is tested on
+  realistic data too.
+- **The plan for W7a** is in ADR 0145: what is kept for the LegendKeeper tie (W6), what goes now, what waits for W7b,
+  and how the removal is split into pull requests you can review.
+- **Deploy:** nothing to do. No migration, no new setting, no re-import.
+
 ## Unreleased — W5b.3 fix: the answers' pass on a real wiki
 
 The bridge starts again after W5b.3's deploy, and no start-up pass can hold it up unnoticed

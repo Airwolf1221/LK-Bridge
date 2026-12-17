@@ -9,24 +9,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, it } from 'vitest';
 import { runMigrations } from '../../src/db/migrate.js';
-import { openDatabase } from '../../src/db/open.js';
-import { WIKI_APPLICATION_ID, wikiMigrationsDir } from '../../src/wiki/db.js';
+import { wikiMigrationsDir } from '../../src/wiki/db.js';
 import { Feedback } from '../../src/wiki/feedback.js';
-import { runImport } from '../../src/wiki/import/importer.js';
-import { BridgeReader } from '../../src/wiki/import/source.js';
 import { WikiService } from '../../src/wiki/service.js';
-import { buildFixture } from './import/fixture.js';
+import { frozenDb } from './frozen/worlds.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'wiki-0019-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-it('adds the feedback log, empty, carrying every record forward', async () => {
-  const db = openDatabase(join(dir, 'wiki.db'), { allowWiki: true });
-  db.pragma(`application_id = ${WIKI_APPLICATION_ID}`);
+it('adds the feedback log, empty, carrying every record forward', () => {
+  // W7a.1 (ADR 0145): the fixture world as the import made it, frozen, migrated forward.
+  const db = frozenDb('fixture', { path: join(dir, 'wiki.db') });
   runMigrations(db, wikiMigrationsDir());
   const svc = new WikiService(db);
-  const f = buildFixture();
-  await runImport(svc, new BridgeReader(f.db), f.world, { wiki: 'arkona', guard: false });
   const wikiId = svc.wiki('arkona').id;
   const entity = db.prepare<[], { id: number }>('SELECT id FROM entities ORDER BY id LIMIT 1').get()!.id;
   const run = Number(

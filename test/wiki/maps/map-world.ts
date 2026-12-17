@@ -25,6 +25,7 @@ import { runImport } from '../../../src/wiki/import/importer.js';
 import type { ImportReport } from '../../../src/wiki/import/report.js';
 import { BridgeReader } from '../../../src/wiki/import/source.js';
 import { WikiService } from '../../../src/wiki/service.js';
+import { frozenWiki, worldFor } from '../frozen/worlds.js';
 import { buildFixture, entryOf, pageSpecs, type Built, type PageSpec } from '../import/fixture.js';
 
 export const WIKI = 'arkona';
@@ -372,4 +373,22 @@ export async function importedMapWorld(
     imageDir: dir,
   });
   return { f, svc, dir, imported, bytes };
+}
+
+/** W7a.1 (ADR 0145): a map world opened from its frozen file, its maps already imported. */
+export interface FrozenMapWorld {
+  readonly svc: WikiService;
+  /** The wiki's image directory, holding the world's images. */
+  readonly dir: string;
+}
+
+/**
+ * The map world as the tests used it (the fixture imported with its images, then its maps imported from the
+ * snapshot), from the frozen `maps` world (or `maps-test`, as the admin stack's project `test`), its image files written
+ * to `dir` (a new directory by default).
+ */
+export function mapWorld(o: { dir?: string; wiki?: string } = {}): FrozenMapWorld {
+  const dir = o.dir ?? mkdtempSync(join(tmpdir(), 'lkb-wiki-maps-'));
+  const svc = frozenWiki(worldFor('maps', o.wiki ?? WIKI), { imageDir: dir });
+  return { svc, dir };
 }

@@ -1,0 +1,605 @@
+{
+ "name": "real-shaped",
+ "about": "the real-shaped world (test/wiki/import/realshape.ts) imported, for the round trips",
+ "slug": "arkona",
+ "schema": [
+  "0001",
+  "0002",
+  "0003",
+  "0004",
+  "0005",
+  "0006",
+  "0007",
+  "0008",
+  "0009",
+  "0010",
+  "0011",
+  "0012",
+  "0013",
+  "0014",
+  "0015",
+  "0016",
+  "0017",
+  "0018",
+  "0019",
+  "0020",
+  "0021",
+  "0022",
+  "0023",
+  "0024",
+  "0025",
+  "0026",
+  "0027",
+  "0028",
+  "0030",
+  "0031"
+ ],
+ "report": {
+  "wiki": "arkona",
+  "project": "arkona",
+  "kind": "full",
+  "startedAt": "2026-12-17T17:18:04.558Z",
+  "finishedAt": "2026-12-17T17:18:04.780Z",
+  "ms": 222,
+  "createdWiki": true,
+  "snapshot": {
+   "base": "20261210T000000Z-full-000000",
+   "newest": "20261210T000000Z-full-000000",
+   "changes": 0,
+   "takenAt": "2026-12-12T00:00:00.000Z"
+  },
+  "pages": {
+   "total": 114,
+   "byDisposition": {
+    "governance": 4,
+    "navigation": 4,
+    "index": 40,
+    "canon": 60,
+    "generated": 1,
+    "working": 1,
+    "archived": 2,
+    "legacy": 2
+   }
+  },
+  "notImported": [
+   {
+    "disposition": "archived",
+    "reason": "Archived",
+    "count": 2,
+    "pages": [
+     "[BARC] Old Notes",
+     "[INDEX] Archived"
+    ]
+   },
+   {
+    "disposition": "generated",
+    "reason": "the confirmed Universal Chronology: its tables are generated from the timelines, not imported (its timeline events are, and any table row with no timeline event)",
+    "count": 1,
+    "pages": [
+     "[BSRC] Universal Chronology"
+    ]
+   },
+   {
+    "disposition": "legacy",
+    "reason": "in the Legacy Canon Archive",
+    "count": 2,
+    "pages": [
+     "[BSRC] The Old Canon",
+     "[INDEX] Legacy Canon Archive"
+    ]
+   },
+   {
+    "disposition": "navigation",
+    "reason": "an index none of whose pages says it is about it (it groups them)",
+    "count": 2,
+    "pages": [
+     "[INDEX] Main CANON",
+     "[INDEX] Polities"
+    ]
+   },
+   {
+    "disposition": "navigation",
+    "reason": "the root index of the registry type Character",
+    "count": 1,
+    "pages": [
+     "[INDEX] Characters"
+    ]
+   },
+   {
+    "disposition": "navigation",
+    "reason": "the Working area’s index",
+    "count": 1,
+    "pages": [
+     "[INDEX] Working"
+    ]
+   }
+  ],
+  "unclassified": [],
+  "unknownReferenceTypes": {},
+  "enrichment": [],
+  "types": [
+   "character: a draft version with the fields the import needs",
+   "incarnation: a draft version with the fields the import needs",
+   "polity: a draft version with the fields the import needs",
+   "place: a draft version with the fields the import needs",
+   "office: a draft version with the fields the import needs",
+   "relationship: a draft version with the fields the import needs",
+   "event: a draft version with the fields the import needs",
+   "institution: a draft version with the fields the import needs",
+   "artefact: a draft version with the fields the import needs",
+   "culture: a draft version",
+   "religion: a draft version",
+   "magic: a draft version",
+   "technology: a draft version",
+   "programme: a draft version",
+   "equipment: a draft version",
+   "material: a draft version",
+   "law: a draft version",
+   "species: a draft version",
+   "creature: a draft version",
+   "condition: a draft version",
+   "ceremony: a draft version",
+   "unclassified: a draft version",
+   "vessel: a draft version",
+   "image: a draft version",
+   "outfit: a draft version"
+  ],
+  "entities": {
+   "created": 66,
+   "written": 66,
+   "updated": 0,
+   "unchanged": 0,
+   "byType": {
+    "character": 40,
+    "polity": 20,
+    "event": 6
+   }
+  },
+  "documents": {
+   "total": 60,
+   "deleted": 0
+  },
+  "blocks": {
+   "total": 67,
+   "written": 67,
+   "reborn": 0
+  },
+  "links": 0,
+  "typedLinks": {
+   "collections": 0,
+   "items": 0,
+   "byRel": {},
+   "toDocuments": 0,
+   "toView": 0,
+   "unknownTitles": {},
+   "unresolved": [],
+   "self": 0,
+   "duplicates": 0
+  },
+  "tags": {
+   "source": {
+    "tree": 0,
+    "snapshot": 114
+   },
+   "groups": {},
+   "imported": 0,
+   "entities": 0,
+   "notBackedByFact": [],
+   "typeDisagrees": [],
+   "skippedPages": 0
+  },
+  "collections": {
+   "converted": 0,
+   "items": 0,
+   "navigation": {}
+  },
+  "wikiDocuments": [
+   {
+    "kind": "governance",
+    "name": "Agent Instructions",
+    "folder": "",
+    "page": "[BSRC] Agent Instructions",
+    "tab": "Main"
+   },
+   {
+    "kind": "governance",
+    "name": "Source Formatting",
+    "folder": "",
+    "page": "AI REPOSITORY",
+    "tab": "Source Formatting"
+   },
+   {
+    "kind": "governance",
+    "name": "Controlled Native Tagging Standard",
+    "folder": "",
+    "page": "AI REPOSITORY",
+    "tab": "Controlled Native Tagging Standard"
+   },
+   {
+    "kind": "governance",
+    "name": "Repository Automation",
+    "folder": "",
+    "page": "AI REPOSITORY",
+    "tab": "Repository Automation"
+   },
+   {
+    "kind": "governance",
+    "name": "Character Architecture",
+    "folder": "",
+    "page": "AI REPOSITORY",
+    "tab": "Character Architecture"
+   },
+   {
+    "kind": "guide",
+    "name": "Welcome",
+    "folder": "",
+    "page": "AI REPOSITORY",
+    "tab": "Welcome"
+   },
+   {
+    "kind": "governance",
+    "name": "Change Log",
+    "folder": "",
+    "page": "Change Log",
+    "tab": "Main"
+   }
+  ],
+  "unlistedTabs": [
+   {
+    "name": "Welcome",
+    "kind": "guide"
+   }
+  ],
+  "eventPairs": [],
+  "governance": [
+   "Source Formatting",
+   "Controlled Native Tagging Standard",
+   "Repository Automation",
+   "Character Architecture",
+   "Agent Instructions",
+   "Change Log"
+  ],
+  "working": [
+   {
+    "page": "[BWRK] Character 02 - Biography",
+    "subject": "Character 02"
+   }
+  ],
+  "drafts": 1,
+  "content": {
+   "notImported": [
+    {
+     "page": "[BSRC] Character 01 - Character Core",
+     "kind": "sidebar tags (unsupported)",
+     "reason": "LegendKeeper’s tag property (the TAGS block), which the API cannot read: the tags are read from the tree instead",
+     "count": 1
+    }
+   ],
+   "droppedMarks": {},
+   "flattened": {},
+   "mergedCells": 0,
+   "images": 0,
+   "links": 0,
+   "pageLinks": 0,
+   "viewLinks": 0,
+   "proseAddresses": 0
+  },
+  "sidebarImages": [],
+  "images": {
+   "inDocuments": 0,
+   "inSidebars": 0,
+   "library": 1
+  },
+  "identity": {
+   "rulings": [],
+   "candidates": []
+  },
+  "grouping": {
+   "rejoined": [],
+   "likelySplits": [],
+   "joins": [],
+   "declined": [],
+   "rulings": [],
+   "types": [
+    {
+     "referenceType": "Character Core",
+     "defines": true,
+     "source": "pack",
+     "why": "the pack: a character identity Reference Type"
+    },
+    {
+     "referenceType": "Polity Reference",
+     "defines": true,
+     "source": "import",
+     "why": "the import: 20 of its 20 pages stand as an entity's own page, 0 are further documents of an entity"
+    }
+   ]
+  },
+  "relationships": {
+   "short": []
+  },
+  "questions": {
+   "created": 0,
+   "pages": []
+  },
+  "points": {
+   "created": 0,
+   "pages": []
+  },
+  "mentions": {
+   "total": 0,
+   "resolved": 0,
+   "unresolved": []
+  },
+  "facts": {
+   "mapped": 40,
+   "written": 52,
+   "structure": 160,
+   "unestablished": 0,
+   "dropped": {},
+   "unknownFields": {},
+   "unmapped": [],
+   "identityCopies": {
+    "dropped": 0,
+    "placeholders": 0,
+    "deferrals": 0,
+    "disagree": [],
+    "notCompared": [],
+    "grouped": [],
+    "enrichment": []
+   }
+  },
+  "lifeDates": {
+   "imported": 3,
+   "conflicting": [],
+   "unreadable": [],
+   "legacy": [],
+   "gaps": 1,
+   "other": [
+    {
+     "kind": "identity",
+     "count": 1
+    }
+   ]
+  },
+  "names": {
+   "former": 1
+  },
+  "events": {
+   "total": 6,
+   "dated": 5,
+   "undated": [
+    {
+     "event": "A forgotten oath",
+     "why": "no date in its table row"
+    }
+   ],
+   "fromTableRows": 2,
+   "placeholders": 1,
+   "tableRows": {
+    "rows": 6,
+    "paired": 4,
+    "pairedBy": {
+     "date+name": 2,
+     "link": 1,
+     "mismatch:name": 1
+    }
+   }
+  },
+  "rulings": {
+   "imported": 2,
+   "skipped": []
+  },
+  "retired": 1,
+  "revisions": 74,
+  "failures": [],
+  "retried": [],
+  "redirected": 0,
+  "drift": [],
+  "warnings": [],
+  "plan": {
+   "pages": 114,
+   "dispositions": {
+    "governance": {
+     "count": 4,
+     "examples": [
+      "AI REPOSITORY",
+      "[INDEX] Repository Governance",
+      "[BSRC] Agent Instructions",
+      "Change Log"
+     ]
+    },
+    "navigation": {
+     "count": 4,
+     "examples": [
+      "[INDEX] Main CANON",
+      "[INDEX] Characters",
+      "[INDEX] Polities",
+      "[INDEX] Working"
+     ]
+    },
+    "index": {
+     "count": 40,
+     "examples": [
+      "[INDEX] Character 01",
+      "[INDEX] Character 02",
+      "[INDEX] Character 03",
+      "[INDEX] Character 04",
+      "[INDEX] Character 05"
+     ]
+    },
+    "canon": {
+     "count": 60,
+     "examples": [
+      "[BSRC] Character 01 - Character Core",
+      "[BSRC] Character 02 - Character Core",
+      "[BSRC] Character 03 - Character Core",
+      "[BSRC] Character 04 - Character Core",
+      "[BSRC] Character 05 - Character Core"
+     ]
+    },
+    "generated": {
+     "count": 1,
+     "examples": [
+      "[BSRC] Universal Chronology"
+     ]
+    },
+    "working": {
+     "count": 1,
+     "examples": [
+      "[BWRK] Character 02 - Biography"
+     ]
+    },
+    "archived": {
+     "count": 2,
+     "examples": [
+      "[INDEX] Archived",
+      "[BARC] Old Notes"
+     ]
+    },
+    "legacy": {
+     "count": 2,
+     "examples": [
+      "[INDEX] Legacy Canon Archive",
+      "[BSRC] The Old Canon"
+     ]
+    }
+   },
+   "types": {
+    "none": {
+     "count": 12,
+     "examples": [
+      "AI REPOSITORY",
+      "[INDEX] Repository Governance",
+      "[BSRC] Agent Instructions",
+      "Change Log",
+      "[INDEX] Main CANON"
+     ]
+    },
+    "character": {
+     "count": 81,
+     "examples": [
+      "[INDEX] Character 01",
+      "[BSRC] Character 01 - Character Core",
+      "[INDEX] Character 02",
+      "[BSRC] Character 02 - Character Core",
+      "[INDEX] Character 03"
+     ]
+    },
+    "polity": {
+     "count": 20,
+     "examples": [
+      "[BSRC] Polity 01 - Polity Reference",
+      "[BSRC] Polity 02 - Polity Reference",
+      "[BSRC] Polity 03 - Polity Reference",
+      "[BSRC] Polity 04 - Polity Reference",
+      "[BSRC] Polity 05 - Polity Reference"
+     ]
+    },
+    "generated": {
+     "count": 1,
+     "examples": [
+      "[BSRC] Universal Chronology"
+     ]
+    }
+   },
+   "table": {
+    "governance": {
+     "none": 4
+    },
+    "navigation": {
+     "none": 4
+    },
+    "index": {
+     "character": 40
+    },
+    "canon": {
+     "character": 40,
+     "polity": 20
+    },
+    "generated": {
+     "generated": 1
+    },
+    "working": {
+     "character": 1
+    },
+    "archived": {
+     "none": 2
+    },
+    "legacy": {
+     "none": 2
+    }
+   },
+   "entities": {
+    "total": 60,
+    "byType": {
+     "character": 40,
+     "polity": 20
+    }
+   },
+   "events": {
+    "total": 6,
+    "dated": 5,
+    "fromTableRows": 2,
+    "placeholders": 1
+   },
+   "governance": [
+    {
+     "page": "[BSRC] Agent Instructions",
+     "id": "rg-agents",
+     "claimedBy": {
+      "id": "rg",
+      "name": "Repository Governance",
+      "how": "index",
+      "tabs": null
+     }
+    },
+    {
+     "page": "[INDEX] Repository Governance",
+     "id": "rg",
+     "claimedBy": {
+      "id": "rg",
+      "name": "Repository Governance",
+      "how": "index",
+      "tabs": null
+     }
+    },
+    {
+     "page": "AI REPOSITORY",
+     "id": "root",
+     "claimedBy": {
+      "id": "root",
+      "name": "AI REPOSITORY",
+      "how": "itself",
+      "tabs": [
+       "bfrv43jr",
+       "l41y28c8",
+       "p5rcvxze",
+       "xd9gzkel"
+      ]
+     }
+    },
+    {
+     "page": "Change Log",
+     "id": "rg-log",
+     "claimedBy": {
+      "id": "rg",
+      "name": "Repository Governance",
+      "how": "index",
+      "tabs": null
+     }
+    }
+   ]
+  },
+  "refused": [],
+  "narrative": {
+   "stories": 0,
+   "acts": 0,
+   "plans": 0,
+   "chapters": 0,
+   "lifeMaps": 0,
+   "unstructured": []
+  }
+ },
+ "images": []
+}
