@@ -84,6 +84,12 @@ export function operationWords(op: Op, say: OpNamer): string {
       return `changes the collection ${say.other(op.collection)}${op.title ? `: “${op.title}”` : ''}${op.list ? `, its list now ${op.list.length}` : ''}${op.query ? ', its query' : ''}`;
     case 'delete_collection':
       return `deletes the collection ${say.other(op.collection)}`;
+    case 'create_timeline':
+      return `makes the saved timeline “${op.title}”, ${op.lanes.length} ${op.lanes.length === 1 ? 'lane' : 'lanes'}${op.ref ? ` as ${op.ref}` : ''}`;
+    case 'change_timeline':
+      return `changes the saved timeline ${say.other(op.timeline)}${op.title ? `: “${op.title}”` : ''}${op.lanes ? `, its lanes now ${op.lanes.length}` : ''}${op.from !== undefined || op.to !== undefined ? ', its range' : ''}`;
+    case 'delete_timeline':
+      return `deletes the saved timeline ${say.other(op.timeline)}`;
     case 'create_document':
       return `creates document “${op.name}”${op.entity ? ` of ${say.entity(op.entity)}` : ''}${op.ref ? ` as ${op.ref}` : ''}`;
     case 'update_document':

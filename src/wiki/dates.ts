@@ -19,6 +19,7 @@
 import * as z from 'zod';
 import { CalendarError, createCalendar, type Calendar, type CalendarDefinition } from '../calendar/index.js';
 import type { Era } from '../calendar/definition.js';
+import { tokenize } from '../calendar/template.js';
 
 export const POS_MIN = -Number.MAX_SAFE_INTEGER;
 export const POS_MAX = Number.MAX_SAFE_INTEGER;
@@ -330,6 +331,21 @@ export class WikiCalendar {
     // Labels …, -2, -1, 1, 2, … as indices …, -2, -1, 0, 1, … (the engine's year frame).
     const index = (kcy > 0 ? kcy - 1 : kcy) + n;
     return index >= 0 ? index + 1 : index;
+  }
+
+  /**
+   * W5b.1 (ADR 0140): one part of a position as the calendar writes it, for a timeline's short axis labels under a
+   * fuller one: the month's name (`Isar`), the day of the month (`3rd`), the time of day (`14:30`), or the time to the
+   * second (`14:30:05`). From the engine's own templates: nothing is worked out by hand.
+   */
+  part(pos: number, part: 'month' | 'day' | 'time' | 'second'): string {
+    const minute = this.toEngine(pos);
+    const m = this.calendar.engine.resolve(minute);
+    const t = (template: string) => this.calendar.engine.render(tokenize(template), m);
+    if (part === 'month') return t('MMMM');
+    if (part === 'day') return t('D^');
+    const hm = t('HH:mm');
+    return part === 'time' ? hm : `${hm}:${String(pos - this.fromEngine(minute)).padStart(2, '0')}`;
   }
 
   /**

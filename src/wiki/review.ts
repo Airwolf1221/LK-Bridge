@@ -23,6 +23,7 @@ import {
 } from './store.js';
 import { collapseChanges, describeChange, type Sayer } from './wording.js';
 import { collectionChangeWords } from './collection-store.js';
+import { timelineChangeWords } from './timeline-store.js';
 import { typeChangeWords } from './type-changes.js';
 import type { DateSpec } from './dates.js';
 
@@ -525,6 +526,8 @@ export function reviewDetail(svc: WikiService, slug: string, revision: string): 
     }),
     // W4f (ADR 0135): type changes keep their own records too.
     ...typeChangeWords(svc.store, rev.id),
+    // W5b.1 (ADR 0140): and saved timelines.
+    ...timelineChangeWords(svc.store, rev.id),
   );
   const byPos = (x: { pos: string }, y: { pos: string }) => (x.pos < y.pos ? -1 : x.pos > y.pos ? 1 : 0);
   const prose: ProseChange[] = [...docs].map(([uid, d]) => {

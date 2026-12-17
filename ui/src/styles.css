@@ -2633,3 +2633,302 @@ img.ProseMirror-separator {
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
+
+/* ------------------------------------------------------------------------------------------------------------------
+ * W5b.1 (ADR 0140): timelines. A mark's look says how its date is stored: a point; an extent (outlined, unlike a
+ * span); an approximate date faded with its centre marked; brackets; a dotted relative run; a span graded at its ends,
+ * with gaps, a faded lead-in and an arrow where it runs on. Possibly is faded, unresolved dashed, contested outlined.
+ * ---------------------------------------------------------------------------------------------------------------- */
+.tl {
+  margin: 0.5rem 0 1rem;
+}
+.tl-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin-bottom: 0.35rem;
+}
+.tl-range {
+  margin-left: 0.4rem;
+}
+.tl-box {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.tl-box:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.tl-plot {
+  display: block;
+  /* Vertical swipes still scroll the page on a phone; sideways drags and pinches move the timeline. */
+  touch-action: pan-y;
+  cursor: grab;
+  font-size: 11px;
+}
+.tl-plot text {
+  fill: var(--ink);
+  pointer-events: none;
+}
+.tl-axis {
+  cursor: pointer;
+  border-bottom: 1px solid var(--line);
+}
+.tl-axis:focus-visible,
+.tl-mark:focus-visible,
+.tl-bin:focus-visible {
+  outline: 2px solid var(--focus);
+}
+.tl-age rect {
+  fill: var(--info-bg);
+}
+.tl-age-1 rect {
+  fill: var(--bg);
+}
+.tl-age text {
+  font-weight: 600;
+}
+.tl-minor line {
+  stroke: var(--muted);
+}
+.tl-minor text {
+  fill: var(--muted) !important;
+  font-size: 10px;
+}
+.tl-major line {
+  stroke: var(--ink);
+  opacity: 0.6;
+}
+.tl-major text {
+  font-weight: 600;
+}
+.tl-age-line {
+  stroke: var(--line);
+  stroke-dasharray: 2 3;
+}
+.tl-cursor {
+  fill: var(--bad);
+  opacity: 0.55;
+}
+.tl-lane {
+  border-top: 1px solid var(--line);
+  padding-top: 0.25rem;
+}
+.tl-lane-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.3rem 0.8rem;
+  padding: 0 0.5rem;
+}
+.tl-lane-head h3 {
+  margin: 0.2rem 0;
+}
+.tl-switches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.9rem;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  width: 100%;
+}
+.tl-narrow,
+.tl-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.6rem;
+  margin: 0.35rem 0;
+}
+.tl-row-line {
+  stroke: var(--line);
+}
+.tl-row-label {
+  fill: var(--muted) !important;
+}
+.tl-life-band-0 {
+  fill: var(--ok-bg);
+  opacity: 0.45;
+}
+.tl-life-band-1 {
+  fill: var(--info-bg);
+  opacity: 0.45;
+}
+.tl-mark {
+  cursor: pointer;
+}
+.tl-point,
+.tl-span {
+  fill: var(--accent);
+}
+.tl-edge {
+  opacity: 0.45;
+}
+.tl-within {
+  fill: var(--panel);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+.tl-approx {
+  fill: var(--accent);
+  opacity: 0.3;
+}
+.tl-centre {
+  fill: var(--accent);
+}
+.tl-bounded path,
+.tl-relative-end {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+.tl-bounded line {
+  stroke: var(--accent);
+  stroke-dasharray: 1 3;
+}
+.tl-relative {
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-dasharray: 2 3;
+}
+.tl-lead {
+  fill: var(--accent);
+  opacity: 0.18;
+}
+.tl-gap {
+  fill: var(--panel);
+}
+.tl-arrow {
+  fill: var(--accent);
+}
+.tl-lifelong {
+  opacity: 0.55;
+}
+.tl-value {
+  fill: var(--info);
+}
+.tl-value-text {
+  font-weight: 600;
+}
+.tl-recurring-line {
+  stroke: var(--info);
+  stroke-dasharray: 1 2;
+}
+.tl-recurring-dense {
+  stroke-width: 3;
+  stroke-dasharray: none;
+  opacity: 0.4;
+}
+.tl-tick {
+  stroke: var(--info);
+  stroke-width: 1.5;
+}
+.tl-life .tl-span {
+  fill: var(--ok);
+}
+.tl-possibly {
+  opacity: 0.45;
+}
+.tl-unresolved .tl-point,
+.tl-unresolved .tl-span,
+.tl-unresolved .tl-within,
+.tl-unresolved .tl-approx {
+  stroke: var(--warn);
+  stroke-width: 1.5;
+  stroke-dasharray: 3 2;
+}
+.tl-contested .tl-point,
+.tl-contested .tl-span,
+.tl-contested .tl-within,
+.tl-contested .tl-approx {
+  stroke: var(--bad);
+  stroke-width: 2;
+}
+.tl-glyph {
+  font-weight: 700;
+  fill: var(--bad) !important;
+}
+.tl-label-in {
+  fill: var(--accent-ink) !important;
+  /* A halo in the bar's own colour: readable over a pale lead-in or a faded, approximate bar too. */
+  paint-order: stroke;
+  stroke: var(--accent);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+.tl-bin rect {
+  fill: var(--accent);
+  opacity: 0.6;
+}
+.tl-bin {
+  cursor: zoom-in;
+}
+.tl-tip {
+  position: absolute;
+  z-index: 5;
+  width: 260px;
+  padding: 0.4rem 0.55rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.15);
+  font-size: 0.85rem;
+  pointer-events: none;
+}
+.tl-undated {
+  margin: 0.2rem 0.5rem 0.5rem;
+}
+.tl-panel {
+  margin-top: 0.6rem;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.tl-panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+.tl-panel-head h3 {
+  margin: 0;
+}
+.tl-switch {
+  display: flex;
+  gap: 0.9rem;
+  margin: 0.2rem 0 0.4rem;
+  font-size: 0.92rem;
+}
+.tl-switch a {
+  text-decoration: none;
+}
+.tl-switch a.on {
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
+  font-weight: 600;
+}
+@media (forced-colors: active) {
+  .tl-cursor,
+  .tl-point,
+  .tl-span {
+    fill: Highlight;
+  }
+}
+.tl-narrow input,
+.tl-narrow select,
+.tl-add input,
+.tl-add select {
+  width: auto;
+  max-width: 14rem;
+  min-height: 2rem;
+  padding: 0.2rem 0.4rem;
+}

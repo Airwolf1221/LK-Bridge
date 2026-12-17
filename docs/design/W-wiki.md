@@ -455,6 +455,10 @@ Stage W1 measures the real size and confirms the numbers.
 | Impact of one change                          | under 200 ms |
 | Saving a one-block edit, live checks included | under 300 ms |
 | Applying a revision across 50 entities        | under 5 s    |
+| W5b: one lane's data (a character)            | under 100 ms |
+| W5b: a ten-lane timeline                      | under 300 ms |
+| W5b: the whole wiki's lane at overview        | under 500 ms |
+| W5b: a frame of pan or zoom (browser)         | under 16 ms  |
 | Cold start                                    | under 10 s   |
 | Steady memory use                             | under 1 GB   |
 

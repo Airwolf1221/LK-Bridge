@@ -16,7 +16,13 @@ import { openDatabase } from '../../src/db/open.js';
 import { systemClock } from '../../src/lk/index.js';
 import { createBridge } from '../../src/server.js';
 import { WikiService } from '../../src/wiki/service.js';
-import { addLongDocument, addManyDocuments, buildReaderWorld } from '../wiki/reader-world.js';
+import {
+  addLongDocument,
+  addManyDocuments,
+  buildReaderWorld,
+  type ReaderWorld,
+} from '../wiki/reader-world.js';
+import { addTimelineWorld, type TimelineWorld } from '../wiki/w5b1-timeline-world.js';
 import { randomBytes } from 'node:crypto';
 import { MockLk, type MockRequest, type MockResponse } from '../contract/mock-lk.js';
 import { SidebarModel } from '../facts/sidebar-model.js';
@@ -124,6 +130,8 @@ const dir = mkdtempSync(join(tmpdir(), 'lkb-e2e-'));
 
 // W4a (ADR 0119): a wiki for the reader (the reader world of test/wiki/reader-world.ts), with a real WebP portrait in its
 // image store. Written before the bridge starts; nothing here is real. W4f (ADR 0135): one wiki; the trial is gone.
+let readerWorld: ReaderWorld | null = null;
+let timelineWorld: TimelineWorld | null = null;
 const wikiPaths = {
   live: join(dir, 'wiki.db'),
   images: join(dir, 'wiki-images'),
@@ -139,6 +147,7 @@ const wikiPaths = {
   for (const [path, slug] of [[wikiPaths.live, 'test']] as const) {
     const w = WikiService.open(path);
     const world = buildReaderWorld(w, slug, { portraitSha: sha });
+    readerWorld = world;
     addManyDocuments(w, slug, world);
     // W4c.4: the world's largest document, for the editor's panels deep in a long page.
     addLongDocument(w, slug, world);
@@ -606,6 +615,13 @@ createServer((req, res) => {
         [{ op: 'create_entity', type: 'place', name: 'E2E Harbour', distinct: true }],
       );
       res.end(JSON.stringify({ revision: r.revision }));
+    } else if (url.pathname === '/wiki-timeline-world') {
+      // W5b.1 (ADR 0140): the timeline world's people, places and events (test/wiki/w5b1-timeline-world.ts), added once
+      // to the reader's world for the timeline's browser test.
+      const w = runtime.wiki?.wiki();
+      if (!w) throw new Error('no wiki');
+      if (!timelineWorld) timelineWorld = addTimelineWorld(w, 'test', readerWorld!);
+      res.end(JSON.stringify(timelineWorld));
     } else if (url.pathname === '/workstream-fixture') {
       // v3 F5c (ADR 0069, H8): a write recorded under a workstream label, as an agent's would be.
       const r = await engine.submit({

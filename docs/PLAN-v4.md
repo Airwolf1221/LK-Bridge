@@ -356,6 +356,10 @@ Acceptance criteria for every stage, measured at the 95th percentile on a seeded
 | W5a: a bulk change to 200 images                                 | under 5 s    |
 | W5a: a 4K image's first thumbnail (then from disk)               | under 500 ms |
 | W5a: an import batch's revision, 200 images, conversion excluded | under 10 s   |
+| W5b: one lane's data (a character)                               | under 100 ms |
+| W5b: a ten-lane timeline                                         | under 300 ms |
+| W5b: the whole wiki's lane at overview                           | under 500 ms |
+| W5b: a frame of pan or zoom, the whole wiki's lane (browser)     | under 16 ms  |
 | Cold start                                                       | under 10 s   |
 | Steady memory use                                                | under 1 GB   |
 

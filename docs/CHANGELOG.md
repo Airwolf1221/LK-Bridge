@@ -1,5 +1,35 @@
 # Changelog
 
+## Unreleased — W5b.1 Timelines
+
+Time drawn: lanes of entities, lives, collections, saved searches or the whole wiki over the world's calendar, saved
+timelines kept as collections are, and a tool for agents ([ADR 0140](adr/0140-w5b1-timelines.md)).
+
+- **Timelines page** (in the reader's navigation): add lanes (any name, a collection, a search as Browse, the whole
+  wiki), choose a range, and save it; your saved timelines are listed there, each with its own page where you change
+  its lanes and range, rename it or delete it. **Add to timeline** sits beside Add to collection on an entity's page.
+- **An entity's Timeline tab is drawn**: its lives as bands (a death that ended is a gap), its events with role and
+  side, offices, titles, residence and relationships (a polity: control, sovereignty and capital), switchable under
+  Rows. Its list stays as the **List** view, where Add its date lives. **Chronology** is the whole wiki drawn, its list
+  the List view.
+- **Never more precise than written**: a day is a point; a month or a year an outlined extent; approximate dates faded
+  with their centre; bounded dates brackets; spans graded at each end; an open end runs on with an arrow; a start
+  "unknown (by X)" a faded lead-in. Possibly is faded, unresolved marked "?", contested "≠". Undated items are listed
+  beside the lane, never placed.
+- **Every Age readable**: each Age a band sized by the logarithm of its length, time linear within it, labelled with
+  its true length; zoom from the whole span to a single second of the 30-hour day. The axis speaks the world's
+  calendar.
+- **The as-of cursor** stands at your reading date; choose a point on the axis to read the wiki as of then. The date,
+  the lanes and the range are in the page's address, so a link opens the same view.
+- **Marks** say their date as written, precision, truth, role and side on hover or focus; choosing one opens the event
+  (participants by side) or the fact, where it is told, and your fact editor. Dates change only there, never by
+  dragging. Pan and zoom by mouse, wheel, keyboard or touch; marks are reached by Tab in date order.
+- **`wiki_timeline`** for agents: read lanes as data (with the overlaps: who was alive during a reign), list and read
+  saved timelines by name; save, change or delete one only with your words. `wiki_guide` topic `timelines`.
+- **FB-057**: a person's other names are listed once each, with the strongest truth.
+- **Deploy:** migration 0025 adds the saved timelines' tables and an index (nothing rewritten, no start-up pass); no
+  new setting; no re-import.
+
 ## Unreleased — W5a.3 Agents import art, and the last LegendKeeper sweeps stop
 
 Agents can bring art into the wiki again, and nothing reads LegendKeeper on a schedule in primary

@@ -58,6 +58,16 @@ import {
   writeCollection,
   type CollectionQuery,
 } from './collection-store.js';
+import {
+  freeTimelineSlug,
+  laneSpecSchema,
+  revertTimelines,
+  TIMELINE_LANES_MAX,
+  timelineRow,
+  timelineStateOf,
+  writeTimeline,
+} from './timeline-store.js';
+import type { LaneSpec } from './timeline-lanes.js';
 import { merge3 } from './merge.js';
 import {
   IMAGE_LINK_RELS,
@@ -363,6 +373,45 @@ export const opSchema = z.discriminatedUnion('op', [
       op: z.literal('delete_collection'),
       collection: ref,
       version: z.number().int().positive().optional(),
+    })
+    .strict(),
+  /**
+   * W5b.1 (ADR 0140): a saved timeline, the owner's: a title, a description, its lanes (each with rows switched on or
+   * off) and a range (dates as written; absent: the whole span). Not canon: no canon check runs.
+   */
+  z
+    .object({
+      op: z.literal('create_timeline'),
+      ref: local.optional(),
+      uid: uidOf('tl').optional(),
+      title: z.string().min(1).max(200),
+      description: z.string().max(2000).optional(),
+      lanes: z.array(laneSpecSchema).max(TIMELINE_LANES_MAX),
+      from: dateSpecSchema.optional(),
+      to: dateSpecSchema.optional(),
+    })
+    .strict(),
+  /**
+   * Changes a saved timeline: what is given replaces what it had (lanes given whole, in order; `from` or `to` null: the
+   * whole span). Names the version it was made on: refused if the timeline changed since.
+   */
+  z
+    .object({
+      op: z.literal('change_timeline'),
+      timeline: ref,
+      version: z.number().int().positive(),
+      title: z.string().min(1).max(200).optional(),
+      description: z.string().max(2000).optional(),
+      lanes: z.array(laneSpecSchema).max(TIMELINE_LANES_MAX).optional(),
+      from: dateSpecSchema.nullable().optional(),
+      to: dateSpecSchema.nullable().optional(),
+    })
+    .strict(),
+  z
+    .object({
+      op: z.literal('delete_timeline'),
+      timeline: ref,
+      version: z.number().int().positive(),
     })
     .strict(),
   z
@@ -997,6 +1046,8 @@ export class Revisions {
         return { ...op, uid: op.uid ?? u('ru') };
       case 'create_collection':
         return { ...op, uid: op.uid ?? u('co') };
+      case 'create_timeline':
+        return { ...op, uid: op.uid ?? u('tl') };
       case 'add_image_note':
         return { ...op, uid: op.uid ?? u('in') };
       default:
@@ -1797,6 +1848,10 @@ class Applier {
       case 'change_collection':
       case 'delete_collection':
         return this.collection(o);
+      case 'create_timeline':
+      case 'change_timeline':
+      case 'delete_timeline':
+        return this.timeline(o);
       case 'link':
         return this.setFact({
           op: 'set_fact',
@@ -2523,6 +2578,80 @@ class Applier {
       ...(o.description !== undefined ? { description: o.description.trim() } : {}),
       ...(o.list !== undefined ? { kind: 'list' as const, items: entries(o.list), query: null } : {}),
       ...(o.query !== undefined ? { kind: 'query' as const, query: query(o.query), items: [] } : {}),
+    });
+  }
+
+  /**
+   * W5b.1 (ADR 0140): a saved timeline made, changed or deleted, its whole state kept before and after. Its lanes'
+   * entities and collections are kept by uid (a name or `$ref` resolved, followed through merges); a lane's other
+   * filters as given.
+   */
+  private timeline(o: Extract<Op, { op: 'create_timeline' | 'change_timeline' | 'delete_timeline' }>): void {
+    const entityUid = (r: string) => {
+      const e = this.store.follow(this.store.entity(this.u(r)));
+      if (e.wiki_id !== this.wiki || e.deleted) throw new WikiError('NOT_FOUND', `No entity ${r}.`);
+      return e.uid;
+    };
+    const lanes = (ls: readonly LaneSpec[]): LaneSpec[] =>
+      ls.map((l) => {
+        if (l.kind === 'entity') return { ...l, entity: entityUid(l.entity) };
+        if (l.kind === 'collection') {
+          const c = collectionRow(this.store, this.u(l.collection));
+          if (c.wiki_id !== this.wiki || c.deleted)
+            throw new WikiError('NOT_FOUND', `No collection ${l.collection}.`);
+          return { ...l, collection: c.uid };
+        }
+        if (l.kind === 'query' && l.query.memberOf)
+          return { ...l, query: { ...l.query, memberOf: entityUid(l.query.memberOf) } };
+        if (l.kind === 'all' && l.participant) return { ...l, participant: entityUid(l.participant) };
+        return l;
+      });
+    if (o.op === 'create_timeline') {
+      if (o.uid !== undefined && this.db.prepare('SELECT 1 FROM timelines WHERE uid = ?').get(o.uid))
+        throw new WikiError('INVALID', `${o.uid} already exists: a uid is never reused.`);
+      const uid = o.uid ?? this.store.uid('tl');
+      writeTimeline(
+        this.store,
+        this.wiki,
+        this.rev,
+        null,
+        {
+          title: o.title,
+          description: o.description?.trim() ?? '',
+          slug: freeTimelineSlug(this.store, this.wiki, o.title, null),
+          lanes: lanes(o.lanes),
+          from: o.from ?? null,
+          to: o.to ?? null,
+          deleted: false,
+        },
+        uid,
+      );
+      this.bind(o.ref, 'timeline', uid);
+      return;
+    }
+    const row = timelineRow(this.store, this.u(o.timeline), this.wiki);
+    if (row.wiki_id !== this.wiki || row.deleted)
+      throw new WikiError('NOT_FOUND', `No saved timeline ${o.timeline}.`);
+    if (o.version !== row.version)
+      throw new WikiError(
+        'CONFLICT',
+        `The saved timeline “${row.title}” was changed while you had it open (version ${row.version}, not ${o.version}): look at it as it is now, then make your change again.`,
+        { timeline: row.uid, version: row.version },
+      );
+    const was = timelineStateOf(row);
+    if (o.op === 'delete_timeline') {
+      writeTimeline(this.store, this.wiki, this.rev, row.id, { ...was, deleted: true });
+      return;
+    }
+    const title = o.title ?? was.title;
+    writeTimeline(this.store, this.wiki, this.rev, row.id, {
+      ...was,
+      title,
+      slug: title.trim() !== was.title ? freeTimelineSlug(this.store, this.wiki, title, row.id) : was.slug,
+      ...(o.description !== undefined ? { description: o.description.trim() } : {}),
+      ...(o.lanes !== undefined ? { lanes: lanes(o.lanes) } : {}),
+      ...(o.from !== undefined ? { from: o.from } : {}),
+      ...(o.to !== undefined ? { to: o.to } : {}),
     });
   }
 
@@ -4295,6 +4424,8 @@ class Applier {
       this.store.writeState(this.wiki, this.rev, r.kind, r.id, r.goal, this.touched);
     // W4c.3 (ADR 0124): collections go back to their state before (refused, naming it, if one changed again since).
     revertCollections(this.store, this.rev, targetId);
+    // W5b.1 (ADR 0140): saved timelines likewise.
+    revertTimelines(this.store, this.rev, targetId);
     // W4f (ADR 0135): types go back too, after the facts (a fact the target made with a field it added goes first); while
     // facts still use what it added, a question says so and no type changes.
     const types = revertTypes(
