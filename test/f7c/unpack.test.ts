@@ -133,14 +133,16 @@ describe('Z2: one outcome per entry', () => {
       expect(skippedOf(r, p)?.code, p).toBe('UNSAFE_PATH');
     expect(imported(r)).toEqual([['Ok', null]]);
     // Nothing named from the zip exists anywhere: not beside the wiki's image directory, not inside it, nor in the
-    // image pipeline's directory.
+    // image pipeline's directory. The parent is only listed, never walked: it may be the system's temporary directory,
+    // which holds other processes' folders this one cannot read (CI's `snap-private-tmp`).
     const names = (d: string): string[] =>
       existsSync(d)
         ? readdirSync(d, { withFileTypes: true }).flatMap((e) =>
             e.isDirectory() ? names(join(d, e.name)) : [e.name],
           )
         : [];
-    const all = [...names(dirname(w!.x.dir)), ...names(w!.dataDir)];
+    const beside = readdirSync(dirname(w!.x.dir));
+    const all = [...beside, ...names(w!.x.dir), ...names(w!.dataDir)];
     expect(all.filter((n) => /x\.png|y\.png|z\.png|ok\.png/.test(n))).toEqual([]);
   });
 

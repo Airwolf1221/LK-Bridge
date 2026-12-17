@@ -458,17 +458,19 @@ env-sync on them).
 test, the write-scope rehearsal, the v2 spike and the Markdown round trip (`npm run soak:sandbox`,
 `rehearse:write-scope`, `spike:v2`, `roundtrip`); the runbook keeps their sections as history.
 
-**Tests.** 544 test files deleted with what they tested, 64 adapted (the FB-072 conversions among them: the upload
-endpoint, the file fetch and the archive reader are tested through `wiki_image`), and two added
-(`test/tools/w7a2-bridge-tools.test.ts`, `test/unit/config-retired.test.ts`).
+**Tests.** 512 test files deleted with what they tested (588 files of `test/` with their helpers and the sandbox suite),
+83 adapted (the FB-072 conversions among them: the upload endpoint, the file fetch and the archive reader are tested
+through `wiki_image`), and two added (`test/tools/w7a2-bridge-tools.test.ts`, `test/unit/config-retired.test.ts`).
 
 **Left for W7a.4 and W7a.5** (not reachable from any tool or route now, kept because their engines are): the tool
 modules `lifecycle.ts`, `resources.ts`, `set-facts.ts`, `timelines.ts`, `read-document.ts`, `write-job.ts` and
-`discovery.ts` in `src/mcp/tools`, `operationsGuideSection`, and the snapshot service's writer.
+`discovery.ts` in `src/mcp/tools`, `operationsGuideSection`, and the snapshot service's writer. `upload-step.ts`, the
+image upload's PUT and check, stays registered with the job engine until W7a.5: a job or proposal queued before W7a.2
+still runs those steps, and so does the snapshot rehearsal.
 
-**Figures** (lines of TypeScript; `main` with FB-072, b01b548, against this pull request): `src/` 355,274 → 328,015 (the
-wiki 55,374 → 55,063, almost all of it `primary-tools.ts`); `ui/src` 55,482 → 34,808; `test/` 291,327 → 171,283; test
-files 1,100 → 633. The engines themselves go in W7a.4, which is where most of `src/` is.
+**Figures** (lines of TypeScript; `main` with FB-072 and W4h.2 against this pull request): `src/` 356,096 → 329,114 (the
+wiki 56,139 → 55,828, almost all of it `primary-tools.ts`); `ui/src` 55,503 → 34,822; `test/` 292,682 → 159,268; test
+files 1,104 → 594. The engines themselves go in W7a.4, which is where most of `src/` is.
 
 ## CI before W7a
 

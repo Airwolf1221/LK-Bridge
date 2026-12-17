@@ -7,7 +7,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { hashSecret } from '../../src/auth/crypto.js';
 import type { ClientRecord } from '../../src/auth/store.js';
-import type { McpToolContext } from '../../src/mcp/server.js';
 import type { MockRequest, MockResponse } from '../contract/mock-lk.js';
 import { LkModel } from '../jobs/lk-model.js';
 import { systemClock } from '../../src/lk/index.js';
@@ -449,31 +448,7 @@ describe('history still names a removed connection', () => {
     expect(occ.occurrences.some((o: any) => o.principalId === wPat)).toBe(true);
     expect(occ.principals[wPat].name).toBe(`ChatGPT (removed ${when})`);
 
-    // The MCP tool, called by another (live) connection.
-    const reader = pat({ profileId: profile('hist-read').id, name: 'Reader' });
-    const tool = stack.runtime.tools.find((t) => t.name === 'bridge_journal_lookup')!;
-    const out = await tool.handler({ limit: 20 }, {
-      caller: undefined,
-      signal: new AbortController().signal,
-      log: { error() {}, warn() {}, info() {}, debug() {} },
-      principal: stack.policy.store.lookupPrincipal(reader)!.principal,
-      scope: 'read',
-    } as unknown as McpToolContext);
-    const body = JSON.parse((out.content[0] as { text: string }).text.split('\n')[0]!);
-    const mine = body.entries.find((e: any) => e.principalId === wPat);
-    expect(mine).toMatchObject({ principal: `ChatGPT (removed ${when})`, mine: false });
-    expect(mine.principal).not.toBe(wPat);
-    // Filtering by the removed id still works, because the journal keeps it.
-    const filtered = await tool.handler({ principalId: wPat }, {
-      caller: undefined,
-      signal: new AbortController().signal,
-      log: { error() {}, warn() {}, info() {}, debug() {} },
-      principal: stack.policy.store.lookupPrincipal(reader)!.principal,
-      scope: 'read',
-    } as unknown as McpToolContext);
-    expect(JSON.parse((filtered.content[0] as { text: string }).text.split('\n')[0]!).count).toBeGreaterThan(
-      0,
-    );
+    // (bridge_journal_lookup, the MCP tool that showed the same, went in W7a.2, ADR 0145; the Journal page stays.)
   });
 
   it('a principal with no tombstone (removed before this hotfix) reads "Removed connection", never a bare id; system reads "System"', () => {

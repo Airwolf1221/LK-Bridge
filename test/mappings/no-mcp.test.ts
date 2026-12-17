@@ -19,7 +19,7 @@ afterAll(() => stack.close());
 describe('no MCP surface for mappings or maintenance', () => {
   it('no registered tool is about them', async () => {
     const { tools } = await client.listTools();
-    expect(tools.length).toBeGreaterThan(10);
+    expect(tools.length).toBeGreaterThanOrEqual(4); // W7a.2 (ADR 0145): the bridge's own, without the wiki
     for (const t of tools) {
       expect(`${t.name} ${t.description ?? ''}`, t.name).not.toMatch(/mapping|maintenance job/i);
     }

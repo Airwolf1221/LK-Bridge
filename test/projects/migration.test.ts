@@ -564,8 +564,10 @@ describe('migration 0600 on a v1.0.2 database', () => {
       expect(journal.json.entries).toHaveLength(2);
       const proposals = await t.admin.get(`/proposals?project=${LEGACY}`);
       expect(proposals.json.proposals.map((p: { id: string }) => p.id).sort()).toEqual(['p1', 'p2']);
-      const mappings = await t.admin.get('/mappings');
-      expect(mappings.json.sets.map((s: { name: string }) => s.name)).toEqual(['Baisheng taxonomy']);
+      // W7a.2 (ADR 0145): the Repository Mappings page went; its sets stay in the database (decision 7).
+      expect(t.stack.db.prepare('SELECT name FROM mapping_sets').all()).toEqual([
+        { name: 'Baisheng taxonomy' },
+      ]);
     } finally {
       await t.close();
     }

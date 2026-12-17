@@ -16,7 +16,7 @@ const PRIMARY = { ...SESSION, wikiMode: 'primary' as const, primarySince: SINCE 
 describe('LegendKeeper frozen', () => {
   it('in primary, a LegendKeeper-era page says since when, and its controls are off', async () => {
     installApi(baseRoutes());
-    renderApp('/ui/automation', PRIMARY);
+    renderApp('/ui/proposals', PRIMARY);
     expect(await screen.findByTestId('lk-frozen')).toHaveTextContent(
       'LegendKeeper is frozen since 20 December 2026: the wiki is primary.',
     );
@@ -32,7 +32,7 @@ describe('LegendKeeper frozen', () => {
 
   it('in shadow, nothing is frozen', async () => {
     installApi(baseRoutes());
-    renderApp('/ui/automation', { ...SESSION, wikiMode: 'shadow', primarySince: null });
+    renderApp('/ui/proposals', { ...SESSION, wikiMode: 'shadow', primarySince: null });
     expect(await screen.findByRole('main')).toBeInTheDocument();
     expect(screen.queryByTestId('lk-frozen')).toBeNull();
   });

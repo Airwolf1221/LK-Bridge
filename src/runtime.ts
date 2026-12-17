@@ -61,12 +61,14 @@ import {
   type ToolsSettings,
 } from './config/index.js';
 import { databaseFile, type Db } from './db/open.js';
-import { createJobEngine, type JobEngine } from './jobs/index.js';
+import { createJobEngine, UPLOAD_PUT_STEP, UPLOAD_VERIFY_STEP, type JobEngine } from './jobs/index.js';
 import { defaultTransport, type Clock, type Transport } from './lk/index.js';
 import type { McpResourceProvider, McpToolProvider } from './mcp/server.js';
 import {
   BRIDGE_INSTRUCTIONS,
   createBridgeTools,
+  createUploadPutHandler,
+  createUploadVerifyHandler,
   createUploadTransport,
   type ToolDeps,
 } from './mcp/tools/index.js';
@@ -524,6 +526,20 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     ...(o.clock ? { clock: o.clock } : {}),
     // v2 D1.1 (ADR 0039): the project setting `useEtagVersions` (default on), read when a write's version is wanted.
     etagVersions: (projectId) => projectStore.byId(projectId)?.settings?.useEtagVersions !== false,
+    // The image upload's PUT and check. W7a.2 (ADR 0145) withdrew the tools that queued them, but the engine stays until
+    // W7a.5: a job or proposal queued before still runs these steps (and the snapshot rehearsal does).
+    customSteps: {
+      [UPLOAD_PUT_STEP]: createUploadPutHandler({
+        // v3 F8: read on each PUT (UPLOAD_PUT_TIMEOUT_MS applies at once).
+        get putTimeoutMs() {
+          return toolsSettings.upload.putTimeoutMs;
+        },
+        guard: uploadGuard,
+        // v3 F2 (ADR 0049 decision 10): a staged image's bytes, from the image service (created below).
+        stagedBytes: (sha) => images.stagedBytes.get(sha),
+      }),
+      [UPLOAD_VERIFY_STEP]: createUploadVerifyHandler({ assetHosts: imageSettings.assetHosts }),
+    },
     autoStart: false,
   });
   engine.start(); // restart-resume: jobs left running by a crash are verified and continued

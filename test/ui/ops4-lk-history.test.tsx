@@ -36,7 +36,8 @@ describe('LegendKeeper’s history in primary (OPS4)', () => {
       expect(screen.getByTestId('lk-archived')).toHaveTextContent(ARCHIVE_NOTE);
     });
 
-  for (const page of ['proposals', 'lk-review', 'audits'])
+  // W7a.2 (ADR 0145): Proposals is the LegendKeeper-era page left (LegendKeeper review and Audits went).
+  for (const page of ['proposals'])
     it(`the LegendKeeper-era ${page} page names the archive under the frozen notice`, async () => {
       installApi(baseRoutes());
       renderApp(`/ui/${page}`, PRIMARY);

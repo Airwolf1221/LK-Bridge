@@ -36,15 +36,20 @@ describe('navigation', () => {
       'Clients & Access',
       'Journal',
       'Projects',
-      'Chronology',
       'Settings',
       'Maintenance Jobs',
-      'Repository Mappings',
+      'Off-site copy',
     ]) {
       expect(
         within(nav).getByRole('link', { name: new RegExp(`^${name}`), hidden: true }),
       ).toBeInTheDocument();
     }
+    // W7a.2 (ADR 0145): the LegendKeeper-era pages left the navigation.
+    for (const name of ['Chronology', 'Repository Mappings', 'Snapshots', 'Audits', 'Packs', 'Staging'])
+      expect(
+        within(nav).queryByRole('link', { name: new RegExp(`^${name}`), hidden: true }),
+        name,
+      ).toBeNull();
     // The selected (default) project's pending count from the API; it arrives once the project list has loaded. W4f
     // (ADR 0135): Proposals is in the LegendKeeper group, closed here, so the count is on the link inside it.
     await waitFor(() =>

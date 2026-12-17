@@ -11,6 +11,7 @@ import { calendarDateTool } from './calendar-date.js';
 import type { ToolDeps } from './shape.js';
 
 export type { ToolDeps, DiscoverServices } from './shape.js';
+export { createUploadPutHandler, createUploadVerifyHandler } from './upload-step.js';
 export { createUploadTransport } from './upload-http.js';
 
 /**

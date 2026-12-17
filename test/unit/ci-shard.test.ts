@@ -53,11 +53,11 @@ describe('the duration-balanced shards', () => {
     expect(shardTime({ suite: 0, longest: 0, timing: 0, timingFiles: 0 }, m)).toBe(0);
   });
 
-  // Ten minutes a shard less about a minute of the job's own set-up. One file alone may take longer (test/f6c/scale's
+  // Ten minutes a shard less about a minute of the job's own set-up. One file alone may take longer (test/f6c/scale's, until W7a.2
   // 10% rule, since I1.4): the plan then gives it a shard to itself, and no other shard is held up by it.
   it('covers the real suite: every file Vitest lists, in nine shards, none past nine minutes unless alone', () => {
     const all = listFiles();
-    expect(all.length).toBeGreaterThan(800);
+    expect(all.length).toBeGreaterThan(400); // W7a (ADR 0145) removes the LegendKeeper-era tests, PR by PR
     expect(all.some((f) => f.project === 'timing')).toBe(true);
     const t = readTimings();
     const p = plan(all, t, 9);

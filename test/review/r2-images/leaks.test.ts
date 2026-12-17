@@ -122,10 +122,7 @@ describe('D3: no secret anywhere', () => {
       (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map(
         (t) => [db, t.name, `${prefix}${t.name}`] as const,
       );
-    const tables = [
-      ...tableRows(w.stack.db, ''),
-      ...tableRows(w.x.svc.db, 'wiki '),
-    ];
+    const tables = [...tableRows(w.stack.db, ''), ...tableRows(w.x.svc.db, 'wiki ')];
     const found: string[] = [];
     const check = (where: string, text: string) => {
       for (const s of secrets) if (text.includes(s)) found.push(`${where}: ${s.slice(9, 20)}`);
