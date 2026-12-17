@@ -16,6 +16,8 @@ import { laneSpecSchema, TIMELINE_LANES_MAX } from './timeline-spec.js';
 /** W1's marks, and W2a's (ADR 0105): underline, subscript and superscript, which LegendKeeper's runs carry. */
 export const MARKS = ['bold', 'italic', 'strike', 'code', 'underline', 'sub', 'sup'] as const;
 export type Mark = (typeof MARKS)[number];
+/** W4h (ADR 0147): the marks a mention may carry (every mark but code). */
+export type MentionMark = Exclude<Mark, 'code'>;
 
 const textInline = z
   .object({
@@ -31,6 +33,11 @@ const mentionInline = z
     entity: z.string().min(1),
     words: z.string().min(1),
     follow: z.boolean().optional(),
+    /**
+     * W4h (ADR 0147, FB-064): the marks its words carry (“**[[Mehrana al-Azraq]]**”): a name linked in place keeps the
+     * bold or italic it was written in. Code is never a mention's mark.
+     */
+    marks: z.array(z.enum(MARKS).exclude(['code'])).optional(),
   })
   .strict();
 const factInline = z.object({ type: z.literal('fact'), fact: z.string().min(1) }).strict();
@@ -561,6 +568,13 @@ export function mapRuns(c: BlockContent, f: (run: Inline[]) => Inline[]): BlockC
 export function normalRun(run: readonly Inline[]): Inline[] {
   const out: Inline[] = [];
   for (const i of run) {
+    if (i.type === 'mention') {
+      // W4h (ADR 0147): a mention's marks in their order; none written as none.
+      const { marks: had, ...rest } = i;
+      const marks = MARKS.filter((m) => m !== 'code' && had?.includes(m)) as MentionMark[];
+      out.push(marks.length ? { ...rest, marks } : rest);
+      continue;
+    }
     if (i.type !== 'text') {
       out.push(i);
       continue;

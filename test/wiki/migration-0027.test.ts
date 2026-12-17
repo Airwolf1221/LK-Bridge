@@ -34,6 +34,12 @@ it('adds the answers’ records to an imported wiki, and the passes log their co
   const db = openDatabase(join(dir, 'wiki.db'), { allowWiki: true });
   db.pragma(`application_id = ${WIKI_APPLICATION_ID}`);
   runMigrations(db, upTo('before', '0027'));
+  // W4h (ADR 0147): today's code reads question_withdrawals (0029, applied out of order on a deployed wiki).
+  const withdrawals = join(dir, 'w4h');
+  mkdirSync(withdrawals);
+  for (const f of readdirSync(wikiMigrationsDir()).filter((f) => f.startsWith('0029_')))
+    copyFileSync(join(wikiMigrationsDir(), f), join(withdrawals, f));
+  runMigrations(db, withdrawals);
 
   const svc = new WikiService(db);
   const f = buildFixture();

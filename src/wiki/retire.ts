@@ -17,6 +17,7 @@ import { describer } from './asof.js';
 import { RETIRED_FINDING_REASON } from './checks/findings.js';
 import {
   kindOfUid,
+  NOT_WITHDRAWN,
   WikiError,
   type DocumentRow,
   type EntityRow,
@@ -292,7 +293,7 @@ export function previewRetire(store: WikiStore, wikiId: number, input: RetireInp
   const questions = db
     .prepare<[number, number], { uid: string; text: string }>(
       `SELECT DISTINCT q.uid, q.text FROM questions q JOIN question_items i ON i.question_id = q.id
-        WHERE q.state = 'open' AND ((i.item_kind = 'block' AND i.item_id IN (SELECT id FROM blocks WHERE document_id = ?))
+        WHERE q.state = 'open' AND ${NOT_WITHDRAWN} AND ((i.item_kind = 'block' AND i.item_id IN (SELECT id FROM blocks WHERE document_id = ?))
            OR (i.item_kind = 'document' AND i.item_id = ?)) ORDER BY q.id`,
     )
     .all(doc.id, doc.id);

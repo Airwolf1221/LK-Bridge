@@ -520,6 +520,8 @@ export interface RawMention {
   readonly entity: string;
   readonly words: string;
   readonly follow?: boolean;
+  /** W4h (ADR 0147, FB-064): the marks it was written inside (“**[[X]]**”). */
+  readonly marks?: Exclude<Mark, 'code'>[];
 }
 
 const ASCII_PUNCT = /[!-/:-@[-`{-~]/;
@@ -1035,7 +1037,11 @@ function flatten(toks: readonly Tok[], outer: readonly Mark[], href?: string): (
         return;
       case 'inline':
         if (t.inline.type === 'text') text(t.inline.text, t.inline.marks ?? []);
-        else push(t.inline);
+        else if (t.inline.type === 'mention') {
+          // W4h (ADR 0147, FB-064): a mention inside bold or italic carries those marks.
+          const marks = active().filter((m): m is Exclude<Mark, 'code'> => m !== 'code');
+          push(marks.length ? { ...t.inline, marks } : t.inline);
+        } else push(t.inline);
         return;
       case 'link':
         for (const x of t.inner) {

@@ -230,8 +230,8 @@ describe('FB-026: resolve_name links a name in place in blocks the revision does
       type: 'paragraph',
       content: [
         { type: 'text', text: 'Enacted in ' },
-        // A mention carries no marks (as the names phase links one).
-        { type: 'mention', entity: y.$y, words: 'Yamato Teikoku' },
+        // W4h (ADR 0147, FB-064): the mention keeps the words' marks (before W4h it carried none).
+        { type: 'mention', entity: y.$y, words: 'Yamato Teikoku', marks: ['bold'] },
         { type: 'text', text: ' by its first sovereign.' },
       ],
     });

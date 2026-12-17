@@ -32,6 +32,9 @@ export interface NameRow {
   readonly start_hi: number;
   readonly end_lo: number;
   readonly end_hi: number;
+  /** W4h (ADR 0147, FB-069): an entity-valued field's value, by uid (and a life's person's), to name it by. */
+  readonly value_uid?: string | null;
+  readonly value_person?: string | null;
 }
 
 /** The uid of the name fact a name came after, or null. */
@@ -80,7 +83,9 @@ export function livedNameRows(db: Db, entityId: number): NameRow[] {
  */
 const FIELD_ROWS = `SELECT f.id, f.uid,
     COALESCE(f.value_text, (SELECT display_name FROM entities WHERE id = f.value_entity), CAST(f.value_number AS TEXT), f.value_date) AS value_text,
-    f.role, f.start_date, f.end_date, f.start_lo, f.start_hi, f.end_lo, f.end_hi
+    f.role, f.start_date, f.end_date, f.start_lo, f.start_hi, f.end_lo, f.end_hi,
+    (SELECT uid FROM entities WHERE id = f.value_entity) AS value_uid,
+    (SELECT p.uid FROM entities v JOIN entities p ON p.id = v.person_id WHERE v.id = f.value_entity) AS value_person
   FROM facts f WHERE f.subject_id = ? AND f.property = ? AND f.deleted = 0 ORDER BY f.start_lo, f.id`;
 
 /** The lived facts of a field: names as `livedNameRows`, any other field's every fact. */
@@ -245,7 +250,10 @@ function valuesGiven(
       if (r) return r;
       throw new WikiError('INVALID', `${g} is not a ${field} fact of ${who}.`);
     }
-    const hits = rows.filter((x) => norm(x.value_text ?? '') === norm(g));
+    // W4h (ADR 0147, FB-069): a field that holds entities takes them by uid as well as by name (a person for its life).
+    const hits = /^e_/.test(g)
+      ? rows.filter((x) => x.value_uid === g || x.value_person === g)
+      : rows.filter((x) => norm(x.value_text ?? '') === norm(g));
     if (hits.length === 1) return hits[0]!;
     if (hits.length > 1)
       throw new WikiError(
@@ -254,7 +262,7 @@ function valuesGiven(
       );
     throw new WikiError(
       'INVALID',
-      `“${g}” is not a ${field} of ${who} (its values: ${rows.map((r) => r.value_text).join(', ') || 'none'}).`,
+      `“${g}” is not a ${field} of ${who} (its values: ${rows.map((r) => (r.value_uid ? `${r.value_text} ${r.value_uid}` : r.value_text)).join(', ') || 'none'}).`,
     );
   });
   const dup = out.find((r, i) => out.indexOf(r) !== i);
