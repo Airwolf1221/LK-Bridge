@@ -36,7 +36,8 @@ import {
 } from '../../wiki/reader.js';
 import { collectionsOf, listCollections, readCollection } from '../../wiki/collections.js';
 import { mapsList, mapsOf, mapView } from '../../wiki/maps/read.js';
-import { POS_MAX, POS_MIN } from '../../wiki/dates.js';
+import { DateProblem, POS_MAX, POS_MIN } from '../../wiki/dates.js';
+import { CalendarError } from '../../calendar/errors.js';
 import { Fiction } from '../../wiki/fiction.js';
 import { datelineOf, narrativeDoc } from '../../wiki/narrative.js';
 import { renderDocument } from '../../wiki/render.js';
@@ -290,7 +291,14 @@ export const registerWikiRead: Register = (api, ctx) => {
         throw new AdminHttpError(400, 'INVALID', 'Give positions (pos=a,b,…) in the calendar.');
       const detail = Math.min(5, Math.max(1, int(q.detail, 3))) as 1 | 2 | 3 | 4 | 5;
       const cal = svc.calendar(slug);
-      return { dates: list.map((pos) => ({ pos, text: cal.format(pos, detail) })) };
+      try {
+        return { dates: list.map((pos) => ({ pos, text: cal.format(pos, detail) })) };
+      } catch (e) {
+        // A position past either end of the calendar (the engine says which minutes it has).
+        if (e instanceof CalendarError || e instanceof DateProblem)
+          throw new AdminHttpError(400, 'INVALID', e.message);
+        throw e;
+      }
     }),
   );
 };

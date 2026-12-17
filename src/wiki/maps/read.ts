@@ -219,19 +219,36 @@ function entityRef(svc: WikiService, wikiId: number, uid: string | null): MapEnt
   };
 }
 
+/** A map's pins and labels linked to an entity, at their points (a pin's or label's row holds its point as its bounds). */
+export interface PinIndex {
+  readonly x: Float64Array;
+  readonly y: Float64Array;
+  readonly entity: Int32Array;
+}
+
+export function pinIndex(rows: readonly FeatureRow[]): PinIndex {
+  const pins = rows.filter(
+    (r) => !r.deleted && r.entity_id !== null && (r.type === 'pin' || r.type === 'label'),
+  );
+  return {
+    x: Float64Array.from(pins, (r) => r.min_x),
+    y: Float64Array.from(pins, (r) => r.min_y),
+    entity: Int32Array.from(pins, (r) => r.entity_id!),
+  };
+}
+
 /** The places pinned (a pin or label linked to an entity) inside a region, on the same map. */
-export function placesInside(rows: readonly FeatureRow[], region: FeatureState): number[] {
+export function placesInside(rows: readonly FeatureRow[] | PinIndex, region: FeatureState): number[] {
   if (!('polygons' in region.geometry)) return [];
+  const pins = Array.isArray(rows) ? pinIndex(rows as readonly FeatureRow[]) : (rows as PinIndex);
   const polys = region.geometry.polygons;
   const b = boundsOf(region.geometry);
   const out: number[] = [];
-  // A pin's or label's row holds its point as its bounds: no state to read.
-  for (const r of rows) {
-    if (r.deleted || r.entity_id === null || (r.type !== 'pin' && r.type !== 'label')) continue;
-    const x = r.min_x;
-    const y = r.min_y;
+  for (let i = 0; i < pins.x.length; i++) {
+    const x = pins.x[i]!;
+    const y = pins.y[i]!;
     if (x < b.minX || x > b.maxX || y < b.minY || y > b.maxY) continue;
-    if (insidePolygons([x, y], polys)) out.push(r.entity_id);
+    if (insidePolygons([x, y], polys)) out.push(pins.entity[i]!);
   }
   return out;
 }
@@ -262,6 +279,14 @@ export function mapView(svc: WikiService, slug: string, ref: string, date: Reade
     if (!refs.has(uid)) refs.set(uid, entityRef(svc, w.id, uid));
     return refs.get(uid)!;
   };
+  const words = new Map<string, string>();
+  const dateText = (d: DateSpec) => {
+    const k = JSON.stringify(d);
+    let t = words.get(k);
+    if (t === undefined) words.set(k, (t = say.date(d)));
+    return t;
+  };
+  let pins: PinIndex | null = null;
   const features: MapFeatureView[] = [];
   let hidden = 0;
   for (const r of rows) {
@@ -271,7 +296,7 @@ export function mapView(svc: WikiService, slug: string, ref: string, date: Reade
       hidden++;
       continue;
     }
-    const j = judge.feature(s, () => placesInside(rows, s));
+    const j = judge.feature(s, () => placesInside((pins ??= pinIndex(rows)), s));
     features.push({
       uid: r.uid,
       version: r.version,
@@ -283,8 +308,8 @@ export function mapView(svc: WikiService, slug: string, ref: string, date: Reade
       entity: refOf(s.entity),
       meaning: s.meaning,
       period: {
-        start: s.start ? say.date(s.start) : null,
-        end: s.end ? say.date(s.end) : null,
+        start: s.start ? dateText(s.start) : null,
+        end: s.end ? dateText(s.end) : null,
         certainty: s.certainty,
       },
       spans: spansOf(judge, s.start, s.end, s.certainty),
@@ -326,6 +351,15 @@ export function mapView(svc: WikiService, slug: string, ref: string, date: Reade
   const lo = ends.length ? Math.min(...ends) : q.lo;
   const hi = ends.length ? Math.max(...ends) : q.hi;
   const pad = Math.max(Math.round((hi - lo) * 0.05), judge.cal.perDay * 360);
+  // The slider stays within the calendar's own first and last minute (a calendar may end not far past the present).
+  const engine = judge.cal.calendar.engine;
+  const first = Math.max(POS_MIN + 1, judge.cal.fromEngine(engine.minMinute));
+  const last = Math.min(
+    POS_MAX - 1,
+    engine.maxMinute >= Number.MAX_SAFE_INTEGER / judge.cal.perMinute
+      ? POS_MAX - 1
+      : judge.cal.fromEngine(engine.maxMinute + 1) - 1,
+  );
   return {
     uid: e.uid,
     version: row.version,
@@ -354,7 +388,7 @@ export function mapView(svc: WikiService, slug: string, ref: string, date: Reade
     speeds: st.speeds,
     hoursPerDay: judge.cal.definition.hoursInDay,
     ticks: sorted,
-    range: { lo: lo - pad, hi: hi + pad },
+    range: { lo: Math.max(first, lo - pad), hi: Math.min(last, hi + pad) },
     at: q,
     sliderDetail:
       hi - lo + 2 * pad > judge.cal.perDay * 360 * 20

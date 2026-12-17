@@ -163,14 +163,18 @@ export function travelWords(days: number, hoursPerDay: number): string {
 
 const fmt = (n: number) => n.toLocaleString('en-GB', { maximumFractionDigits: n < 10 ? 2 : 1 });
 
-/** A colour for an entity without a style of its own (stable for the entity). */
+/**
+ * A feature's colour: its own style's; else, linked to an entity, a colour stable for that entity (a polity's regions
+ * share it); else one quiet colour for its kind.
+ */
 function colourOf(f: MapFeature): string {
   const c = f.style.color;
   if (typeof c === 'string') return c;
-  const key = f.entity?.uid ?? f.name;
+  if (!f.entity) return f.type === 'path' ? '#7a5c3a' : f.type === 'region' ? '#5f6b73' : '#8c2f2a';
+  const key = f.entity.uid;
   let h = 0;
   for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) % 360;
-  return `hsl(${h} 55% 45%)`;
+  return `hsl(${h} 55% 42%)`;
 }
 
 const DASH: Record<string, string | undefined> = {
@@ -194,6 +198,8 @@ interface Cull {
 }
 
 const MIN_SCALE = 1 / 64;
+/** The most features the list in view names at once. */
+const LIST_MAX = 300;
 const MAX_SCALE = 8;
 
 // ------------------------------------------------------------------------------------------------ the tiles
@@ -353,6 +359,8 @@ function FeatureShape({ f, s, chosen }: { f: MapFeature; s: number; chosen: bool
     </g>
   );
 }
+
+const LIST_ORDER: Record<MapFeature['type'], number> = { pin: 0, label: 1, path: 2, region: 3 };
 
 const ORDER = (d: Drawn) =>
   d.f.type === 'region'
@@ -520,7 +528,11 @@ function Viewer({ data, wanted, reload }: { data: MapData; wanted: string | null
   };
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
-    frame.current?.setPointerCapture?.(e.pointerId);
+    try {
+      frame.current?.setPointerCapture?.(e.pointerId);
+    } catch {
+      // A pointer the browser no longer counts as active (or a synthetic one): the drag works without capture.
+    }
     pointers.current.set(e.pointerId, local(e));
     moved.current = 0;
     if (pointers.current.size === 2) {
@@ -637,7 +649,16 @@ function Viewer({ data, wanted, reload }: { data: MapData; wanted: string | null
     () => drawn.map((d) => <FeatureShape key={d.f.uid} f={d.f} s={cull.s} chosen={d.f.uid === chosen} />),
     [drawn, cull.s, chosen],
   );
-  const inView = drawn.filter((d) => d.f.truth !== 'false' && d.f.name);
+  // The features in view as a list (for the keyboard and a screen reader): places first, then paths, then regions.
+  const inView = useMemo(
+    () =>
+      drawn
+        .filter((d) => d.f.truth !== 'false' && d.f.name)
+        .sort(
+          (a, b) => LIST_ORDER[a.f.type] - LIST_ORDER[b.f.type] || a.f.name.localeCompare(b.f.name, 'en-GB'),
+        ),
+    [drawn],
+  );
 
   // The image shown: the painted one the server chose, or (while the slider previews) the one whose period holds.
   const shownImage = useMemo(() => {
@@ -957,7 +978,7 @@ function Viewer({ data, wanted, reload }: { data: MapData; wanted: string | null
           Features in view ({inView.length}){data.counts.hidden > 0 && ` · ${data.counts.hidden} hidden`}
         </summary>
         <ul className="plain-list">
-          {inView.slice(0, 300).map((d) => (
+          {inView.slice(0, LIST_MAX).map((d) => (
             <li key={d.f.uid}>
               <button
                 type="button"
@@ -981,6 +1002,9 @@ function Viewer({ data, wanted, reload }: { data: MapData; wanted: string | null
             </li>
           ))}
         </ul>
+        {inView.length > LIST_MAX && (
+          <p className="muted small-text">The first {LIST_MAX} are listed; zoom in to list the rest.</p>
+        )}
       </details>
 
       <ScaleSection
