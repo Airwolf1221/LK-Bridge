@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-member-access -- parsed JSON replies */
 /**
  * v2 E5.1 (the owner's report of 15 November 2026): a per-project maintenance job (`scope: 'project'`) runs once per
  * served project, one after another. Run now with Arkona selected ran `test` first and Arkona second, and the page showed
@@ -187,42 +186,8 @@ describe('Run now for one project', () => {
 });
 
 describe('the dashboard routes', () => {
-  it('Run now with a project runs that project only; the audit names it; GET /maintenance shows each project', async () => {
-    // chronology-check is per project and, with no chronology confirmed, finishes at once (skipped) without a request.
-    const r = await t.admin.post('/maintenance/chronology-check/run', { project: 'beta' });
-    expect(r.status, r.text).toBe(202);
-    await t.stack.runtime.maintenance.scheduler.whenIdle();
-    const runs = t.stack.runtime.maintenance.scheduler.history('chronology-check');
-    expect(runs.map((x) => x.projectId)).toEqual([IDS.beta]);
-    const audit = t.stack.runtime.policy.store.listAudit({ action: 'maintenance.run_now' });
-    expect(audit[0]).toMatchObject({
-      target: 'chronology-check',
-      after: { project: 'beta', projectId: IDS.beta },
-    });
-
-    const list = await t.admin.get('/maintenance');
-    const job = (list.json.jobs as Record<string, unknown>[]).find((x) => x.id === 'chronology-check')!;
-    expect(job).toMatchObject({ scope: 'project', running: false, runningProjectId: null });
-    expect(job.lastRun).toMatchObject({ projectId: IDS.beta });
-    const lines = job.projects as { project: string; lastRun: unknown }[];
-    expect(lines.map((l) => l.project)).toEqual(['alpha', 'beta']);
-    expect(lines.find((l) => l.project === 'alpha')!.lastRun).toBeNull();
-    expect(lines.find((l) => l.project === 'beta')!.lastRun).toMatchObject({ projectId: IDS.beta });
-  });
-
-  it('without a project, every project; the history narrows to the selected project, or names each row', async () => {
-    const r = await t.admin.post('/maintenance/chronology-check/run');
-    expect(r.status, r.text).toBe(202);
-    await t.stack.runtime.maintenance.scheduler.whenIdle();
-    const all = await t.admin.get('/maintenance/chronology-check');
-    const rows = all.json.job.history as { projectId: string }[];
-    expect(rows.map((x) => x.projectId)).toEqual([IDS.beta, IDS.alpha, IDS.beta]);
-    const alpha = await t.admin.get('/maintenance/chronology-check?project=alpha');
-    expect((alpha.json.job.history as { projectId: string }[]).map((x) => x.projectId)).toEqual([IDS.alpha]);
-    const audit = t.stack.runtime.policy.store.listAudit({ action: 'maintenance.run_now' });
-    expect(audit[0]).toMatchObject({ after: { project: 'all' } });
-  });
-
+  // W7a.2 (ADR 0145): no per-project job is left on the bridge (chronology-check went with the LegendKeeper jobs), so
+  // Run now for one project, or all, is covered on the scheduler above; the routes keep refusing an unknown project.
   it('refuses an unknown project, and a bridge-wide job ignores a project', async () => {
     const bad = await t.admin.post('/maintenance/chronology-check/run', { project: 'nowhere' });
     expect(bad.status).toBe(400);

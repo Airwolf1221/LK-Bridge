@@ -2,7 +2,7 @@
 /**
  * Amendment 1 to ADR 0072: a proposal that changes words never hides them. The Proposals page shows every change of
  * words (the proposal's "Words that change", and each item's diff) as the sentence before and after with the replaced
- * words highlighted; the Review page's card shows the words a direct job changed the same way.
+ * words highlighted. (The LegendKeeper Review page's card that did the same went in W7a.2, ADR 0145.)
  */
 import { screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
@@ -116,38 +116,5 @@ describe('the Proposals page', () => {
     expect(within(c).getByTestId('tc-ins')).toHaveTextContent(/^Character Core$/);
     // A change that is not words (a name) is shown as before.
     expect(within(items).getByText('A - Character Reference')).toBeInTheDocument();
-  });
-});
-
-describe('the Review page', () => {
-  it('a direct job’s card lists the words it changed, highlighted', async () => {
-    const item = {
-      jobId: 'job_direct1',
-      projectId: 'lkp_baisheng',
-      createdAt: Date.now() - 60_000,
-      finishedAt: Date.now() - 59_000,
-      status: 'succeeded',
-      agent: { principalId: 'pat_claude', name: 'Claude Code (PAT)', profile: 'claude-code' },
-      tool: 'arkona_add_character_art',
-      summary: 'arkona_add_character_art: extend Tomo Reed (Working)',
-      pages: [{ id: 'akaricor', name: change.page }],
-      textChanges: [change],
-      reviewed: null,
-      revert: null,
-    };
-    installApi({
-      ...baseRoutes(),
-      'GET /review': {
-        items: [item],
-        facets: { profiles: ['claude-code'], tools: ['arkona_add_character_art'] },
-        counts: { unreviewed: 1, matching: 1 },
-      },
-      'GET /review/counts': { unreviewed: 1, byProject: { baisheng: 1 } },
-    });
-    renderApp('/ui/lk-review');
-    const words = await screen.findByRole('group', { name: 'Words this job changed' });
-    expect(within(words).getByTestId('tc-del')).toHaveTextContent(/^compact character reference$/);
-    expect(within(words).getByTestId('tc-ins')).toHaveTextContent(/^Character Core$/);
-    expect(words).toHaveTextContent(`After: “${AKARI_AFTER}”`);
   });
 });

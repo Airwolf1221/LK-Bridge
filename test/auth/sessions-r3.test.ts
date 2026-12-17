@@ -327,8 +327,8 @@ describe('the step-up (ADR 0062 decision 5, narrowed by ADR 0081)', () => {
     await oneClick('PUT', '/settings/tier-limits', { value: null, confirm: true });
     await oneClick('PUT', '/budgets/reserve-floors', { reset: true, confirm: true });
     await oneClick('PUT', '/writers/max', { value: 2, confirm: true });
-    await oneClick('POST', '/maintenance/snapshot-full/enable');
-    await oneClick('PUT', '/maintenance/snapshot-full/schedule', { schedule: null });
+    await oneClick('POST', '/maintenance/snapshot-verify/enable');
+    await oneClick('PUT', '/maintenance/snapshot-verify/schedule', { schedule: null });
     await oneClick('PUT', '/tool-calls/retention', { days: 30, confirm: true });
     await oneClick('PUT', '/clients/settings/stale-after-days', { days: 30 });
     await oneClick('PUT', `/clients/profiles/${profile.id}/low-level-tools`, { show: true });

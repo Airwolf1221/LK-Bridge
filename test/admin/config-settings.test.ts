@@ -163,15 +163,12 @@ describe('the Settings page’s model, on the real bridge', () => {
     expect(images.limits().timeoutMs).toBe(5_000);
     expect((await put(s, 'UPLOAD_FETCH_TIMEOUT_MS', { value: 3000 })).status).toBe(200);
     expect(images.settings.upload.fetchTimeoutMs).toBe(3000);
-    // The Staging page's own report reads the live value too.
-    await put(s, 'IMAGE_STAGING_REPORT_DAYS', { value: 7 });
-    expect((await s.get('/api/admin/staging?project=test')).json.reportDays).toBe(7);
+    // (The Staging page that read IMAGE_STAGING_REPORT_DAYS live went in W7a.2, ADR 0145.)
     for (const k of [
       'IMAGE_MAX_PIXELS',
       'IMAGE_MAX_FRAMES',
       'IMAGE_CONVERT_TIMEOUT_MS',
       'UPLOAD_FETCH_TIMEOUT_MS',
-      'IMAGE_STAGING_REPORT_DAYS',
     ])
       await reset(s, k);
     await expect(images.convert(big)).resolves.toBeTruthy();

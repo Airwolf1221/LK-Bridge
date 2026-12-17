@@ -490,26 +490,6 @@ const SPECS: readonly Spec[] = [
     unit: UNITS.count,
     applies: 'now',
   },
-  {
-    key: 'PACK_CREATE_OWNER_BATCH_MAX',
-    schema: 'tools',
-    group: 'mcp',
-    label: 'Owners per batch call',
-    description:
-      'The most owners one arkona_create_owner call with `owners` may make (one job, or one proposal with an item per owner). A larger call is refused before anything is planned.',
-    unit: UNITS.count,
-    applies: 'now',
-  },
-  {
-    key: 'MAP_TAB_COPY_MAX_FEATURES',
-    schema: 'tools',
-    group: 'mcp',
-    label: 'Features copied per map tab',
-    description:
-      'The most features one add_map_tab call copies from another map tab into its new tab (one job: a write per feature, each read back). A larger copy is refused before anything is planned.',
-    unit: UNITS.count,
-    applies: 'now',
-  },
 
   // ---------------------------------------------------------------- Jobs and engine
   {

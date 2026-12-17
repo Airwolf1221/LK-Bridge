@@ -859,7 +859,8 @@ export function typesPage(
                     : ('either' as const),
             }
           : {}),
-        single: f.key === 'name' ? false : (f.single ?? single(f.key)),
+        // W4i (ADR 0150): a name is one at a time too (aliases and retrospective names aside).
+        single: f.single ?? single(f.key),
         lifelong: f.lifelong === true,
         ...(f.about ? { about: f.about } : {}),
         facts: use.facts,

@@ -12,9 +12,7 @@ import type { ToolDeps } from '../../src/mcp/tools/index.js';
 import { ARKONA_RENAME_HINT } from '../../src/packs/rename/guard.js';
 import { ARKONA_SPLIT_HINT } from '../../src/packs/split/guard.js';
 
-const tools = createBridgeTools({ settings: DEFAULT_TOOLS_SETTINGS } as unknown as ToolDeps, {
-  exposePerOpTools: false,
-});
+const tools = createBridgeTools({ settings: DEFAULT_TOOLS_SETTINGS } as unknown as ToolDeps);
 /** A tool's description and every description in its input schema. */
 const textOf = (name: string): string => {
   const t = tools.find((x) => x.name === name);
@@ -57,34 +55,6 @@ describe('the wording of canon and lifecycle at scope write (R4 A2-03)', () => {
       );
     }
   });
-
-  it('the texts the review named say what happens at each scope', () => {
-    const both = /direct at scope write[^.]*?, a proposal at scope propose/;
-    expect(textOf('create_many_resources')).toMatch(both);
-    expect(textOf('restore_resource')).toMatch(both);
-    expect(textOf('lk_api_write')).toMatch(/at scope write it is direct, protected canon included/);
-    for (const name of ['archive_page', 'unarchive_page', 'move_to_working', 'promote_page'])
-      expect(textOf(name), name).toMatch(/as ONE job \(ONE proposal at scope propose\), kept together/);
-    expect(textOf('create_character')).toMatch(
-      /promotes the whole set as ONE job \(ONE proposal at scope propose\)/,
-    );
-    expect(textOf('arkona_create_character')).toMatch(
-      /authoritative: canon \(direct at scope write, only when the owner asked for it in this conversation; a canonical proposal at scope propose\)/,
-    );
-    expect(textOf('arkona_create_relationship')).toMatch(
-      /a canon character’s is canon: direct at scope write, only when the owner asked for it in this conversation; a canonical proposal at scope propose/,
-    );
-    expect(textOf('arkona_rename')).toMatch(
-      /as ONE job of items \(at scope propose ONE canonical proposal the owner approves whole or item by item\)/,
-    );
-    // The split retires its source with no second approval.
-    expect(textOf('arkona_split_owner')).toMatch(
-      /the source is archived \(archive_page’s own plan\) with no second approval/,
-    );
-    expect(textOf('arkona_split_owner')).toMatch(
-      /Archive the source once phase 1 has verified, with no second approval/,
-    );
-    // An agent resumes its own direct jobs, a rename it made at scope write included.
-    expect(textOf('bridge_job_resume')).toMatch(/a package or a rename you made at scope write included/);
-  });
+  // W7a.2 (ADR 0145): the tools whose texts the review named (create_many_resources, restore_resource, lk_api_write,
+  // the lifecycle and pack tools, bridge_job_resume) are withdrawn, so that check went with them.
 });

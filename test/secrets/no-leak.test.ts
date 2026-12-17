@@ -61,21 +61,12 @@ beforeAll(async () => {
   await post('/projects/check', { name: 'zeta', apiKey: secrets.refused });
   const check = await post('/projects/check', { name: 'gamma', apiKey: secrets.gamma });
   await post('/projects/confirm', { checkId: check.json.checkId, confirm: true });
-  // Agents use it: a read that works and one that fails at LegendKeeper (an error row).
+  // Agents use it (W7a.2: the bridge's own tools; none reads LegendKeeper for an agent now).
   const client = await m.connect('leak-writer', 'write');
-  for (const id of ['gamma_root', 'gamma_missing']) {
-    const r = await m.call(client, 'lk_api_read', {
-      operationId: 'getResource',
-      params: { path: { resourceId: id } },
-      project: 'gamma',
-    });
-    responses.push({ path: `tool ${id}`, text: r.text });
+  for (const name of ['list_projects', 'bridge_info']) {
+    const r = await m.call(client, name, { project: 'gamma' });
+    responses.push({ path: `tool ${name}`, text: r.text });
   }
-  await m.call(client, 'lk_api_write', {
-    operationId: 'updateResource',
-    params: { path: { resourceId: 'gamma_missing' }, body: { name: 'x' } },
-    project: 'gamma',
-  });
   // Replace gamma's key.
   secrets.gamma2 = m.addKey('gamma');
   const rc = await post('/projects/gamma/key/check', { apiKey: secrets.gamma2 });
@@ -152,11 +143,7 @@ describe('no secret leaks (OPS2)', () => {
     expect(m.stack.audit('project.remove')).toHaveLength(1);
     expect(m.stack.audit('owner.password_change').length).toBeGreaterThan(0);
     expect(m.stack.audit('owner.totp_enable').length).toBeGreaterThan(0);
-    expect(
-      m.stack.db.prepare("SELECT COUNT(*) AS n FROM errors WHERE project_id = 'lkp_gamma'").get(),
-    ).not.toEqual({
-      n: 0,
-    });
+    // W7a.2 (ADR 0145): no agent tool reaches LegendKeeper now, so gamma has no error row to scan.
   });
 
   it('not in the log', () => {

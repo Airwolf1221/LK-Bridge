@@ -301,3 +301,45 @@ describe('the fresh database copy (OPS1, ADR 0111)', () => {
     );
   });
 });
+
+describe('the database copies on the server (W7a.2, ADR 0145: moved from the Snapshots page)', () => {
+  const copies = (nightlyAgoH: number) => ({
+    dir: '/var/lib/lk-bridge/backups',
+    files: [
+      { name: 'pre-deploy-20261216T101500Z.db.gz', label: 'pre-deploy', size: 2048, at: NOW - 3_600_000 },
+      {
+        name: 'nightly-20261215T023000Z.db.gz',
+        label: 'nightly',
+        size: 4096,
+        at: NOW - nightlyAgoH * 3_600_000,
+      },
+    ],
+  });
+
+  it('lists the copies, and warns when the newest nightly copy is over 36 hours old', async () => {
+    installApi({ ...baseRoutes(), 'GET /offsite': status(), 'GET /offsite/backups': copies(40) });
+    renderApp('/ui/offsite');
+    const card = await screen.findByTestId('copies-card');
+    await waitFor(() => expect(card).toHaveTextContent('nightly-20261215T023000Z.db.gz'));
+    expect(card).toHaveTextContent('pre-deploy-20261216T101500Z.db.gz');
+    expect(card).toHaveTextContent('/var/lib/lk-bridge/backups');
+    expect(within(card).getByRole('alert')).toHaveTextContent(/newest nightly copy is .* old/);
+  });
+
+  it('gives no warning for a fresh nightly copy, and shows the card when the off-site copy is not running', async () => {
+    installApi({
+      ...baseRoutes(),
+      'GET /offsite': {
+        status: 503,
+        body: {
+          error: { code: 'OFFSITE_UNAVAILABLE', message: 'The off-site copy is not running in this bridge.' },
+        },
+      },
+      'GET /offsite/backups': copies(2),
+    });
+    renderApp('/ui/offsite');
+    const card = await screen.findByTestId('copies-card');
+    await waitFor(() => expect(card).toHaveTextContent('nightly-20261215T023000Z.db.gz'));
+    expect(within(card).queryByRole('alert')).toBeNull();
+  });
+});

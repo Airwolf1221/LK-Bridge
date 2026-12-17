@@ -43,8 +43,6 @@ export interface LkHistory {
   lkArchive: { file: string; createdAt: number; cutoff: number; note: string } | null;
   lastFullSnapshotAt: number | null;
   snapshotNote: string;
-  /** W5a.3 (ADR 0139): the LegendKeeper jobs stopped in primary, and why. */
-  stoppedJobs?: { jobs: string[]; note: string };
 }
 
 export interface Controls {
@@ -298,10 +296,6 @@ export interface Overview {
   /** v3 F5a (ADR 0067, H10): writes with an unknown outcome (being read back, or left for the owner). */
   unknownWrites?: { pending: number; unresolved: number };
   pendingProposals: number;
-  /** v3 F3.4 (ADR 0055): agents' direct writes at scope `write` not reviewed yet (absent from an older bridge). */
-  unreviewedDirectWrites?: number;
-  /** v3 F5b (ADR 0068): what automation did in the last 24 hours (null: no project data). */
-  automation?: AutomationOvernight | null;
   writes: { state: 'running' | 'paused' | 'draining'; perMinute: number };
   /** Null when the project has no governor now (its key is not in use). */
   budget: {

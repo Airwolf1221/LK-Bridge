@@ -13,17 +13,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { PROJECT } from '../../tools/helpers.js';
-import { fixture, imagesWorld, type ImagesWorld } from '../../images/world.js';
-
-/** Waits until `check` holds (polling), or throws. */
-async function until(check: () => boolean, ms = 20_000): Promise<void> {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
-    if (check()) return;
-    await new Promise((r) => setTimeout(r, 10));
-  }
-  throw new Error('timed out');
-}
+import { imagesWorld, type ImagesWorld } from '../../images/world.js';
 
 let w: ImagesWorld | undefined;
 afterEach(async () => {
@@ -31,93 +21,9 @@ afterEach(async () => {
   w = undefined;
 });
 
-const createdAssets = (world: ImagesWorld) =>
-  world.lkUploads.filter((u) => (u as { op: string }).op === 'createImageAsset').length;
-
-describe('E5: the same original, twice at once', () => {
-  it('direct upload with a destination: ONE asset', async () => {
-    w = await imagesWorld();
-    const [c1, c2] = await Promise.all([w.stack.connect(), w.stack.connect()]);
-    const args = {
-      project: 'test',
-      data_base64: fixture('orientation-6.jpg').toString('base64'),
-      name: 'Twice at once',
-      destination: { folder: 'Characters / Humans' },
-    };
-    const [a, b] = await Promise.all([
-      w.stack.call(c1, 'upload_image', args),
-      w.stack.call(c2, 'upload_image', args),
-    ]);
-    for (const r of [a, b])
-      if (typeof r.body.jobId === 'string') await w.stack.runtime.engine.wait(PROJECT, r.body.jobId, 20_000);
-    const detail = JSON.stringify({
-      a: String(a.body.deduplicated ?? a.body.status),
-      b: String(b.body.deduplicated ?? b.body.status),
-      assets: createdAssets(w),
-    });
-    expect(createdAssets(w), detail).toBe(1);
-  });
-
-  it('staging: ONE staged image', async () => {
-    w = await imagesWorld();
-    const [c1, c2] = await Promise.all([w.stack.connect(), w.stack.connect()]);
-    const args = {
-      project: 'test',
-      data_base64: fixture('animated.gif').toString('base64'),
-      name: 'Staged twice at once',
-      stage: true,
-    };
-    const [a, b] = await Promise.all([
-      w.stack.call(c1, 'upload_image', args),
-      w.stack.call(c2, 'upload_image', args),
-    ]);
-    const ids = new Set([a.body.staged_id, b.body.staged_id]);
-    const rows = w.stack.runtime.images.listStaged(PROJECT).filter((r) => r.name === 'Staged twice at once');
-    expect({ ids: ids.size, rows: rows.length }, `${a.text}\n${b.text}`).toEqual({ ids: 1, rows: 1 });
-  });
-});
+// W7a.2 (ADR 0145): E5's two races, and B18's through upload_image, went with that tool (withdrawn); the claim stays.
 
 describe('R4 B18: the first call held between its duplicate check and its record', () => {
-  it('direct upload: the second call waits, then answers with the first upload (ONE asset)', async () => {
-    w = await imagesWorld();
-    const images = w.stack.runtime.images;
-    const svc = images as unknown as { o: { uploadedBytes?: (b: Buffer) => Promise<unknown> } };
-    const real = svc.o.uploadedBytes;
-    let open!: () => void;
-    const gate = new Promise<void>((r) => (open = r));
-    let held = 0;
-    // The first upload's copy of its bytes (after its duplicate check, before its record) waits for the gate.
-    svc.o.uploadedBytes = async (b) => {
-      if (held++ === 0) await gate;
-      return real?.(b);
-    };
-    // Each duplicate check made, so the test knows when the second call has made its own.
-    const check = images.findDuplicate.bind(images);
-    let checks = 0;
-    images.findDuplicate = (p, sha) => (checks++, check(p, sha));
-    const [c1, c2] = await Promise.all([w.stack.connect(), w.stack.connect()]);
-    const args = {
-      project: 'test',
-      data_base64: fixture('orientation-6.jpg').toString('base64'),
-      name: 'Held between check and record',
-      destination: { folder: 'Characters / Humans' },
-    };
-    const first = w.stack.call(c1, 'upload_image', args);
-    await until(() => held === 1);
-    const second = w.stack.call(c2, 'upload_image', args);
-    // The second call is converted and checked while the first is held: it waits for the first. Before R4 B18 its check
-    // found nothing (the first had no record yet) and it went on to upload a second asset, at once.
-    await until(() => checks >= 2);
-    await new Promise((r) => setTimeout(r, 100));
-    expect(held, 'the second call went on to upload').toBe(1);
-    open();
-    const [a, b] = await Promise.all([first, second]);
-    for (const r of [a, b])
-      if (typeof r.body.jobId === 'string') await w.stack.runtime.engine.wait(PROJECT, r.body.jobId, 20_000);
-    expect(createdAssets(w), `${a.text}\n${b.text}`).toBe(1);
-    expect(b.body.deduplicated, b.text).toBe(true);
-  });
-
   it('the claim: one call takes the original in at a time; the next finds its record, or claims it when there is none', async () => {
     w = await imagesWorld();
     const svc = w.stack.runtime.images;

@@ -140,11 +140,9 @@ describe('the first start imports the env file into the store, once', () => {
       ['beta', 'active', 'store', null],
     ]);
     const client = await m.connect('reader', 'read');
-    const read = await m.call(client, 'lk_api_read', {
-      operationId: 'getResource',
-      params: { path: { resourceId: 'beta_root' } },
-    });
-    expect(read.isError, read.text).toBe(false);
+    // W7a.2 (ADR 0145): no agent tool reads LegendKeeper now; list_projects shows beta served.
+    const list = await m.call(client, 'list_projects');
+    expect(list.body.projects).toEqual([expect.objectContaining({ name: 'beta', available: true })]);
   });
 });
 

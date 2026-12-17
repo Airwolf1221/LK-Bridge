@@ -408,7 +408,7 @@ describe('Review, for the wiki (W4c.5)', () => {
     expect(api.find('POST', '/wiki/questions/q_1/settle')[0]!.body).toEqual({ choice: 'put_back' });
   });
 
-  it('the navigation: Review at the top with the wiki’s unreviewed count; the LegendKeeper review under LegendKeeper', async () => {
+  it('the navigation: Review at the top with the wiki’s unreviewed count; the LegendKeeper review gone (W7a.2)', async () => {
     installApi(routes());
     renderApp('/ui/review');
     await screen.findByText('Sharpen Tarek');
@@ -416,7 +416,7 @@ describe('Review, for the wiki (W4c.5)', () => {
     const review = within(nav).getByRole('link', { name: /^Review/ });
     expect(review).toHaveAttribute('href', '/ui/review');
     await waitFor(() => expect(review).toHaveTextContent('5'));
-    expect(nav.querySelector('a[href="/ui/lk-review"]')).not.toBeNull();
+    expect(nav.querySelector('a[href="/ui/lk-review"]')).toBeNull();
     expect(nav.querySelector('a[href="/ui/wiki-review"]')).toBeNull();
   });
 });

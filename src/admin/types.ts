@@ -104,6 +104,8 @@ export interface AdminRuntime {
   readonly offsite?: OffsiteService;
   /** OPS5 (ADR 0148): the feedback log's export for Google Drive (absent from narrow test runtimes). */
   readonly feedbackExport?: FeedbackExport;
+  /** W7a.2 (ADR 0145): where the database copies are (the Off-site copy page lists them); optional for tests' runtimes. */
+  readonly localCopiesDir?: string;
   /** v3 F3a (ADR 0050): the setting packs (the Packs page); optional for tests' runtimes. */
   readonly packs?: Packs;
   /** v3 F3c (ADR 0054): the appraisal tools and the full-text index (the Appraisal page); optional for tests. */

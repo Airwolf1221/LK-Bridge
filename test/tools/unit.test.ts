@@ -57,14 +57,12 @@ describe('tools configuration', () => {
       // R4 A6-02: DELETE_COPY_MAX_PAGES, LIFECYCLE_SET_MAX_PAGES, ASSET_URL_RELIST_MS.
       deleteCopyMaxPages: 1000,
       lifecycleSetMaxPages: 100,
-      mapTabCopyMaxFeatures: 2000,
       assetUrlRelistMs: 300000,
       automationBudgetMaxWaitSeconds: 600,
       automationRunMaxMinutes: 120,
       automationCapPerCode: 25,
       automationCapPerRun: 100,
       artCallMaxGroups: 40,
-      packCreateOwnerBatchMax: 25,
       inconsistencyReportsPerRunMax: 20,
       // I1.2 (ADR 0097): the deciding sweeps, the legacy era dates and the current-canon clean-up.
       inconsistencyQuestionsPerRunMax: 10,
@@ -238,18 +236,25 @@ describe('result shaping', () => {
   });
   it('tells agents what the plan requires', () => {
     for (const phrase of [
-      'bridge_estimate',
-      'get_bridge_guide',
-      'get_markdown_guide',
-      'loop',
-      'waiting_budget',
-      'proposal_captured',
       // v2 A1
       'list_projects',
       // P1 (ADR 0095): one world, so the project is optional unless several are listed
       'leave it out unless list_projects shows more than one',
+      // W7a.2 (ADR 0145): the wiki's guide first; bridge_info says what may be done
+      'FIRST call wiki_guide',
+      'bridge_info',
     ]) {
       expect(BRIDGE_INSTRUCTIONS).toContain(phrase);
+    }
+    // W7a.2: no withdrawn tool is named.
+    for (const gone of [
+      'bridge_estimate',
+      'get_bridge_guide',
+      'get_markdown_guide',
+      'lk_api_',
+      'proposal_captured',
+    ]) {
+      expect(BRIDGE_INSTRUCTIONS).not.toContain(gone);
     }
   });
 });

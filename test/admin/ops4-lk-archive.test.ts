@@ -121,25 +121,7 @@ describe('the tools', () => {
     expect(theirs.body.error.code).toBe('JOB_NOT_FOUND');
   });
 
-  it('bridge_result_page: an archived job’s stored result says where it went', async () => {
-    const mine = await tool('bridge_result_page', { handle: 'job_old_a0' }, MINE);
-    expect(mine.body.error).toMatchObject({ code: 'LK_ARCHIVED', file: FILE });
-    expect((await tool('bridge_result_page', { handle: 'job_old_a0' }, THEIRS)).body.error.code).toBe(
-      'HANDLE_NOT_FOUND',
-    );
-  });
-
-  it('bridge_journal_lookup: says the history before the archive is in the file', async () => {
-    const byJob = await tool('bridge_journal_lookup', { jobId: 'job_old' }, MINE);
-    expect(byJob.isError).toBe(false);
-    expect(byJob.body).toMatchObject({
-      count: 0,
-      archived: archivedSentence('Job job_old (with its journal entries)'),
-    });
-    const all = await tool('bridge_journal_lookup', {}, MINE);
-    expect(all.body.archived).toMatch(new RegExp(`is archived in ${FILE.replace(/\./g, '\\.')}`));
-  });
-
+  // W7a.2 (ADR 0145): bridge_result_page and bridge_journal_lookup are withdrawn.
   it('bridge_info: the nightly snapshot has stopped, and the history is archived', async () => {
     const info = await tool('bridge_info', {}, MINE);
     const lk = JSON.stringify(info.body);

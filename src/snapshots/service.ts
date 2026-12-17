@@ -15,7 +15,6 @@
  *   owner's sandbox run, 13 November 2026), so the full snapshot is nightly and catches them within a day (ADR 0042).
  */
 import { randomBytes } from 'node:crypto';
-import { readdir, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { optimizeDatabase, type Db } from '../db/open.js';
@@ -1842,43 +1841,6 @@ export class SnapshotService {
       findings: this.index.openFindings(100),
       notices: this.index.notices(projectId, 30),
     };
-  }
-
-  /**
-   * The nightly database copies (`deploy/backup.sh`): `nightly-*.db.gz` and `pre-deploy-*.db.gz` in the backup
-   * directory (BACKUP_DIR, a bootstrap setting since R4 A6-01; unset: `backups/` next to the database, as backup.sh's
-   * own), newest first, with their size and age.
-   */
-  async databaseBackups(): Promise<{
-    dir: string;
-    files: { name: string; label: string; size: number; at: number }[];
-    error?: string;
-  }> {
-    const dir = this.o.settings.backupDir ?? join(dirname(this.o.dbPath), 'backups');
-    try {
-      const files: { name: string; label: string; size: number; at: number }[] = [];
-      for (const f of await readdir(dir)) {
-        const m = /^(nightly|pre-deploy|offsite)-(\d{8}T\d{6}Z)\.db\.gz$/.exec(f);
-        if (!m) continue;
-        const st = await stat(join(dir, f));
-        const t = m[2]!;
-        const at = Date.parse(
-          `${t.slice(0, 4)}-${t.slice(4, 6)}-${t.slice(6, 8)}T${t.slice(9, 11)}:${t.slice(11, 13)}:${t.slice(13, 15)}Z`,
-        );
-        files.push({ name: f, label: m[1]!, size: st.size, at: Number.isFinite(at) ? at : st.mtimeMs });
-      }
-      files.sort((a, b) => b.at - a.at);
-      return { dir, files };
-    } catch (e) {
-      return {
-        dir,
-        files: [],
-        error:
-          (e as NodeJS.ErrnoException).code === 'ENOENT'
-            ? 'no backup directory yet'
-            : String((e as Error).message),
-      };
-    }
   }
 }
 

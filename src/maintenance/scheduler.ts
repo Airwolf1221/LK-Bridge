@@ -66,17 +66,6 @@ export interface SchedulerOptions {
     warn(o: Record<string, unknown>, m: string): void;
     info?(o: Record<string, unknown>, m: string): void;
   };
-  /**
-   * W4b.2 (ADR 0121): jobs that do not run (scheduled or by hand) and the reason their skipped runs give. In primary the
-   * wiki holds the canon and LegendKeeper is frozen: its automation and audits stop (src/wiki/freeze.ts). W5a.3 (ADR
-   * 0139): a frozen job no longer fires on its schedule (no skip is recorded each time it would have); `stopped` is
-   * what its view says. Run by hand, it still records the skip with `reason`.
-   */
-  readonly frozen?: {
-    readonly jobs: ReadonlySet<string>;
-    readonly reason: string;
-    readonly stopped?: string;
-  };
 }
 
 export class MaintenanceScheduler {
@@ -390,15 +379,9 @@ export class MaintenanceScheduler {
               ...(lastProjectId !== undefined ? { projectId: lastProjectId } : {}),
             }
           : null,
-      nextRunAt: def.implemented && s?.enabled && !this.frozen(def) ? s.nextRunAt : null,
+      nextRunAt: def.implemented && s?.enabled ? s.nextRunAt : null,
       note: def.implemented ? null : 'Not implemented yet',
-      ...(this.frozen(def) ? { stopped: this.o.frozen?.stopped ?? this.o.frozen!.reason } : {}),
     };
-  }
-
-  /** W5a.3 (ADR 0139): a frozen job, which never fires on its schedule. */
-  private frozen(def: MaintenanceJobDef): boolean {
-    return this.o.frozen?.jobs.has(def.id) === true;
   }
 
   /**
@@ -442,7 +425,7 @@ export class MaintenanceScheduler {
     let at = Number.POSITIVE_INFINITY;
     for (const def of this.defs.values()) {
       const s = this.store.get(def.id);
-      if (!def.implemented || !s?.enabled || s.nextRunAt === null || this.frozen(def)) continue;
+      if (!def.implemented || !s?.enabled || s.nextRunAt === null) continue;
       if (this.inBackground.has(def.id)) continue; // re-armed when it finishes
       at = Math.min(at, Math.max(s.nextRunAt, this.retryAt.get(def.id) ?? 0));
     }
@@ -472,7 +455,6 @@ export class MaintenanceScheduler {
           if (this.stopped) break;
           const s = this.store.get(def.id);
           if (!def.implemented || !s?.enabled || s.nextRunAt === null || s.nextRunAt > now) continue;
-          if (this.frozen(def)) continue; // W5a.3 (ADR 0139): stopped, its stored schedule kept for shadow
           if (this.running.has(def.id) || this.inBackground.has(def.id)) continue;
           if ((this.retryAt.get(def.id) ?? 0) > now) continue;
           const trigger: RunTrigger = this.catchUp.delete(def.id) ? 'catch-up' : 'schedule';
@@ -509,7 +491,6 @@ export class MaintenanceScheduler {
 
   /** Why a job that writes (or calls LegendKeeper) must not run now in `projectId` (or bridge-wide), or null. */
   private blockedReason(def: MaintenanceJobDef, projectId: string | null): string | null {
-    if (this.o.frozen?.jobs.has(def.id) === true) return this.o.frozen.reason;
     if (!def.writes && !def.usesLk) return null;
     const c = this.o.engine.queries.controls(projectId ?? undefined);
     if (def.writes) {

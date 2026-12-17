@@ -193,8 +193,6 @@ describe('the registry agrees with the schemas', () => {
       // v3 F7d (ADR 0077, A1): one groups call's limits.
       ART_CALL_MAX_IMAGES: [120, 1, 1000],
       ART_CALL_MAX_GROUPS: [40, 1, 200],
-      // v3 F13 (ADR 0083, C1): arkona_create_owner's batch form.
-      PACK_CREATE_OWNER_BATCH_MAX: [25, 1, 100],
       WRITERS_MAX: [2, 1, 8],
       RESERVE_FLOOR_INTERACTIVE: [0.1, 0, 1],
       RESERVE_FLOOR_JOB: [0.25, 0, 1],
@@ -212,7 +210,6 @@ describe('the registry agrees with the schemas', () => {
       POLICY_PROPOSAL_RETENTION_DAYS: [90, 1, 3650],
       MAINTENANCE_DEFER_SECONDS: [15, 1, 3600],
       MAINTENANCE_HISTORY_RUNS: [50, 1, 10000],
-      MAP_TAB_COPY_MAX_FEATURES: [2000, 1, 10000], // M1 (ADR 0093)
       SNAPSHOT_MIN_FREE_GB: [10, 0, 100000],
       SNAPSHOT_KEEP_FULL_DAYS: [30, 1, 3650],
       SNAPSHOT_KEEP_WEEKLY: [8, 0, 520],

@@ -468,6 +468,8 @@ deploy builds while the bridge keeps running.
 
 ## 12. The sandbox script ✋
 
+> **Withdrawn in W7a.2** ([ADR 0145](adr/0145-w7a-retiring-the-legendkeeper-era-code.md)): the LegendKeeper sandbox suite is retired with the tools it tested. `deploy/sandbox-test.sh` and `npm run test:sandbox` stay for W6's sync tests and find no tests until then (`--passWithNoTests`), so a run passes with nothing to report. Kept below as history.
+
 The sandbox script writes to LegendKeeper, so it runs only against a project **marked as a sandbox** in the bridge's
 database: the test world, never Arkona or Baisheng. Mark it once, after the bridge has started and checked its key (step 9;
 the Projects page then shows it, in its **Test world (sandbox, background)** section). The flag can only be set here, from the server's shell, and the change is audited. From then on the project is kept in the background (P1, [ADR 0095](adr/0095-p1-test-world-background-sandbox.md)): agents cannot see it, no scheduled work runs for it, and the dashboard's project switcher leaves it out; the scripts below are unaffected:
@@ -1397,6 +1399,8 @@ sudo journalctl -u lk-bridge -o cat | grep -E 'request still running|event loop 
 
 ## Soak test ✋
 
+> **Withdrawn in W7a.2** ([ADR 0145](adr/0145-w7a-retiring-the-legendkeeper-era-code.md)): `npm run soak:sandbox` and `deploy/soak-sandbox.sh` are removed; the governor's pacing is retested with W6's sync. Kept below as history.
+
 PLAN §9.7 and §10: about 1,000 writes and a matching mix of reads against the **test world**, through the bridge's real
 engine and governor, to show that the pacing holds and LegendKeeper never answers 429. Run it before go-live and after any
 change to the governor. It takes about 20 to 25 minutes for 1,000 writes: the governor allows 120 writes a minute, but
@@ -1432,6 +1436,8 @@ test on`); the soak refuses any other, and any key whose own project (from `list
   screen).
 
 ## Write-scope rehearsal ✋
+
+> **Withdrawn in W7a.2** ([ADR 0145](adr/0145-w7a-retiring-the-legendkeeper-era-code.md)): `npm run rehearse:write-scope` and `deploy/rehearse-write-scope.sh` are removed with the LegendKeeper write tools they rehearsed. Kept below as history.
 
 v3 F3.4 ([ADR 0055](adr/0055-write-scope-review-revert-rails.md) decision G), as changed by v3 F12
 ([ADR 0081](adr/0081-v3-f12-direct-writes-review-safety-net.md)). Before an agent's profile is raised from `propose` to
@@ -1482,6 +1488,8 @@ sudo -u lkbridge /opt/lk-bridge/app/deploy/rehearse-write-scope.sh --project tes
 
 ## The block-id sweep's sandbox check (v3 F3.5)
 
+> **Withdrawn in W7a.2** ([ADR 0145](adr/0145-w7a-retiring-the-legendkeeper-era-code.md)): the block-id sweep (`assign-block-ids-sweep`) and its check are removed; LegendKeeper is frozen, so no block needs an id. Kept below as history.
+
 ✋ v3 F3.5 ([ADR 0056](adr/0056-block-id-sweep.md)). The block-id sweep (`assign-block-ids-sweep`, Maintenance Jobs
 page) cannot be enabled until this check has recorded a **PASS for the running bridge version** (or you set the
 override on its card). Run it on the **test world** after each deploy that changes the bridge version, before enabling
@@ -1521,6 +1529,8 @@ candidate count; press **Dry run** and read the list; then enable the job (its c
 
 ## v2 phase 0 spike ✋
 
+> **Withdrawn in W7a.2** ([ADR 0145](adr/0145-w7a-retiring-the-legendkeeper-era-code.md)): `npm run spike:v2` and `deploy/spike-v2.sh` are removed. Kept below as history.
+
 A one-off check of the assumptions in `docs/PLAN-v2.md` against the **test world** (PLAN-v2, section 6, session 0): the
 results settle its "to verify" items before any v2 code is built on them. Run it after deploying this version, send the
 report back, then you will not need it again. It makes roughly 100 to 250 LegendKeeper requests (about 35 of them list
@@ -1553,6 +1563,8 @@ sudo -u lkbridge /opt/lk-bridge/app/deploy/spike-v2.sh --project test
   file could not be written, 2 when it refused to run.
 
 ## Markdown round trip ✋
+
+> **Withdrawn in W7a.2** ([ADR 0145](adr/0145-w7a-retiring-the-legendkeeper-era-code.md)): `npm run roundtrip` and `deploy/markdown-roundtrip.sh` are removed with the conversion to LegendKeeper's format. Kept below as history.
 
 PLAN-v2 4.7 and section 7, step 4: every page of a project read, converted to Markdown and back, and checked to come
 back identical with an empty write plan. Any page that does not blocks the move to that project until it is fixed.

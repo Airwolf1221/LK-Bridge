@@ -1,6 +1,6 @@
-/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-explicit-any -- parsed JSON replies */
 /**
- * v3 F6d (ADR 0082) at Arkona's scale (1,500 sources), against the mock LegendKeeper:
+ * v3 F6d (ADR 0082) at Arkona's scale (1,500 sources), against the mock LegendKeeper (the Templated Names page's
+ * timing went with the page in W7a.2, ADR 0145):
  *
  * - **the 10% rule**: an audit run with templated names (the report built once and stored, and `name_nontemplated`) takes
  *   at most 10% more than the same run without them (the median of seven interleaved runs each, as F6c's; since R4 B18
@@ -14,8 +14,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ROOT } from '../discover/world.js';
 import { PINNED } from '../packs/owners-world.js';
 import { PROJECT, retagWorld, type RetagWorld } from '../packs/retag-world.js';
-import { ownerHttp, type OwnerHttp } from '../automation/helpers.js';
-import { LOOP_HELD_MS, measure, type Sample } from '../f6a1/world.js';
 import { overhead, runCost } from '../f6a1/overhead.js';
 import { STATUSES } from '../../src/packs/names/template.js';
 
@@ -30,7 +28,6 @@ const TYPES = [
 ];
 
 let w: RetagWorld;
-let http: OwnerHttp;
 const rt = () => w.stack.runtime;
 
 /** One source in 100 by shape (an Arkona-like mix: see the module comment). */
@@ -114,7 +111,6 @@ beforeAll(async () => {
   expect(packs.approvedRules('arkona')!.referenceTypes!.status).toBe('published');
   await w.snapshot();
   await rt().audits.run(PROJECT, 'manual');
-  http = ownerHttp(w);
 }, 900_000);
 afterAll(async () => w?.close());
 
@@ -175,25 +171,4 @@ describe('templated names at Arkona’s scale', () => {
     );
     expect(r.ratio, r.detail).toBeLessThanOrEqual(1.1);
   }, 900_000);
-
-  it('the Templated Names page: each GET under 500 ms, the loop never held for long, memory flat', async () => {
-    const samples: (Sample & { json: any })[] = [];
-    samples.push(await measure('load', () => http.get('/templated-names?limit=100')));
-    samples.push(await measure('rename', () => http.get('/templated-names?status=rename&limit=100')));
-    samples.push(
-      await measure('category', () => http.get('/templated-names?category=Culture&offset=200&limit=100')),
-    );
-    for (let i = 0; i < 10; i++)
-      samples.push(await measure(`reload ${i}`, () => http.get('/templated-names?limit=100')));
-    for (const x of samples) {
-      expect(x.status, JSON.stringify(x.json).slice(0, 300)).toBe(200);
-      expect(x.ms, `${x.step} took ${x.ms} ms`).toBeLessThan(500);
-      expect(x.lagMaxMs, `${x.step} held the loop ${x.lagMaxMs} ms`).toBeLessThan(LOOP_HELD_MS);
-    }
-    expect(samples[0]!.json.report.total).toBeGreaterThanOrEqual(PAGES * 0.97);
-    expect(samples[0]!.json.report.rows).toHaveLength(100);
-    const last = samples.at(-1)!;
-    expect(last.heapMb - samples[0]!.heapMb).toBeLessThan(64);
-    expect(last.rssMb - samples[0]!.rssMb).toBeLessThan(128);
-  }, 300_000);
 });

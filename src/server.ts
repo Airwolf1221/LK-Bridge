@@ -130,16 +130,6 @@ const RESTART_RETRY_AFTER_S = 30;
 /** `ui/dist`, whether running from `src/` (tsx) or `dist/` (built): both sit next to `ui/`. */
 const DEFAULT_UI_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../ui/dist');
 
-function withPolicyTools(
-  tools: readonly McpToolProvider[],
-  extra: readonly McpToolProvider[],
-): McpToolProvider[] {
-  const have = new Set(tools.map((t) => t.name));
-  const missing = extra.filter((t) => !have.has(t.name));
-  // v3 F3a (ADR 0050): the runtime's own list (which has them) is kept as it is, so the pack tools it adds later show.
-  return missing.length === 0 ? (tools as McpToolProvider[]) : [...tools, ...missing];
-}
-
 /**
  * v3 F6a.1 (ADR 0061 amendment 1): a tool call registers with the process's activities while it runs (the watchdog's
  * "request still running" names the tool) and is logged at debug when it starts (its name only, never its arguments).
@@ -354,7 +344,7 @@ export async function buildServer(
       ...(o.instructions ? { instructions: o.instructions } : {}),
     },
     // The policy layer's proposal tools, unless the caller's list has them already (the runtime's does).
-    tools: withPolicyTools(o.tools ?? [bridgeInfoStub(bridgeInfo)], policy.tools),
+    tools: o.tools ?? [bridgeInfoStub(bridgeInfo)],
     access: policy.access,
     // v3 F6a.1: every tool call is registered (and logged at debug when it starts), whatever else observes it.
     observer: activityObserver(o.toolCalls, app.log),

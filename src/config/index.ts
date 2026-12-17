@@ -3,6 +3,7 @@ import * as z from 'zod';
 import { DEFAULT_LK_BASE_URL } from '../lk/constants.js';
 import { TIER_IDS, type TierId } from '../lk/registry-types.js';
 import { DEFAULT_BULK_FLOOR, DEFAULT_DAY_FLOORS, dayOrderMessage, effectiveBulkFloor } from './floors.js';
+import { retiredEnvWarnings } from './retired.js';
 import { bool, fraction, intFrom } from './schema-helpers.js';
 
 /** Published LK limits (PLAN §1.2). `null` = no published number, handled reactively only. */
@@ -463,6 +464,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     },
     warnings: [
       ...projects.warnings,
+      // W7a.2 (ADR 0145): a retired setting still set is a warning, never a failure.
+      ...retiredEnvWarnings(env),
       ...(nonEmpty(e.SECRETS_MASTER_KEY) === undefined
         ? [MASTER_KEY_NOT_SET_WARNING]
         : (nonEmpty(e.SECRETS_MASTER_KEY)?.length ?? 0) < 32

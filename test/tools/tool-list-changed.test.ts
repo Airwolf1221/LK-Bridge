@@ -29,7 +29,18 @@ beforeAll(async () => {
     listed: () => (w.stack.runtime.packs.get('arkona')?.approved?.version ?? 0) > approvedAt,
     handler: () => ({ content: [{ type: 'text', text: '{}' }] }),
   });
-  (w.stack.runtime.tools as McpToolProvider[]).push(probe);
+  // W7a.2: the bridge's own tools are all read tools now, so a write probe stands for the withdrawn write tools (a
+  // connection at `read` is not shown it).
+  const writeProbe: McpToolProvider = defineTool({
+    name: 'probe_write',
+    title: 'Write probe',
+    access: 'write',
+    description: 'A test probe that writes nothing.',
+    inputSchema: z.object({}),
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    handler: () => ({ content: [{ type: 'text', text: '{}' }] }),
+  });
+  (w.stack.runtime.tools as McpToolProvider[]).push(probe, writeProbe);
   w.stack.runtime.toolList.check();
 }, 120_000);
 afterAll(async () => {
@@ -91,18 +102,18 @@ describe('tools/list_changed (the owner’s report)', () => {
   it('a profile’s scope change tells its sessions; the next list shows only what the new scope sees', async () => {
     const { token, profileId } = w.stack.newToken('list-changed-scope', 'write');
     const { client, changes } = await listening(token);
-    expect((await client.listTools()).tools.map((t) => t.name)).toContain('write_page');
+    expect((await client.listTools()).tools.map((t) => t.name)).toContain('probe_write');
     w.stack.policy.store.updateScope(profileId, 'read');
     expect(await until(() => changes.length > 0)).toBe(true);
-    expect(changes.at(-1)).not.toContain('write_page');
-    expect((await client.listTools()).tools.map((t) => t.name)).not.toContain('write_page');
+    expect(changes.at(-1)).not.toContain('probe_write');
+    expect((await client.listTools()).tools.map((t) => t.name)).not.toContain('probe_write');
     await client.close();
   });
 
   it('a 2025-era (stateless) session is told on its next request, on that request’s own response stream', async () => {
     const { token, profileId } = w.stack.newToken('list-changed-legacy', 'write');
     const { client, changes } = await listening(token, 'legacy');
-    expect((await client.listTools()).tools.map((t) => t.name)).toContain('write_page');
+    expect((await client.listTools()).tools.map((t) => t.name)).toContain('probe_write');
     // Nothing changed: an ordinary call carries no notification.
     await client.callTool({ name: 'list_projects', arguments: {} });
     await new Promise((r) => setTimeout(r, 200));
@@ -111,7 +122,7 @@ describe('tools/list_changed (the owner’s report)', () => {
     // No stream is open, so nothing can arrive by itself; the next request carries it, and the list is re-read.
     await client.callTool({ name: 'list_projects', arguments: {} });
     expect(await until(() => changes.length > 0)).toBe(true);
-    expect(changes.at(-1)).not.toContain('write_page');
+    expect(changes.at(-1)).not.toContain('probe_write');
     // Told once: the next call carries nothing more.
     const told = changes.length;
     await client.callTool({ name: 'list_projects', arguments: {} });

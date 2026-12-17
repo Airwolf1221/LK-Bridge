@@ -3,8 +3,8 @@
  * v3 F9 amendment 1 (ADR 0074): the day floors where the owner sees and sets them, and the waiting reason wherever the
  * bridge shows a class waiting for budget.
  *
- * - a job held by the daily tier: its status names the tier, the row, the floor and when it frees (`bridge_job_status`);
- * - `bridge_budget` lists what holds each waiting class, in words;
+ * - a job held by the daily tier: its status names the tier, the row, the floor and when it frees (W7a.2, ADR 0145:
+ *   bridge_budget, and bridge_job_status's view of engine jobs, went with the LegendKeeper-era tools);
  * - the dashboard: `GET /budgets` and `/overview` carry the waits; `/budgets` the day floors' row; the Reserve floors
  *   action for the day (`PUT /budgets/reserve-day-floors`) saves, refuses out of order and resets; the Settings page's
  *   four entries (group "Governor and budgets", applying now) save through it, the order checked at save; a stored value
@@ -14,10 +14,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { applyStoredSettings } from '../../src/admin/index.js';
 import { registryEntry } from '../../src/config/registry.js';
 import type { Governor } from '../../src/lk/governor/governor.js';
-import { budgetBody, jobBody } from '../../src/mcp/tools/bridge.js';
 import { PROJECT, startAdminStack, type AdminStack } from '../admin/helpers.js';
 import { harness, origin, queue, type Harness } from '../jobs/helpers.js';
-import { setup, track } from '../unit/governor-helpers.js';
 
 describe('a job held by the daily tier', () => {
   let h: Harness | undefined;
@@ -51,47 +49,6 @@ describe('a job held by the daily tier', () => {
     expect(job.waitReason!.text).toMatch(
       /^jobs waiting: the daily tier is at 95\.0% and jobs may use it up to 95% \(frees in (24 h|23 h 59 min)\)$/,
     );
-    // bridge_job_status shows it as it is stored.
-    expect(jobBody(job, 'summary').waitReason).toMatchObject({ row: 'day', text: job.waitReason!.text });
-  });
-});
-
-describe('bridge_budget', () => {
-  it('lists what holds each waiting class: the tier, its floor, when it frees, in words', async () => {
-    const env = setup({ dayReserveFloors: { P1: 0.1, P2: 0.25, P3: 0.5, P4: 0.7 } });
-    // The live case: the day at 18,009 of 60,000 before the amendment.
-    env.setResponder(
-      () =>
-        new Response('{}', {
-          status: 200,
-          headers: {
-            'x-ratelimit-limit': '60000',
-            'x-ratelimit-remaining': String(60_000 - 18_009),
-            'x-ratelimit-reset': String(Math.ceil((env.clock.now() + 1_195_000) / 1000)),
-          },
-        }),
-    );
-    await env.call({ priority: 'P0' });
-    const held = track(env.call({ priority: 'P4' }));
-    await env.clock.advance(10);
-    const body = budgetBody(env.governor.snapshot());
-    expect(body.waiting).toEqual([
-      {
-        class: 'P4',
-        queued: 1,
-        cause: 'tier',
-        tier: 'key-day',
-        row: 'day',
-        floor: 0.7,
-        freesInSeconds: 1195,
-        text: 'bulk waiting: the daily tier is at 30.0% and bulk may use it up to 30% (frees in 20 min)',
-      },
-    ]);
-    expect(body.note).toMatch(/daily tier has small floors of its own/);
-    await env.clock.advance(1_200_000);
-    expect(held.done).toBe(true);
-    // Nothing waits: no `waiting` key.
-    expect(budgetBody(env.governor.snapshot())).not.toHaveProperty('waiting');
   });
 });
 

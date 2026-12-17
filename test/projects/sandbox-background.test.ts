@@ -20,6 +20,7 @@ import { systemClock, type Clock } from '../../src/lk/index.js';
 import { MaintenanceScheduler, type MaintenanceJobDef } from '../../src/maintenance/index.js';
 import type { PriorityClass } from '../../src/lk/index.js';
 import { createAfterEdit } from '../../src/chronology/after-edit.js';
+import { SYSTEM_PRINCIPAL } from '../../src/jobs/index.js';
 import { IDS, startTwoProjects, type TwoProjects } from './helpers.js';
 
 let t: TwoProjects;
@@ -72,20 +73,11 @@ describe('invisible to agents', () => {
     const shape = (text: string, name: string) => text.split(name).join('<asked>');
     expect(shape(hidden.body.error.message, 'beta')).toBe(shape(missing.body.error.message, 'gamma'));
     expect(shape(byId.body.error.message, IDS.beta)).toBe(shape(missing.body.error.message, 'gamma'));
-    // A read tool, a write tool and the fallback tools all refuse it, and nothing reaches LegendKeeper for it.
+    // The bridge's other tools refuse it too (W7a.2: no agent tool reaches LegendKeeper now).
     const before = t.writesAt('beta');
     const calls = [
-      await t.call(reader.client, 'bridge_budget', { project: 'beta' }),
-      await t.call(reader.client, 'lk_api_read', {
-        operationId: 'getResource',
-        params: { path: { resourceId: 'beta_root' } },
-        project: 'beta',
-      }),
-      await t.call(writer.client, 'lk_api_write', {
-        operationId: 'createResource',
-        params: { body: { name: 'Must not exist' } },
-        project: 'beta',
-      }),
+      await t.call(reader.client, 'bridge_job_status', { jobId: 'j_none', project: 'beta' }),
+      await t.call(reader.client, 'bridge_errors_recent', { project: 'beta' }),
     ];
     for (const c of calls) {
       expect(c.isError, c.text).toBe(true);
@@ -93,7 +85,6 @@ describe('invisible to agents', () => {
       expect(c.text).not.toContain(IDS.beta);
     }
     expect(t.writesAt('beta')).toBe(before);
-    expect([...t.models.beta.resources.values()].some((r) => r.name === 'Must not exist')).toBe(false);
   });
 
   it('bridge_info names only the visible project', async () => {
@@ -103,22 +94,18 @@ describe('invisible to agents', () => {
     expect(r.text).not.toContain('beta');
   });
 
-  it('a write that names no project goes to alpha, the only project agents can see', async () => {
-    const before = { alpha: t.writesAt('alpha'), beta: t.writesAt('beta') };
-    const w = await t.call(writer.client, 'lk_api_write', {
-      operationId: 'createResource',
-      params: { body: { name: 'Made with no project named' } },
+  it('a write that names no project goes to alpha, the only project agents can see', () => {
+    // W7a.2 (ADR 0145): the write tools are the wiki's now; the rule is the selector's.
+    expect(t.stack.runtime.selector.select(undefined, 'write')).toMatchObject({
+      ok: true,
+      project: { name: 'alpha' },
     });
-    expect(w.isError, w.text).toBe(false);
-    expect(w.body.project).toBe('alpha');
-    expect(t.writesAt('alpha')).toBeGreaterThan(before.alpha);
-    expect(t.writesAt('beta')).toBe(before.beta);
   });
 
   it('the tool descriptions no longer tell agents to name a project when one is served', async () => {
     const tools = await writer.client.listTools();
     const withProject = tools.tools.filter((x) => (x.inputSchema.properties ?? {}).project !== undefined);
-    expect(withProject.length).toBeGreaterThan(30);
+    expect(withProject.length).toBeGreaterThanOrEqual(3); // W7a.2: the bridge's own tools (no wiki in this stack)
     for (const tool of withProject) {
       const d = String(
         (tool.inputSchema.properties as Record<string, { description?: string }>).project?.description,
@@ -161,20 +148,21 @@ describe('"Visible to agents": the owner’s temporary opt-in', () => {
     expect(list.body.projects.map((p: { name: string }) => p.name)).toEqual(['alpha', 'beta']);
 
     // Usable now: by name and by id; and a write that names no project is refused again (two are visible).
-    const noProject = await t.call(writer.client, 'lk_api_write', {
-      operationId: 'createResource',
-      params: { body: { name: 'Needs a project' } },
+    const noProject = t.stack.runtime.selector.select(undefined, 'write');
+    expect(noProject).toMatchObject({
+      ok: false,
+      error: { code: 'PROJECT_REQUIRED', registered: ['alpha', 'beta'] },
     });
-    expect(noProject.isError, noProject.text).toBe(true);
-    expect(noProject.body.error.code).toBe('PROJECT_REQUIRED');
-    expect(noProject.body.error.registered).toEqual(['alpha', 'beta']);
-    const made = await t.call(writer.client, 'lk_api_write', {
-      operationId: 'createResource',
-      params: { body: { name: 'Rehearsed on the test world' } },
-      project: 'beta',
+    expect(t.stack.runtime.selector.select('beta', 'write')).toMatchObject({
+      ok: true,
+      project: { name: 'beta' },
     });
-    expect(made.isError, made.text).toBe(false);
-    expect(made.body.project).toBe('beta');
+    // A job of its own in beta, for the next test (W7a.2: the bridge's own work, as no agent tool writes now).
+    await t.stack.runtime.engine.run(
+      'createResource',
+      { body: { name: 'Rehearsed on the test world' } },
+      { project: IDS.beta, origin: { kind: 'ui', principal: SYSTEM_PRINCIPAL } },
+    );
     expect((await t.call(reader.client, 'bridge_info', { project: IDS.beta })).isError).toBe(false);
 
     const all = await t.admin.get('/projects');
@@ -294,10 +282,8 @@ describe('no background work for a sandbox project', () => {
     await s.runNow(j.def.id, IDS.alpha).done;
     expect(j.ran).toEqual([IDS.alpha, IDS.alpha]);
     await s.stop();
-    // The same refusal through the dashboard, as a 409 with its code.
-    const r = await t.admin.post('/maintenance/chronology-check/run', { project: 'beta' });
-    expect(r.status, r.text).toBe(409);
-    expect(r.json.error.code).toBe('PROJECT_IS_SANDBOX');
+    // W7a.2 (ADR 0145): no built-in job runs per project now, so the dashboard's 409 PROJECT_IS_SANDBOX has no job to
+    // refuse; the scheduler's refusal above is the rule.
   });
 
   it('the budget sampler stores samples for the ordinary project only', async () => {
@@ -390,8 +376,6 @@ describe('the dashboard shows one world', () => {
     ]);
     const counts = await t.admin.get('/proposals/counts?project=alpha');
     expect(Object.keys(counts.json.byProject)).toEqual(['alpha']);
-    const review = await t.admin.get('/review/counts?project=alpha');
-    expect(Object.keys(review.json.byProject)).toEqual(['alpha']);
     t.stack.runtime.projects.markSandboxUsed(IDS.beta, Date.now());
     const projects = await t.admin.get('/projects');
     const beta = projects.json.projects.find((p: { name: string }) => p.name === 'beta');

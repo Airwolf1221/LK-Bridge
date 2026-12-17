@@ -29,7 +29,6 @@ import { useProject, useScopedApi } from '../project';
 import { Link, useRoute } from '../router';
 import { useStreamEvent } from '../stream';
 import type { ClientsResponse, Job, JobDetail, JobStatus, JobStop, ResumeView, Step } from '../types';
-import { RevertButton } from './review';
 
 const ACTIVE: JobStatus[] = ['queued', 'running', 'waiting_budget', 'waiting_lock', 'paused'];
 const HISTORY: JobStatus[] = ['succeeded', 'failed', 'cancelled'];
@@ -513,14 +512,6 @@ function JobDetailView({ id }: { id: string }) {
               </div>
               <span className="row">
                 <JobControls job={job} project={project} onDone={d.reload} />
-                {/* v3 F3.4 (ADR 0055): an agent's finished direct write can be reverted (the server decides what);
-                    v3 F3e (ADR 0059): so can a split's phase 1, although you approved it. */}
-                {!ACTIVE.includes(job.status) &&
-                  job.principalId !== 'system' &&
-                  (job.approvedBy === null || d.data?.split !== undefined) &&
-                  job.kind !== 'paginate_all' && (
-                    <RevertButton jobId={job.id} project={project} onDone={d.reload} />
-                  )}
               </span>
             </div>
             {job.uncertain && (

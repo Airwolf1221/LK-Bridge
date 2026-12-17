@@ -41,7 +41,7 @@ const until = async (ok: () => boolean, ms = 10_000) => {
 };
 
 describe('the tools version (R4 B3)', () => {
-  it('bridge_info and the guide’s head state it with the build; every budget line ends with its short form', async () => {
+  it('bridge_info states it with the build; every budget line ends with its short form', async () => {
     const c = await s.connect();
     await c.listTools();
     const info = await s.call(c, 'bridge_info');
@@ -52,18 +52,11 @@ describe('the tools version (R4 B3)', () => {
     expect(tools.note).toMatch(/this chat’s own list may be older/);
     expect(tools.version).toMatch(/^[0-9a-f]{8}$/);
     expect(tools.build).toMatch(/^\d+\.\d+\.\d+(\+[0-9a-f]{9})?$/);
-    expect(tools.tools).toBeGreaterThan(10);
+    expect(tools.tools).toBeGreaterThanOrEqual(4); // W7a.2: no wiki in this stack, so the bridge's own tools
     expect(info.footer).toMatch(/^budget \(test\): .* · tools [0-9a-f]{8}$/);
     expect(info.footer.endsWith(` · tools ${String(tools.version)}`)).toBe(true);
-    // The guide states it at its head, before the section's text.
-    const guide = await s.call(c, 'get_bridge_guide', { section: 'How to decide' });
-    expect(Object.keys(guide.body).slice(0, 3)).toEqual(['project', 'guide', 'tools']);
-    expect(guide.body.tools).toMatchObject({
-      version: tools.version,
-      build: tools.build,
-      lastFetchedIsCurrent: true,
-    });
-    // Every tool's result, not only these two.
+    // W7a.2 (ADR 0145): get_bridge_guide is withdrawn; wiki_guide is the guide.
+    // Every tool's result, not only bridge_info.
     expect((await s.call(c, 'list_projects')).footer).toMatch(/ · tools [0-9a-f]{8}$/);
   });
 
