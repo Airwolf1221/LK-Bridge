@@ -39,8 +39,15 @@ const valid = (extra: Record<string, string> = {}): Record<string, string> => ({
 });
 
 describe('the retired settings list', () => {
-  it('names W7a.2’s two, none of them still in the registry', () => {
-    expect(KEYS).toEqual(['MAP_TAB_COPY_MAX_FEATURES', 'PACK_CREATE_OWNER_BATCH_MAX']);
+  it('names W7a.2’s two and W7a.3’s four, none of them still in the registry', () => {
+    expect(KEYS).toEqual([
+      'MAP_TAB_COPY_MAX_FEATURES',
+      'PACK_CREATE_OWNER_BATCH_MAX',
+      'WIKI_SHADOW_SYNC',
+      'WIKI_IMPORT_GUARD_MIN_PAGES',
+      'WIKI_IMPORT_MAX_GOVERNANCE_SHARE',
+      'WIKI_IMPORT_MAX_DISPOSITION_SHARE',
+    ]);
     for (const k of KEYS) expect(registryEntry(k)).toBeUndefined();
   });
 
@@ -69,6 +76,10 @@ describe('the boot and config:check with every retired key set', () => {
       expect(warnings).toEqual([
         'MAP_TAB_COPY_MAX_FEATURES: retired in W7a.2; ignored; you may comment it out (add_map_tab, which copied a LegendKeeper map tab, is withdrawn)',
         'PACK_CREATE_OWNER_BATCH_MAX: retired in W7a.2; ignored; you may comment it out (arkona_create_owner, a pack tool, is withdrawn)',
+        'WIKI_SHADOW_SYNC: retired in W7a.3; ignored; you may comment it out (the shadow sync, which kept the wiki in step with LegendKeeper’s snapshots, has gone; the wiki is primary)',
+        'WIKI_IMPORT_GUARD_MIN_PAGES: retired in W7a.3; ignored; you may comment it out (the wiki import, whose sanity guard it set, has gone)',
+        'WIKI_IMPORT_MAX_GOVERNANCE_SHARE: retired in W7a.3; ignored; you may comment it out (the wiki import, whose sanity guard it set, has gone)',
+        'WIKI_IMPORT_MAX_DISPOSITION_SHARE: retired in W7a.3; ignored; you may comment it out (the wiki import, whose sanity guard it set, has gone)',
       ]);
       expect(() => loadToolsConfig(env)).not.toThrow();
       const check = checkConfig(env);
@@ -97,7 +108,8 @@ describe('the boot and config:check with every retired key set', () => {
         env: { PATH: process.env.PATH ?? '' },
       });
       expect(r.status).toBe(0);
-      for (const k of KEYS) expect(r.stdout).toContain(`warning: ${k}: retired in W7a.2`);
+      for (const s of RETIRED_SETTINGS)
+        expect(r.stdout).toContain(`warning: ${s.key}: retired in ${s.retiredIn}`);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -127,17 +139,19 @@ describe('the boot and config:check with every retired key set', () => {
         .map((l) => JSON.parse(l) as { level: number; msg: string })
         .filter((l) => l.level === 40)
         .map((l) => l.msg);
-      for (const k of KEYS) {
+      for (const { key: k, retiredIn } of RETIRED_SETTINGS) {
         expect(warned).toContain(retiredEnvWarnings({ [k]: '1' })[0]);
         expect(
-          warned.some((m) => m.startsWith(`${k}: retired in W7a.2; the value saved on the Settings page`)),
+          warned.some((m) =>
+            m.startsWith(`${k}: retired in ${retiredIn}; the value saved on the Settings page`),
+          ),
         ).toBe(true);
       }
       // The saved values are kept (no data dropped), and the bridge answers.
       const kept = stack.db
         .prepare("SELECT key FROM runtime_settings WHERE key LIKE 'dash.cfg.%' ORDER BY key")
         .all() as { key: string }[];
-      expect(kept.map((r) => r.key)).toEqual(KEYS.map((k) => `dash.cfg.${k}`));
+      expect(kept.map((r) => r.key)).toEqual(KEYS.map((k) => `dash.cfg.${k}`).sort());
       const client = await stack.connect();
       const info = await stack.call(client, 'bridge_info');
       expect(info.isError).toBe(false);

@@ -1161,36 +1161,6 @@ const SPECS: readonly Spec[] = [
 
   // ---------------------------------------------------------------- Wiki
   {
-    key: 'WIKI_IMPORT_GUARD_MIN_PAGES',
-    schema: 'tools',
-    group: 'wiki',
-    label: 'Import guard: smallest project judged',
-    description:
-      'W2a.1 (ADR 0106): the wiki import’s sanity guard judges a project of more than this many pages. A writing import (npm run wiki:import, and the shadow sync’s re-imports) whose plan is implausible writes nothing and says why; npm run wiki:import -- --plan shows the plan.',
-    unit: UNITS.count,
-    applies: 'now',
-  },
-  {
-    key: 'WIKI_IMPORT_MAX_GOVERNANCE_SHARE',
-    schema: 'tools',
-    group: 'wiki',
-    label: 'Import guard: most pages governance may claim',
-    description:
-      'W2a.1 (ADR 0106): the wiki import refuses to write when governance would claim more than this share of the pages (the first real import filed all of Arkona as governance).',
-    unit: UNITS.percent,
-    applies: 'now',
-  },
-  {
-    key: 'WIKI_IMPORT_MAX_DISPOSITION_SHARE',
-    schema: 'tools',
-    group: 'wiki',
-    label: 'Import guard: most pages one disposition may take',
-    description:
-      'W2a.1 (ADR 0106): the wiki import refuses to write when one disposition (canon, governance, navigation…) would take more than this share of the pages. It also refuses when no entity would be made from a project over the smallest size judged.',
-    unit: UNITS.percent,
-    applies: 'now',
-  },
-  {
     key: 'WIKI_IMAGE_CONCURRENCY',
     schema: 'tools',
     group: 'wiki',
@@ -1410,23 +1380,12 @@ const SPECS: readonly Spec[] = [
     ),
   },
   {
-    key: 'WIKI_SHADOW_SYNC',
-    schema: 'main',
-    group: 'server',
-    label: 'Wiki shadow sync',
-    description:
-      'W2a (ADR 0105): with the wiki store on, keep the wiki in step with LegendKeeper during the shadow period: each new change snapshot re-imports only the pages it took (as importer revisions), and each new full snapshot is checked against the wiki with any drift reported. Reads the snapshots and the bridge’s database read-only; never a LegendKeeper request. Off by default.',
-    ...B(
-      'It decides at start whether the snapshot hooks feed the wiki; switch it on on the server after the first import, with WIKI_ENABLED.',
-    ),
-  },
-  {
     key: 'WIKI_MODE',
     schema: 'main',
     group: 'server',
     label: 'Wiki mode',
     description:
-      'W3b (ADR 0114): who holds the canon. `shadow` (the default): LegendKeeper; the shadow sync keeps the live wiki in step and the live wiki refuses writes. `primary`: the wiki; the shadow sync stops, the import refuses to write into it unless told --rebuild with your confirmation, the wiki’s write tools work on the live wiki, LegendKeeper’s page tools for the AI REPOSITORY leave the MCP tool list and the MCP instructions point to the wiki guide. Needs a restart. Run npm run wiki:switchover first: it says what is ready. W4f (ADR 0135): once the wiki has been primary a start in shadow is refused; recovery is a restore of the wiki’s own backup.',
+      'W3b (ADR 0114): who holds the canon. `shadow` (the default): LegendKeeper, and the live wiki refuses writes. `primary`: the wiki; its write tools work on the live wiki, LegendKeeper’s page tools for the AI REPOSITORY leave the MCP tool list and the MCP instructions point to the wiki guide. Needs a restart. W4f (ADR 0135): once the wiki has been primary a start in shadow is refused; recovery is a restore of the wiki’s own backup. W7a.3 (ADR 0145): the shadow sync, the import and the switch-over check have gone.',
     ...B(
       'It moves the canon between LegendKeeper and the wiki: set on the server as step 5 of the switch-over runbook (docs/runbook-wiki-switch-over.md), after the backup and its off-site copy, never from a dashboard session alone; read at start.',
     ),

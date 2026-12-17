@@ -14,8 +14,8 @@
  *
  * The present is 5A 931. Nothing here touches a live system.
  */
-import { textDate } from '../../src/wiki/import/dates.js';
-import { IMPORT_TYPES } from '../../src/wiki/import/mapping.js';
+import { textDate } from '../../src/wiki/written-dates.js';
+import { IMPORT_TYPES } from '../../src/wiki/types.js';
 import type { BlockContent, Inline } from '../../src/wiki/content.js';
 import type { DateSpec } from '../../src/wiki/dates.js';
 import type { WikiService } from '../../src/wiki/service.js';

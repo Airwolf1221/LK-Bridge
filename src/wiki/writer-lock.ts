@@ -4,9 +4,11 @@
  * hour while nothing said so; a second import started meanwhile would have written the same wiki file at the same time.
  *
  * Every command that writes a wiki (or opens it through `WikiService.open`, which may create and migrate it) takes the
- * lock first: `wiki:import` (not `--plan`, which opens no wiki file), `wiki:images`, `wiki:shadow`, `wiki:switchover`
- * and the bridge's own shadow sync and catch-up, each run. (`wiki:clone`, W3a's trial wiki's, went with it in W4f.) The lock is a file beside the wiki, `<wiki file>.lock`, created with O_EXCL, holding the holder's pid, its
- * process start token (so a reused pid is never taken for it), its command and when it started (JSON, mode 0600).
+ * lock first: `wiki:images` (src/wiki/images/cli.ts). Until W7a.3 (ADR 0145) so did `wiki:import`, `wiki:shadow`,
+ * `wiki:switchover` and the bridge's own shadow sync and catch-up, which went with the importer (`wiki:clone`, W3a's
+ * trial wiki's, went in W4f). The lock is a file beside the wiki, `<wiki file>.lock`, created with O_EXCL, holding the
+ * holder's pid, its process start token (so a reused pid is never taken for it), its command and when it started
+ * (JSON, mode 0600).
  *
  * - A second writer refuses at once, naming the holder and saying whether it is running or frozen, and how to end it.
  * - A lock whose process has gone (no such process, a zombie, another user's or a later process under its pid: the
@@ -27,7 +29,7 @@ import {
 export interface LockHolder {
   readonly pid: number;
   readonly pidStart: string | null;
-  /** What holds it, in words a person would type or recognise (`wiki:import --wiki /var/lib/lk-bridge/wiki.db`). */
+  /** What holds it, in words a person would type or recognise (`wiki:images --wiki /var/lib/lk-bridge/wiki.db`). */
   readonly command: string;
   readonly startedAt: number;
   readonly host: string;

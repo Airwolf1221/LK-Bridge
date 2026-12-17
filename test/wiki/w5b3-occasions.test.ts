@@ -12,7 +12,7 @@ import { WIKI_GUIDE } from '../../src/mcp/tools/wiki-write.js';
 import { SameEvents } from '../../src/wiki/checks/same-event.js';
 import { Findings } from '../../src/wiki/checks/findings.js';
 import type { DateSpec } from '../../src/wiki/dates.js';
-import { textDate } from '../../src/wiki/import/dates.js';
+import { textDate } from '../../src/wiki/written-dates.js';
 import type { FindingView, WikiService } from '../../src/wiki/service.js';
 import { runUpgrades, SAME_EVENT_OCCASIONS } from '../../src/wiki/upgrades.js';
 import { checkedWiki, WIKI } from './helpers.js';

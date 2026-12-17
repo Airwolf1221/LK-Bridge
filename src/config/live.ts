@@ -201,11 +201,7 @@ export const LIVE_TOOL_SETTINGS: Readonly<Record<string, readonly [Section, stri
   CLEANUP_PROPOSALS_PER_RUN_MAX: [null, 'cleanupProposalsPerRunMax'],
   // I1.1 (ADR 0096): read on each use of the sweeps' cache.
   INCONSISTENCY_CACHE_MAX_PASSAGES: [null, 'inconsistencyCacheMaxPassages'],
-  // W2a.1 (ADR 0106): the wiki import reads these itself on each run (the command has no runtime), from the stored value.
-  WIKI_IMPORT_GUARD_MIN_PAGES: [null, 'wikiImportGuardMinPages'],
-  WIKI_IMPORT_MAX_GOVERNANCE_SHARE: [null, 'wikiImportMaxGovernanceShare'],
-  WIKI_IMPORT_MAX_DISPOSITION_SHARE: [null, 'wikiImportMaxDispositionShare'],
-  // W2b (ADR 0108): read by the import's image pass on each run.
+  // W2b (ADR 0108): read by the thumbnails and the art import on each use.
   WIKI_IMAGE_CONCURRENCY: [null, 'wikiImageConcurrency'],
   // W4b.2 (ADR 0121): read by wiki_sweep each time it starts a night's run.
   WIKI_SWEEP_NIGHTLY_CAP: [null, 'wikiSweepNightlyCap'],

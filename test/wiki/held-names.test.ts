@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { BlockContent, Inline } from '../../src/wiki/content.js';
-import { cleanTextDate } from '../../src/wiki/import/dates.js';
+import { cleanTextDate } from '../../src/wiki/written-dates.js';
 import { Findings } from '../../src/wiki/checks/findings.js';
 import { HELD_NAMES_REASON, recheckHeldNames } from '../../src/wiki/checks/held-names.js';
 import { createWikiRuntime } from '../../src/wiki/runtime.js';
@@ -175,13 +175,6 @@ describe('at start', () => {
       w.db.prepare("INSERT INTO wiki_upgrades (name, applied_at, report) VALUES (?, 0, '{}')").run(name);
     const logged: object[] = [];
     const rt = createWikiRuntime({
-      shadowSync: false,
-      bridgeDbPath: ':memory:',
-      bridgeDb: w.db,
-      source: () => {
-        throw new Error('not read');
-      },
-      projectName: () => WIKI,
       mode: 'primary',
       log: { info: (o) => logged.push(o), warn: (o) => logged.push(o) },
     });

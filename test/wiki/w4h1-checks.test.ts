@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { checkLifeSpans, checkProse } from '../../src/wiki/checks/live.js';
 import { normName } from '../../src/wiki/checks/names.js';
 import type { BlockContent, Inline } from '../../src/wiki/content.js';
-import { cleanTextDate } from '../../src/wiki/import/dates.js';
+import { cleanTextDate } from '../../src/wiki/written-dates.js';
 import { runUpgrades, W4H_CHECKS_REASON, W4H_CHECKS_RECHECK } from '../../src/wiki/upgrades.js';
 import type { WikiService } from '../../src/wiki/service.js';
 import { importTypedWiki, WIKI } from './helpers.js';

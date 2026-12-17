@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { BlockContent, Inline } from '../../src/wiki/content.js';
-import { cleanTextDate } from '../../src/wiki/import/dates.js';
+import { cleanTextDate } from '../../src/wiki/written-dates.js';
 import { Findings } from '../../src/wiki/checks/findings.js';
 import type { WikiService } from '../../src/wiki/service.js';
 import { checkedWiki, WIKI } from './helpers.js';

@@ -259,6 +259,13 @@ export function everyFeature(store: WikiStore, wikiId: number): number[] {
     .map((r) => r.id);
 }
 
+/**
+ * W5c.1 (ADR 0142): the once-only map import's name in `wiki_upgrades`. The import brought LegendKeeper's map pages
+ * into the wiki from the kept full snapshot; it ran on the owner's wiki, and went with the importer in W7a.3 (ADR 0145).
+ * Where it is recorded, the map findings pass below runs once.
+ */
+export const MAP_IMPORT = 'w5c1-lk-maps';
+
 /** W5c.2 (ADR 0143): the once-only pass over the maps already held (after the map import has run). */
 export const MAP_FINDINGS = 'w5c2-map-findings';
 

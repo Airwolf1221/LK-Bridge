@@ -10,7 +10,7 @@
  * - FB-069: order_names takes entity uids for a field that holds entities.
  */
 import { describe, expect, it } from 'vitest';
-import { cleanTextDate } from '../../src/wiki/import/dates.js';
+import { cleanTextDate } from '../../src/wiki/written-dates.js';
 import { checkProse } from '../../src/wiki/checks/live.js';
 import { entityPage, questionsTab, readDate } from '../../src/wiki/reader.js';
 import { QUESTIONS_WITHDRAWN, runUpgrades } from '../../src/wiki/upgrades.js';

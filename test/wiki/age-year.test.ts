@@ -2,11 +2,13 @@
  * W2b (ADR 0108, part 4 item 7): a year-only Age-year is the part of its KCY year inside the Age. Arkona's Fourth Age
  * begins on Azah 18th of KCY 1250308 (as LegendKeeper defines it), so “4A 1” runs from Azah 18th to the year's end and
  * the Third Age's last year ends on Azah 17th. Tested on both sides of that mid-year boundary.
+ *
+ * W7a.3 (ADR 0145): moved here from the importer's tests with the date readers (src/wiki/written-dates.ts).
  */
 import { describe, expect, it } from 'vitest';
-import { describeDate, rangeOf, WikiCalendar, type DateSpec } from '../../../src/wiki/dates.js';
-import { cleanTextDate, eventDate, readingDate, textDate, yearDate } from '../../../src/wiki/import/dates.js';
-import { ARKONA_CALENDAR, freshWiki, WIKI } from '../helpers.js';
+import { describeDate, rangeOf, WikiCalendar, type DateSpec } from '../../src/wiki/dates.js';
+import { cleanTextDate, eventDate, readingDate, textDate, yearDate } from '../../src/wiki/written-dates.js';
+import { ARKONA_CALENDAR, freshWiki, WIKI } from './helpers.js';
 
 const cal = new WikiCalendar(1, ARKONA_CALENDAR);
 const FOURTH = 'twjv1s1u';

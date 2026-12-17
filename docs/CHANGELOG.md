@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased — W7a.3 The importer, the shadow sync and the switch-over check removed
+
+The third step of retiring the LegendKeeper-era code ([ADR 0145](adr/0145-w7a-retiring-the-legendkeeper-era-code.md),
+"W7a.3, as built"). The wiki is primary and holds the canon, so the one-off import from LegendKeeper, the map import,
+the shadow sync that kept the wiki in step with LegendKeeper's snapshots, and the switch-over check have done their
+work and go. The wiki itself is unchanged: its tools, pages, answers and data.
+
+- **Commands removed:** `npm run wiki:import`, `wiki:shadow` and `wiki:switchover`. **`npm run wiki:images`** (the
+  image completeness report the off-site restore rehearsal runs) stays, as a command of its own: it finds the wiki in
+  the file (or `--wiki-slug`) and reads `LK_ASSET_HOSTS` from the environment, no longer from the bridge's database.
+- **Four settings retired**, `WIKI_SHADOW_SYNC` and the import's sanity guard (`WIKI_IMPORT_GUARD_MIN_PAGES`,
+  `WIKI_IMPORT_MAX_GOVERNANCE_SHARE`, `WIKI_IMPORT_MAX_DISPOSITION_SHARE`). As with W7a.2's, the bridge **warns and
+  starts as normal** if your env file or the Settings page still has them, and the deploy comments the lines out.
+- **At start:** the once-only pass that carried LegendKeeper-era outfit records over (it ran on your wiki) is marked done
+  where it had not run, and says so in the log. The map findings pass runs as before.
+- **CI:** the import's and the image import's performance budgets went with them, and so did the `perf-images` job. The
+  start-up budget still times the map findings pass, over maps drawn as you draw them.
+- **Deploy:** nothing to do. No migration, nothing dropped from either database. You may comment out the four retired
+  settings; the deploy does it for you.
+
 ## Unreleased — W7a.2 The LegendKeeper-era tools, pages and jobs removed
 
 The second step of retiring the LegendKeeper-era code ([ADR 0145](adr/0145-w7a-retiring-the-legendkeeper-era-code.md),

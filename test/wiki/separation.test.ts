@@ -72,7 +72,6 @@ describe('settings', () => {
       enabled: false,
       dbPath: '/var/lib/lk-bridge/wiki.db',
       mode: 'shadow',
-      shadowSync: false,
       imageDir: '/var/lib/lk-bridge/wiki-images',
       imageServing: 'bridge',
     });
@@ -95,7 +94,6 @@ describe('settings', () => {
       enabled: true,
       dbPath: '/srv/w.db',
       mode: 'shadow',
-      shadowSync: false,
       // W2b: the image directory beside the bridge's database by default, served by the bridge.
       imageDir: '/srv/wiki-images',
       imageServing: 'bridge',
@@ -108,7 +106,7 @@ describe('settings', () => {
   });
 
   it('registers the settings as bootstrap (they take effect at start-up)', () => {
-    for (const key of ['WIKI_ENABLED', 'WIKI_DB_PATH', 'WIKI_SHADOW_SYNC']) {
+    for (const key of ['WIKI_ENABLED', 'WIKI_DB_PATH', 'WIKI_MODE']) {
       const s = registryEntry(key);
       expect(s, key).toMatchObject({ applies: 'bootstrap', editedOn: 'server' });
       expect(s && 'secret' in s ? s.secret : false, key).toBeFalsy();

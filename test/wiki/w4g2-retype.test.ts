@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { DatePoint } from '../../src/wiki/dates.js';
-import { cleanTextDate } from '../../src/wiki/import/dates.js';
+import { cleanTextDate } from '../../src/wiki/written-dates.js';
 import { freshWiki, WIKI } from './helpers.js';
 import { AGENT, OWNER } from './w5a-tools.js';
 

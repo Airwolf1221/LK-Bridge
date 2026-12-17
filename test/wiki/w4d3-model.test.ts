@@ -19,7 +19,7 @@ import { wikiTools } from '../../src/mcp/tools/wiki.js';
 import { wikiWriteTools } from '../../src/mcp/tools/wiki-write.js';
 import { entityPage, readDate } from '../../src/wiki/reader.js';
 import type { BlockContent, Inline } from '../../src/wiki/content.js';
-import { cleanTextDate } from '../../src/wiki/import/dates.js';
+import { cleanTextDate } from '../../src/wiki/written-dates.js';
 import type { TypeGuide } from '../../src/wiki/schema-guide.js';
 import type { WikiService } from '../../src/wiki/service.js';
 import { runUpgrades, VESSEL_TYPE } from '../../src/wiki/upgrades.js';

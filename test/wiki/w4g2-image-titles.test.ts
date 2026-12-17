@@ -9,7 +9,7 @@ import type { ToolDeps } from '../../src/mcp/tools/shape.js';
 import { wikiWriteTools } from '../../src/mcp/tools/wiki-write.js';
 import type { WikiService } from '../../src/wiki/service.js';
 import { IMAGE_TITLES_UNDATED, runUpgrades } from '../../src/wiki/upgrades.js';
-import { IMAGE } from '../../src/wiki/import/mapping.js';
+import { IMAGE } from '../../src/wiki/types.js';
 import { freshWiki, importTypedWiki, WIKI } from './helpers.js';
 
 const AGENT = { author: 'mcp:claude-desktop/writer' };

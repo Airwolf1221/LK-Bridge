@@ -12,7 +12,7 @@
  */
 import { plainText, type BlockContent } from './content.js';
 import type { DateSpec, Range } from './dates.js';
-import { textDate } from './import/dates.js';
+import { textDate } from './written-dates.js';
 import { blocksToMarkdown } from './markdown.js';
 import { LifeSpans, calendarWordsOf } from './checks/live.js';
 import { NameDictionary, nameContext, namesIn, normName } from './checks/names.js';

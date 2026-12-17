@@ -29,7 +29,7 @@
  */
 import type { Db } from '../../db/open.js';
 import { runsOf, type BlockContent, type Inline } from '../content.js';
-import { isPlaceholderName } from '../import/identity-copies.js';
+import { isPlaceholderName } from '../placeholder-names.js';
 
 /** A name normalised for comparison: case, diacritics, hyphens, apostrophes and spacing ignored (“al-” = “Al ”). */
 /**

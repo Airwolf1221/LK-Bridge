@@ -22,7 +22,7 @@ import { Findings } from '../../src/wiki/checks/findings.js';
 import { DUPLICATE_REASON, resolveDuplicateFindings } from '../../src/wiki/checks/recheck.js';
 import type { BlockContent, Inline } from '../../src/wiki/content.js';
 import { describeDate, rangeOf, type DateSpec } from '../../src/wiki/dates.js';
-import { cleanTextDate, writtenDateSpec } from '../../src/wiki/import/dates.js';
+import { cleanTextDate, writtenDateSpec } from '../../src/wiki/written-dates.js';
 import { WikiService } from '../../src/wiki/service.js';
 import { startupPasses } from '../../src/wiki/startup.js';
 import { runUpgrades, SPANS_FROM_TIMELINE_RANGES, CONTESTS_RECALCULATED } from '../../src/wiki/upgrades.js';

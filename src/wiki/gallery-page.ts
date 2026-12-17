@@ -32,7 +32,7 @@ import {
 import { regionSchema, IMAGE_LINK_RELS } from './images/records.js';
 import { imageUrlOf } from './images/store.js';
 import { thumbUrlOf } from './images/thumbs.js';
-import { cleanTextDate } from './import/dates.js';
+import { cleanTextDate } from './written-dates.js';
 import { applyOwner, dateInputSchema, readDateInput } from './owner-facts.js';
 import { readerHref } from './render.js';
 import { resolve } from './reader.js';

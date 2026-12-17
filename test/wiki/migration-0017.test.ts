@@ -16,15 +16,10 @@ import { join } from 'node:path';
 import { afterAll, expect, it } from 'vitest';
 import { runMigrations } from '../../src/db/migrate.js';
 import { wikiMigrationsDir } from '../../src/wiki/db.js';
-import { derivedUid } from '../../src/wiki/import/blocks.js';
-import { runImport } from '../../src/wiki/import/importer.js';
-import type { ImportReport } from '../../src/wiki/import/report.js';
-import { BridgeReader } from '../../src/wiki/import/source.js';
+import { derivedUid } from '../../src/wiki/ids.js';
 import { WikiService } from '../../src/wiki/service.js';
 import { canonical } from '../../src/wiki/store.js';
-import { unresolvedSpecs } from './frozen/freeze.js';
 import { frozenDb, importReportOf } from './frozen/worlds.js';
-import { buildFixture } from './import/fixture.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'wiki-0017-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -43,13 +38,13 @@ const ITEMS = [
 type Row = Record<string, unknown>;
 type Stmt = { sql: string; params: unknown[] };
 
-it('makes the import’s unresolved material points and keeps the questions for the owner, carrying every record forward', async () => {
+it('makes the import’s unresolved material points and keeps the questions for the owner, carrying every record forward', () => {
   // W7a.1 (ADR 0145): the fixture world with a mononym's surname and the bio's "Unresolved Material" (ITEMS), as the
   // import made it, frozen, migrated forward; and the import's report as it returned it.
   const db = frozenDb('unresolved', { path: join(dir, 'wiki.db') });
   runMigrations(db, wikiMigrationsDir());
   const svc = new WikiService(db);
-  const r = importReportOf<ImportReport>('unresolved');
+  const r = importReportOf<{ points: { created: number }; questions: { created: number } }>('unresolved');
   expect(r.points.created).toBe(4);
   expect(r.questions.created).toBe(1);
   const pointOf = (text: string) =>
@@ -306,11 +301,7 @@ it('makes the import’s unresolved material points and keeps the questions for 
   ).toMatchObject({ revision: withdrew });
   expect(svc.questions('arkona').questions.map((q) => q.question)).toContain(plain);
 
-  // Nothing needs a re-import, and a re-run makes nothing twice (over the snapshot the world was imported from).
-  const f = buildFixture({ specs: unresolvedSpecs() });
-  const again = await runImport(svc, new BridgeReader(f.db), f.world, { wiki: 'arkona', guard: false });
-  expect(again.points.created).toBe(0);
-  expect(again.questions.created).toBe(0);
+  // Nothing needs a re-import (W7a.3, ADR 0145: the import, and its re-run over the snapshot, have gone).
   expect(svc.points('arkona').points).toHaveLength(5);
   db.close();
 });

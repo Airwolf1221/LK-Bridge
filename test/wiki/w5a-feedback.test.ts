@@ -17,7 +17,7 @@ import { betweenAsRange } from '../../src/mcp/tools/timelines.js';
 import { CAL } from '../chronology/world.js';
 import { checkProse } from '../../src/wiki/checks/live.js';
 import type { BlockContent, Inline } from '../../src/wiki/content.js';
-import { cleanTextDate } from '../../src/wiki/import/dates.js';
+import { cleanTextDate } from '../../src/wiki/written-dates.js';
 import { search } from '../../src/wiki/reader.js';
 import { PROSE_FEEDBACK_RULE, runUpgrades } from '../../src/wiki/upgrades.js';
 import { freshWiki, importTypedWiki, WIKI } from './helpers.js';

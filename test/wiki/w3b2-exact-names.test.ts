@@ -9,7 +9,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ToolDeps } from '../../src/mcp/tools/shape.js';
 import { wikiTools } from '../../src/mcp/tools/wiki.js';
-import { cleanTextDate } from '../../src/wiki/import/dates.js';
+import { cleanTextDate } from '../../src/wiki/written-dates.js';
 import type { WikiService } from '../../src/wiki/service.js';
 import { importTypedWiki, WIKI } from './helpers.js';
 

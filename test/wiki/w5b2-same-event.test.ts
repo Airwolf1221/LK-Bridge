@@ -9,7 +9,7 @@
 import { describe, expect, it } from 'vitest';
 import { WIKI_GUIDE } from '../../src/mcp/tools/wiki-write.js';
 import type { DateSpec } from '../../src/wiki/dates.js';
-import { textDate } from '../../src/wiki/import/dates.js';
+import { textDate } from '../../src/wiki/written-dates.js';
 import type { WikiService } from '../../src/wiki/service.js';
 import { runUpgrades, STORED_SAME_EVENTS } from '../../src/wiki/upgrades.js';
 import { checkedWiki, WIKI } from './helpers.js';

@@ -6,7 +6,7 @@
  * ruling, `c_…` a contest, `w_…` a workstream, `k_…` a knowledge fact, `fi_…` a live check's finding, W3b). A uid never changes and is never reused. Rows
  * also have an integer key, used only inside the database for joins and indexes.
  */
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 
 const ALPHABET = '0123456789abcdefghjkmnpqrstvwxyz'; // Crockford's base 32, lower case
 
@@ -80,3 +80,30 @@ export function slugify(name: string): string {
     .replace(/^-+|-+$/g, '');
   return s === '' ? 'entity' : s.slice(0, 80);
 }
+
+/**
+ * A deterministic uid of a kind from a key (sha-256, Crockford base 32, 16 characters): the uids the import minted, and
+ * those a later record must share with them (an image's entity, by its file).
+ *
+ * W7a.3 (ADR 0145, decision 4): moved here unchanged from the importer (`src/wiki/import/blocks.ts`), which has gone.
+ */
+export function derivedUid(kind: 'e' | 'f' | 'b' | 'd' | 'w', key: string): string {
+  const h = createHash('sha256').update(key).digest();
+  let bits = 0;
+  let value = 0;
+  let out = '';
+  for (const byte of h) {
+    value = ((value << 8) | byte) & 0xffff;
+    bits += 8;
+    while (bits >= 5 && out.length < 16) {
+      out += ALPHABET[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+    if (out.length >= 16) break;
+  }
+  return `${kind}_${out}`;
+}
+
+/** The image entity of a stored file in a wiki (W7a.3: moved from `src/wiki/import/images.ts`, unchanged). */
+export const imageEntityUid = (wiki: string, fileSha: string): string =>
+  derivedUid('e', `${wiki}|image:${fileSha}`);

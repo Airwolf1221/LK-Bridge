@@ -8,7 +8,7 @@ import { screen, within } from '@testing-library/react';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { Fiction } from '../../src/wiki/fiction.js';
 import { seededRandom } from '../../src/wiki/ids.js';
-import { textDate } from '../../src/wiki/import/dates.js';
+import { textDate } from '../../src/wiki/written-dates.js';
 import type { DateSpec } from '../../src/wiki/dates.js';
 import { WikiService } from '../../src/wiki/service.js';
 import { buildReaderWorld } from '../wiki/reader-world.js';

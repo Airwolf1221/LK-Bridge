@@ -167,3 +167,149 @@ export function fieldOf(def: TypeDefinition, key: string): FieldDef | null {
     return MAIN_PORTRAIT_FIELD;
   return null;
 }
+
+// ------------------------------------------------------------------------------------------------ the imported types
+
+/*
+ * W7a.3 (ADR 0145, decision 4): moved here from the importer's mapping (`src/wiki/import/mapping.ts`), which has gone.
+ * The owner's wiki was imported with these definitions, and the once-only passes and the tests' worlds still use them.
+ */
+
+const alias: FieldDef = { key: 'alias', label: 'Also known as', value: 'text', level: 'any' };
+const simple = (label: string, more: FieldDef[] = []): TypeDefinition => ({
+  label,
+  fields: [alias, ...more],
+});
+const placeLike: FieldDef[] = [
+  { key: 'contained_in', label: 'Physically within', value: 'entity' },
+  { key: 'sovereign', label: 'Under the legal sovereignty of', value: 'entity' },
+];
+
+/** The states a vessel's service passes through (W4d.3). */
+export const SERVICE_STATUSES = [
+  'building',
+  'in service',
+  'in reserve',
+  'laid up',
+  'under repair',
+  'captured',
+  'lost',
+  'wrecked',
+  'decommissioned',
+  'scrapped',
+];
+
+/**
+ * W4d.3 (ADR 0130): a ship. Each field holds one value at a time but armament (a list); each is dated where it changes
+ * (a refit, a new captain, a transfer to another navy).
+ */
+export const VESSEL: TypeDefinition = {
+  label: 'Vessel',
+  fields: [
+    alias,
+    { key: 'class', label: 'Class', value: 'text', single: true },
+    { key: 'armament', label: 'Armament', value: 'text' },
+    { key: 'complement', label: 'Complement', value: 'text', single: true },
+    {
+      key: 'commander',
+      label: 'Commander',
+      value: 'entity',
+      entityTypes: ['character', 'incarnation'],
+      single: true,
+    },
+    { key: 'home_port', label: 'Home port', value: 'entity', entityTypes: ['place'], single: true },
+    { key: 'service_status', label: 'Service status', value: 'enum', values: SERVICE_STATUSES, single: true },
+    {
+      key: 'operator',
+      label: 'Operator',
+      value: 'entity',
+      entityTypes: ['institution', 'polity'],
+      single: true,
+    },
+  ],
+};
+
+/** An image's authority levels (design topic 7): approved reference, alternative, mood, retired, and unreviewed. */
+export const AUTHORITIES = ['approved_reference', 'alternative', 'mood', 'retired', 'unreviewed'] as const;
+export type Authority = (typeof AUTHORITIES)[number];
+
+/**
+ * W2b (ADR 0108; design topic 7): an image is an entity; its file is a record (`images`) and these are its facts. W5a
+ * (ADR 0133): its outfit is an outfit entity (it was free text), and a period (or form: mortal, vampiric) is dated where
+ * the dates are known, so the image applies only within them.
+ */
+/**
+ * W5c.1 (ADR 0142): a map, an entity whose record (src/wiki/maps/model.ts) holds its base image, place, scale and
+ * features; its name and aliases are its facts, searched like any other.
+ */
+export const MAP: TypeDefinition = simple('Map');
+
+export const IMAGE: TypeDefinition = {
+  label: 'Image',
+  fields: [
+    // W4g.2 (ADR 0138, FB-055): an image's old catalogue titles, kept undated when it is retitled.
+    alias,
+    { key: 'depicts', label: 'Depicts', value: 'entity' },
+    { key: 'authority', label: 'Authority', value: 'enum', values: [...AUTHORITIES], single: true },
+    { key: 'outfit', label: 'Outfit', value: 'entity', entityTypes: ['outfit'] },
+    { key: 'period', label: 'Period or form', value: 'text' },
+  ],
+};
+
+/**
+ * W5a (ADR 0133; design topic 7, "Outfits and artefacts are entities with the dates they apply"): an outfit, worn by
+ * someone (dated: when it was worn), with documents for how it is made and worn.
+ */
+export const OUTFIT: TypeDefinition = {
+  label: 'Outfit',
+  fields: [alias, { key: 'worn_by', label: 'Worn by', value: 'entity' }],
+};
+
+const personExtras: FieldDef[] = [
+  alias,
+  { key: 'given_name', label: 'Personal / given name', value: 'text', level: 'incarnation' },
+  { key: 'surname', label: 'Family / surname', value: 'text', level: 'incarnation' },
+  { key: 'life_state', label: 'Life state', value: 'text', level: 'incarnation' },
+];
+
+const withFields = (def: TypeDefinition, extra: FieldDef[]): TypeDefinition => ({
+  ...def,
+  fields: [...def.fields, ...extra.filter((f) => !def.fields.some((g) => g.key === f.key))],
+});
+
+/**
+ * The types the import used: W1's starter types with the fields it adds (aliases everywhere; a person's given name,
+ * surname and life state), and the types the vocabulary's other categories need. `unclassified` holds a page whose
+ * type cannot be determined (listed in the report).
+ */
+export const IMPORT_TYPES: Readonly<Record<string, TypeDefinition>> = {
+  character: withFields(STARTER_TYPES.character!, personExtras),
+  incarnation: withFields(STARTER_TYPES.incarnation!, personExtras),
+  polity: withFields(STARTER_TYPES.polity!, [alias]),
+  place: withFields(STARTER_TYPES.place!, [alias]),
+  office: withFields(STARTER_TYPES.office!, [alias]),
+  relationship: withFields(STARTER_TYPES.relationship!, [alias]),
+  event: withFields(STARTER_TYPES.event!, [alias]),
+  institution: withFields(STARTER_TYPES.institution!, [alias]),
+  artefact: withFields(STARTER_TYPES.artefact!, [alias]),
+  culture: simple('Culture'),
+  religion: simple('Religion'),
+  magic: simple('Magic'),
+  technology: simple('Technology'),
+  programme: simple('Programme'),
+  equipment: simple('Equipment'),
+  material: simple('Material'),
+  law: simple('Law'),
+  species: simple('Species'),
+  creature: simple('Creature', placeLike),
+  condition: simple('Condition'),
+  ceremony: simple('Ceremony'),
+  unclassified: simple('Unclassified (type not yet determined)'),
+  // W4d.3 (ADR 0130; the owner's decision of 15 December 2026): ships are vessels, with dated facts where they change.
+  vessel: VESSEL,
+  // W2b (ADR 0108; design topic 7): an image is an entity. Its file is a record (images); these are its facts.
+  // W5a (ADR 0133): its outfit is an outfit entity.
+  image: IMAGE,
+  // W5a (ADR 0133; design topic 7): outfits are entities, with the dates they were worn.
+  outfit: OUTFIT,
+};

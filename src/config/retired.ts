@@ -25,6 +25,26 @@ export const RETIRED_SETTINGS: readonly RetiredSetting[] = [
     retiredIn: 'W7a.2',
     why: 'arkona_create_owner, a pack tool, is withdrawn',
   },
+  {
+    key: 'WIKI_SHADOW_SYNC',
+    retiredIn: 'W7a.3',
+    why: 'the shadow sync, which kept the wiki in step with LegendKeeper’s snapshots, has gone; the wiki is primary',
+  },
+  {
+    key: 'WIKI_IMPORT_GUARD_MIN_PAGES',
+    retiredIn: 'W7a.3',
+    why: 'the wiki import, whose sanity guard it set, has gone',
+  },
+  {
+    key: 'WIKI_IMPORT_MAX_GOVERNANCE_SHARE',
+    retiredIn: 'W7a.3',
+    why: 'the wiki import, whose sanity guard it set, has gone',
+  },
+  {
+    key: 'WIKI_IMPORT_MAX_DISPOSITION_SHARE',
+    retiredIn: 'W7a.3',
+    why: 'the wiki import, whose sanity guard it set, has gone',
+  },
 ];
 
 const BY_KEY = new Map(RETIRED_SETTINGS.map((s) => [s.key, s]));
