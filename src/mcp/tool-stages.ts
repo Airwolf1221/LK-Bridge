@@ -64,6 +64,7 @@ export const STAGES = [
   'W5a.3',
   'W5b.1',
   'W5b.2',
+  'W5c.2',
 ] as const;
 
 export type Stage = (typeof STAGES)[number];
@@ -275,6 +276,8 @@ export const TOOL_STAGES: Readonly<Record<string, Stage>> = {
   // W4f (ADR 0135): type changes, on the owner's instruction.
   wiki_type: 'W4f',
   wiki_timeline: 'W5b.1',
+  // W5c.2 (ADR 0143): maps for agents.
+  wiki_map: 'W5c.2',
 };
 
 /** Options that arrived after their tool, each with its words for a person and its stage. */
@@ -329,6 +332,10 @@ export const LATER_OPTIONS: readonly {
     stage: 'W5b.2',
   },
   { tool: 'wiki_guide', words: 'wiki_guide’s topic same-event', stage: 'W5b.2' },
+  // W5c.2 (ADR 0143): maps in documents, the map finding and the guide's topic maps.
+  { tool: 'wiki_edit', words: 'wiki_edit’s map block (::map {…})', stage: 'W5c.2' },
+  { tool: 'wiki_findings', words: 'wiki_findings’s kind map', stage: 'W5c.2' },
+  { tool: 'wiki_guide', words: 'wiki_guide’s topic maps', stage: 'W5c.2' },
 ];
 
 /** A tool's stage: its own (`since`, for tools made from data), else the table's; undefined when neither has one. */

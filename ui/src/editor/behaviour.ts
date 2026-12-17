@@ -499,6 +499,19 @@ export function insertTimeline(attrs: {
   };
 }
 
+/** W5c.2 (ADR 0143): a map after the passage the caret is in (read-only in the document; "Open map" in the reader). */
+export const insertMap =
+  (attrs: { map: string; caption: string | null; date: string | null }): Command =>
+  (state, dispatch) => {
+    const b = blockAt(state.selection.$from);
+    const at = b ? b.pos + b.node.nodeSize : state.doc.content.size;
+    if (dispatch) {
+      const tr = state.tr.insert(at, state.schema.nodes.map!.create(attrs));
+      dispatch(tr.scrollIntoView());
+    }
+    return true;
+  };
+
 // ---------------------------------------------------------------------------------------------------- the keys
 
 /** A mark toggled on the selection (the editor's own mark type, by name). */

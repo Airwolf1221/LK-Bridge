@@ -9,6 +9,11 @@
  * - `Political - The Long Night` (the same image, no date the calendar reads): a question for the owner.
  * - `Tidegate` (image C, 600×600: another area): a map of its own, of Tidegate.
  *
+ * With `themes` (W5c.2, ADR 0143), thematic tabs on image A as the owner's Source Formatting guide names them: one theme
+ * dated twice (`Civilisation Band - 4A 250`, `Civilisation Band 4A 350`, a date at the end), another dated once
+ * (`Trade Routes: 4A 320`), and two left undated (`Trade Routes 2`, a bare number; `Harvests - The Long Night`, no date
+ * the calendar reads).
+ *
  * LegendKeeper's frame for every image: bounds [[0, 0], [50, 100]] (south, west; north, east), so `[lat, lng]` (25, 50)
  * is the image's centre.
  */
@@ -52,8 +57,66 @@ const image = (url: string, assetId: string, width: number, height: number) => (
 });
 
 /** The map page's tabs (LegendKeeper's features, in `[lat, lng]`). */
-export function mapTabs(): NonNullable<PageSpec['docs']> {
+export function mapTabs(o: { themes?: boolean } = {}): NonNullable<PageSpec['docs']> {
   const A = image('https://assets.example/ranalore-a.png', 'as_ranalore_a', 1000, 500);
+  const themed = (id: string, name: string, rank: string, feature: Record<string, unknown>) => ({
+    id,
+    name,
+    type: 'map' as const,
+    rank,
+    mapImage: A,
+    features: [feature],
+  });
+  const themes = !o.themes
+    ? []
+    : [
+        themed('d-civ250', 'Civilisation Band - 4A 250', 'g', {
+          id: 'f-band250',
+          type: 'region',
+          name: 'Coastal band',
+          polygon: [
+            [0, 0],
+            [0, 30],
+            [20, 30],
+            [20, 0],
+          ],
+        }),
+        themed('d-civ350', 'Civilisation Band 4A 350', 'h', {
+          id: 'f-band350',
+          type: 'region',
+          name: 'Coastal band',
+          polygon: [
+            [0, 0],
+            [0, 60],
+            [30, 60],
+            [30, 0],
+          ],
+        }),
+        themed('d-trade320', 'Trade Routes: 4A 320', 'i', {
+          id: 'f-salt',
+          type: 'path',
+          name: 'Salt road',
+          polyline: [
+            [10, 10],
+            [40, 90],
+          ],
+        }),
+        themed('d-trade2', 'Trade Routes 2', 'j', {
+          id: 'f-oldroad',
+          type: 'path',
+          name: 'Old road',
+          polyline: [
+            [5, 5],
+            [45, 95],
+          ],
+        }),
+        themed('d-harvest', 'Harvests - The Long Night', 'k', {
+          id: 'f-granary',
+          type: 'pin',
+          name: 'Granary',
+          pos: [30, 30],
+        }),
+      ];
   return [
     {
       id: 'd-rmain',
@@ -197,11 +260,12 @@ export function mapTabs(): NonNullable<PageSpec['docs']> {
       mapImage: image('https://assets.example/tidegate-c.png', 'as_tidegate_c', 600, 600),
       features: [{ id: 'f-harbour', type: 'pin', name: 'Harbour', pos: [25, 50] }],
     },
+    ...themes,
   ];
 }
 
 /** The fixture's tree with Ranalore, Tidegate and Ranalore's map page. */
-export function mapSpecs(b: MapBytes): PageSpec[] {
+export function mapSpecs(b: MapBytes, o: { themes?: boolean } = {}): PageSpec[] {
   const specs = pageSpecs();
   specs.push(
     { id: 'places', parentId: 'root', name: '[INDEX] Places' },
@@ -234,7 +298,7 @@ export function mapSpecs(b: MapBytes): PageSpec[] {
       parentId: 'ranalore-index',
       name: '[BSRC] Ranalore - Map',
       rows: [row('a', 'Reference Type', t('Map Reference')), row('b', 'Subject', m('ranalore', 'Ranalore'))],
-      docs: mapTabs(),
+      docs: mapTabs(o),
       images: [
         { url: 'https://assets.example/ranalore-a.png', assetId: 'as_ranalore_a', bytes: b.a },
         { url: 'https://assets.example/ranalore-b.png', assetId: 'as_ranalore_b', bytes: b.b },
@@ -281,20 +345,25 @@ export interface MapWorld {
 }
 
 /** The fixture world imported (structure and images), its maps not yet: the map import's input. */
-export async function importedMapWorld(o: { dir?: string; wiki?: string } = {}): Promise<MapWorld> {
+export async function importedMapWorld(
+  o: { dir?: string; wiki?: string; themes?: boolean } = {},
+): Promise<MapWorld> {
   const bytes: MapBytes = {
     a: await png(1000, 500, 10),
     b: await png(2000, 1000, 200),
     c: await png(600, 600, 120),
   };
-  const f = buildFixture({ specs: mapSpecs(bytes), rules: { referenceTypes: { categories: CATEGORIES } } });
+  const f = buildFixture({
+    specs: mapSpecs(bytes, o),
+    rules: { referenceTypes: { categories: CATEGORIES } },
+  });
   // Lay the full snapshot again with the map page's images' bytes (the fixture's first lay used no bytes).
   f.world.snapshots.length = 0;
   f.world.manifests.clear();
   f.world.addSnapshot(
     'full',
     Date.UTC(2026, 11, 12),
-    mapSpecs(bytes).map((s) => entryOf(f.world, s)),
+    mapSpecs(bytes, o).map((s) => entryOf(f.world, s)),
   );
   const dir = o.dir ?? mkdtempSync(join(tmpdir(), 'lkb-wiki-maps-'));
   const svc = WikiService.open(':memory:');

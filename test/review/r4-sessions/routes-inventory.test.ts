@@ -248,6 +248,11 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/wiki/edit/timeline/change': { kind: 'no' },
   'POST /api/admin/wiki/edit/timeline/add': { kind: 'no' },
   'POST /api/admin/wiki/edit/timeline/delete': { kind: 'no' },
+  // W5c.2 (ADR 0143): the owner's map editor, each one owner revision.
+  'POST /api/admin/wiki/edit/map/save': { kind: 'no' },
+  'POST /api/admin/wiki/edit/map/moment': { kind: 'no' },
+  'POST /api/admin/wiki/edit/map/new': { kind: 'no' },
+  'POST /api/admin/wiki/edit/map/painted': { kind: 'no' },
   // W4e (ADR 0132): retiring a document, one owner revision in the wiki (revertible; no LegendKeeper request).
   'POST /api/admin/wiki/edit/retire': { kind: 'no' },
   // W5a.2 (ADR 0134): the gallery's owner edits (one revision each) and the art import; never a credential change.

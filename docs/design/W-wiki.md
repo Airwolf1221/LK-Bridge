@@ -289,6 +289,9 @@ as the facts change. Collections replace navigation-only pages, and one only exi
   drawn only in view. A political tab's regions are certain at its moment and "possibly" until the next tab's (the
   owner's decision of 17 December 2026), a polity's own dated facts deciding where they exist. A political tab with an
   image of the same area is a painted political image of its map; one of another area, a map of its own.
+- As built in W5c.2 ([ADR 0143](../adr/0143-w5c2-the-map-editor-wiki-map-the-map-block-and-the-map-finding.md)): the
+  owner draws in the map's editor; agents link, date and rename through `wiki_map`; a document shows a map with
+  `::map {"map":"e_…"}`, the timeline block's form; the `map` finding flags a feature that disagrees with dated facts.
 
 #### Art import
 

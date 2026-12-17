@@ -98,7 +98,7 @@ export function applyShape(c: BlockContent, shapeStr: string): BlockContent | nu
     const p = blockContentSchema.safeParse(built);
     return p.success ? p.data : null;
   }
-  if (s.type === 'image' || s.type === 'rule') {
+  if (s.type === 'image' || s.type === 'rule' || s.type === 'map') {
     const p = blockContentSchema.safeParse(s);
     return p.success ? p.data : null;
   }

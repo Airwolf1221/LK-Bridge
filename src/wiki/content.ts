@@ -180,6 +180,23 @@ export const blockContentSchema = z
         frames,
       })
       .strict(),
+    /**
+     * W5c.2 (ADR 0143): a map shown in a document, read-only, with "Open map". `map` is the map's entity; the view is
+     * optional: the date it is shown as of (as written, read by the calendar when it is written), its centre (pixels of
+     * the base image), its zoom (1 shows the whole map) and the layers shown (by name; absent: all).
+     */
+    z
+      .object({
+        type: z.literal('map'),
+        map: z.string().regex(/^e_[0-9a-z]{16}$/),
+        caption: z.string().max(500).optional(),
+        date: z.string().min(1).max(100).optional(),
+        centre: z.tuple([z.number().finite().min(0), z.number().finite().min(0)]).optional(),
+        zoom: z.number().finite().min(0.01).max(1000).optional(),
+        layers: z.array(z.string().min(1).max(100)).max(30).optional(),
+        frames,
+      })
+      .strict(),
   ])
   .superRefine((c, ctx) => {
     if (c.type === 'timeline') {
@@ -240,6 +257,7 @@ export function runsOf(c: BlockContent): Inline[][] {
     case 'rule':
     case 'image':
     case 'timeline':
+    case 'map':
       return [];
   }
 }
@@ -255,6 +273,7 @@ const runText = (run: readonly Inline[]) =>
 export function plainText(c: BlockContent): string {
   if (c.type === 'image') return [c.alt, c.title].filter((x): x is string => !!x).join('\n');
   if (c.type === 'timeline') return c.caption ?? '';
+  if (c.type === 'map') return c.caption ?? '';
   if (c.type === 'code') return c.text;
   return runsOf(c).map(runText).join('\n');
 }
@@ -304,6 +323,7 @@ export function mapReferences(
     case 'rule':
     case 'image':
     case 'timeline':
+    case 'map':
       return c;
   }
 }
@@ -411,6 +431,7 @@ export function shapeOf(c: BlockContent): string {
     case 'rule':
     case 'image':
     case 'timeline':
+    case 'map':
       return sortedJson(c);
   }
 }
@@ -527,6 +548,7 @@ export function mapRuns(c: BlockContent, f: (run: Inline[]) => Inline[]): BlockC
     case 'rule':
     case 'image':
     case 'timeline':
+    case 'map':
       return c;
   }
 }

@@ -506,7 +506,7 @@ describe('wiki_image import', () => {
     const markdown = (await call('wiki_guide', { topic: 'markdown' })).body.guide as string;
     expect(markdown).toMatch(/!\[caption\]\(e_/);
     const overview = (await call('wiki_guide', {})).body.guide as string;
-    expect(overview).toMatch(/gallery, art\./);
+    expect(overview).toMatch(/gallery, art[,.]/);
     for (const g of [art, gallery, markdown, overview]) expect(g.length).toBeLessThan(1600);
   });
 });

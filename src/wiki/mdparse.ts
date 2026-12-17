@@ -93,7 +93,7 @@ export type Node =
   | { readonly k: 'list'; readonly list: RawList }
   | { readonly k: 'quote'; readonly children: Node[] }
   | { readonly k: 'image'; readonly alt: string; readonly url: string; readonly title: string | undefined }
-  | { readonly k: 'timeline'; readonly block: Extract<BlockContent, { type: 'timeline' }> }
+  | { readonly k: 'json'; readonly block: Extract<BlockContent, { type: 'timeline' | 'map' }> }
   | { readonly k: 'attrs'; readonly anchor: Anchor };
 
 export interface RawList {
@@ -116,8 +116,73 @@ const TABLE_SEP_RE = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/
 const IMAGE_RE =
   /^!\[((?:[^\]\\]|\\.)*)\]\([ \t]*(<(?:[^>\\]|\\.)*>|[^ \t)]+)(?:[ \t]+"((?:[^"\\]|\\.)*)")?[ \t]*\)$/;
 
-/** W5b.2 (ADR 0141): a timeline block's line, `::timeline {…}`. */
-const TIMELINE_RE = /^[ \t]*::timeline(?:[ \t]+(.*?))?[ \t]*$/;
+/**
+ * W5b.2 (ADR 0141): a block written as a line of its own, `::<kind> {…}`, its JSON after the kind: `::timeline` (W5b.2)
+ * and `::map` (W5c.2, ADR 0143). A paragraph that begins with `::` is escaped (`\::`) when written.
+ */
+const JSON_BLOCK_RE = /^[ \t]*::(timeline|map)(?:[ \t]+(.*?))?[ \t]*$/;
+
+/** The block a `::<kind> {…}` line writes. */
+function jsonBlock(
+  kind: string,
+  json: string | undefined,
+): Extract<BlockContent, { type: 'timeline' | 'map' }> {
+  return kind === 'map' ? mapBlock(json) : timelineBlock(json);
+}
+
+const MAP_KEYS = ['map', 'caption', 'date', 'centre', 'zoom', 'layers'];
+
+/**
+ * W5c.2 (ADR 0143): a map block's JSON, checked: the map (`map`, its entity's uid), and optionally a `caption`, the
+ * `date` it is shown as of (words, read by the calendar when the document is written), its `centre` ([x, y] in pixels of
+ * the base image), its `zoom` (1 shows the whole map) and the `layers` shown. Anything else is refused with the reason.
+ */
+function mapBlock(json: string | undefined): Extract<BlockContent, { type: 'map' }> {
+  const bad = (why: string): never => {
+    throw new WikiError(
+      'INVALID',
+      `A map block is “::map” and its JSON on a line of its own: {"map":"e_…", "caption":"…", "date":"<date>", "centre":[x, y], "zoom":2, "layers":["Political"]}, all but map optional. ${why}`,
+    );
+  };
+  let o: unknown;
+  try {
+    o = JSON.parse(json ?? '');
+  } catch {
+    return bad('Its JSON could not be read.');
+  }
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return bad('Its JSON is not an object.');
+  const r = o as Record<string, unknown>;
+  const extra = Object.keys(r).filter((k) => !MAP_KEYS.includes(k));
+  if (extra.length) bad(`It has ${extra.map((k) => `“${k}”`).join(', ')}, which a map block does not.`);
+  if (typeof r.map !== 'string' || !/^e_[0-9a-z]{16}$/.test(r.map.trim()))
+    bad('“map” is the map’s uid (e_…): wiki_map where or read gives it.');
+  const out: Record<string, unknown> = { type: 'map', map: (r.map as string).trim() };
+  if (r.caption !== undefined) {
+    if (typeof r.caption !== 'string') bad('“caption” is words.');
+    if ((r.caption as string) !== '') out.caption = r.caption;
+  }
+  if (r.date !== undefined) {
+    if (typeof r.date !== 'string' || !r.date.trim()) bad('“date” is a date in words.');
+    out.date = (r.date as string).trim();
+  }
+  if (r.centre !== undefined) {
+    const c = r.centre;
+    if (!Array.isArray(c) || c.length !== 2 || !c.every((v) => typeof v === 'number' && Number.isFinite(v)))
+      bad('“centre” is [x, y], in pixels of the base image.');
+    out.centre = c;
+  }
+  if (r.zoom !== undefined) {
+    if (typeof r.zoom !== 'number' || !Number.isFinite(r.zoom))
+      bad('“zoom” is a number (1 shows the whole map).');
+    out.zoom = r.zoom;
+  }
+  if (r.layers !== undefined) {
+    if (!Array.isArray(r.layers) || !r.layers.every((l) => typeof l === 'string'))
+      bad('“layers” is a list of layer names.');
+    out.layers = r.layers;
+  }
+  return out as Extract<BlockContent, { type: 'map' }>;
+}
 
 /**
  * A timeline block's JSON, checked: a saved timeline (`timeline`) or its own `lanes` (each as a page address writes it)
@@ -218,7 +283,7 @@ function startsBlock(lines: readonly string[], i: number): boolean {
     listMarker(lines[i]!) !== null ||
     isTableStart(lines, i) ||
     readAnchor(lines[i]!) !== null ||
-    TIMELINE_RE.test(t)
+    JSON_BLOCK_RE.test(t)
   );
 }
 
@@ -348,9 +413,9 @@ export function parseBlocks(lines: readonly string[]): Node[] {
       out.push({ k: 'table', rows, blankHead: head.every((c) => c === '') });
       continue;
     }
-    const tl = TIMELINE_RE.exec(line);
-    if (tl) {
-      out.push({ k: 'timeline', block: timelineBlock(tl[1]) });
+    const jb = JSON_BLOCK_RE.exec(line);
+    if (jb) {
+      out.push({ k: 'json', block: jsonBlock(jb[1]!, jb[2]) });
       i++;
       continue;
     }
@@ -1038,7 +1103,7 @@ export function nodeContent(n: Node): RawBlock | null {
         ...(n.alt !== '' ? { alt: n.alt } : {}),
         ...(n.title !== undefined ? { title: n.title } : {}),
       };
-    case 'timeline':
+    case 'json':
       return n.block;
     case 'quote':
     case 'attrs':
