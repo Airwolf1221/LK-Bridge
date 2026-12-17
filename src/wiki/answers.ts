@@ -237,38 +237,84 @@ export class Answers {
    * an answer when it was applied after the answer (and is not the answer itself, nor reverted), touches the question's
    * items (one of them, or a fact, document or block of an entity among them, or the point it asks about), and names
    * the question's uid in its summary, in a fact's note it wrote, or in a point's text or settlement it wrote.
+   *
+   * W5b.3 fix (ADR 0144, amendment 1): in one pass, not a query per answer (the first version asked, for each answer,
+   * every later revision whether it was reverted and which points it made, with no index behind either: about
+   * answers × revisions × (revisions + points), which held the first start on Arkona for over six minutes). The
+   * answers are read once, by uid; the reverted revisions once; the revisions applied since the earliest answer are
+   * walked once, each scanned for the uids it names (its summary, its facts' changes, the points it created or
+   * settled); only a pair (question, revision) found so is checked against the question's items. The result is the
+   * first version's, exactly (test/wiki/w5b3-answers-cited.test.ts compares them on generated worlds).
    */
-  cited(
-    wikiId: number,
-  ): { question: { id: number; wiki_id: number; answered_at: number }; revisions: number[] }[] {
+  cited(wikiId: number): CitedAnswer[] {
     const qs = this.db
-      .prepare<
-        [number],
-        { id: number; uid: string; wiki_id: number; answered_at: number; point_id: number | null }
-      >(
+      .prepare<[number], CitedQuestion>(
         `SELECT q.id, q.uid, q.wiki_id, q.answered_at, q.point_id FROM questions q WHERE q.wiki_id = ? AND ${TO_CARRY_OUT}
           ORDER BY q.answered_at, q.id`,
       )
       .all(wikiId);
-    const scopeQ = this.db.prepare<[number, number, number, number], { e: number }>(
-      `SELECT item_id AS e FROM question_items WHERE question_id = ? AND item_kind = 'entity'
-       UNION SELECT f.subject_id FROM question_items i JOIN facts f ON f.id = i.item_id
-         WHERE i.question_id = ? AND i.item_kind = 'fact'
-       UNION SELECT d.entity_id FROM question_items i JOIN blocks b ON b.id = i.item_id JOIN documents d ON d.id = b.document_id
-         WHERE i.question_id = ? AND i.item_kind = 'block'
-       UNION SELECT p.entity_id FROM questions q JOIN points p ON p.id = q.point_id WHERE q.id = ?`,
+    if (!qs.length) return [];
+    const byUid = new Map(qs.map((q) => [q.uid, q]));
+    const scan = uidScanner([...byUid.keys()]);
+    const since = Math.min(...qs.map((q) => q.answered_at));
+    // The revisions to walk: applied in this wiki since the earliest answer, not reverted. Whether each is an
+    // answer's own revision is decided here, once (its ops read only when it names an answer too).
+    const reverted = new Set(
+      this.db
+        .prepare<[], { id: number }>(
+          "SELECT DISTINCT reverts AS id FROM revisions WHERE reverts IS NOT NULL AND state IN ('applied', 'verified')",
+        )
+        .all()
+        .map((r) => r.id),
     );
-    const citing = this.db.prepare<[number, number, string, string, string, string, string], { id: number }>(
-      `SELECT r.id FROM revisions r
-        WHERE r.wiki_id = ? AND r.state IN ('applied', 'verified') AND r.applied_at >= ?
-          AND NOT EXISTS (SELECT 1 FROM revisions x WHERE x.reverts = r.id AND x.state IN ('applied', 'verified'))
-          AND NOT (instr(r.ops, '"answer_question"') > 0 AND instr(r.ops, ?) > 0)
-          AND (instr(r.summary, ?) > 0
-            OR EXISTS (SELECT 1 FROM changes c WHERE c.revision_id = r.id AND c.item_kind = 'fact' AND instr(c.after, ?) > 0)
-            OR EXISTS (SELECT 1 FROM points p WHERE (p.created_rev = r.id OR p.settled_rev = r.id)
-                         AND (instr(p.text, ?) > 0 OR instr(COALESCE(p.settlement, ''), ?) > 0)))
-        ORDER BY r.id`,
-    );
+    const walked = new Map<number, { appliedAt: number; answers: boolean; names: Set<string> }>();
+    const heads = scan.heads;
+    const anyHead = (col: string) => `(${heads.map(() => `instr(${col}, ?) > 0`).join(' OR ')})`;
+    for (const r of this.db
+      .prepare<unknown[], { id: number; applied_at: number; summary: string | null; answers: number }>(
+        `SELECT id, applied_at, CASE WHEN ${anyHead('summary')} THEN summary END AS summary,
+                instr(ops, '"answer_question"') > 0 AS answers
+           FROM revisions WHERE wiki_id = ? AND state IN ('applied', 'verified') AND applied_at >= ?
+          ORDER BY id`,
+      )
+      .all(...heads, wikiId, since)) {
+      if (reverted.has(r.id)) continue;
+      const names = new Set<string>();
+      if (r.summary !== null) scan.into(r.summary, names);
+      walked.set(r.id, { appliedAt: r.applied_at, answers: r.answers === 1, names });
+    }
+    // The facts' changes those revisions wrote, and the points they created or settled, that name a uid at all.
+    for (const c of this.db
+      .prepare<unknown[], { r: number; after: string }>(
+        `SELECT c.revision_id AS r, c.after FROM revisions r JOIN changes c ON c.revision_id = r.id
+          WHERE r.wiki_id = ? AND r.state IN ('applied', 'verified') AND r.applied_at >= ?
+            AND c.item_kind = 'fact' AND c.after IS NOT NULL AND ${anyHead('c.after')}`,
+      )
+      .all(wikiId, since, ...heads)) {
+      const w = walked.get(c.r);
+      if (w) scan.into(c.after, w.names);
+    }
+    for (const p of this.db
+      .prepare<
+        unknown[],
+        { created_rev: number | null; settled_rev: number | null; text: string; settlement: string }
+      >(
+        `SELECT created_rev, settled_rev, text, COALESCE(settlement, '') AS settlement FROM points
+          WHERE (created_rev IS NOT NULL OR settled_rev IS NOT NULL)
+            AND (${anyHead('text')} OR ${anyHead("COALESCE(settlement, '')")})`,
+      )
+      .all(...heads, ...heads)) {
+      const names = new Set<string>();
+      scan.into(p.text, names);
+      scan.into(p.settlement, names);
+      if (!names.size) continue;
+      for (const id of new Set([p.created_rev, p.settled_rev])) {
+        const w = id === null ? undefined : walked.get(id);
+        if (w) for (const n of names) w.names.add(n);
+      }
+    }
+    // Each (question, revision) pair found, checked against the question's items.
+    const opsOf = this.db.prepare<[number], { ops: string }>('SELECT ops FROM revisions WHERE id = ?');
     const changed = this.db.prepare<[number], { item_kind: string; item_id: number; e: number | null }>(
       `SELECT c.item_kind, c.item_id,
               CASE c.item_kind
@@ -279,29 +325,102 @@ export class Answers {
               END AS e
          FROM changes c WHERE c.revision_id = ?`,
     );
+    const scopeQ = this.db.prepare<[number, number, number, number], { e: number }>(
+      `SELECT item_id AS e FROM question_items WHERE question_id = ? AND item_kind = 'entity'
+       UNION SELECT f.subject_id FROM question_items i JOIN facts f ON f.id = i.item_id
+         WHERE i.question_id = ? AND i.item_kind = 'fact'
+       UNION SELECT d.entity_id FROM question_items i JOIN blocks b ON b.id = i.item_id JOIN documents d ON d.id = b.document_id
+         WHERE i.question_id = ? AND i.item_kind = 'block'
+       UNION SELECT p.entity_id FROM questions q JOIN points p ON p.id = q.point_id WHERE q.id = ?`,
+    );
     const items = this.db.prepare<[number], { item_kind: string; item_id: number }>(
       'SELECT item_kind, item_id FROM question_items WHERE question_id = ?',
     );
     const settles = this.db.prepare<[number, number], { n: number }>(
       'SELECT 1 AS n FROM points WHERE id = ? AND settled_rev = ?',
     );
-    const out: { question: { id: number; wiki_id: number; answered_at: number }; revisions: number[] }[] = [];
-    for (const q of qs) {
-      const scope = new Set(scopeQ.all(q.id, q.id, q.id, q.id).map((r) => r.e));
-      const own = new Set(items.all(q.id).map((i) => `${i.item_kind}:${i.item_id}`));
-      const quoted = `"${q.uid}"`;
-      const revisions = citing
-        .all(q.wiki_id, q.answered_at, quoted, q.uid, q.uid, q.uid, q.uid)
-        .map((r) => r.id)
-        .filter(
-          (r) =>
-            (q.point_id !== null && settles.get(q.point_id, r) !== undefined) ||
-            changed
-              .all(r)
-              .some((c) => own.has(`${c.item_kind}:${c.item_id}`) || (c.e !== null && scope.has(c.e))),
-        );
-      if (revisions.length) out.push({ question: q, revisions });
+    const changes = new Map<number, { item_kind: string; item_id: number; e: number | null }[]>();
+    const reach = new Map<number, { scope: Set<number>; own: Set<string> }>();
+    const found = new Map<number, number[]>();
+    for (const [id, w] of walked) {
+      if (!w.names.size) continue;
+      // An answer's own revision (it answers, and names the question quoted in its ops) cites none it answers.
+      const own = w.answers ? scan.quoted(opsOf.get(id)!.ops) : null;
+      for (const uid of w.names) {
+        const q = byUid.get(uid)!;
+        if (w.appliedAt < q.answered_at || own?.has(uid)) continue;
+        let r = reach.get(q.id);
+        if (!r) {
+          r = {
+            scope: new Set(scopeQ.all(q.id, q.id, q.id, q.id).map((x) => x.e)),
+            own: new Set(items.all(q.id).map((i) => `${i.item_kind}:${i.item_id}`)),
+          };
+          reach.set(q.id, r);
+        }
+        let cs = changes.get(id);
+        if (!cs) changes.set(id, (cs = changed.all(id)));
+        const { scope, own: mine } = r;
+        if (
+          (q.point_id !== null && settles.get(q.point_id, id) !== undefined) ||
+          cs.some((c) => mine.has(`${c.item_kind}:${c.item_id}`) || (c.e !== null && scope.has(c.e)))
+        ) {
+          const list = found.get(q.id);
+          if (list) list.push(id);
+          else found.set(q.id, [id]);
+        }
+      }
     }
-    return out;
+    // As the first version gave them: the questions oldest answer first, each one's revisions in order.
+    return qs.flatMap((q) => {
+      const revisions = found.get(q.id);
+      return revisions ? [{ question: q, revisions: revisions.sort((a, b) => a - b) }] : [];
+    });
   }
+}
+
+interface CitedQuestion {
+  id: number;
+  uid: string;
+  wiki_id: number;
+  answered_at: number;
+  point_id: number | null;
+}
+
+/** An answer still to carry out, with the later revisions that already cite it (the pass records them). */
+export interface CitedAnswer {
+  readonly question: CitedQuestion;
+  readonly revisions: number[];
+}
+
+/**
+ * Finds which of a set of uids a text names, as SQLite's `instr` would (a uid anywhere in it, even inside a longer
+ * word): at each place a uid's head (`q_`) occurs, the text's next characters at each uid length present.
+ */
+export function uidScanner(uids: readonly string[]) {
+  const known = new Set(uids);
+  const lengths = [...new Set(uids.map((u) => u.length))].sort((a, b) => a - b);
+  const heads = [...new Set(uids.map((u) => u.slice(0, Math.min(2, u.length))))].sort();
+  const into = (text: string, out: Set<string>, open = '', close = ''): void => {
+    for (const h of heads) {
+      const needle = open + h;
+      for (let i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + 1)) {
+        const at = i + open.length;
+        for (const n of lengths) {
+          const c = text.slice(at, at + n);
+          if (c.length === n && known.has(c) && (!close || text.startsWith(close, at + n))) out.add(c);
+        }
+      }
+    }
+  };
+  return {
+    heads,
+    /** Adds to `out` every uid the text names. */
+    into: (text: string, out: Set<string>) => into(text, out),
+    /** The uids the text names in double quotes (`"q_…"`, as a revision's ops name them). */
+    quoted: (text: string): Set<string> => {
+      const out = new Set<string>();
+      into(text, out, '"', '"');
+      return out;
+    },
+  };
 }

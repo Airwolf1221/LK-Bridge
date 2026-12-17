@@ -197,8 +197,8 @@ describe('answers carried out', () => {
     svc.db.prepare('DELETE FROM answer_outcomes').run();
     const [r] = runUpgrades(svc, [ANSWERS_CARRIED_OUT]);
     expect(r).toMatchObject({
-      name: 'w5b3-answers-carried-out',
-      counts: { wikis: 1, carriedOut: 2, revisions: 2, toDo: 1 },
+      name: 'w5b3-answers-carried-out-2',
+      counts: { wikis: 1, carriedOut: 2, revisions: 2, toDo: 1, ms: expect.any(Number) as unknown },
     });
     expect(one(svc, q1).carryOut).toMatchObject({ state: 'carried_out', revisions: [r1.revision] });
     expect(one(svc, q2).carryOut).toMatchObject({ state: 'carried_out', revisions: [r2.revision] });

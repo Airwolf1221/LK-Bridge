@@ -144,3 +144,109 @@ The first version read every event of an occasion whole (each a scan of the even
 - An occasion is told by its events' display names only.
 - An answer is marked by an agent, or by the pass from a citation; nothing marks one from a revision applied later that
   cites it (the agent marks it).
+
+## Amendment 1 (17 December 2026): the answers' pass blocked the start
+
+### What happened
+
+W5c.1, W5c.2 and W5b.3 (#185, #187, #188) were deployed together at about 15:55 UTC. The first start never answered
+`/healthz`, so the deploy failed and the bridge stayed down. The wiki store had opened (migrations 0027, 0030 and 0031)
+and the passes `w5c1-map-type` and `w5b3-same-event-occasions` had run. Then `w5b3-answers-carried-out` ran on the main
+thread, in one transaction, and the watchdog reported the event loop blocked for over six minutes and still rising. The
+owner recorded that pass by hand as done (its `wiki_upgrades` row, with a report of `{"skipped": …}`) so the bridge
+could start.
+
+The cause was `Answers.cited` (decision 4). For each answer to carry out (377 on Arkona) it queried every revision
+applied after that answer, and for each of those it ran a `NOT EXISTS` over `revisions.reverts` and looked in `points`
+by `created_rev OR settled_rev`. None of the three columns was indexed, and it also ran `instr()` over the revision's
+`ops`. That is roughly answers × revisions × (revisions + points). The fixture had one answer, and the perf world had
+no history, so neither saw it.
+
+### Decisions
+
+1. **`cited` runs in one pass** (`src/wiki/answers.ts`). The answers to carry out are read once, as a map from each
+   question's uid to the question. The reverted revisions are read once (one query). The applied, unreverted revisions
+   since the earliest answer are walked once, and each revision's citations are collected with one scan for `q_` uids:
+   its summary, the `after` of its fact changes, and the text or settlement of the points it created or settled. A
+   uid is kept only if it is in the map and the revision was applied after that question's answer. Whether a revision
+   is an answer's own (it answers, and its ops name the question quoted) is decided once per revision, and its ops are
+   read only when it also names an answer. The existing item check then runs for each (question, revision) pair found.
+   The scan finds a uid exactly where SQLite's `instr` would, even inside a longer word, so the result is the first
+   version's, identical (`test/wiki/w5b3-answers-cited.test.ts`, below).
+2. **Migration 0028** (from W5b's reserved range) adds three indexes and nothing else: `revisions_reverts` on
+   `revisions (reverts)` where it is not null, `points_created_rev` and `points_settled_rev`. No table is rebuilt, and
+   `findings` is not touched.
+3. **The same fault elsewhere.** Every query run by the W5b and W5c tests (and by the admin, tool, reader, review and
+   live-check tests around them, 834 distinct statements) was put through `EXPLAIN QUERY PLAN` on the perf world
+   below. Run against the schema before 0028, the check flags the first `cited` query (a correlated scan of
+   `revisions` and of `points`). With 0028, nothing W5b or W5c added scans a table in a subquery, and the live checks'
+   own lookups are indexed. One query of the same kind turned up outside W5b and W5c, and is fixed here because 0028's
+   index is what fixes it. It asks which revisions reverted a revision (`r.reverts = ? OR EXISTS (… revert_targets …)`)
+   and is run once per revision Review and the history list show. The `OR` kept any index from serving it, so it
+   walked every revision each time: about 0.7 s a page of 50 at 50,000 revisions. It is now a union of two indexed
+   lookups (`REVERTED_BY_SQL`, `src/wiki/revisions.ts`), 0.2 ms a page, with the same results.
+4. **The pass runs again under a new name**, `w5b3-answers-carried-out-2`, so it runs once on Arkona although the
+   first name is recorded as skipped. That record is left as the owner made it, and the first name is no longer in
+   `UPGRADES` (a new file runs only the second). The report is the same, plus `ms`, its time. It records the answers
+   it marks as by `bridge (w5b3-answers-carried-out-2)`. A file where the first name did run finds nothing more to mark.
+5. **Every start-up pass has a budget** (`test/wiki/perf/startup.perf.ts`, in the `perf` job). The perf world now has
+   a history at three times Arkona's (`HistorySize`, `test/wiki/perf/world.ts`). The figures are this brief's, because
+   this session cannot read the live wiki: 50,000 revisions spread through time, mostly an agent's small edits, with
+   1,200 questions opened and answered by the owner among them. 450 of the answers are cited by a later revision (in
+   a summary, a fact's note or a point's settlement), some of those citations are reverted, and some revisions name a
+   question but touch none of its items.
+   - The answers' pass: under 5 s.
+   - Every pass in `UPGRADES`, in order, each doing its work for the first time, as a first start runs them: each under
+     10 s. The held-names recheck that follows at every start: under 10 s. All of it together, which is what holds a
+     start before `/healthz` answers: under 20 s, against the deploy's 60.
+   - The map import from a kept snapshot (30 map pages of three tabs, 4,500 features: three times Arkona's estimated
+     1,500) and the map findings pass after it: each under 10 s. They run in the background after the start, but each
+     map is one synchronous transaction.
+
+   A pass added to `UPGRADES` later is measured by the same test, with nothing to add.
+
+### Performance
+
+Measured in this session (the CI runner's numbers are in the `perf` job's summary):
+
+| Operation (the perf world with its history)                     | Budget     | Measured           |
+| --------------------------------------------------------------- | ---------- | ------------------ |
+| The answers' pass (1,200 answers, 50,000 revisions; 399 marked) | under 5 s  | 0.32 s             |
+| The slowest other start-up pass (`w5b3-same-event-occasions`)   | under 10 s | 0.82 s             |
+| Every start-up pass together, the held-names recheck included   | under 20 s | 2.6 s              |
+| The map import (4,500 features, 30 maps)                        | under 10 s | 0.63 s             |
+| The map findings pass (4,500 features)                          | under 10 s | 0.10 s             |
+| Which revisions reverted each of a page of 50 (Review)          | —          | 0.2 ms (was 0.7 s) |
+
+### Tests
+
+- **Identical results**: the first version of `cited` is kept verbatim in the test as the reference, and both run on
+  twelve generated worlds. The worlds have answers cited in a summary, a fact's note, a point's text or settlement;
+  citations later reverted; answers given with a settlement (cited only by their own revision); citations before the
+  answer; revisions naming a question but touching another entity; answers reverted and given again; and answers
+  already recorded. Each named case is also checked alone, with its expected result. Breaking either the revert filter
+  or the own-answer exclusion fails both.
+- **Migration 0028**, on an imported wiki as Arkona holds it (every migration to 0031 but 0028, the first pass recorded
+  as skipped): every row is kept, the three indexes are there and serve the lookups, and the renamed pass runs, marks
+  the cited answer, leaves the skipped record as it was, and does nothing more when run again.
+
+### Consequences
+
+- **The start cannot now block on this pass.** On a world three times Arkona's history it takes a third of a second,
+  and every start-up pass together takes under three seconds. Any pass, present or added later, that takes over 10 s
+  on that world fails CI.
+- **Deploy:** migration 0028 adds three indexes (seconds at most, no rebuild). At the first start the pass logs
+  `wiki upgrade: answers a later revision already cites marked carried out, …` with `{upgrade:
+"w5b3-answers-carried-out-2", wikis, carriedOut, revisions, toDo, ms}`: the answers marked carried out, the
+  revisions recorded for them, how many of the 377 are still to carry out, and its time in milliseconds. No new
+  setting. **No re-import**; `IMPORT_VERSION` unchanged; `findings` not rebuilt.
+
+### Not done
+
+- Most of the earlier passes find little to do on the perf world (its content is written unchecked, so it holds few
+  stored findings), so their budgets measure them on a quiet world. They ran on Arkona long ago. The passes that walk
+  the whole wiki (overlaps, same-event pairs and occasions, escaped mentions, anchor text, answers) do their full work
+  there.
+- Two lookups older than W5b scan `facts` by `document_id`, which has no index: one when a document is deleted (the
+  live check) or moved, one when one is retired. Each is one scan when it happens, not a subquery per row, and is left
+  as it is.

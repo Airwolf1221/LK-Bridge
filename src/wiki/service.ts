@@ -39,7 +39,14 @@ import { openWikiDatabase, type OpenWikiOptions } from './db.js';
 import { entityImpact, impactOf, unlinkedText, type EntityImpact, type Impact } from './impact.js';
 import { viewHref, type WikiView } from './views.js';
 import { wikiChanged } from './events.js';
-import { localRefs, Revisions, type ApplyResult, type Authorship, type Op } from './revisions.js';
+import {
+  localRefs,
+  REVERTED_BY_SQL,
+  Revisions,
+  type ApplyResult,
+  type Authorship,
+  type Op,
+} from './revisions.js';
 import { operationWords, type OpNamer } from './op-words.js';
 import { Findings, type FindingKind, type FindingRow } from './checks/findings.js';
 import { Answers, TO_CARRY_OUT, type AnswerOutcome } from './answers.js';
@@ -2658,10 +2665,7 @@ export class WikiService {
         'SELECT id, uid, created_at FROM revisions WHERE wiki_id = ? ORDER BY id DESC LIMIT ? OFFSET ?',
       )
       .all(w.id, limit, offset);
-    const revertedBy = this.db.prepare<[number, number], { uid: string }>(
-      `SELECT uid FROM revisions r WHERE (r.reverts = ? OR EXISTS (SELECT 1 FROM revert_targets t WHERE t.revision_id = r.id AND t.target_id = ?))
-          AND r.state IN ('applied', 'verified') ORDER BY id`,
-    );
+    const revertedBy = this.db.prepare<[number, number], { uid: string }>(REVERTED_BY_SQL);
     const revisions = rows.map((r) => {
       const v = this.revisionInWords(r.uid, { limit: o.changes ?? 30 });
       return {

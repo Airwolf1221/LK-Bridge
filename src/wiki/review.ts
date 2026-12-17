@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { textChange, type TextChange } from '../jobs/text-change.js';
 import { markdownDiff, type MarkdownDiff } from '../pages/diff.js';
 import { quietly } from './events.js';
-import type { ApplyResult, RevisionRow } from './revisions.js';
+import { REVERTED_BY_SQL, type ApplyResult, type RevisionRow } from './revisions.js';
 import type { WikiService } from './service.js';
 import {
   WikiError,
@@ -273,10 +273,7 @@ export function reviewList(
           : a.author;
       return { ...whoOf(sweepAuthor, a.sweep === 1), count: a.n };
     });
-  const revertedBy = db.prepare<[number, number], { uid: string }>(
-    `SELECT uid FROM revisions r WHERE (r.reverts = ? OR EXISTS (SELECT 1 FROM revert_targets t WHERE t.revision_id = r.id AND t.target_id = ?))
-       AND r.state IN ('applied', 'verified') ORDER BY id`,
-  );
+  const revertedBy = db.prepare<[number, number], { uid: string }>(REVERTED_BY_SQL);
   const openFindings = db.prepare<[number], { n: number }>(
     "SELECT COUNT(*) AS n FROM findings WHERE revision_id = ? AND state = 'open'",
   );

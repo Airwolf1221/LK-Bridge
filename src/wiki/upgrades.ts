@@ -825,20 +825,33 @@ export const SAME_EVENT_OCCASIONS: Upgrade = {
   },
 };
 
-/** W5b.3 (ADR 0144): who the pass records an answer carried out by. */
-export const ANSWERS_PASS_AUTHOR = 'bridge (w5b3-answers-carried-out)';
+/**
+ * W5b.3 (ADR 0144): the first name of the answers' pass. On Arkona's first start after the deploy it blocked the start
+ * (a query per answer and revision, unindexed), and the owner recorded it by hand as skipped so the bridge could start;
+ * it is no longer in {@link UPGRADES}, and its record stays as the owner left it. {@link ANSWERS_CARRIED_OUT} runs in its
+ * place, under a new name, so it runs once on a wiki whatever that record says.
+ */
+export const ANSWERS_CARRIED_OUT_FIRST = 'w5b3-answers-carried-out';
+
+/** W5b.3 (ADR 0144, amendment 1): who the pass records an answer carried out by. */
+export const ANSWERS_PASS_AUTHOR = 'bridge (w5b3-answers-carried-out-2)';
 
 /**
  * W5b.3 (ADR 0144): the answers a later revision already carried out, recorded so: an answered question whose present
  * answer a later revision cites (applied after it, touching its items, naming its uid in the summary, a fact's note or
  * a point's text) is marked carried out, with those revisions. Nothing in the wiki changes; the owner can set any back.
- * Logs the answers marked carried out and those still to do.
+ * Logs the answers marked carried out, the revisions recorded, those still to do, and its time in milliseconds.
+ *
+ * Amendment 1 (the W5b.3 fix): renamed from {@link ANSWERS_CARRIED_OUT_FIRST}, and `Answers.cited` reads the history in
+ * one pass (migration 0028 indexes what it reads), so on Arkona it takes well under a second instead of blocking the
+ * start. A wiki where the first name already ran finds nothing more to mark: its answers are recorded.
  */
 export const ANSWERS_CARRIED_OUT: Upgrade = {
-  name: 'w5b3-answers-carried-out',
+  name: 'w5b3-answers-carried-out-2',
   words:
     'answers a later revision already cites marked carried out, with those revisions (the rest stay to carry out)',
   run(svc) {
+    const t0 = performance.now();
     const wikis = svc.db.prepare<[], { id: number }>('SELECT id FROM wikis ORDER BY id').all();
     const answers = new Answers(svc.store);
     let carriedOut = 0;
@@ -852,7 +865,7 @@ export const ANSWERS_CARRIED_OUT: Upgrade = {
     const toDo = svc.db
       .prepare<[], { n: number }>(`SELECT COUNT(*) AS n FROM questions q WHERE ${TO_CARRY_OUT}`)
       .get()!.n;
-    return { wikis: wikis.length, carriedOut, revisions, toDo };
+    return { wikis: wikis.length, carriedOut, revisions, toDo, ms: Math.round(performance.now() - t0) };
   },
 };
 

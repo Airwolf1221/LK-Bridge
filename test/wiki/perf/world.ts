@@ -151,8 +151,39 @@ export function uniform(seed: number): () => number {
   };
 }
 
+/**
+ * W5b.3 fix (ADR 0144, amendment 1): a history after the content, as a wiki in use has: revisions spread through time
+ * (most a small edit, a fact's note), questions opened and answered among them, and later revisions citing some of the
+ * answers (in a summary, a fact's note or a point's settlement), a few of those reverted. The first start after W5b.3's
+ * deploy blocked on a pass whose fixture had one answer and a handful of revisions.
+ */
+export interface HistorySize {
+  /** Revisions in the history (at least: an answer, a citation or a revert is one too). */
+  readonly revisions: number;
+  /** Questions opened and answered by the owner during it. */
+  readonly answered: number;
+  /** Of those, the answers a later revision cites. */
+  readonly cited: number;
+}
+
+/**
+ * Arkona's history, estimated: 377 answered questions (17 December 2026), about 16,700 revisions. The budgets run at
+ * {@link BUDGET_SCALE} times it: 50,000 revisions and 1,200 answers (several hundred cited).
+ */
+export const PROVISIONAL_HISTORY: HistorySize = { revisions: 16_700, answered: 400, cited: 150 };
+
+export function scaledHistory(h: HistorySize, k: number): HistorySize {
+  return {
+    revisions: Math.round(h.revisions * k),
+    answered: Math.round(h.answered * k),
+    cited: Math.round(h.cited * k),
+  };
+}
+
 export interface GenerateOptions {
   readonly seed?: number;
+  /** A history after the content (none by default). */
+  readonly history?: HistorySize;
   /** A file to build the world in (default in memory). */
   readonly path?: string;
   /** Called after each batch, for progress. */
@@ -729,6 +760,104 @@ export function generateWorld(size: WorldSize, o: GenerateOptions = {}): World {
     }
     if (pendingBlocks >= 2_000) flushDocs();
   };
+  // --------------------------------------------------------------------------- the history (W5b.3 fix)
+  function addHistory(h: HistorySize): void {
+    // The places with one name: a history edit sets the name again with a new note (the world's names stay as they are).
+    const named = w.db
+      .prepare<[], { uid: string; fact: string; name: string }>(
+        `SELECT e.uid, MIN(f.uid) AS fact, MIN(f.value_text) AS name FROM entities e
+           JOIN facts f ON f.subject_id = e.id AND f.property = 'name' AND f.deleted = 0
+          WHERE e.type_key = 'place' AND e.deleted = 0 GROUP BY e.id HAVING COUNT(*) = 1 ORDER BY e.id`,
+      )
+      .all();
+    const T = h.revisions;
+    type Act = () => void;
+    const at = new Map<number, Act[]>();
+    const plan = (step: number, a: Act) => {
+      const s = Math.min(T - 1, Math.max(0, step));
+      const list = at.get(s);
+      if (list) list.push(a);
+      else at.set(s, [a]);
+    };
+    const revise = (summary: string, ops: Op[], author = 'mcp:Claude desktop/writer'): string => {
+      count('history revisions');
+      return w.edit(WIKI, { author, summary }, ops).revision;
+    };
+    // The same name, a new note: the fact changes in place (a new version), as an agent's correction does.
+    const note = (p: { fact: string; name: string }, text: string): Op => ({
+      op: 'set_fact',
+      fact: p.fact,
+      value: { text: p.name },
+      note: text,
+    });
+    const qs: { uid?: string; place: (typeof named)[number]; point?: string }[] = [];
+    for (let k = 0; k < h.answered; k++) {
+      const q: (typeof qs)[number] = { place: pick(named) };
+      qs.push(q);
+      const opened = int(0, Math.round(T * 0.7));
+      const answered = Math.min(T - 2, opened + int(5, Math.round(T * 0.2)));
+      const how = k < h.cited ? k % 3 : -1;
+      plan(opened, () => {
+        const ops: Op[] = [
+          { op: 'open_question', ref: '$q', text: `What of ${q.place.name} (${k})?`, items: [q.place.uid] },
+        ];
+        if (how === 2)
+          ops.push({ op: 'record_point', ref: '$p', entity: q.place.uid, text: `Unsettled (${k}).` });
+        count('history revisions');
+        const refs = w.edit(WIKI, { author: 'mcp:Claude desktop/writer' }, ops).refs;
+        q.uid = refs.$q!;
+        if (how === 2) q.point = refs.$p!;
+      });
+      plan(answered, () => {
+        count('history revisions');
+        count('answered questions');
+        w.answerQuestion(WIKI, q.uid!, { answer: `As the owner says (${k}).` });
+      });
+      if (how < 0) continue;
+      count('cited answers');
+      const cite = int(answered + 1, T - 1);
+      plan(cite, () => {
+        const r =
+          how === 0
+            ? revise(`Carried out ${q.uid!}: as the owner answered`, [note(q.place, `checked ${k}`)])
+            : how === 1
+              ? revise('As the owner answered', [note(q.place, `As answered (${q.uid!}).`)])
+              : revise('Settled', [
+                  { op: 'settle_point', point: q.point!, settlement: `The owner answered ${q.uid!}.` },
+                  note(q.place, `settled ${k}`),
+                ]);
+        // One citation in ten is reverted later (it cites nothing then); one in five is cited again.
+        if (chance(0.1))
+          plan(cite + int(1, 50), () => {
+            try {
+              w.revert(WIKI, r, { author: 'owner' });
+              count('history revisions');
+              count('reverted citations');
+            } catch {
+              // Refused: a later edit changed the same fact (the citation stands).
+            }
+          });
+        else if (chance(0.2))
+          plan(int(cite + 1, T), () => revise(`Again, ${q.uid!}`, [note(q.place, `again ${k}`)]));
+      });
+      // A revision naming the question that touches another place cites nothing.
+      if (chance(0.2))
+        plan(int(answered + 1, T - 1), () => revise(`See ${q.uid!}`, [note(pick(named), 'aside')]));
+    }
+    for (let s = 0; s < T; s++) {
+      const acts = at.get(s);
+      if (acts) for (const a of acts) a();
+      else
+        revise(
+          chance(0.02) ? `Tidied (q_${s} is no question)` : `Tidied ${s}`,
+          [...new Set(Array.from({ length: int(1, 2) }, () => pick(named)))].map((p) =>
+            note(p, `checked at ${s}`),
+          ),
+        );
+      if (s % 5_000 === 0) o.progress?.('history', s, T);
+    }
+  }
+
   // The chronology age: one very long table-heavy document.
   addDocument(polities[0]!, 'Chronology of the Fourth Age', nChrono, 'chronology');
   flushDocs();
@@ -740,6 +869,7 @@ export function generateWorld(size: WorldSize, o: GenerateOptions = {}): World {
     o.progress?.('documents', i + 1, docOwners.length);
   }
   flushDocs();
+  if (o.history) addHistory(o.history);
   const c = w.db
     .prepare<[], { entities: number; facts: number; blocks: number; documents: number; text: number }>(
       `SELECT (SELECT COUNT(*) FROM entities) AS entities, (SELECT COUNT(*) FROM facts) AS facts,
