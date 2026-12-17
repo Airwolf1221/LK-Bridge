@@ -65,6 +65,34 @@ export function judgeEventDate(
   return judgeInterval({ start_lo: whole.lo, start_hi: whole.hi, end_lo: whole.lo, end_hi: whole.hi }, q);
 }
 
+/** W4g.2 (ADR 0138 §10): how strongly a name holds at a date, strongest first (a copy of it keeps the strongest). */
+export const NAME_TRUTH_RANK: Readonly<Record<string, number>> = {
+  true: 0,
+  contested: 1,
+  unresolved: 2,
+  possibly: 3,
+};
+
+/**
+ * W5b.1 (ADR 0140, FB-057): a list of names as of a date, each distinct name once (case ignored), in the order each
+ * first appears. A name several facts hold (the person's and a life's, an alias) keeps the strongest truth, with that
+ * one's reason (ADR 0138 §10's rule, for every list of names as of a date).
+ */
+export function distinctNames<T extends { readonly name: string; readonly truth: string }>(
+  names: readonly T[],
+): T[] {
+  const key = (s: string) => s.normalize('NFC').trim().toLocaleLowerCase();
+  const out = new Map<string, T>();
+  for (const n of names) {
+    const k = key(n.name);
+    if (!k) continue;
+    const had = out.get(k);
+    if (had && (NAME_TRUTH_RANK[had.truth] ?? 9) <= (NAME_TRUTH_RANK[n.truth] ?? 9)) continue;
+    out.set(k, n);
+  }
+  return [...out.values()];
+}
+
 export interface Describer {
   date(d: DateSpec): string;
   /** W4g.2 (ADR 0138): a recurring date in words, “every year on Azah 16th”. */

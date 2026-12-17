@@ -245,7 +245,15 @@ export function wikiTools(
                   (at.names.length
                     ? '(the order of its names gives no date: none is claimed for this one)'
                     : '(no name fact covers that date)'),
-                ...(at.names.length > 1 ? { namesAsOf: at.names.map((n) => `${n.name} (${n.truth})`) } : {}),
+                // W5b.1 (ADR 0140, FB-057): each distinct name once (svc.asOf de-duplicates), with its reason when not certain.
+                ...(at.names.length > 1
+                  ? {
+                      namesAsOf: at.names.map(
+                        (n) =>
+                          `${n.name} (${n.truth}${n.truth !== 'true' && n.reason ? `: ${n.reason}` : ''})`,
+                      ),
+                    }
+                  : {}),
               }
             : {}),
           ...(matched && !matched.current

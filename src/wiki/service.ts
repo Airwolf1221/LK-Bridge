@@ -12,7 +12,14 @@ import { collectionChangeWords } from './collection-store.js';
 import { typeChangeWords } from './type-changes.js';
 import { previewConvert, type ConvertPreview } from './convert-field.js';
 import type { Narrative, Superseded } from './narrative.js';
-import { judge, judgeEventDate, describer, type Judgement, type UndatedContext } from './asof.js';
+import {
+  judge,
+  judgeEventDate,
+  describer,
+  distinctNames,
+  type Judgement,
+  type UndatedContext,
+} from './asof.js';
 import { LifeSpans } from './checks/live.js';
 import {
   datePointSchema,
@@ -1134,16 +1141,20 @@ export class WikiService {
           );
         }
     }
-    const names = [...facts, ...incarnations.flatMap((l) => l.facts)]
-      .filter((f) => f.property === 'name' && f.role !== 'retrospective' && f.truth !== 'false')
-      .map((f) => {
-        const placed = orderOnly.get(f.fact);
-        return {
-          name: typeof f.value === 'string' ? f.value : '',
-          truth: placed && f.truth === 'true' ? 'possibly' : f.truth,
-          ...(placed ? { reason: placed, orderOnly: true } : f.reason ? { reason: f.reason } : {}),
-        };
-      });
+    // W5b.1 (ADR 0140, FB-057): each distinct name once (case ignored), the strongest truth kept with its reason: a
+    // person and its life often hold the same name.
+    const names = distinctNames(
+      [...facts, ...incarnations.flatMap((l) => l.facts)]
+        .filter((f) => f.property === 'name' && f.role !== 'retrospective' && f.truth !== 'false')
+        .map((f) => {
+          const placed = orderOnly.get(f.fact);
+          return {
+            name: typeof f.value === 'string' ? f.value : '',
+            truth: placed && f.truth === 'true' ? 'possibly' : f.truth,
+            ...(placed ? { reason: placed, orderOnly: true } : f.reason ? { reason: f.reason } : {}),
+          };
+        }),
+    );
     const lived =
       names.find((n) => n.truth === 'true') ??
       names.find((n) => n.truth === 'possibly' && !('orderOnly' in n));
