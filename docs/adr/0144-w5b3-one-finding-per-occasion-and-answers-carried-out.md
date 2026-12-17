@@ -247,6 +247,9 @@ Measured in this session (the CI runner's numbers are in the `perf` job's summar
   stored findings), so their budgets measure them on a quiet world. They ran on Arkona long ago. The passes that walk
   the whole wiki (overlaps, same-event pairs and occasions, escaped mentions, anchor text, answers) do their full work
   there.
+- A revision undone by a revert of several at once, as other than its first target (the rest are in
+  `revert_targets`, not `reverts`), still counts as citing an answer, and `mark` accepts it. The first version did the
+  same, and this amendment keeps its results exactly.
 - Two lookups older than W5b scan `facts` by `document_id`, which has no index: one when a document is deleted (the
   live check) or moved, one when one is retired. Each is one scan when it happens, not a subquery per row, and is left
   as it is.
