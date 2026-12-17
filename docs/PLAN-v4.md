@@ -376,6 +376,10 @@ Acceptance criteria for every stage, measured at the 95th percentile on a seeded
 | W5c: a map's features as of a date, 4,500 features               | under 100 ms |
 | W5c: the map's date slider, a frame (in the browser)             | under 16 ms  |
 | W5c: a request while a 16,000-pixel image is tiled               | under 100 ms |
+| W5b: one lane's data (a character)                               | under 100 ms |
+| W5b: a ten-lane timeline                                         | under 300 ms |
+| W5b: the whole wiki's lane at overview                           | under 500 ms |
+| W5b: a frame of pan or zoom, the whole wiki's lane (browser)     | under 16 ms  |
 | Cold start                                                       | under 10 s   |
 | Steady memory use                                                | under 1 GB   |
 

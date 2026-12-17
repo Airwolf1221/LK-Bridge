@@ -22,6 +22,7 @@ import { normName } from '../../wiki/checks/names.js';
 import { wikiFictionTools } from './wiki-fiction.js';
 import { wikiSweepTool } from './wiki-sweep.js';
 import { wikiCollectionTool } from './wiki-collection.js';
+import { wikiTimelineTool } from './wiki-timeline.js';
 import { wikiFeedbackTool } from './wiki-feedback.js';
 import { wikiTypeTool } from './wiki-type.js';
 
@@ -1211,7 +1212,7 @@ export function wikiWriteTools(
     title: 'How to write to the wiki (read-only)',
     access: 'read',
     description:
-      'The short wiki guide: finding, reading before writing, editing by block or section, resolving names, revisions and $ refs, regrouping (rehome, merge, fold-in), canon statuses, dates and time, findings and questions, workstreams, the order of enrichment, the nightly sweep, fiction (stories and chapters), the wiki’s types with their fields (types), identifying art (gallery), and importing and placing it (art). Start with overview. Cost: none.',
+      'The short wiki guide: finding, reading before writing, editing by block or section, resolving names, revisions and $ refs, regrouping (rehome, merge, fold-in), canon statuses, dates and time, findings and questions, workstreams, the order of enrichment, the nightly sweep, fiction (stories and chapters), the wiki’s types with their fields (types), identifying art (gallery), importing and placing it (art), and timelines (timelines). Start with overview. Cost: none.',
     inputSchema: z.object({
       topic: z
         .enum([
@@ -1235,6 +1236,7 @@ export function wikiWriteTools(
           'feedback',
           'gallery',
           'art',
+          'timelines',
         ])
         .optional(),
       type: z
@@ -1295,6 +1297,8 @@ export function wikiWriteTools(
     wikiFeedbackTool(deps, wiki),
     // W4f (ADR 0135): type changes, only when the owner asks.
     wikiTypeTool(deps, { write, run }),
+    // W5b.1 (ADR 0140): timelines, and the owner's saved ones.
+    wikiTimelineTool(deps, { write, read: readWritten, run, entityOf }),
   ];
 }
 
@@ -1336,4 +1340,7 @@ export const WIKI_GUIDE: Record<string, string> = {
   gallery:
     'Images are entities: what each depicts, its outfits and periods are facts; its authority says what it establishes. Authority: approved_reference (the owner’s canon for appearance: describe from it literally), alternative (an approved variant), mood (atmosphere only), unreviewed (no ruling yet: it establishes nothing), retired (no longer canon). Bringing art in and placing it: topic art. Work through wiki_image’s queues, oldest first: queue unidentified (depicting nothing) or unreviewed, optionally one batch. For each image you can see, suggest what it shows as facts (wiki_set_facts: they land at once; the owner can revert them): depicts each person, place or thing shown (couple art depicts both people and their relationship); outfit, an outfit entity worn_by its wearer (a new one made as a stub: names {name, stub: outfit}); period, the time or form shown, with start and end where known (a dated period makes the image apply only then; a form such as vampiric is undated). Never set authority to anything but unreviewed, nor mark a note canon or not canon, without the owner’s ruling in this conversation: record it (wiki_ruling, its scope naming the image or what it depicts) and cite it (rulings); without one it is refused. Set a main portrait (main_portrait on the depicted entity, an approved reference) only when the owner asked in this conversation. Plain notes (add_image_note: a region and words) need no ruling. Link images with link_images: variant, same_outfit or sequence (ordered). The owner’s step: the Gallery page’s Unreviewed queue; point them to it.',
   art: 'Bringing art in: wiki_image import. Give images, each as base64 (a data: URI is fine) or a public https url, with a name and, whenever you know it, its credit (the artist or where it came from: it is kept with the image, as is the url’s host, never the whole url). For the whole call: depicts (who or what is shown), outfit, period. A file the wiki already holds makes no new image: the answer names the one it is, and the call’s choices apply to it only with alsoHeld: true. A call is one batch and one revision, on the owner’s Wiki review page and revertible; the answer gives each image’s uid, new or held, and its thumbnail: look at it before you identify it (topic gallery). Authority stays unreviewed: never set it unless the owner ruled in this conversation (wiki_ruling, its scope naming the image or what it depicts) and you cite the ruling (authority with rulings); without one the import is refused. The limits per call are WIKI_ART_IMPORT_MAX_IMAGES and WIKI_ART_IMPORT_MAX_BYTES. An import still running answers with a jobId: follow it with bridge_job_status and wait_seconds. Placing art in a document: wiki_edit markdown ![caption words](the image’s e_ uid), a paragraph of its own; the reader shows it as the image. Point the owner to the Gallery page’s Unreviewed queue for new art.',
+  // W5b.1 (ADR 0140): timelines.
+  timelines:
+    'wiki_timeline read draws lanes as data: entities (uid or any name; a person’s lives each a band), a collection (a row per member), a saved timeline (its own lanes and range), or all (every dated event, narrowed by type, participant or text). Give from and to in any date form; fields keeps only some rows (title, office, residence, events, life, relationships, in:controlled_by for what a polity controls). Each mark has its uid, its date as written and its precision (a day, a month, a year, approximate, between two dates, a span, relative to an event): never read it more precisely than that. truth is true, possibly (with the reason), unresolved or contested (each claim listed). Undated items are listed under their rows, never placed. together lists overlaps, certain or possible: who was alive during a reign, which phase a relationship was in. A row with too many marks for the range says so: narrow from and to. Pages of 100 (offset). Saved timelines are the owner’s, like collections: list them freely; save, change (rename, description, lanes, range) or delete only when the owner asks in this conversation, giving ownerWords; change and delete name the version list gave, and an older one is refused. Each is a revision on Review with Revert, not canon. Dates change only through the facts (wiki_set_facts), never through a timeline.',
 };

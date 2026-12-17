@@ -62,6 +62,7 @@ export const STAGES = [
   'W5a',
   'W4f',
   'W5a.3',
+  'W5b.1',
 ] as const;
 
 export type Stage = (typeof STAGES)[number];
@@ -272,6 +273,7 @@ export const TOOL_STAGES: Readonly<Record<string, Stage>> = {
   wiki_feedback: 'W4d',
   // W4f (ADR 0135): type changes, on the owner's instruction.
   wiki_type: 'W4f',
+  wiki_timeline: 'W5b.1',
 };
 
 /** Options that arrived after their tool, each with its words for a person and its stage. */
@@ -316,6 +318,8 @@ export const LATER_OPTIONS: readonly {
   },
   { tool: 'wiki_edit', words: 'wiki_edit’s image by its uid (![caption](e_…))', stage: 'W5a.3' },
   { tool: 'wiki_guide', words: 'wiki_guide’s topic art', stage: 'W5a.3' },
+  // W5b.1 (ADR 0140): timelines, and the owner's saved ones.
+  { tool: 'wiki_guide', words: 'wiki_guide’s topic timelines', stage: 'W5b.1' },
 ];
 
 /** A tool's stage: its own (`since`, for tools made from data), else the table's; undefined when neither has one. */

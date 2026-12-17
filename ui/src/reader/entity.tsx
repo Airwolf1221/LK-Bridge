@@ -55,6 +55,10 @@ import {
 
 /** W5a.2 (ADR 0134): the gallery is its own chunk, loaded when a Gallery or Image tab is opened. */
 const GalleryTab = lazy(() => import('./gallery').then((m) => ({ default: m.GalleryTab })));
+/** W5b.1 (ADR 0140): the Timeline tab drawn, and “Add to timeline”, in the timelines' own chunk. */
+const EntityTimeline = lazy(() => import('./timeline').then((m) => ({ default: m.EntityTimeline })));
+const AddToTimeline = lazy(() => import('./timeline').then((m) => ({ default: m.AddToTimeline })));
+const ViewSwitch = lazy(() => import('./timeline').then((m) => ({ default: m.ViewSwitch })));
 const ImageTab = lazy(() => import('./gallery').then((m) => ({ default: m.ImageTab })));
 
 /** W4c.1: the editor is its own chunk, loaded when the owner first starts editing (reading stays as light as it was). */
@@ -476,7 +480,22 @@ function RelationshipsTab({ uid }: { uid: string }) {
   );
 }
 
-function TimelineTab({ uid }: { uid: string }) {
+/**
+ * W5b.1 (ADR 0140): the Timeline tab is the entity's lanes drawn; its list (W4c.2) stays as the List view (`view=list`):
+ * the accessible alternative, and where the owner adds an undated event's date.
+ */
+function TimelineTab({ uid, name, address }: { uid: string; name: string; address: string }) {
+  const { query } = useRoute();
+  const list = query.get('view') === 'list';
+  return (
+    <Suspense fallback={<Loading />}>
+      <ViewSwitch href={`/w/${encodeURIComponent(address)}/timeline`} list={list} />
+      {list ? <TimelineList uid={uid} /> : <EntityTimeline uid={uid} name={name} />}
+    </Suspense>
+  );
+}
+
+function TimelineList({ uid }: { uid: string }) {
   const r = useReadApi<{
     events: {
       uid: string;
@@ -929,7 +948,7 @@ function EntityArticle({
           {current.key === 'relationships' ? (
             <RelationshipsTab uid={page.uid} />
           ) : current.key === 'timeline' ? (
-            <TimelineTab uid={page.uid} />
+            <TimelineTab uid={page.uid} name={page.name.name} address={page.address} />
           ) : current.key === 'questions' ? (
             <QuestionsTab uid={page.uid} />
           ) : current.key === 'mentions' ? (
@@ -1065,6 +1084,9 @@ function EntityArticle({
             </AddFact>
             <AddLink entity={page.uid} />
             <AddToCollection entity={page.uid} name={page.name.name} />
+            <Suspense fallback={null}>
+              <AddToTimeline entity={page.uid} name={page.name.name} />
+            </Suspense>
           </section>
         )}
         {page.sidebar.tags.length > 0 && (

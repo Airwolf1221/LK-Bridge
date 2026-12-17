@@ -39,6 +39,14 @@
  * - `POST edit/collection/add` `{collection, entity, note?}`: an entity added to the end of a list.
  * - `POST edit/collection/delete` `{collection, version}`: deleted (Revert puts it back).
  *
+ * W5b.1 (ADR 0140): saved timelines, each change one owner revision (revertible, not canon).
+ *
+ * - `POST edit/timeline` `{title, description?, lanes, from?, to?}`: a new saved timeline.
+ * - `POST edit/timeline/change` `{timeline, version, title?, description?, lanes?, from?, to?}`: changed; 409 when it
+ *   changed since.
+ * - `POST edit/timeline/add` `{timeline, entity}`: an entity's lane added at the end (“Add to timeline”).
+ * - `POST edit/timeline/delete` `{timeline, version}`: deleted (Revert puts it back).
+ *
  * W4e (ADR 0132): retiring a document.
  *
  * - `GET edit/retire?document=&redirect=&factsTo=`: what retiring it would do (what moves, what is re-pointed and where,
@@ -94,6 +102,16 @@ import {
   makeCollection,
   makeCollectionSchema,
 } from '../../wiki/collections.js';
+import {
+  addToTimeline,
+  addToTimelineSchema,
+  changeTimeline,
+  changeTimelineSchema,
+  deleteTimeline,
+  deleteTimelineSchema,
+  makeTimeline,
+  makeTimelineSchema,
+} from '../../wiki/timelines.js';
 import { factRef } from '../../wiki/render.js';
 import { WikiError } from '../../wiki/store.js';
 import { AdminHttpError } from '../http.js';
@@ -409,6 +427,34 @@ export const registerWikiEdit: Register = (api, ctx) => {
     writable();
     const b = body(deleteCollectionSchema, req.body, 'The deletion');
     return run(() => deleteCollection(t.svc, t.slug, b));
+  });
+
+  api.post('/wiki/edit/timeline', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable();
+    const b = body(makeTimelineSchema, req.body, 'The timeline');
+    return run(() => makeTimeline(t.svc, t.slug, b));
+  });
+
+  api.post('/wiki/edit/timeline/change', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable();
+    const b = body(changeTimelineSchema, req.body, 'The change');
+    return run(() => changeTimeline(t.svc, t.slug, b));
+  });
+
+  api.post('/wiki/edit/timeline/add', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable();
+    const b = body(addToTimelineSchema, req.body, 'The addition');
+    return run(() => addToTimeline(t.svc, t.slug, b));
+  });
+
+  api.post('/wiki/edit/timeline/delete', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable();
+    const b = body(deleteTimelineSchema, req.body, 'The deletion');
+    return run(() => deleteTimeline(t.svc, t.slug, b));
   });
 
   api.post('/wiki/edit/map/scale', (req) => {
