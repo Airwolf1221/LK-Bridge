@@ -16,9 +16,24 @@
  *   past that answers with the batch, which the agent follows with `bridge_job_status` (jobId: the batch, `ib_…`).
  * - The answer gives each image's uid (new or already held) and its 320 px thumbnail as image content, so the agent sees
  *   what it brought in.
+ *
+ * FB-072 (ADR 0149): two more ways in, for files an agent holds but cannot send as base64 or a public address (eight
+ * ZIPs of art attached in ChatGPT could not be imported):
+ *
+ * - `file`, ChatGPT's conversation file (declared with `openai/fileParams`), downloaded through the guarded transport
+ *   (`fetchToFile`) when the project's `fileSourceEnabled` allows;
+ * - an `upload` id: a file sent to the single-use binary endpoint (`POST /uploads/<id>`, ADR 0041, its rules unchanged)
+ *   after `prepare` (`prepareUpload`), which answers the link and ready-made scripts.
+ *
+ * Either may be one image or a ZIP of images, read with the safe reader the owner's Gallery import uses: each image is
+ * named from its file name, and the report gives its folder and the outfit a folder's name suggests (never applied).
  */
-import { readFile } from 'node:fs/promises';
+import { copyFile, readFile, rename } from 'node:fs/promises';
 import * as z from 'zod';
+import { DEFAULT_IMAGE_SETTINGS } from '../../config/tools.js';
+import type { ImageService } from '../../images/service.js';
+import { CAPABILITY_SCHEME, ZIP_CONTENT_TYPE } from '../../images/slots.js';
+import { uploadScripts } from '../../images/upload-script.js';
 import type { ArtImports, AgentSource, ArtReport, BatchChoices } from '../../wiki/images/art-import.js';
 import { ArtImportError } from '../../wiki/images/art-import.js';
 import type { Thumbnails } from '../../wiki/images/thumbs.js';
@@ -26,8 +41,8 @@ import { AUTHORITY_ORDER } from '../../wiki/gallery.js';
 import type { WikiService } from '../../wiki/service.js';
 import { WikiError } from '../../wiki/store.js';
 import type { McpToolContext, McpToolResult } from '../server.js';
-import { checkTargetUrl, UploadHttpError } from './upload-http.js';
-import { resolveImage, UploadSourceError } from './upload-source.js';
+import { checkTargetUrl, fetchToFile, UploadHttpError } from './upload-http.js';
+import { FILE_URL_EXPIRED_HINT, resolveImage, UploadSourceError } from './upload-source.js';
 import { errorResult, render, type ProjectDeps, type ToolDeps } from './shape.js';
 import { authorOf } from './wiki-write.js';
 
@@ -58,6 +73,12 @@ export const importArg = z
                 'The image’s bytes as base64 (a data: URI is accepted): an image given in the conversation.',
               ),
             url: z.string().min(1).max(2048).optional().describe('Or a public https address of the image.'),
+            upload: z
+              .string()
+              .min(1)
+              .max(64)
+              .optional()
+              .describe('Or the upload id of a file sent after prepare: one image or a ZIP of images.'),
             name: z.string().trim().min(1).max(200).optional().describe('What to call the new image.'),
             credit: z
               .string()
@@ -70,7 +91,16 @@ export const importArg = z
           .strict(),
       )
       .min(1)
-      .max(100),
+      .max(100)
+      .optional()
+      .describe('The images; with file, may be left out.'),
+    credit: z
+      .string()
+      .trim()
+      .min(1)
+      .max(500)
+      .optional()
+      .describe('The credit of every image without its own (a ZIP’s images and the file’s included).'),
     depicts: z
       .array(uidOrName)
       .max(50)
@@ -95,6 +125,54 @@ export const importArg = z
   })
   .strict();
 export type ImportArg = z.infer<typeof importArg>;
+
+/** FB-072 (ADR 0149): ChatGPT's conversation file, as ChatGPT fills it in (OpenAI Apps SDK, "Define file inputs"). */
+export const fileArg = z
+  .object({
+    download_url: z.string().min(1).max(8192),
+    file_id: z.string().min(1).max(256),
+    mime_type: z.string().max(200).optional(),
+    file_name: z.string().max(500).optional(),
+  })
+  .strict();
+export type FileArg = z.infer<typeof fileArg>;
+
+/** FB-072 (ADR 0149): `prepare`: the file to be sent to the binary endpoint. */
+export const prepareArg = z
+  .object({
+    sha256: z
+      .string()
+      .regex(/^[0-9a-fA-F]{64}$/, '64 hex characters')
+      .describe('The file’s SHA-256, hex.'),
+    bytes: z
+      .number()
+      .int()
+      .min(1)
+      .max(20 * 1024 ** 3)
+      .describe('Its size in bytes.'),
+    type: z
+      .enum(['image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp', ZIP_CONTENT_TYPE])
+      .describe(
+        'Its type, checked against its first bytes when it arrives. application/zip: a ZIP of images.',
+      ),
+    name: z.string().trim().min(1).max(200).describe('Its file name.'),
+  })
+  .strict();
+export type PrepareArg = z.infer<typeof prepareArg>;
+
+const UPLOAD_ID = /^upl_[A-Za-z0-9_-]{22}$/;
+
+/** FB-072 (ADR 0149): what a refused address says, naming the two ways in for a file the agent holds. */
+export const LOCAL_FILE_WAYS =
+  'For a file in the conversation or your sandbox (a local path such as /mnt/data/art.zip), use wiki_image’s file (ChatGPT’s attachment) or prepare, then import.images[].upload; a ZIP of images is accepted either way.';
+
+/** What the call needs besides the wiki: the image pipeline (slots, the file switch), the caller and the limits. */
+interface CallSources {
+  readonly file?: FileArg | undefined;
+  readonly images: ImageService | null;
+  readonly projectId: string;
+  readonly principal: string | null;
+}
 
 /** A source that could not be brought in (its image is skipped, with the code and words). */
 class LoadRefusal extends Error {
@@ -124,7 +202,7 @@ function checkedHost(raw: string, deps: ToolDeps, n: number): string {
     const why = e instanceof UploadHttpError ? e.message : 'the address is not usable';
     throw new Refusal(
       'UPLOAD_URL_REFUSED',
-      `Image ${n}: the address was refused: ${why}. Nothing was imported.`,
+      `Image ${n}: url must be a public https address, and this one was refused (${why}). ${LOCAL_FILE_WAYS} Nothing was imported.`,
     );
   }
 }
@@ -177,16 +255,25 @@ function prepare(
   slug: string,
   a: ImportArg,
   deps: ToolDeps,
+  call: CallSources,
+  held: string[],
 ): { sources: AgentSource[]; choices: BatchChoices } {
   const maxImages = deps.settings.wikiArtImportMaxImages ?? 20;
   const maxBytes = deps.settings.wikiArtImportMaxBytes ?? 64 * 1024 * 1024;
-  if (a.images.length > maxImages)
+  const images = a.images ?? [];
+  const count = images.length + (call.file ? 1 : 0);
+  if (count === 0)
+    throw new Refusal(
+      'UPLOAD_SOURCE_INVALID',
+      'Nothing to import: give import.images (each base64, url or upload) or a file. Nothing was imported.',
+    );
+  if (count > maxImages)
     throw new Refusal(
       'TOO_MANY_IMAGES',
-      `A call imports at most ${maxImages} images (WIKI_ART_IMPORT_MAX_IMAGES); this one gives ${a.images.length}. Nothing was imported: send the rest in another call.`,
+      `A call imports at most ${maxImages} images or files (WIKI_ART_IMPORT_MAX_IMAGES); this one gives ${count}. Nothing was imported: send the rest in another call.`,
     );
   // Data given in the conversation is sized before anything is decoded.
-  const given = a.images.reduce(
+  const given = images.reduce(
     (n, i) =>
       n + (i.base64 !== undefined ? Math.floor((i.base64.replace(/^data:[^,]*,/, '').length * 3) / 4) : 0),
     0,
@@ -196,13 +283,14 @@ function prepare(
       'TOO_LARGE',
       `The images come to more than ${maxBytes} bytes in all (WIKI_ART_IMPORT_MAX_BYTES). Nothing was imported: send them in smaller calls.`,
     );
-  const sources: AgentSource[] = a.images.map((img, i) => {
+  const sources: AgentSource[] = images.map((img, i) => {
     const n = i + 1;
-    if ((img.base64 === undefined) === (img.url === undefined))
+    if ([img.base64, img.url, img.upload].filter((x) => x !== undefined).length !== 1)
       throw new Refusal(
         'UPLOAD_SOURCE_INVALID',
-        `Image ${n}: give exactly one of base64 or url. Nothing was imported.`,
+        `Image ${n}: give exactly one of base64, url or upload. Nothing was imported.`,
       );
+    if (img.upload !== undefined) return uploadSource(img.upload, n, img, a, call, held);
     const host = img.url !== undefined ? checkedHost(img.url, deps, n) : null;
     if (img.url !== undefined && !deps.settings.upload.allowUrlSource)
       throw new Refusal(
@@ -213,7 +301,7 @@ function prepare(
     return {
       name: img.name ?? null,
       host,
-      credit: img.credit ?? null,
+      credit: img.credit ?? a.credit ?? null,
       load: async () => {
         try {
           // Fetched in the background, after the call may have answered: never tied to the call's own signal.
@@ -226,6 +314,7 @@ function prepare(
       },
     };
   });
+  if (call.file) sources.push(fileSource(call.file, a, call, deps));
   const entity = (x: string) => svc.store.follow(svc.store.entity(svc.resolveMention(slug, x))).uid;
   const depicts = (a.depicts ?? []).map(entity);
   const outfit = a.outfit !== undefined ? entity(a.outfit) : undefined;
@@ -256,6 +345,198 @@ function prepare(
   };
 }
 
+/**
+ * FB-072 (ADR 0149): a file sent to the binary endpoint, checked now (this connection prepared it in this project, and it
+ * has arrived and not expired), held for this call, and moved to the import's own folder when the batch fetches it.
+ */
+function uploadSource(
+  id: string,
+  n: number,
+  img: { name?: string | undefined; credit?: string | undefined },
+  a: ImportArg,
+  call: CallSources,
+  held: string[],
+): AgentSource {
+  const imgs = call.images;
+  if (!imgs)
+    throw new Refusal(
+      'IMAGES_UNAVAILABLE',
+      `Image ${n}: uploads are not available on this bridge; send the image as base64. Nothing was imported.`,
+    );
+  const slot =
+    UPLOAD_ID.test(id) && call.principal !== null
+      ? imgs.slots.slotFor(id, call.projectId, call.principal)
+      : null;
+  if (!slot)
+    throw new Refusal(
+      'UPLOAD_ID_UNKNOWN',
+      `Image ${n}: no upload ${id} was prepared by this connection in this project. Call wiki_image with prepare first. Nothing was imported.`,
+    );
+  if (slot.state === 'prepared' || slot.state === 'receiving')
+    throw new Refusal(
+      'UPLOAD_NOT_RECEIVED',
+      `Image ${n}: upload ${id} has not been received: run the script prepare gave (it answers “received”), then import again. Nothing was imported.`,
+    );
+  if (slot.state === 'consumed')
+    throw new Refusal(
+      'UPLOAD_ID_USED',
+      `Image ${n}: upload ${id} was already imported; each upload works once. Nothing was imported.`,
+    );
+  if (imgs.slots.receivedPath(slot) === null)
+    throw new Refusal(
+      'UPLOAD_EXPIRED',
+      `Image ${n}: upload ${id} expired (a received file waits 15 minutes): prepare and send it again. Nothing was imported.`,
+    );
+  if (!imgs.slots.hold(id))
+    throw new Refusal(
+      'UPLOAD_ID_USED',
+      `Image ${n}: upload ${id} is being used by another call at this moment. Nothing was imported.`,
+    );
+  held.push(id);
+  return {
+    name: img.name ?? null,
+    host: null,
+    credit: img.credit ?? a.credit ?? null,
+    label: slot.name,
+    toFile: async (path) => {
+      try {
+        const from = imgs.slots.receivedPath(slot);
+        if (!from)
+          throw new LoadRefusal(
+            'UPLOAD_EXPIRED',
+            `Upload ${id} expired before it was imported: send it again.`,
+          );
+        try {
+          await rename(from, path);
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code !== 'EXDEV') throw e;
+          await copyFile(from, path);
+        }
+        await imgs.slots.consume(slot);
+      } finally {
+        imgs.slots.release(id);
+      }
+    },
+  };
+}
+
+/** FB-072 (ADR 0149): ChatGPT's conversation file, downloaded when the batch runs (its link is never kept or said). */
+function fileSource(f: FileArg, a: ImportArg, call: CallSources, deps: ToolDeps): AgentSource {
+  if (call.images && !call.images.fileSourceEnabled(call.projectId))
+    throw new Refusal(
+      'UPLOAD_FILE_SOURCE_DISABLED',
+      'ChatGPT’s file source is switched off for this project (the owner’s setting fileSourceEnabled): use prepare, then import.images[].upload, or ask the owner. Nothing was imported.',
+    );
+  const max = (deps.settings.images ?? DEFAULT_IMAGE_SETTINGS).archiveMaxUncompressedBytes;
+  const up = deps.settings.upload;
+  return {
+    name: null,
+    host: null,
+    credit: a.credit ?? null,
+    label: f.file_name?.trim().slice(0, 200) || 'the conversation file',
+    toFile: async (path) => {
+      try {
+        await fetchToFile(f.download_url, path, {
+          ...(deps.uploadGuard ?? {}),
+          maxBytes: max,
+          timeoutMs: Math.max(up.fetchTimeoutMs, up.putTimeoutMs ?? 120_000),
+          maxRedirects: 3,
+        });
+      } catch (e) {
+        if (!(e instanceof UploadHttpError)) throw e;
+        if (e.reason === 'bad_status' && [401, 403, 404, 410].includes(e.status ?? 0))
+          throw new LoadRefusal(
+            'FILE_URL_EXPIRED',
+            `The file's link no longer works (HTTP ${String(e.status)}): ChatGPT's file links are temporary. ${FILE_URL_EXPIRED_HINT.replace('upload_image', 'wiki_image')}`,
+          );
+        if (e.reason === 'too_large')
+          throw new LoadRefusal(
+            'UPLOAD_TOO_LARGE',
+            `The file is larger than IMAGE_ARCHIVE_MAX_UNCOMPRESSED_BYTES (${max} bytes): split it.`,
+          );
+        if (['blocked_address', 'blocked_port', 'invalid_url', 'redirect'].includes(e.reason))
+          throw new LoadRefusal('UPLOAD_URL_REFUSED', `The file's link was refused: ${e.message}`);
+        throw new LoadRefusal('UPLOAD_URL_FAILED', `The file could not be downloaded: ${e.message}`);
+      }
+    },
+  };
+}
+
+/**
+ * FB-072 (ADR 0149): `wiki_image`'s `prepare`: a single-use capability for the binary endpoint, bound to the file's hash,
+ * length and type, this project and this connection (src/images/slots.ts, unchanged), with ready-made scripts.
+ */
+export function prepareUpload(
+  deps: ToolDeps,
+  pd: ProjectDeps,
+  p: PrepareArg,
+  ctx: McpToolContext | undefined,
+): McpToolResult {
+  const imgs = pd.services?.images ?? null;
+  if (!imgs || !pd.publicUrl)
+    return errorResult(
+      {
+        code: 'IMAGES_UNAVAILABLE',
+        message:
+          'Uploads are not available on this bridge (no image pipeline or public address): send base64.',
+      },
+      pd,
+    );
+  const principal = ctx?.principal?.principalId ?? null;
+  if (principal === null || ctx?.scope === 'read')
+    return errorResult({ code: 'POLICY_DENIED', message: 'prepare needs a connection that may write.' }, pd);
+  const wait = imgs.rate.prepare.retryAfterMs(principal);
+  if (wait > 0)
+    return errorResult(
+      {
+        code: 'RATE_LIMITED',
+        message: `Too many uploads prepared by this connection in the last hour (IMAGE_UPLOAD_RATE_PER_PRINCIPAL). Try again in ${Math.ceil(wait / 60_000)} minute(s).`,
+        retryAfterSeconds: Math.ceil(wait / 1000),
+      },
+      pd,
+    );
+  const zip = p.type === ZIP_CONTENT_TYPE;
+  const cap = zip
+    ? (deps.settings.images ?? DEFAULT_IMAGE_SETTINGS).archiveMaxUncompressedBytes
+    : deps.settings.upload.maxBytes;
+  if (p.bytes > cap)
+    return errorResult(
+      {
+        code: 'UPLOAD_TOO_LARGE',
+        message: zip
+          ? `The ZIP is larger than IMAGE_ARCHIVE_MAX_UNCOMPRESSED_BYTES (${cap} bytes): split it.`
+          : `The image is larger than UPLOAD_MAX_BYTES (${cap} bytes).`,
+      },
+      pd,
+    );
+  imgs.rate.prepare.hit(principal);
+  const contentType = p.type === 'image/jpg' ? 'image/jpeg' : p.type;
+  const sha256 = p.sha256.toLowerCase();
+  const prepared = imgs.slots.prepare({
+    projectId: pd.project.id,
+    principalId: principal,
+    sha256,
+    byteLength: p.bytes,
+    contentType,
+    name: p.name,
+  });
+  const url = `${pd.publicUrl.replace(/\/+$/, '')}/uploads/${prepared.uploadId}`;
+  return render(
+    {
+      upload: prepared.uploadId,
+      endpoint: { method: 'POST', url },
+      header: `Authorization: ${CAPABILITY_SCHEME} ${prepared.token}`,
+      capabilityExpiresAt: new Date(prepared.tokenExpiresAt).toISOString(),
+      fileExpiresAt: new Date(prepared.expiresAt).toISOString(),
+      bound: { sha256, bytes: p.bytes, type: contentType },
+      scripts: uploadScripts({ url, token: prepared.token, sha256, length: p.bytes }),
+      next: `Run a script with the file's path (python3 upload.py ./${zip ? 'art.zip' : 'image.png'}); it answers "received". Then, within 15 minutes: wiki_image { import: { images: [{ upload: "${prepared.uploadId}" }], credit, depicts } }.`,
+      note: 'The link works once, for 5 minutes, for this file only, in this project and this connection. Keep the header out of URLs and logs.',
+    },
+    pd,
+  );
+}
+
 /** Waits for `p` at most `seconds`; true when it settled. */
 async function settledWithin(p: Promise<unknown>, seconds: number): Promise<boolean> {
   if (seconds <= 0) return false;
@@ -278,6 +559,7 @@ export async function importArt(
   rt: WikiArtRuntime,
   a: ImportArg,
   ctx: McpToolContext | undefined,
+  file?: FileArg,
 ): Promise<McpToolResult> {
   const svc = rt.wiki();
   const art = rt.art();
@@ -299,8 +581,16 @@ export async function importArt(
     );
   const slug = pd.project.name;
   let batch: { batch: string; done: Promise<void> };
+  // FB-072: the uploads this call holds, let go if it is refused before its batch starts (the batch lets go of each).
+  const held: string[] = [];
+  const call: CallSources = {
+    file,
+    images: pd.services?.images ?? null,
+    projectId: pd.project.id,
+    principal: ctx?.principal?.principalId ?? null,
+  };
   try {
-    const { sources, choices } = prepare(svc, slug, a, deps);
+    const { sources, choices } = prepare(svc, slug, a, deps, call, held);
     batch = art.startAgent(svc, slug, sources, choices, {
       author: authorOf(ctx),
       ...(ctx?.tool ? { tool: ctx.tool } : {}),
@@ -308,6 +598,7 @@ export async function importArt(
       ...(a.name ? { name: a.name } : {}),
     });
   } catch (e) {
+    for (const id of held) call.images?.slots.release(id);
     if (e instanceof Refusal) return errorResult({ code: e.code, message: e.message, ...e.extra }, pd);
     if (e instanceof WikiError || e instanceof ArtImportError)
       return errorResult({ code: e.code, message: e.message }, pd);
@@ -420,7 +711,15 @@ async function batchAnswer(
       ...(x.new ? {} : { alreadyHeld: true, choicesApplied: (x as { applied?: boolean }).applied === true }),
       ...(x.host ? { from: x.host } : {}),
       ...(x.credit ? { credit: x.credit } : {}),
+      ...(x.folder !== undefined ? { folder: x.folder } : {}),
+      ...(x.suggestedOutfit ? { suggestedOutfit: x.suggestedOutfit } : {}),
     })),
+    ...(images.some((x) => x.suggestedOutfit)
+      ? {
+          outfits:
+            'suggestedOutfit: a ZIP folder’s name matches that outfit of what the images depict. It was NOT applied: look at each image, then set the outfit where it fits (wiki_revision on the image).',
+        }
+      : {}),
     ...(r.duplicates.length ? { duplicates: r.duplicates } : {}),
     ...(r.skipped.length ? { skipped: r.skipped } : {}),
     ...(r.removed.length ? { removed: r.removed } : {}),
