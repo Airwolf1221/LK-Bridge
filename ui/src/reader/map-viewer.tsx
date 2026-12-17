@@ -1,0 +1,1292 @@
+/**
+ * W5c.1 (ADR 0142): the map viewer, `/w/map/<uid>`, in its own chunk (no other page loads it). No map library: the base
+ * image's WebP tiles (cut once on the server) under an SVG of the features, both in the base image's pixels, moved and
+ * scaled together by one transform. Only what is in view (with a margin) is drawn.
+ *
+ * - Pan and zoom by mouse (drag, wheel), keyboard (arrows, + and −, 0 to fit) and touch (drag, pinch); a phone works.
+ * - The date slider is the wiki-wide as-of date in the address, the moments of the political layers and painted images
+ *   its ticks. While it is dragged, each feature's truth is previewed from the periods the server sent (positions the
+ *   calendar engine gave), straight on the drawing; on release the date (in the calendar's own words, from the server)
+ *   goes into the address and the server's answer replaces the preview. No date is worked out here.
+ * - Drawing: effective control is the political view; sovereignty is drawn where it differs (an outline); claims are
+ *   hatched; "possibly" is faded; geography is a layer of its own. Each layer can be switched off.
+ * - Hover or focus says what a feature is; choosing one opens a panel with its entity's header facts as of the date, a
+ *   link to its page, and its own map ("Open the map of Ranalore") when it has one.
+ * - The scale: with one, distances and travel times by the map's named speeds, in the world's days and hours; the owner
+ *   sets it by two points and a known distance, or as a value.
+ * - Focus order: the toolbar, the map, the slider and its ticks, the features in view, the panel.
+ */
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactElement,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
+import { ApiError } from '../api';
+import { Loading } from '../components';
+import { useProjectApi } from '../project';
+import { useRoute } from '../router';
+import {
+  FactValue,
+  Truth,
+  useGo,
+  useReadApi,
+  useReaderInfo,
+  useTabTitle,
+  WLink,
+  type EntityPageData,
+  type ReaderDate,
+} from './common';
+
+// ------------------------------------------------------------------------------------------------ the server's shapes
+
+type Pixel = [number, number];
+type Geometry = { point: Pixel } | { polygons: Pixel[][] } | { line: Pixel[] };
+type Truthy = 'true' | 'false' | 'possibly';
+
+interface TileInfo {
+  state: 'none' | 'waiting' | 'running' | 'done' | 'failed';
+  tileSize: number;
+  maxZoom: number;
+  url: string;
+  error?: string;
+}
+interface MapImage {
+  uid: string;
+  name: string;
+  sha: string;
+  width: number;
+  height: number;
+  tiles: TileInfo;
+}
+interface Span {
+  lo: number;
+  hi: number;
+  truth: 'true' | 'possibly';
+}
+interface EntityRef {
+  uid: string;
+  name: string;
+  href: string;
+  type: string;
+  map?: { uid: string; name: string };
+}
+export interface MapFeature {
+  uid: string;
+  version: number;
+  type: 'pin' | 'label' | 'region' | 'path';
+  name: string;
+  geometry: Geometry;
+  style: Record<string, string | number | undefined>;
+  group: string;
+  entity: EntityRef | null;
+  meaning: 'geography' | 'control' | 'sovereignty' | 'claim' | null;
+  period: { start: string | null; end: string | null; certainty: 'throughout' | 'at_start' };
+  spans: Span[];
+  truth: Truthy;
+  reason?: string;
+  byFacts?: true;
+  bounds: [number, number, number, number];
+}
+export interface MapData {
+  uid: string;
+  version: number;
+  name: string;
+  href: string;
+  date: ReaderDate;
+  place: EntityRef | null;
+  image: MapImage;
+  shown: { painted: number | null; image: MapImage; truth: Truthy; reason?: string };
+  painted: (MapImage & { title: string; start: string | null; end: string | null; spans: Span[] })[];
+  scale: { perPixel: number; unit: string; from?: { a: Pixel; b: Pixel; distance: number } } | null;
+  speeds: { name: string; perDay: number }[];
+  hoursPerDay: number;
+  ticks: { text: string; lo: number; hi: number }[];
+  range: { lo: number; hi: number };
+  at: { lo: number; hi: number };
+  sliderDetail: 1 | 2 | 3;
+  features: MapFeature[];
+  counts: { features: number; hidden: number; shown: number };
+  parent: { uid: string; name: string } | null;
+}
+
+// ------------------------------------------------------------------------------------------------ pure parts
+
+/** A feature's truth at a position, from the periods the server sent (outside them: false). */
+export function truthAt(spans: readonly Span[], pos: number): Truthy {
+  let out: Truthy = 'false';
+  for (const s of spans)
+    if (pos >= s.lo && pos < s.hi) {
+      if (s.truth === 'true') return 'true';
+      out = 'possibly';
+    }
+  return out;
+}
+
+const GEOGRAPHY_TAB = /^(geograph|physical|terrain|topograph|regions?\b)/iu;
+
+/** The layer a feature is drawn on: geography, political, or a thematic group (its group's first part). */
+export function layerOf(f: Pick<MapFeature, 'meaning' | 'period' | 'group'>): string {
+  if (f.meaning === 'control' || f.meaning === 'sovereignty' || f.meaning === 'claim') return 'Political';
+  if (f.period.start || f.period.end || f.period.certainty === 'at_start') return 'Political';
+  const top = f.group.split(' / ')[0]?.trim() ?? '';
+  if (!top || f.meaning === 'geography' || GEOGRAPHY_TAB.test(top) || /^political\b/iu.test(top))
+    return 'Geography';
+  return top;
+}
+
+/** Distance along points, in the map's units. */
+export function distanceOf(points: readonly Pixel[], perPixel: number): number {
+  let d = 0;
+  for (let i = 1; i < points.length; i++)
+    d += Math.hypot(points[i]![0] - points[i - 1]![0], points[i]![1] - points[i - 1]![1]);
+  return d * perPixel;
+}
+
+/** A travel time in the world's days and hours (a day of `hoursPerDay` hours). */
+export function travelWords(days: number, hoursPerDay: number): string {
+  let d = Math.floor(days);
+  let h = Math.round((days - d) * hoursPerDay);
+  if (h >= hoursPerDay) {
+    d++;
+    h = 0;
+  }
+  const parts = [d ? `${d} day${d === 1 ? '' : 's'}` : '', h ? `${h} hour${h === 1 ? '' : 's'}` : ''].filter(
+    Boolean,
+  );
+  return parts.length ? parts.join(' and ') : 'under an hour';
+}
+
+const fmt = (n: number) => n.toLocaleString('en-GB', { maximumFractionDigits: n < 10 ? 2 : 1 });
+
+/** A colour for an entity without a style of its own (stable for the entity). */
+function colourOf(f: MapFeature): string {
+  const c = f.style.color;
+  if (typeof c === 'string') return c;
+  const key = f.entity?.uid ?? f.name;
+  let h = 0;
+  for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) % 360;
+  return `hsl(${h} 55% 45%)`;
+}
+
+const DASH: Record<string, string | undefined> = {
+  dashed: '6 4',
+  dotted: '1 4',
+  solid: undefined,
+  none: undefined,
+};
+
+interface View {
+  x: number;
+  y: number;
+  s: number;
+}
+interface Cull {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  s: number;
+}
+
+const MIN_SCALE = 1 / 64;
+const MAX_SCALE = 8;
+
+// ------------------------------------------------------------------------------------------------ the tiles
+
+function tileSrc(t: TileInfo, z: number, y: number, x: number): string {
+  return t.url.replace('{z}', String(z)).replace('{y}', String(y)).replace('{x}', String(x));
+}
+
+const fullSrc = (sha: string) => `/wiki-images/${sha.slice(0, 2)}/${sha.slice(2, 4)}/${sha}.webp`;
+
+/** The image's tiles at the level the scale needs, over its smallest level (shown while the others load). */
+function Tiles({
+  image,
+  width,
+  height,
+  cull,
+}: {
+  image: MapImage;
+  width: number;
+  height: number;
+  cull: Cull;
+}) {
+  const k = width / image.width; // a painted image is drawn over the base image's frame
+  if (image.tiles.state !== 'done')
+    return (
+      <img
+        className="map-image"
+        src={fullSrc(image.sha)}
+        alt=""
+        width={width}
+        height={height}
+        draggable={false}
+      />
+    );
+  const maxZ = image.tiles.maxZoom;
+  const dpr = typeof window !== 'undefined' ? (window.devicePixelRatio ?? 1) : 1;
+  const z = Math.max(0, Math.min(maxZ, Math.ceil(maxZ + Math.log2(cull.s * k * dpr))));
+  const out: ReactElement[] = [];
+  const level = (lz: number, all: boolean) => {
+    const T = image.tiles.tileSize * 2 ** (maxZ - lz) * k; // one tile in the base frame's pixels
+    const cols = Math.ceil(width / T);
+    const rows = Math.ceil(height / T);
+    const c0 = all ? 0 : Math.max(0, Math.floor(cull.minX / T));
+    const c1 = all ? cols - 1 : Math.min(cols - 1, Math.floor(cull.maxX / T));
+    const r0 = all ? 0 : Math.max(0, Math.floor(cull.minY / T));
+    const r1 = all ? rows - 1 : Math.min(rows - 1, Math.floor(cull.maxY / T));
+    for (let r = r0; r <= r1; r++)
+      for (let c = c0; c <= c1; c++)
+        out.push(
+          <img
+            key={`${lz}/${r}/${c}`}
+            className="map-tile"
+            src={tileSrc(image.tiles, lz, r, c)}
+            alt=""
+            draggable={false}
+            ref={(el) => {
+              if (!el) return;
+              el.style.left = `${c * T}px`;
+              el.style.top = `${r * T}px`;
+              el.style.width = `${T}px`;
+              el.style.height = `${T}px`;
+            }}
+          />,
+        );
+  };
+  level(0, true);
+  if (z > 0) level(z, false);
+  return <>{out}</>;
+}
+
+// ------------------------------------------------------------------------------------------------ the drawing
+
+interface Drawn {
+  f: MapFeature;
+  layer: string;
+}
+
+function polygonsPath(polys: Pixel[][]): string {
+  return polys.map((p) => `M${p.map(([x, y]) => `${x},${y}`).join('L')}Z`).join('');
+}
+
+function FeatureShape({ f, s, chosen }: { f: MapFeature; s: number; chosen: boolean }) {
+  const g = f.geometry;
+  const colour = colourOf(f);
+  const common = {
+    'data-uid': f.uid,
+    'data-truth': f.truth,
+    'data-meaning': f.meaning ?? undefined,
+    className: `map-f map-f-${f.type}${chosen ? ' map-f-chosen' : ''}`,
+  };
+  if ('polygons' in g) {
+    const meaning = f.meaning;
+    const op =
+      typeof f.style.fillOpacity === 'number' ? f.style.fillOpacity : meaning === 'geography' ? 0.18 : 0.32;
+    const fill =
+      meaning === 'sovereignty'
+        ? 'none'
+        : meaning === 'claim' || f.style.fillStyle === 'striped'
+          ? `url(#hatch-${colour.replace(/[^a-z0-9]/giu, '')})`
+          : f.style.fillStyle === 'none'
+            ? 'none'
+            : colour;
+    return (
+      <path
+        {...common}
+        d={polygonsPath(g.polygons)}
+        fillRule="evenodd"
+        fill={fill}
+        fillOpacity={fill === 'none' ? undefined : op}
+        stroke={colour}
+        strokeWidth={meaning === 'sovereignty' ? 3 : 1.5}
+        strokeDasharray={
+          meaning === 'sovereignty' ? '10 5' : meaning === 'claim' ? '4 3' : DASH[String(f.style.borderStyle)]
+        }
+        vectorEffect="non-scaling-stroke"
+      />
+    );
+  }
+  if ('line' in g)
+    return (
+      <polyline
+        {...common}
+        points={g.line.map(([x, y]) => `${x},${y}`).join(' ')}
+        fill="none"
+        stroke={colour}
+        strokeOpacity={typeof f.style.strokeOpacity === 'number' ? f.style.strokeOpacity : 0.9}
+        strokeWidth={typeof f.style.strokeWidth === 'number' ? Math.max(1, f.style.strokeWidth) : 2}
+        strokeDasharray={DASH[String(f.style.strokeStyle)]}
+        vectorEffect="non-scaling-stroke"
+      />
+    );
+  const [x, y] = g.point;
+  if (f.type === 'label')
+    return (
+      <text {...common} x={x} y={y} fontSize={14 / s} textAnchor="middle" dominantBaseline="middle">
+        {f.name}
+      </text>
+    );
+  const r = (f.style.iconSize === 'small' ? 5 : 7) / s;
+  const pinColour = typeof f.style.iconColor === 'string' ? f.style.iconColor : colour;
+  return (
+    <g {...common}>
+      <circle
+        cx={x}
+        cy={y}
+        r={r}
+        fill={pinColour}
+        stroke="#fff"
+        strokeWidth={1.5}
+        vectorEffect="non-scaling-stroke"
+      />
+      {f.style.labelVisibility === 'always' && (
+        <text x={x} y={y - r * 1.8} fontSize={12 / s} textAnchor="middle" className="map-pin-label">
+          {f.name}
+        </text>
+      )}
+    </g>
+  );
+}
+
+const ORDER = (d: Drawn) =>
+  d.f.type === 'region'
+    ? d.f.meaning === 'geography' || d.layer !== 'Political'
+      ? 0
+      : d.f.meaning === 'control'
+        ? 1
+        : d.f.meaning === 'sovereignty'
+          ? 2
+          : 3
+    : d.f.type === 'path'
+      ? 4
+      : d.f.type === 'label'
+        ? 5
+        : 6;
+
+/** Sovereignty is drawn only where it differs from control: the same polity over the same area is drawn once. */
+function sovereigntyDiffers(f: MapFeature, all: readonly MapFeature[]): boolean {
+  if (f.meaning !== 'sovereignty' || !f.entity) return true;
+  return !all.some(
+    (c) =>
+      c.meaning === 'control' &&
+      c.entity?.uid === f.entity!.uid &&
+      c.truth !== 'false' &&
+      c.bounds.every((v, i) => Math.abs(v - f.bounds[i]!) < 1),
+  );
+}
+
+// ------------------------------------------------------------------------------------------------ the viewer
+
+export function MapViewer({ uid }: { uid: string }) {
+  const { query } = useRoute();
+  const wanted = query.get('feature');
+  const r = useReadApi<MapData>('map', { ref: uid });
+  const [data, setData] = useState<MapData | undefined>(undefined);
+  useEffect(() => {
+    if (r.data) setData(r.data);
+  }, [r.data]);
+  useTabTitle(data ? data.name : undefined);
+  if (r.error && !data)
+    return (
+      <p className="note note-bad" role="alert">
+        {r.error.message}
+      </p>
+    );
+  if (!data) return <Loading />;
+  return <Viewer data={data} wanted={wanted} reload={r.reload} />;
+}
+
+function Viewer({ data, wanted, reload }: { data: MapData; wanted: string | null; reload: () => void }) {
+  const go = useGo();
+  const api = useProjectApi();
+  const info = useReaderInfo();
+  const W = data.image.width;
+  const H = data.image.height;
+  const frame = useRef<HTMLDivElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const svg = useRef<SVGSVGElement>(null);
+  const view = useRef<View>({ x: 0, y: 0, s: 1 });
+  const [cull, setCull] = useState<Cull>({ minX: 0, minY: 0, maxX: W, maxY: H, s: 1 });
+  const [layersOff, setLayersOff] = useState<Set<string>>(new Set());
+  const [chosen, setChosen] = useState<string | null>(wanted);
+  const [hover, setHoverState] = useState<MapFeature | null>(null);
+  const tip = useRef<HTMLDivElement>(null);
+  const tipAt = useRef({ x: 0, y: 0 });
+  const setHover = useCallback((h: { f: MapFeature; x: number; y: number } | null) => {
+    if (h) {
+      tipAt.current = { x: h.x, y: h.y };
+      if (tip.current) {
+        tip.current.style.left = `${h.x + 12}px`;
+        tip.current.style.top = `${h.y + 12}px`;
+      }
+    }
+    setHoverState((was) => (was?.uid === h?.f.uid ? was : (h?.f ?? null)));
+  }, []);
+  const [preview, setPreview] = useState<number | null>(null);
+  const [previewText, setPreviewText] = useState<string | null>(null);
+  const [measure, setMeasure] = useState<Pixel[] | null>(null);
+  const [scaleMode, setScaleMode] = useState<Pixel[] | null>(null);
+  const fitted = useRef(false);
+
+  // -------------------------------------------------- the transform (moved straight on the stage; drawing follows)
+  const updateCull = useCallback(
+    (force = false) => {
+      const el = frame.current;
+      if (!el) return;
+      const { x, y, s } = view.current;
+      const w = el.clientWidth || 800;
+      const h = el.clientHeight || 500;
+      const v = { minX: -x / s, minY: -y / s, maxX: (w - x) / s, maxY: (h - y) / s };
+      setCull((c) => {
+        const inside = v.minX >= c.minX && v.minY >= c.minY && v.maxX <= c.maxX && v.maxY <= c.maxY;
+        if (!force && inside && Math.abs(Math.log2(s / c.s)) < 0.15) return c;
+        const mx = (v.maxX - v.minX) * 0.5;
+        const my = (v.maxY - v.minY) * 0.5;
+        return { minX: v.minX - mx, minY: v.minY - my, maxX: v.maxX + mx, maxY: v.maxY + my, s };
+      });
+    },
+    [setCull],
+  );
+  const apply = useCallback(() => {
+    const st = stage.current;
+    if (!st) return;
+    const { x, y, s } = view.current;
+    st.style.transform = `translate(${x}px, ${y}px) scale(${s})`;
+    updateCull();
+  }, [updateCull]);
+  const fitTo = useCallback(
+    (b: [number, number, number, number], pad = 0.1) => {
+      const el = frame.current;
+      if (!el) return;
+      const w = el.clientWidth || 800;
+      const h = el.clientHeight || 500;
+      const bw = Math.max(b[2] - b[0], 1);
+      const bh = Math.max(b[3] - b[1], 1);
+      const s = Math.min(MAX_SCALE, Math.max(MIN_SCALE, Math.min(w / bw, h / bh) * (1 - pad)));
+      view.current = { s, x: w / 2 - ((b[0] + b[2]) / 2) * s, y: h / 2 - ((b[1] + b[3]) / 2) * s };
+      apply();
+      updateCull(true);
+    },
+    [apply, updateCull],
+  );
+  const zoomAt = useCallback(
+    (factor: number, cx?: number, cy?: number) => {
+      const el = frame.current;
+      if (!el) return;
+      const { x, y, s } = view.current;
+      const px = cx ?? el.clientWidth / 2;
+      const py = cy ?? el.clientHeight / 2;
+      const ns = Math.min(MAX_SCALE, Math.max(MIN_SCALE, s * factor));
+      view.current = { s: ns, x: px - ((px - x) / s) * ns, y: py - ((py - y) / s) * ns };
+      apply();
+    },
+    [apply],
+  );
+  useEffect(() => {
+    if (fitted.current) return;
+    fitted.current = true;
+    const f = wanted ? data.features.find((x) => x.uid === wanted) : null;
+    if (f) {
+      const [a, b, c, d] = f.bounds;
+      const m = Math.max(c - a, d - b, Math.min(W, H) / 8);
+      fitTo([(a + c) / 2 - m, (b + d) / 2 - m, (a + c) / 2 + m, (b + d) / 2 + m], 0);
+    } else fitTo([0, 0, W, H], 0.02);
+  }, [data.features, fitTo, wanted, W, H]);
+  useEffect(() => {
+    const el = frame.current;
+    if (!el || typeof ResizeObserver !== 'function') return;
+    const o = new ResizeObserver(() => updateCull(true));
+    o.observe(el);
+    return () => o.disconnect();
+  }, [updateCull]);
+
+  // -------------------------------------------------- pointer, wheel and keyboard
+  const pointers = useRef(new Map<number, { x: number; y: number }>());
+  const moved = useRef(0);
+  const pinch = useRef<{ d: number; s: number } | null>(null);
+  const local = (e: { clientX: number; clientY: number }) => {
+    const r = frame.current!.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+  const toImage = (p: { x: number; y: number }): Pixel => {
+    const { x, y, s } = view.current;
+    return [(p.x - x) / s, (p.y - y) / s];
+  };
+  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    frame.current?.setPointerCapture?.(e.pointerId);
+    pointers.current.set(e.pointerId, local(e));
+    moved.current = 0;
+    if (pointers.current.size === 2) {
+      const [a, b] = [...pointers.current.values()];
+      pinch.current = { d: Math.hypot(a!.x - b!.x, a!.y - b!.y), s: view.current.s };
+    }
+  };
+  const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const was = pointers.current.get(e.pointerId);
+    if (!was) return;
+    const now = local(e);
+    pointers.current.set(e.pointerId, now);
+    if (pointers.current.size === 2 && pinch.current) {
+      const [a, b] = [...pointers.current.values()];
+      const d = Math.hypot(a!.x - b!.x, a!.y - b!.y);
+      const target = (pinch.current.s * d) / Math.max(pinch.current.d, 1);
+      zoomAt(target / view.current.s, (a!.x + b!.x) / 2, (a!.y + b!.y) / 2);
+      moved.current += 10;
+      return;
+    }
+    const dx = now.x - was.x;
+    const dy = now.y - was.y;
+    moved.current += Math.abs(dx) + Math.abs(dy);
+    view.current = { ...view.current, x: view.current.x + dx, y: view.current.y + dy };
+    apply();
+  };
+  const onPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const was = pointers.current.get(e.pointerId);
+    pointers.current.delete(e.pointerId);
+    if (pointers.current.size < 2) pinch.current = null;
+    if (!was || moved.current > 5) return;
+    // A tap or click: measuring, setting the scale, or choosing a feature.
+    const p = toImage(local(e));
+    if (measure) {
+      setMeasure([...measure, p]);
+      return;
+    }
+    if (scaleMode && scaleMode.length < 2) {
+      setScaleMode([...scaleMode, p]);
+      return;
+    }
+    // The frame captured the pointer, so the event's target is the frame: what is under the pointer is asked for.
+    const under =
+      typeof document.elementFromPoint === 'function'
+        ? document.elementFromPoint(e.clientX, e.clientY)
+        : null;
+    const target = (under ?? (e.target as Element)).closest?.('[data-uid]');
+    const fuid = target?.getAttribute('data-uid');
+    setChosen(fuid ?? null);
+  };
+  useEffect(() => {
+    const el = frame.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const p = local(e);
+      zoomAt(Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0015)), p.x, p.y);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [zoomAt]);
+  const onKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const step = 80;
+    const pan = (dx: number, dy: number) => {
+      view.current = { ...view.current, x: view.current.x + dx, y: view.current.y + dy };
+      apply();
+    };
+    if (e.key === 'ArrowLeft') pan(step, 0);
+    else if (e.key === 'ArrowRight') pan(-step, 0);
+    else if (e.key === 'ArrowUp') pan(0, step);
+    else if (e.key === 'ArrowDown') pan(0, -step);
+    else if (e.key === '+' || e.key === '=') zoomAt(1.4);
+    else if (e.key === '-' || e.key === '_') zoomAt(1 / 1.4);
+    else if (e.key === '0') fitTo([0, 0, W, H], 0.02);
+    else if (e.key === 'Escape') {
+      setMeasure(null);
+      setScaleMode(null);
+      setChosen(null);
+    } else return;
+    e.preventDefault();
+  };
+
+  // -------------------------------------------------- what is drawn
+  const layers = useMemo(() => {
+    const names = new Set<string>();
+    for (const f of data.features) names.add(layerOf(f));
+    const rest = [...names].filter((n) => n !== 'Geography' && n !== 'Political').sort();
+    return [
+      ...(names.has('Geography') ? ['Geography'] : []),
+      ...(names.has('Political') ? ['Political'] : []),
+      ...rest,
+    ];
+  }, [data.features]);
+  const drawn = useMemo(() => {
+    const out: Drawn[] = [];
+    for (const f of data.features) {
+      const layer = layerOf(f);
+      if (layersOff.has(layer)) continue;
+      const [a, b, c, d] = f.bounds;
+      if (c < cull.minX || a > cull.maxX || d < cull.minY || b > cull.maxY) continue;
+      if (!sovereigntyDiffers(f, data.features)) continue;
+      out.push({ f, layer });
+    }
+    return out.sort((x, y) => ORDER(x) - ORDER(y));
+  }, [data.features, layersOff, cull]);
+  const hatches = useMemo(() => {
+    const set = new Set<string>();
+    for (const d of drawn)
+      if (d.f.type === 'region' && (d.f.meaning === 'claim' || d.f.style.fillStyle === 'striped'))
+        set.add(colourOf(d.f));
+    return [...set];
+  }, [drawn]);
+  const shapes = useMemo(
+    () => drawn.map((d) => <FeatureShape key={d.f.uid} f={d.f} s={cull.s} chosen={d.f.uid === chosen} />),
+    [drawn, cull.s, chosen],
+  );
+  const inView = drawn.filter((d) => d.f.truth !== 'false' && d.f.name);
+
+  // The image shown: the painted one the server chose, or (while the slider previews) the one whose period holds.
+  const shownImage = useMemo(() => {
+    if (preview === null) return data.shown.image;
+    let best: (typeof data.painted)[number] | null = null;
+    for (const p of data.painted) {
+      const t = truthAt(p.spans, preview);
+      if (t === 'false') continue;
+      if (!best || (p.spans[0]?.lo ?? 0) > (best.spans[0]?.lo ?? 0)) best = p;
+    }
+    return best ?? data.image;
+  }, [preview, data]);
+
+  // -------------------------------------------------- the slider: a preview while dragged, the address on release
+  const spans = useMemo(() => new Map(data.features.map((f) => [f.uid, f.spans])), [data.features]);
+  const raf = useRef(0);
+  const datesAsked = useRef(0);
+  /** The drawing as the server said (after a preview, whatever became of it). */
+  const serversTruths = useCallback(() => {
+    const root = svg.current;
+    if (!root) return;
+    const truth = new Map(data.features.map((f) => [f.uid, f.truth]));
+    for (const el of root.querySelectorAll<SVGElement>('[data-uid]'))
+      el.setAttribute('data-truth', truth.get(el.getAttribute('data-uid') ?? '') ?? 'false');
+  }, [data.features]);
+  const previewAt = (pos: number) => {
+    setPreview(pos);
+    cancelAnimationFrame(raf.current);
+    raf.current = requestAnimationFrame(() => {
+      const root = svg.current;
+      if (!root) return;
+      for (const el of root.querySelectorAll<SVGElement>('[data-uid]')) {
+        const sp = spans.get(el.getAttribute('data-uid') ?? '');
+        if (sp) el.setAttribute('data-truth', truthAt(sp, pos));
+      }
+    });
+    const n = ++datesAsked.current;
+    window.setTimeout(() => {
+      if (n !== datesAsked.current) return;
+      void api
+        .get<{ dates: { text: string }[] }>(
+          `/wiki/read/map-dates?pos=${Math.round(pos)}&detail=${data.sliderDetail}`,
+        )
+        .then((x) => {
+          if (n === datesAsked.current) setPreviewText(x.dates[0]?.text ?? null);
+        })
+        .catch(() => undefined);
+    }, 120);
+  };
+  const commit = async (pos: number) => {
+    try {
+      const x = await api.get<{ dates: { text: string }[] }>(
+        `/wiki/read/map-dates?pos=${Math.round(pos)}&detail=${data.sliderDetail}`,
+      );
+      const text = x.dates[0]?.text;
+      if (text) go(`/w/map/${data.uid}`, { asOf: text, ...(chosen ? { feature: chosen } : {}) });
+    } finally {
+      datesAsked.current++;
+      cancelAnimationFrame(raf.current);
+      setPreview(null);
+      setPreviewText(null);
+      serversTruths();
+    }
+  };
+  useEffect(() => {
+    // The server's answer arrived: the drawing is the server's again.
+    setPreview(null);
+    setPreviewText(null);
+    serversTruths();
+  }, [data, serversTruths]);
+  const sliderValue = preview ?? Math.round((data.at.lo + data.at.hi) / 2);
+  const span = Math.max(1, data.range.hi - data.range.lo);
+  const step = Math.max(1, Math.round(span / 400));
+
+  // -------------------------------------------------- the chosen feature
+  const chosenF = data.features.find((f) => f.uid === chosen) ?? null;
+  const tooltipFor = (f: MapFeature) =>
+    [
+      f.name || '(unnamed)',
+      f.entity && f.entity.name !== f.name ? `· ${f.entity.name}` : '',
+      f.meaning && f.meaning !== 'geography' ? `· ${f.meaning}` : '',
+      f.truth === 'possibly' ? `· possibly${f.reason ? `: ${f.reason}` : ''}` : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+  return (
+    <section className="map-page" aria-labelledby="map-h">
+      <header className="map-head">
+        <h1 id="map-h">{data.name}</h1>
+        <p className="muted small-text">
+          {data.place && (
+            <>
+              The map of <WLink href={data.place.href}>{data.place.name}</WLink>
+              {' · '}
+            </>
+          )}
+          As of <strong>{data.date.text}</strong>
+          {data.shown.painted !== null && (
+            <>
+              {' · '}painted image “{data.painted[data.shown.painted]?.title}”
+              <Truth truth={data.shown.truth} {...(data.shown.reason ? { reason: data.shown.reason } : {})} />
+            </>
+          )}
+          {data.parent && (
+            <>
+              {' · '}
+              <WLink href={`/w/map/${data.parent.uid}`}>Up to {data.parent.name}</WLink>
+            </>
+          )}
+        </p>
+      </header>
+
+      <div className="map-toolbar" role="toolbar" aria-label="The map">
+        <fieldset className="map-layers">
+          <legend className="offscreen">Layers</legend>
+          {layers.map((l) => (
+            <label key={l}>
+              <input
+                type="checkbox"
+                checked={!layersOff.has(l)}
+                onChange={(e) =>
+                  setLayersOff((s) => {
+                    const n = new Set(s);
+                    if (e.target.checked) n.delete(l);
+                    else n.add(l);
+                    return n;
+                  })
+                }
+              />{' '}
+              {l}
+            </label>
+          ))}
+        </fieldset>
+        <span className="map-zoom">
+          <button type="button" className="small" onClick={() => zoomAt(1.4)} aria-label="Zoom in">
+            +
+          </button>
+          <button type="button" className="small" onClick={() => zoomAt(1 / 1.4)} aria-label="Zoom out">
+            −
+          </button>
+          <button type="button" className="small" onClick={() => fitTo([0, 0, W, H], 0.02)}>
+            Fit
+          </button>
+        </span>
+        {data.scale && (
+          <button
+            type="button"
+            className="small"
+            aria-pressed={measure !== null}
+            onClick={() => setMeasure(measure ? null : [])}
+          >
+            {measure ? 'Stop measuring' : 'Measure'}
+          </button>
+        )}
+      </div>
+
+      <div className="map-body">
+        <div
+          ref={frame}
+          className={`map-frame${measure || scaleMode ? ' map-frame-measuring' : ''}`}
+          tabIndex={0}
+          role="application"
+          aria-roledescription="map"
+          aria-label={`${data.name}. Drag, or use the arrow keys, to move; the wheel, a pinch, or + and −, to zoom; 0 to fit.`}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={onPointerUp}
+          onKeyDown={onKey}
+          onMouseLeave={() => setHover(null)}
+          data-testid="map-frame"
+        >
+          <div ref={stage} className="map-stage">
+            <div
+              className="map-images"
+              ref={(el) => {
+                if (!el) return;
+                el.style.width = `${W}px`;
+                el.style.height = `${H}px`;
+              }}
+            >
+              <Tiles image={shownImage} width={W} height={H} cull={cull} />
+            </div>
+            <svg
+              ref={svg}
+              className="map-svg"
+              width={W}
+              height={H}
+              viewBox={`0 0 ${W} ${H}`}
+              aria-hidden="true"
+              onMouseMove={(e) => {
+                const t = (e.target as Element).closest?.('[data-uid]');
+                const fuid = t?.getAttribute('data-uid');
+                const f = fuid ? data.features.find((x) => x.uid === fuid) : null;
+                if (!f) return setHover(null);
+                const p = local(e);
+                setHover({ f, x: p.x, y: p.y });
+              }}
+            >
+              <defs>
+                {hatches.map((c) => (
+                  <pattern
+                    key={c}
+                    id={`hatch-${c.replace(/[^a-z0-9]/giu, '')}`}
+                    patternUnits="userSpaceOnUse"
+                    width={8 / cull.s}
+                    height={8 / cull.s}
+                    patternTransform="rotate(45)"
+                  >
+                    <rect width={3 / cull.s} height={8 / cull.s} fill={c} />
+                  </pattern>
+                ))}
+              </defs>
+              {shapes}
+              {measure && measure.length > 0 && (
+                <polyline
+                  className="map-measure"
+                  points={measure.map(([x, y]) => `${x},${y}`).join(' ')}
+                  fill="none"
+                  vectorEffect="non-scaling-stroke"
+                />
+              )}
+              {scaleMode && scaleMode.length > 0 && (
+                <polyline
+                  className="map-measure"
+                  points={scaleMode.map(([x, y]) => `${x},${y}`).join(' ')}
+                  fill="none"
+                  vectorEffect="non-scaling-stroke"
+                />
+              )}
+            </svg>
+          </div>
+          {hover && (
+            <div
+              className="map-tip"
+              role="tooltip"
+              ref={(el) => {
+                tip.current = el;
+                if (!el) return;
+                el.style.left = `${tipAt.current.x + 12}px`;
+                el.style.top = `${tipAt.current.y + 12}px`;
+              }}
+            >
+              {tooltipFor(hover)}
+            </div>
+          )}
+          {data.image.tiles.state !== 'done' && (
+            <p className="map-note small-text">
+              {data.image.tiles.state === 'failed'
+                ? `The tiles could not be made (${data.image.tiles.error ?? 'see the log'}): the whole image is shown.`
+                : 'The tiles are being made: the whole image is shown meanwhile.'}
+            </p>
+          )}
+        </div>
+
+        <aside className="map-side" aria-label="The chosen feature">
+          {chosenF ? (
+            <FeaturePanel f={chosenF} onClose={() => setChosen(null)} />
+          ) : (
+            <p className="muted small-text">
+              Choose a feature on the map, or from the list below, to read about it.
+            </p>
+          )}
+        </aside>
+      </div>
+
+      <div className="map-slider">
+        <label htmlFor="map-date">Date</label>
+        <input
+          id="map-date"
+          type="range"
+          min={data.range.lo}
+          max={data.range.hi}
+          step={step}
+          value={sliderValue}
+          aria-valuetext={previewText ?? data.date.text}
+          onChange={(e) => previewAt(Number(e.target.value))}
+          onPointerUp={(e) => void commit(Number((e.target as HTMLInputElement).value))}
+          onKeyUp={(e) => {
+            if (e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End' || e.key.startsWith('Page'))
+              void commit(Number((e.target as HTMLInputElement).value));
+          }}
+          data-testid="map-slider"
+        />
+        <output htmlFor="map-date" className="map-slider-said" aria-live="polite">
+          {preview !== null ? (previewText ?? '…') : data.date.text}
+        </output>
+        {data.ticks.length > 0 && (
+          <ol className="map-ticks" aria-label="Moments of the political layers">
+            {data.ticks.map((t) => (
+              <li
+                key={t.lo}
+                ref={(el) => {
+                  if (el) el.style.left = `${((t.lo - data.range.lo) / span) * 100}%`;
+                }}
+              >
+                <button
+                  type="button"
+                  className="link-button small-text"
+                  onClick={() => go(`/w/map/${data.uid}`, { asOf: t.text })}
+                >
+                  {t.text}
+                </button>
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
+
+      {data.scale && measure && (
+        <MeasureReadout points={measure} data={data} onClear={() => setMeasure([])} />
+      )}
+
+      <details className="map-list-view">
+        <summary>
+          Features in view ({inView.length}){data.counts.hidden > 0 && ` · ${data.counts.hidden} hidden`}
+        </summary>
+        <ul className="plain-list">
+          {inView.slice(0, 300).map((d) => (
+            <li key={d.f.uid}>
+              <button
+                type="button"
+                className="link-button"
+                onClick={() => setChosen(d.f.uid)}
+                onFocus={() => {
+                  const [a, b, c, e] = d.f.bounds;
+                  const { x, y, s } = view.current;
+                  setHover({ f: d.f, x: ((a + c) / 2) * s + x, y: ((b + e) / 2) * s + y });
+                }}
+                onBlur={() => setHover(null)}
+              >
+                {d.f.name}
+              </button>
+              <span className="muted small-text">
+                {' '}
+                · {d.f.type}
+                {d.f.meaning && d.f.meaning !== 'geography' ? `, ${d.f.meaning}` : ''} · {d.layer}
+              </span>
+              <Truth truth={d.f.truth} {...(d.f.reason ? { reason: d.f.reason } : {})} />
+            </li>
+          ))}
+        </ul>
+      </details>
+
+      <ScaleSection
+        data={data}
+        writable={!!info?.writable}
+        picking={scaleMode}
+        onPick={(on) => setScaleMode(on ? [] : null)}
+        onSaved={() => {
+          setScaleMode(null);
+          reload();
+        }}
+        post={(body) => api.post('/wiki/edit/map/scale', body)}
+      />
+    </section>
+  );
+}
+
+// ------------------------------------------------------------------------------------------------ the panel
+
+function FeaturePanel({ f, onClose }: { f: MapFeature; onClose: () => void }) {
+  const h = useRef<HTMLHeadingElement>(null);
+  useEffect(() => h.current?.focus(), [f.uid]);
+  const page = useReadApi<EntityPageData>(f.entity ? 'entity' : null, f.entity ? { ref: f.entity.uid } : {});
+  const when = [f.period.start ? `from ${f.period.start}` : '', f.period.end ? `until ${f.period.end}` : '']
+    .filter(Boolean)
+    .join(' ');
+  return (
+    <div className="map-panel" data-testid="map-panel">
+      <h2 ref={h} tabIndex={-1}>
+        {f.entity ? (page.data?.name.name ?? f.entity.name) : f.name || '(unnamed)'}
+      </h2>
+      <p className="muted small-text">
+        {f.name && f.entity && f.name !== (page.data?.name.name ?? f.entity.name)
+          ? `“${f.name}” on the map · `
+          : ''}
+        {f.type}
+        {f.meaning ? ` · ${f.meaning === 'geography' ? 'geography' : f.meaning}` : ''}
+        {when ? ` · ${when}` : ''}
+        {f.period.certainty === 'at_start' && f.period.start ? ' (as drawn then)' : ''}
+        <Truth truth={f.truth} {...(f.reason ? { reason: f.reason } : {})} />
+        {f.byFacts && <span className="muted"> · decided by the polity’s own facts</span>}
+      </p>
+      {f.entity && page.data && (
+        <>
+          <p className="muted small-text">{page.data.typeLabel}</p>
+          {page.data.identity.length > 0 && (
+            <ul className="plain-list">
+              {page.data.identity.slice(0, 8).map((x) => (
+                <li key={x.fact}>
+                  <span className="muted small-text">{x.label}: </span>
+                  <FactValue f={x} />
+                </li>
+              ))}
+            </ul>
+          )}
+          {page.data.sidebar.containedIn[0] && (
+            <p className="small-text">
+              <span className="muted">Within: </span>
+              <WLink href={page.data.sidebar.containedIn[0].href}>
+                {page.data.sidebar.containedIn[0].name}
+              </WLink>
+            </p>
+          )}
+        </>
+      )}
+      {f.entity && page.error && <p className="muted small-text">{page.error.message}</p>}
+      <p>
+        {f.entity && <WLink href={f.entity.href}>Open the page</WLink>}
+        {f.entity?.map && (
+          <>
+            {' · '}
+            <WLink href={`/w/map/${f.entity.map.uid}`}>Open the map of {f.entity.name}</WLink>
+          </>
+        )}
+        {!f.entity && <span className="muted small-text">Not linked to an entity.</span>}
+      </p>
+      <button type="button" className="small" onClick={onClose}>
+        Close
+      </button>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------------------------------------ scale and distances
+
+function MeasureReadout({ points, data, onClear }: { points: Pixel[]; data: MapData; onClear: () => void }) {
+  const sc = data.scale!;
+  const d = distanceOf(points, sc.perPixel);
+  return (
+    <div className="map-measure-said" role="status" data-testid="map-measure">
+      {points.length < 2 ? (
+        <span>Choose points on the map to measure between them.</span>
+      ) : (
+        <>
+          <strong>
+            {fmt(d)} {sc.unit}
+          </strong>
+          {data.speeds.length > 0 && (
+            <ul className="plain-list small-text">
+              {data.speeds.map((s) => (
+                <li key={s.name}>
+                  {s.name}: {travelWords(d / s.perDay, data.hoursPerDay)}
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}{' '}
+      <button type="button" className="small link-button" onClick={onClear}>
+        Start again
+      </button>
+    </div>
+  );
+}
+
+function ScaleSection({
+  data,
+  writable,
+  picking,
+  onPick,
+  onSaved,
+  post,
+}: {
+  data: MapData;
+  writable: boolean;
+  picking: Pixel[] | null;
+  onPick: (on: boolean) => void;
+  onSaved: () => void;
+  post: (body: unknown) => Promise<unknown>;
+}) {
+  const [mode, setMode] = useState<'points' | 'value'>('points');
+  const [distance, setDistance] = useState('');
+  const [perPixel, setPerPixel] = useState(data.scale ? String(data.scale.perPixel) : '');
+  const [unit, setUnit] = useState(data.scale?.unit ?? 'kilometres');
+  const [speeds, setSpeeds] = useState(data.speeds.map((s) => ({ name: s.name, perDay: String(s.perDay) })));
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (!writable && !data.scale) return null;
+  const save = async (body: Record<string, unknown>) => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      await post({ map: data.uid, version: data.version, ...body });
+      onSaved();
+    } catch (e) {
+      setProblem(e instanceof ApiError ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <details className="map-scale">
+      <summary>Scale and travel</summary>
+      {data.scale ? (
+        <p className="small-text">
+          One pixel of the base image is {fmt(data.scale.perPixel)} {data.scale.unit}
+          {data.scale.from
+            ? ` (set from two points ${fmt(data.scale.from.distance)} ${data.scale.unit} apart)`
+            : ''}
+          .
+          {data.speeds.length > 0 &&
+            ` Speeds: ${data.speeds.map((s) => `${s.name} ${fmt(s.perDay)} ${data.scale!.unit} a day`).join('; ')}.`}
+        </p>
+      ) : (
+        <p className="small-text muted">This map has no scale yet: without one nothing is measured.</p>
+      )}
+      {writable && (
+        <div className="map-scale-form">
+          <fieldset>
+            <legend>Set the scale</legend>
+            <label>
+              <input type="radio" checked={mode === 'points'} onChange={() => setMode('points')} /> By two
+              points and the distance between them
+            </label>
+            <label>
+              <input type="radio" checked={mode === 'value'} onChange={() => setMode('value')} /> As a value
+            </label>
+            {mode === 'points' ? (
+              <p className="small-text">
+                <button type="button" className="small" onClick={() => onPick(picking === null)}>
+                  {picking === null ? 'Choose two points on the map' : 'Stop choosing'}
+                </button>{' '}
+                {picking !== null && <span>{picking.length} of 2 chosen.</span>}{' '}
+                <label>
+                  Distance{' '}
+                  <input
+                    inputMode="decimal"
+                    size={8}
+                    value={distance}
+                    onChange={(e) => setDistance(e.target.value)}
+                  />
+                </label>
+              </p>
+            ) : (
+              <p className="small-text">
+                <label>
+                  Units per pixel{' '}
+                  <input
+                    inputMode="decimal"
+                    size={8}
+                    value={perPixel}
+                    onChange={(e) => setPerPixel(e.target.value)}
+                  />
+                </label>
+              </p>
+            )}
+            <p className="small-text">
+              <label>
+                Unit <input size={12} value={unit} onChange={(e) => setUnit(e.target.value)} />
+              </label>
+            </p>
+            <button
+              type="button"
+              className="small"
+              disabled={
+                busy ||
+                (mode === 'points'
+                  ? (picking?.length ?? 0) < 2 || !(Number(distance) > 0)
+                  : !(Number(perPixel) > 0))
+              }
+              onClick={() =>
+                void save({
+                  scale:
+                    mode === 'points'
+                      ? {
+                          a: picking![0],
+                          b: picking![1],
+                          distance: Number(distance),
+                          unit: unit.trim() || 'kilometres',
+                        }
+                      : { perPixel: Number(perPixel), unit: unit.trim() || 'kilometres' },
+                })
+              }
+            >
+              Save the scale
+            </button>{' '}
+            {data.scale && (
+              <button
+                type="button"
+                className="small link-button"
+                disabled={busy}
+                onClick={() => void save({ scale: null })}
+              >
+                Take the scale away
+              </button>
+            )}
+          </fieldset>
+          <fieldset>
+            <legend>Speeds (in {data.scale?.unit ?? unit} a day)</legend>
+            {speeds.map((s, i) => (
+              <p key={i} className="small-text">
+                <label>
+                  Name{' '}
+                  <input
+                    size={14}
+                    value={s.name}
+                    onChange={(e) =>
+                      setSpeeds(speeds.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))
+                    }
+                  />
+                </label>{' '}
+                <label>
+                  A day{' '}
+                  <input
+                    inputMode="decimal"
+                    size={6}
+                    value={s.perDay}
+                    onChange={(e) =>
+                      setSpeeds(speeds.map((x, j) => (j === i ? { ...x, perDay: e.target.value } : x)))
+                    }
+                  />
+                </label>{' '}
+                <button
+                  type="button"
+                  className="small link-button"
+                  onClick={() => setSpeeds(speeds.filter((_, j) => j !== i))}
+                >
+                  Remove
+                </button>
+              </p>
+            ))}
+            <button
+              type="button"
+              className="small link-button"
+              onClick={() => setSpeeds([...speeds, { name: '', perDay: '' }])}
+            >
+              Add a speed
+            </button>{' '}
+            <button
+              type="button"
+              className="small"
+              disabled={busy || speeds.some((s) => !s.name.trim() || !(Number(s.perDay) > 0))}
+              onClick={() =>
+                void save({ speeds: speeds.map((s) => ({ name: s.name.trim(), perDay: Number(s.perDay) })) })
+              }
+            >
+              Save the speeds
+            </button>
+          </fieldset>
+          {problem && (
+            <p className="note note-bad" role="alert">
+              {problem}
+            </p>
+          )}
+        </div>
+      )}
+    </details>
+  );
+}

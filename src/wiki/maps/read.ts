@@ -19,6 +19,7 @@ import type { WikiService } from '../service.js';
 import { WikiError, type EntityRow } from '../store.js';
 import { POS_MAX, POS_MIN, type DateSpec, type Range } from '../dates.js';
 import {
+  boundsOf,
   featureStateOf,
   mapRow,
   mapStateOf,
@@ -114,6 +115,8 @@ export interface MapView {
   readonly range: { readonly lo: number; readonly hi: number };
   /** The date asked about, as positions. */
   readonly at: Range;
+  /** How precisely the slider names a position (1 a year, 2 a month, 3 a day), from the calendar and the range. */
+  readonly sliderDetail: 1 | 2 | 3;
   readonly features: readonly MapFeatureView[];
   readonly counts: { readonly features: number; readonly hidden: number; readonly shown: number };
   /** The map that contains this one (its place's nearest mapped container), for the way back up. */
@@ -220,11 +223,15 @@ function entityRef(svc: WikiService, wikiId: number, uid: string | null): MapEnt
 export function placesInside(rows: readonly FeatureRow[], region: FeatureState): number[] {
   if (!('polygons' in region.geometry)) return [];
   const polys = region.geometry.polygons;
+  const b = boundsOf(region.geometry);
   const out: number[] = [];
+  // A pin's or label's row holds its point as its bounds: no state to read.
   for (const r of rows) {
     if (r.deleted || r.entity_id === null || (r.type !== 'pin' && r.type !== 'label')) continue;
-    const s = featureStateOf(r);
-    if ('point' in s.geometry && insidePolygons(s.geometry.point, polys)) out.push(r.entity_id);
+    const x = r.min_x;
+    const y = r.min_y;
+    if (x < b.minX || x > b.maxX || y < b.minY || y > b.maxY) continue;
+    if (insidePolygons([x, y], polys)) out.push(r.entity_id);
   }
   return out;
 }
@@ -249,6 +256,12 @@ export function mapView(svc: WikiService, slug: string, ref: string, date: Reade
     if (!r || r.lo === POS_MIN || r.hi === POS_MAX) return;
     if (!ticks.has(r.lo)) ticks.set(r.lo, { text: say.date(d), lo: r.lo, hi: r.hi });
   };
+  const refs = new Map<string, MapEntityRef | null>();
+  const refOf = (uid: string | null) => {
+    if (!uid) return null;
+    if (!refs.has(uid)) refs.set(uid, entityRef(svc, w.id, uid));
+    return refs.get(uid)!;
+  };
   const features: MapFeatureView[] = [];
   let hidden = 0;
   for (const r of rows) {
@@ -267,7 +280,7 @@ export function mapView(svc: WikiService, slug: string, ref: string, date: Reade
       geometry: s.geometry,
       style: s.style,
       group: s.group,
-      entity: entityRef(svc, w.id, s.entity),
+      entity: refOf(s.entity),
       meaning: s.meaning,
       period: {
         start: s.start ? say.date(s.start) : null,
@@ -343,6 +356,12 @@ export function mapView(svc: WikiService, slug: string, ref: string, date: Reade
     ticks: sorted,
     range: { lo: lo - pad, hi: hi + pad },
     at: q,
+    sliderDetail:
+      hi - lo + 2 * pad > judge.cal.perDay * 360 * 20
+        ? 1
+        : hi - lo + 2 * pad > judge.cal.perDay * 360
+          ? 2
+          : 3,
     features,
     counts: { features: rows.length, hidden, shown: features.filter((f) => f.truth !== 'false').length },
     parent: parentMap(svc, w.id, st.place, q, e.id),
