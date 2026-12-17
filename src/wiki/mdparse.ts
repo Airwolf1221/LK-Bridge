@@ -92,6 +92,7 @@ export type Node =
   | { readonly k: 'list'; readonly list: RawList }
   | { readonly k: 'quote'; readonly children: Node[] }
   | { readonly k: 'image'; readonly alt: string; readonly url: string; readonly title: string | undefined }
+  | { readonly k: 'map'; readonly map: string; readonly caption: string; readonly view: Record<string, unknown> }
   | { readonly k: 'attrs'; readonly anchor: Anchor };
 
 export interface RawList {
@@ -113,6 +114,44 @@ const ORDERED_RE = /^([ \t]*)(\d{1,9})([.)])(?:[ \t]+(.*)|[ \t]*)$/;
 const TABLE_SEP_RE = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
 const IMAGE_RE =
   /^!\[((?:[^\]\\]|\\.)*)\]\([ \t]*(<(?:[^>\\]|\\.)*>|[^ \t)]+)(?:[ \t]+"((?:[^"\\]|\\.)*)")?[ \t]*\)$/;
+
+/** W5c.2 (ADR 0143): a map block, `::map[caption](e_…)` and its view as JSON, on a line of its own. */
+const MAP_RE = /^::map\[((?:[^\]\\]|\\.)*)\]\([ \t]*([^ \t)]*)[ \t]*\)(?:[ \t]+(\{.*\}))?$/;
+const MAP_START_RE = /^::map\b/;
+const MAP_VIEW_KEYS = new Set(['date', 'centre', 'zoom', 'layers']);
+
+function mapNode(line: string): Node {
+  const m = MAP_RE.exec(line);
+  if (!m)
+    throw new WikiError(
+      'INVALID',
+      `Not a map block: “${line.slice(0, 120)}”. Write a map on a line of its own as ::map[caption](e_…), then its view as JSON if it has one: {"date": "4A 300", "centre": [x, y], "zoom": 2, "layers": ["Political"]}.`,
+    );
+  if (!/^e_[0-9a-z]{16}$/.test(m[2]!))
+    throw new WikiError(
+      'INVALID',
+      `A map block names its map by uid (e_…), not “${m[2]}”: wiki_map where or read gives it.`,
+    );
+  let view: Record<string, unknown> = {};
+  if (m[3] !== undefined) {
+    let v: unknown;
+    try {
+      v = JSON.parse(m[3]);
+    } catch {
+      v = null;
+    }
+    if (!v || typeof v !== 'object' || Array.isArray(v))
+      throw new WikiError('INVALID', `A map block’s view is JSON, an object: “${m[3].slice(0, 120)}” is not.`);
+    const extra = Object.keys(v).filter((k) => !MAP_VIEW_KEYS.has(k));
+    if (extra.length)
+      throw new WikiError(
+        'INVALID',
+        `A map block’s view takes date, centre, zoom and layers, not ${extra.map((k) => `“${k}”`).join(', ')}.`,
+      );
+    view = v as Record<string, unknown>;
+  }
+  return { k: 'map', map: m[2]!, caption: decodeEntities(unescapeAll(m[1]!)), view };
+}
 
 const indentOf = (s: string) => {
   let n = 0;
@@ -159,6 +198,7 @@ function startsBlock(lines: readonly string[], i: number): boolean {
     RULE_RE.test(t) ||
     listMarker(lines[i]!) !== null ||
     isTableStart(lines, i) ||
+    MAP_START_RE.test(t) ||
     readAnchor(lines[i]!) !== null
   );
 }
@@ -297,6 +337,10 @@ export function parseBlocks(lines: readonly string[]): Node[] {
     if (!OPENER_LINE_RE.test(line))
       while (i < lines.length && !isBlank(lines[i]!) && !startsBlock(lines, i)) para.push(lines[i++]!);
     const text = para.map((l) => l.replace(/^[ \t]+/, '')).join('\n');
+    if (para.length === 1 && MAP_START_RE.test(text)) {
+      out.push(mapNode(text.replace(WS_EDGES, '')));
+      continue;
+    }
     const img = para.length === 1 ? IMAGE_RE.exec(text.replace(WS_EDGES, '')) : null;
     if (img) {
       const url = img[2]!.startsWith('<') ? unescapeAll(img[2]!.slice(1, -1)) : unescapeAll(img[2]!);
@@ -973,6 +1017,13 @@ export function nodeContent(n: Node): RawBlock | null {
         ...(n.alt !== '' ? { alt: n.alt } : {}),
         ...(n.title !== undefined ? { title: n.title } : {}),
       };
+    case 'map':
+      return {
+        type: 'map',
+        map: n.map,
+        ...(n.caption !== '' ? { caption: n.caption } : {}),
+        ...(n.view as object),
+      } as BlockContent;
     case 'quote':
     case 'attrs':
       return null;

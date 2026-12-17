@@ -75,7 +75,7 @@ describe('the stage each tool arrived in', () => {
       stage: 'W5c.2',
       words: [
         'wiki_map',
-        'wiki_edit’s map block (<!-- map m_… --> on its own line)',
+        'wiki_edit’s map block (::map[caption](e_…) on its own line)',
         'wiki_findings’s kind map',
         'wiki_guide’s topic maps',
       ],

@@ -90,6 +90,8 @@ function escText(s: string, o: { lead: boolean; trail: boolean; lineStart: boole
   if (o.lineStart && head === '' && out !== '') {
     // What would begin another block at the start of a line.
     if (/^[#+\-=]/.test(out)) out = `\\${out}`;
+    // W5c.2 (ADR 0143): words that would read as a map block.
+    else if (/^::map\b/.test(out)) out = `\\${out}`;
     else {
       const d = /^(\d{1,9})([.)])/.exec(out);
       if (d) out = `${d[1]}\\${d[2]}${out.slice(d[0].length)}`;
@@ -315,7 +317,27 @@ export function blockBody(c: BlockContent, ctx: MarkdownContext, html = false): 
           : '';
       return `![${alt}](${dest(url)}${title})`;
     }
+    case 'map':
+      return mapLine(c);
   }
+}
+
+/**
+ * W5c.2 (ADR 0143): a map block's line, `::map[caption](e_…)`, then its view as JSON when it has one
+ * (`{"date":"4A 300","centre":[500,250],"zoom":2,"layers":["Political"]}`); read back by `mdparse.ts`.
+ */
+export function mapLine(c: Extract<BlockContent, { type: 'map' }>): string {
+  const caption = (c.caption ?? '')
+    .replace(/[\\[\]]/g, '\\$&')
+    .replace(/&(?=#|[a-zA-Z]+;)/g, '&amp;')
+    .replace(/\n/g, '&#10;');
+  const view = {
+    ...(c.date !== undefined ? { date: c.date } : {}),
+    ...(c.centre !== undefined ? { centre: c.centre } : {}),
+    ...(c.zoom !== undefined ? { zoom: c.zoom } : {}),
+    ...(c.layers !== undefined ? { layers: c.layers } : {}),
+  };
+  return `::map[${caption}](${c.map})${Object.keys(view).length ? ` ${attrsJson(view as Attrs)}` : ''}`;
 }
 
 const frameOpen = (f: Frame): string | null => {

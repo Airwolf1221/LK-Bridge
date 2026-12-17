@@ -2823,7 +2823,7 @@ export class WikiService {
           .prepare<[string], { v: string | null }>('SELECT value_text AS v FROM facts WHERE uid = ?')
           .get(uid)?.v ?? uid,
       blockText: (c) =>
-        c.type === 'image' || c.type === 'code' || c.type === 'rule'
+        c.type === 'image' || c.type === 'code' || c.type === 'rule' || c.type === 'map'
           ? plainText(c) || `(${c.type})`
           : runsOf(c)
               .map((run) =>

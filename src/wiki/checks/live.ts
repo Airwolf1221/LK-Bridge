@@ -1114,7 +1114,8 @@ export function checkProse(
     const b = store.block(blockId);
     if (b.deleted) continue;
     const content = JSON.parse(b.content) as BlockContent;
-    if (content.type === 'code' || content.type === 'image' || content.type === 'rule') continue;
+    if (content.type === 'code' || content.type === 'image' || content.type === 'rule' || content.type === 'map')
+      continue;
     for (const run of runsOf(content))
       for (const s of proseSentences(store, run, datesRe)) {
         // W3b.2: a reference to an entity that stands for a value is that value, not a subject: a mention always; a name

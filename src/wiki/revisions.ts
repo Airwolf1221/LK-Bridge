@@ -106,6 +106,7 @@ import { isHousekeeping } from './wording.js';
 import { wikiChanged } from './events.js';
 import { stillCompeting } from './contests.js';
 import { checkMapFeatures, featuresConcerned } from './maps/findings.js';
+import { writtenDateSpec } from './import/dates.js';
 import { overlapFindings, overlapsOf, type Overlap } from './checks/overlaps.js';
 import { between, spread } from './order.js';
 import { Findings, type FindingRow } from './checks/findings.js';
@@ -3586,7 +3587,7 @@ class Applier {
   private content(c: BlockContent): BlockContent {
     const out = normalContent(
       mapReferences(
-        this.placedImage(c),
+        this.placedMap(this.placedImage(c)),
         (x) => this.u(x),
         (x) => this.u(x),
       ),
@@ -3643,6 +3644,32 @@ class Applier {
     void _st;
     void _a;
     return { ...rest, type: 'image', state: 'local', file: image.sha, image: image.uid };
+  }
+
+  /**
+   * W5c.2 (ADR 0143): a map placed in a document names a map of this wiki (made earlier in the revision or before), and
+   * its date reads in the world's calendar. Anything else is refused: a uid that is not a map is INVALID.
+   */
+  private placedMap(c: BlockContent): BlockContent {
+    if (c.type !== 'map') return c;
+    const e = this.store.follow(this.store.entity(this.u(c.map)));
+    if (e.wiki_id !== this.wiki || e.deleted) throw new WikiError('NOT_FOUND', `No entity ${c.map}.`);
+    const live = this.db
+      .prepare<[number], { n: number }>('SELECT COUNT(*) AS n FROM maps WHERE entity_id = ? AND deleted = 0')
+      .get(e.id)!.n;
+    if (e.type_key !== 'map' || !live)
+      throw new WikiError(
+        'INVALID',
+        `::map[…](${c.map}) shows a map, and ${e.display_name} is ${e.type_key === 'map' ? 'a map with no drawing (its map was deleted)' : `a ${e.type_key}`}: name a map (wiki_map where finds the maps showing an entity).`,
+      );
+    if (c.date !== undefined) {
+      const r = writtenDateSpec(this.store.calendar(this.wiki), c.date, null, {
+        world: this.store.wikiById(this.wiki).name,
+      });
+      if ('why' in r)
+        throw new WikiError('INVALID', `A map block’s date “${c.date}” is not a date this calendar reads: ${r.why}.`);
+    }
+    return { ...c, map: e.uid };
   }
 
   private createEntity(o: Extract<Op, { op: 'create_entity' }>) {

@@ -407,10 +407,40 @@ export function MapViewer({ uid }: { uid: string }) {
       </p>
     );
   if (!data) return <Loading />;
-  return <Viewer data={data} wanted={wanted} reload={r.reload} />;
+  return <Viewer data={data} wanted={wanted} framed={framedOf(query)} reload={r.reload} />;
 }
 
-function Viewer({ data, wanted, reload }: { data: MapData; wanted: string | null; reload: () => void }) {
+/**
+ * W5c.2 (ADR 0143): how a document's map block framed the map, from the address: `at` (x,y in pixels of the base
+ * image), `zoom` (1 shows the whole map) and `layers` (the layers shown, by name, comma-separated).
+ */
+export interface Framed {
+  readonly at: Pixel | null;
+  readonly zoom: number | null;
+  readonly layers: readonly string[] | null;
+}
+export function framedOf(q: URLSearchParams): Framed {
+  const at = (q.get('at') ?? '').split(',').map(Number);
+  const zoom = Number(q.get('zoom'));
+  const layers = q.get('layers');
+  return {
+    at: at.length === 2 && at.every((v) => Number.isFinite(v)) ? [at[0]!, at[1]!] : null,
+    zoom: Number.isFinite(zoom) && zoom > 0 ? zoom : null,
+    layers: layers ? layers.split(',').filter(Boolean) : null,
+  };
+}
+
+function Viewer({
+  data,
+  wanted,
+  framed,
+  reload,
+}: {
+  data: MapData;
+  wanted: string | null;
+  framed: Framed;
+  reload: () => void;
+}) {
   const go = useGo();
   const api = useProjectApi();
   const info = useReaderInfo();
@@ -421,7 +451,9 @@ function Viewer({ data, wanted, reload }: { data: MapData; wanted: string | null
   const svg = useRef<SVGSVGElement>(null);
   const view = useRef<View>({ x: 0, y: 0, s: 1 });
   const [cull, setCull] = useState<Cull>({ minX: 0, minY: 0, maxX: W, maxY: H, s: 1 });
-  const [layersOff, setLayersOff] = useState<Set<string>>(new Set());
+  const [layersOff, setLayersOff] = useState<Set<string>>(() =>
+    framed.layers ? new Set(data.features.map(layerOf).filter((l) => !framed.layers!.includes(l))) : new Set(),
+  );
   const [chosen, setChosen] = useState<string | null>(wanted);
   const [hover, setHoverState] = useState<MapFeature | null>(null);
   const tip = useRef<HTMLDivElement>(null);
@@ -504,8 +536,12 @@ function Viewer({ data, wanted, reload }: { data: MapData; wanted: string | null
       const [a, b, c, d] = f.bounds;
       const m = Math.max(c - a, d - b, Math.min(W, H) / 8);
       fitTo([(a + c) / 2 - m, (b + d) / 2 - m, (a + c) / 2 + m, (b + d) / 2 + m], 0);
+    } else if (framed.at || framed.zoom) {
+      const z = framed.zoom ?? 1;
+      const [x, y] = framed.at ?? [W / 2, H / 2];
+      fitTo([x - W / z / 2, y - H / z / 2, x + W / z / 2, y + H / z / 2], 0.02);
     } else fitTo([0, 0, W, H], 0.02);
-  }, [data.features, fitTo, wanted, W, H]);
+  }, [data.features, fitTo, wanted, framed, W, H]);
   useEffect(() => {
     const el = frame.current;
     if (!el || typeof ResizeObserver !== 'function') return;

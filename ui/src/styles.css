@@ -2838,3 +2838,47 @@ img.ProseMirror-separator {
     grid-column: 1;
   }
 }
+
+/* W5c.2 (ADR 0143): a map in a document (read-only; "Open map" goes to the map page at the block's view). */
+.wiki-map {
+  margin: 1rem 0;
+  padding: 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+}
+.wiki-map .wiki-map-picture {
+  display: block;
+  max-width: 100%;
+  max-height: 320px;
+  margin: 0 auto;
+  border-radius: 4px;
+}
+.wiki-map .wiki-map-picture-none {
+  padding: 2rem 1rem;
+  text-align: center;
+  color: var(--muted);
+  background: var(--panel-2);
+}
+.wiki-map figcaption {
+  margin-top: 0.4rem;
+  font-style: italic;
+}
+.wiki-map .wiki-map-open {
+  margin: 0.3rem 0 0;
+  font-size: 0.9em;
+  color: var(--muted);
+}
+.wiki-map-gone .wiki-map-note {
+  margin: 0;
+  color: var(--muted);
+}
+/* In the editor the map is a placeholder: its caption, under the word Map. */
+.editor-surface figure.wiki-map::before {
+  content: 'Map';
+  display: block;
+  font-size: 0.8em;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}

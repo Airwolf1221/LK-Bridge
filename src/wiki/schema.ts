@@ -202,6 +202,38 @@ const nodes: Record<string, NodeSpec> = {
         : ['figure', idOf(n, { class: 'wiki-image' }), ['img', img]];
     },
   },
+  /**
+   * W5c.2 (ADR 0143): a map shown in a document, read-only. Its own HTML is a placeholder naming the map and its view;
+   * serving fills it in (render.ts): the map's picture, its caption and "Open map", or that it is no longer in the wiki.
+   */
+  map: {
+    group: 'block top',
+    atom: true,
+    attrs: {
+      ...uidAttrs,
+      map: { default: '' },
+      caption: { default: null },
+      date: { default: null },
+      centre: { default: null },
+      zoom: { default: null },
+      layers: { default: null },
+    },
+    toDOM: (n): DOMOutputSpec => {
+      const a = n.attrs as Record<string, unknown>;
+      const view = Object.fromEntries(
+        (['date', 'centre', 'zoom', 'layers'] as const).filter((k) => a[k] !== null).map((k) => [k, a[k]]),
+      );
+      return [
+        'figure',
+        idOf(n, {
+          class: 'wiki-map',
+          'data-map': String(a.map),
+          'data-view': Object.keys(view).length ? JSON.stringify(view) : null,
+        }),
+        ['figcaption', String(a.caption ?? '')],
+      ];
+    },
+  },
   /** A container a run of blocks sits in: a quote, a callout (with its tone), an expand (with its title), a secret. */
   frame: {
     group: 'top',
@@ -393,6 +425,16 @@ export function blockNode(uid: string | null, c: BlockContent): PMNode {
         title: c.title ?? null,
         width: c.width ?? null,
       });
+    case 'map':
+      return S.nodes.map!.create({
+        uid,
+        map: c.map,
+        caption: c.caption ?? null,
+        date: c.date ?? null,
+        centre: c.centre ?? null,
+        zoom: c.zoom ?? null,
+        layers: c.layers ?? null,
+      });
   }
 }
 
@@ -548,6 +590,15 @@ export function nodeContent(node: PMNode): BlockContent {
       c = {
         type: 'image',
         state: a.state,
+        ...Object.fromEntries(keep.filter((k) => a[k] !== null).map((k) => [k, a[k]])),
+      };
+      break;
+    }
+    case 'map': {
+      const keep = ['caption', 'date', 'centre', 'zoom', 'layers'] as const;
+      c = {
+        type: 'map',
+        map: a.map,
         ...Object.fromEntries(keep.filter((k) => a[k] !== null).map((k) => [k, a[k]])),
       };
       break;
