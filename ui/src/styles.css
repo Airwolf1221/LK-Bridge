@@ -2858,6 +2858,11 @@ img.ProseMirror-separator {
 }
 .tl-label-in {
   fill: var(--accent-ink) !important;
+  /* A halo in the bar's own colour: readable over a pale lead-in or a faded, approximate bar too. */
+  paint-order: stroke;
+  stroke: var(--accent);
+  stroke-width: 3px;
+  stroke-linejoin: round;
 }
 .tl-bin rect {
   fill: var(--accent);

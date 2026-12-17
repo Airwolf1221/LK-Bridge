@@ -694,13 +694,22 @@ function LaneView({
     const labels = new Map<string, { x: number; inside: boolean }>();
     for (const ps of byRow.values()) {
       ps.sort((a, b) => a.x0 - b.x0);
+      // Where the row's labels already stand: a label that would run into one is left out (the mark still says
+      // itself in its tooltip and to a screen reader), so overlapping marks never write over each other.
+      let freeFrom = -Infinity;
       ps.forEach((p, k) => {
+        if (p.m.shape.kind === 'value') return;
         const text = textWidth(p.m.label);
         const next = ps[k + 1]?.x0 ?? v.width;
-        if (p.x1 - p.x0 > text + 10 && p.m.shape.kind !== 'value')
-          labels.set(p.m.id, { x: Math.max(p.x0, 0) + 4, inside: true });
-        else if (next - Math.max(p.x1, p.x0 + 6) > text + 10 && p.m.shape.kind !== 'value')
-          labels.set(p.m.id, { x: Math.max(p.x1, p.x0 + 6) + 4, inside: false });
+        const inside = Math.max(p.x0, 0) + 4;
+        const after = Math.max(p.x1, p.x0 + 6) + 4;
+        if (p.x1 - p.x0 > text + 10 && inside >= freeFrom && inside + text <= Math.max(p.x1, 0)) {
+          labels.set(p.m.id, { x: inside, inside: true });
+          freeFrom = inside + text + 6;
+        } else if (next - after > text + 6 && after >= freeFrom) {
+          labels.set(p.m.id, { x: after, inside: false });
+          freeFrom = after + text + 6;
+        }
       });
     }
     out.sort((a, b) => a.m.sort - b.m.sort || a.row - b.row);
