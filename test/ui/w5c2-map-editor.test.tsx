@@ -217,12 +217,14 @@ describe('the owner’s map editor', () => {
     ]);
     await user.click(screen.getByRole('button', { name: 'Save (1)' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/changed since this page read it/u);
-    // The map read again: the owner's name over the agent's link, still unsaved.
-    await waitFor(() =>
-      expect(
-        within(screen.getByRole('group', { name: /The path/u })).getByRole('textbox', { name: 'Name' }),
-      ).toHaveValue('River Ashen'),
-    );
+    // The map read again: the owner's name over the agent's link, still unsaved. The name alone was there before the
+    // re-read landed, so the agent's link is waited for too: a save sent before it goes on the old version and is
+    // refused again (run 50134238787, shard 5/9).
+    await waitFor(() => {
+      const group = within(screen.getByRole('group', { name: /The path/u }));
+      expect(group.getByRole('textbox', { name: 'Name' })).toHaveValue('River Ashen');
+      expect(group.getByText('Tidegate')).toBeInTheDocument();
+    });
     await user.click(screen.getByRole('button', { name: 'Save (1)' }));
     // The second save follows a refusal and a whole re-read: on a loaded CI shard it took over the default second
     // (run 50100965330, shard 5/9), so it is given five, as test/ui/e2e.test.tsx gives its slow updates.
