@@ -20,7 +20,9 @@
  * - W5c.1 (ADR 0142): `maps`: every map, nested by the places they depict. `map?ref=`: a map (or a place's first map)
  *   as of the date: its images, features and their truth, the slider's ticks. `maps-of?ref=`: the maps an entity is on.
  *   `map-dates?pos=a,b,…&detail=`: positions in the world's calendar, in words (the slider's labels, from the engine).
+ * - W5c.2 (ADR 0143): `map-tiles?ref=`: how far the cutting of a map's images has gone (the editor's progress).
  */
+import { tilingOf } from '../../wiki/maps/editor.js';
 import {
   Ambiguous,
   browse,
@@ -281,6 +283,12 @@ export const registerWikiRead: Register = (api, ctx) => {
   api.get(
     '/wiki/read/maps-of',
     read(({ svc, slug, q }) => mapsOf(svc, slug, needRef(q), dateOf(svc, slug, q))),
+  );
+
+  // W5c.2 (ADR 0143): how far the cutting of a map's images has gone (the editor's progress).
+  api.get(
+    '/wiki/read/map-tiles',
+    read(({ svc, slug, q }) => tilingOf(svc, slug, needRef(q), rt.wiki?.imageDir ?? null)),
   );
 
   api.get(

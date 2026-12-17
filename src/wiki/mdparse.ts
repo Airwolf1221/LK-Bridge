@@ -1023,7 +1023,7 @@ export function nodeContent(n: Node): RawBlock | null {
         map: n.map,
         ...(n.caption !== '' ? { caption: n.caption } : {}),
         ...(n.view as object),
-      } as BlockContent;
+      };
     case 'quote':
     case 'attrs':
       return null;

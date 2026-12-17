@@ -230,7 +230,7 @@ const nodes: Record<string, NodeSpec> = {
           'data-map': String(a.map),
           'data-view': Object.keys(view).length ? JSON.stringify(view) : null,
         }),
-        ['figcaption', String(a.caption ?? '')],
+        ['figcaption', typeof a.caption === 'string' ? a.caption : ''],
       ];
     },
   },

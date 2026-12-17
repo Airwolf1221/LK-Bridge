@@ -50,9 +50,28 @@
  * - `POST edit/map/scale` `{map, version, scale?: {a, b, distance, unit?} | {perPixel, unit?} | null, speeds?}`: the
  *   scale (by two points and their distance, or as a value) and the named speeds, as one owner revision; 409
  *   `CONFLICT` when the map changed since `version`.
+ *
+ * W5c.2 (ADR 0143): the owner's map editor (src/wiki/maps/editor.ts), each change one owner revision; 409 `CONFLICT`
+ * when a feature or the map changed since the version it was made on.
+ *
+ * - `POST edit/map/save` `{map, changes: [{op: add|change|delete|place, …}], summary?}`: drawn, moved, restyled,
+ *   grouped, linked, dated, hidden or deleted features, and the map's place.
+ * - `POST edit/map/moment` `{map, from, at}`: a political layer copied to a new date.
+ * - `POST edit/map/new` `{name, image, place?}`: a map of an image the wiki holds; its tiles are cut in the background.
+ * - `POST edit/map/painted` `{map, version, image, name, start, end?}`: a painted political image with its period.
  */
 import * as z from 'zod';
 import { setMapScale, setScaleSchema } from '../../wiki/maps/owner.js';
+import {
+  addPainted,
+  addPaintedSchema,
+  mapSaveSchema,
+  newMap,
+  newMapSchema,
+  newMoment,
+  newMomentSchema,
+  saveMap,
+} from '../../wiki/maps/editor.js';
 import {
   changesSince,
   EditConflictError,
@@ -416,5 +435,33 @@ export const registerWikiEdit: Register = (api, ctx) => {
     writable();
     const b = body(setScaleSchema, req.body, 'The scale');
     return run(() => setMapScale(t.svc, t.slug, b));
+  });
+
+  api.post('/wiki/edit/map/save', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable();
+    const b = body(mapSaveSchema, req.body, 'The changes');
+    return run(() => saveMap(t.svc, t.slug, b));
+  });
+
+  api.post('/wiki/edit/map/moment', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable();
+    const b = body(newMomentSchema, req.body, 'The new moment');
+    return run(() => newMoment(t.svc, t.slug, b));
+  });
+
+  api.post('/wiki/edit/map/new', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable();
+    const b = body(newMapSchema, req.body, 'The new map');
+    return run(() => newMap(t.svc, t.slug, b));
+  });
+
+  api.post('/wiki/edit/map/painted', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable();
+    const b = body(addPaintedSchema, req.body, 'The painted image');
+    return run(() => addPainted(t.svc, t.slug, b));
   });
 };
