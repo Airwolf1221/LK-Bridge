@@ -121,7 +121,9 @@ A mention now carries the marks (bold, italic, underline, strike; never code, ne
 replaced had in common (`content.ts`, the editor's schema, the Markdown writer and reader, and the reader's HTML, where
 the marks wrap the mention). A name at the start, middle or end of a bold run, or the whole run, stays bold; one across
 a mark change keeps only what all its words had. Round trips through Markdown and the editor's form are tested,
-including the property generator.
+including the property generator. The editor's own linking does the same (`ui/src/editor/behaviour.ts`): a name
+linked from the suggestions keeps the marks of the words it replaces, and a mention typed with `@` or `[[` takes the
+marks active at the trigger (stored marks, or those at the cursor), as does the space after it.
 
 **The repair, once (`w4h-mention-marks-repaired`, `src/wiki/mention-marks.ts`).** For each applied names-with-blocks
 revision not reverted, each block it linked in is replayed from that revision's own before and after: the names are

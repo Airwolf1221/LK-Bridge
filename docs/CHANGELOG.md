@@ -11,9 +11,9 @@ Fourteen reports from the nightly and enrichment agents, fixed in two parts
   not “Salma”). The four findings filed in error are resolved at the first start.
 - **Names written with curly or straight apostrophes, or any dash, are the same name** everywhere a name is looked up
   or linked; the prose keeps its own characters.
-- **Linking a name keeps its bold.** A name linked in place keeps the marks its words had, and the bold that earlier
-  links took off is put back once, as one revision by the bridge on Review (revertible); blocks changed since are
-  listed, not touched.
+- **Linking a name keeps its bold.** A name linked in place keeps the marks its words had (in the editor too: a name
+  linked from the suggestions, or a mention typed with @ inside italics), and the bold that earlier links took off is
+  put back once, as one revision by the bridge on Review (revertible); blocks changed since are listed, not touched.
 - **Linking names in one call**: the longest go first, and a shorter name inside a longer one is reported, not refused.
   `wiki_edit` can link names without sending Markdown, and never drops them.
 - **Review lists every mention change** in a block: links, re-pointings and unlinks.
