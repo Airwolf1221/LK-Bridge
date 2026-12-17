@@ -26,7 +26,16 @@ import { MarkdownDiffView } from './proposals';
 /** W3b (ADR 0114): what a live check found (or the import, for identity copies). */
 export interface FindingView {
   finding: string;
-  kind: 'lifespan' | 'prose' | 'deduction' | 'identity_copy' | 'sweep' | 'unlinked_name';
+  kind:
+    | 'lifespan'
+    | 'prose'
+    | 'deduction'
+    | 'identity_copy'
+    | 'sweep'
+    | 'unlinked_name'
+    | 'mention'
+    | 'overlap'
+    | 'same_event';
   state: 'open' | 'resolved' | 'dismissed';
   text: string;
   entity: string | null;
@@ -35,6 +44,8 @@ export interface FindingView {
   raisedBy: string | null;
   resolvedBy?: string;
   reason?: string;
+  /** W5b.2 (ADR 0141): a pair an agent resolved as different events, still remembered. */
+  different?: { by: string; at: number };
   createdAt: number;
 }
 
@@ -52,6 +63,11 @@ const KIND_WORDS: Record<FindingView['kind'], string> = {
   sweep: 'nightly sweep',
   // W4c.1 (ADR 0122): a name the owner left unlinked.
   unlinked_name: 'unlinked name',
+  // W4g (ADR 0136).
+  mention: 'mention syntax',
+  overlap: 'overlap',
+  // W5b.2 (ADR 0141): two events that may be one.
+  same_event: 'same event?',
 };
 
 export interface OverlapQuestion {
@@ -162,6 +178,9 @@ export function WikiReviewPage() {
   );
   const overlaps = useScopedApi<{ questions: OverlapQuestion[] }>('/wiki/revisions?limit=1');
   const open = useScopedApi<FindingsPayload>(`/wiki/findings?limit=${PAGE}`);
+  // W5b.2 (ADR 0141): the pairs agents resolved as different events, each with Reopen.
+  const different = useScopedApi<FindingsPayload>(`/wiki/findings?state=resolved&different=1&limit=${PAGE}`);
+  const distinct = different.data?.findings.filter((f) => f.different) ?? [];
   const api = useProjectApi();
   const confirm = useConfirm();
   const { run, busy } = useAction();
@@ -172,6 +191,7 @@ export function WikiReviewPage() {
     list.reload();
     overlaps.reload();
     open.reload();
+    different.reload();
   };
   // A revision applied or reverted, a question or finding opened or closed, in this wiki (or one the page cannot tell).
   useReloadOn(['wiki'], reloadAll, 500, (data) => {
@@ -260,6 +280,9 @@ export function WikiReviewPage() {
     act(`Dismissing ${f.finding}…`, () =>
       api.post<{ message: string }>(`/wiki/findings/${f.finding}/dismiss`, { reason }),
     );
+
+  const reopen = (f: FindingView) =>
+    act(`Reopening ${f.finding}…`, () => api.post<{ message: string }>(`/wiki/findings/${f.finding}/reopen`));
 
   const settle = (q: OverlapQuestion, choice: 'keep' | 'put_back') =>
     act(choice === 'keep' ? 'Keeping what stands now…' : 'Putting the earlier version back…', () =>
@@ -464,6 +487,42 @@ export function WikiReviewPage() {
               <p className="muted">
                 Showing {open.data.findings.length} of {open.data.total}; agents list them all with
                 wiki_findings.
+              </p>
+            )}
+          </>
+        )}
+        {distinct.length > 0 && (
+          <>
+            <h3 id="wd-h">Different events</h3>
+            <p className="muted">
+              Pairs of events an agent found to be different, with its reason: they are not raised again.
+              Reopen one to have it checked again.
+            </p>
+            <ul className="findings" data-testid="different-events" aria-labelledby="wd-h">
+              {distinct.map((f) => (
+                <li key={f.finding} className="finding" data-finding={f.finding}>
+                  {f.text}
+                  {f.reason && <span> · “{f.reason}”</span>}
+                  {f.different && (
+                    <span className="muted">
+                      {' '}
+                      · {f.different.by}, {fmtAgo(f.different.at, now)}
+                    </span>
+                  )}{' '}
+                  <Button
+                    busy={busy}
+                    className="small"
+                    onClick={() => void reopen(f)}
+                    aria-label={`Reopen ${f.finding}`}
+                  >
+                    Reopen
+                  </Button>
+                </li>
+              ))}
+            </ul>
+            {different.data && different.data.total > distinct.length && (
+              <p className="muted">
+                Showing {distinct.length} of {different.data.total}.
               </p>
             )}
           </>

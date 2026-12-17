@@ -41,6 +41,7 @@ import { wikiChanged } from './events.js';
 import { localRefs, Revisions, type ApplyResult, type Authorship, type Op } from './revisions.js';
 import { operationWords, type OpNamer } from './op-words.js';
 import { Findings, type FindingKind, type FindingRow } from './checks/findings.js';
+import { DIFFERENT_EVENTS, sameEventFindings } from './checks/same-event.js';
 import {
   WikiError,
   WikiStore,
@@ -312,8 +313,10 @@ export interface FindingView {
   readonly raisedBy: string | null;
   /** The revision that resolved it, when one did. */
   readonly resolvedBy?: string;
-  /** The owner's reason, when dismissed. */
+  /** The owner's reason, when dismissed (and the agent's, for a sweep or same_event finding it resolved). */
   readonly reason?: string;
+  /** W5b.2 (ADR 0141): a pair resolved as different events, still remembered: who said so, and when (the owner may reopen). */
+  readonly different?: { readonly by: string; readonly at: number };
   readonly createdAt: number;
 }
 
@@ -2559,6 +2562,7 @@ export class WikiService {
             ?.uid ?? null);
     const e = f.entity_id !== null ? this.store.entity(f.entity_id) : null;
     const resolvedBy = f.state === 'resolved' ? revUid(f.closed_rev) : null;
+    const different = f.state === 'resolved' ? new Findings(this.store).different(f) : null;
     return {
       finding: f.uid,
       kind: f.kind,
@@ -2572,7 +2576,10 @@ export class WikiService {
           : null,
       raisedBy: revUid(f.revision_id),
       ...(resolvedBy ? { resolvedBy } : {}),
-      ...(f.reason && (f.state === 'dismissed' || f.kind === 'sweep') ? { reason: f.reason } : {}),
+      ...(f.reason && (f.state === 'dismissed' || f.kind === 'sweep' || f.kind === 'same_event')
+        ? { reason: f.reason }
+        : {}),
+      ...(different ? { different: { by: different.author, at: different.at } } : {}),
       createdAt: f.created_at,
     };
   }
@@ -2588,6 +2595,7 @@ export class WikiService {
       kind?: FindingKind;
       revision?: string;
       state?: 'open' | 'resolved' | 'dismissed' | 'all';
+      different?: boolean;
       offset?: number;
       limit?: number;
     } = {},
@@ -2600,6 +2608,7 @@ export class WikiService {
       ...(o.kind ? { kind: o.kind } : {}),
       ...(revision !== undefined ? { revision } : {}),
       ...(o.state ? { state: o.state } : {}),
+      ...(o.different ? { different: true } : {}),
       ...(o.offset !== undefined ? { offset: o.offset } : {}),
       ...(o.limit !== undefined ? { limit: o.limit } : {}),
     });
@@ -2623,8 +2632,31 @@ export class WikiService {
    * W4g.2 (ADR 0138, FB-053): an agent resolves a sweep finding with a reason and the revisions (applied, of this wiki)
    * that put it right. Only a sweep finding; dismissing stays the owner's.
    */
-  resolveFinding(wiki: string, finding: string, reason: string, revisions: readonly string[]): FindingView {
+  resolveFinding(
+    wiki: string,
+    finding: string,
+    reason: string,
+    revisions: readonly string[],
+    author = 'mcp',
+  ): FindingView {
     const w = this.wiki(wiki);
+    // W5b.2 (ADR 0141): a likely duplicate pair the agent found to be different events: no revision puts it right.
+    const fr = new Findings(this.store).finding(finding);
+    if (fr.wiki_id === w.id && fr.kind === 'same_event') {
+      if (!DIFFERENT_EVENTS.test(reason.trim()))
+        throw new WikiError(
+          'INVALID',
+          `Finding ${finding} pairs two events that may be one. If they are, merge them (wiki_merge): the finding closes on its own. If they are not, resolve it with the reason “different events: …”, saying how they differ.`,
+        );
+      const out = this.findingView(new Findings(this.store).resolveDifferent(w.id, finding, reason, author));
+      wikiChanged({ wiki, change: 'finding' });
+      return out;
+    }
+    if (!revisions.length)
+      throw new WikiError(
+        'INVALID',
+        'resolve takes finding (fi_…), reason and revisions (r_…): the applied revisions that put the sweep finding right.',
+      );
     const ids = revisions.map((uid) => {
       const r = this.db
         .prepare<[string], { id: number; wiki_id: number; state: string; reverts: number | null }>(
@@ -2648,6 +2680,27 @@ export class WikiService {
     const out = this.findingView(new Findings(this.store).resolveSweep(w.id, finding, reason, ids));
     wikiChanged({ wiki, change: 'finding' });
     return out;
+  }
+
+  /**
+   * W5b.2 (ADR 0141): the owner reopens a pair an agent resolved as different events. The pair is forgotten, and the two
+   * events are checked again at once: the finding stays open if they are still alike, and resolves if not.
+   */
+  reopenFinding(wiki: string, finding: string): FindingView {
+    const w = this.wiki(wiki);
+    const findings = new Findings(this.store);
+    const f = this.db.transaction(() => {
+      const f = findings.reopenDifferent(w.id, finding);
+      const events = ((JSON.parse(f.details) as { events?: string[] }).events ?? []).flatMap((u) => {
+        const e = this.db.prepare<[string], { id: number }>('SELECT id FROM entities WHERE uid = ?').get(u);
+        return e ? [e.id] : [];
+      });
+      const same = sameEventFindings(this.store, w.id, events);
+      findings.reconcile(w.id, null, { kinds: ['same_event'], items: same.examined }, same.found);
+      return findings.finding(finding);
+    })();
+    wikiChanged({ wiki, change: 'finding' });
+    return this.findingView(f);
   }
 
   /**

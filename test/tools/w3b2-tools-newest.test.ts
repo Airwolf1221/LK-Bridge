@@ -69,9 +69,23 @@ describe('the stage each tool arrived in', () => {
     }
   });
 
-  it('the newest are those of the latest stage: W5b.1’s timelines; before them W5a.3’s, W4f’s, W5a’s, W4e’s, W4d’s, W4c’s and W4b’s', () => {
-    // W5b.1 (ADR 0140): the timeline tool and the guide's topic timelines.
+  it('the newest are those of the latest stage: W5b.2’s; before them W5b.1’s timelines, W5a.3’s, W4f’s, W5a’s, W4e’s, W4d’s, W4c’s and W4b’s', () => {
+    // W5b.2 (ADR 0141): the timeline block, resolving a likely duplicate pair as different events, and its topic.
     expect(newestOfAll(everyTool())).toEqual({
+      stage: 'W5b.2',
+      words: [
+        'wiki_edit’s timeline block (::timeline {…})',
+        'wiki_findings’ resolve of a same_event pair (“different events: …”)',
+        'wiki_guide’s topic same-event',
+      ],
+    });
+    // W5b.1 (ADR 0140): the timeline tool and the guide's topic timelines.
+    expect(
+      newestOfAll(
+        everyTool(),
+        LATER_OPTIONS.filter((o) => o.stage !== 'W5b.2'),
+      ),
+    ).toEqual({
       stage: 'W5b.1',
       words: ['wiki_timeline', 'wiki_guide’s topic timelines'],
     });
@@ -79,7 +93,7 @@ describe('the stage each tool arrived in', () => {
     expect(
       newestOfAll(
         beforeW5b(),
-        LATER_OPTIONS.filter((o) => o.stage !== 'W5b.1'),
+        LATER_OPTIONS.filter((o) => o.stage !== 'W5b.1' && o.stage !== 'W5b.2'),
       ),
     ).toEqual({
       stage: 'W5a.3',
@@ -94,7 +108,7 @@ describe('the stage each tool arrived in', () => {
     expect(
       newestOfAll(
         beforeW5b(),
-        LATER_OPTIONS.filter((o) => o.stage !== 'W5a.3' && o.stage !== 'W5b.1'),
+        LATER_OPTIONS.filter((o) => o.stage !== 'W5a.3' && o.stage !== 'W5b.1' && o.stage !== 'W5b.2'),
       ),
     ).toEqual({
       stage: 'W4f',
@@ -108,7 +122,9 @@ describe('the stage each tool arrived in', () => {
     expect(
       newestOfAll(
         beforeW4f(),
-        LATER_OPTIONS.filter((o) => o.stage !== 'W4f' && o.stage !== 'W5a.3' && o.stage !== 'W5b.1'),
+        LATER_OPTIONS.filter(
+          (o) => o.stage !== 'W4f' && o.stage !== 'W5a.3' && o.stage !== 'W5b.1' && o.stage !== 'W5b.2',
+        ),
       ),
     ).toEqual({
       stage: 'W5a',
@@ -126,7 +142,12 @@ describe('the stage each tool arrived in', () => {
       newestOfAll(
         beforeW4f(),
         LATER_OPTIONS.filter(
-          (o) => o.stage !== 'W5a' && o.stage !== 'W4f' && o.stage !== 'W5a.3' && o.stage !== 'W5b.1',
+          (o) =>
+            o.stage !== 'W5a' &&
+            o.stage !== 'W4f' &&
+            o.stage !== 'W5a.3' &&
+            o.stage !== 'W5b.1' &&
+            o.stage !== 'W5b.2',
         ),
       ),
     ).toEqual({
@@ -142,7 +163,8 @@ describe('the stage each tool arrived in', () => {
             o.stage !== 'W5a' &&
             o.stage !== 'W4f' &&
             o.stage !== 'W5a.3' &&
-            o.stage !== 'W5b.1',
+            o.stage !== 'W5b.1' &&
+            o.stage !== 'W5b.2',
         ),
       );
     // W4d (ADRs 0130, 0131): the feedback log's tool, a retrospective rename and the guide's topic types.
@@ -201,13 +223,9 @@ describe('the stage each tool arrived in', () => {
 
 describe('what bridge_info can know about the tool list', () => {
   it('names the newest tools and options the connection is shown, with their stage', () => {
-    // wiki_delete left out: its document option (W4e) would be the newest.
-    const v = toolsVersionOf(['wiki_findings', 'wiki_merge', 'wiki_revert', 'search'].map(tool), '1.0.0');
-    expect(v.newest).toEqual([
-      'wiki_findings',
-      'wiki_merge’s as: "documents" (fold-in)',
-      'wiki_revert’s together',
-    ]);
+    // wiki_delete left out: its document option (W4e) would be the newest; wiki_findings too (its W5b.2 resolve).
+    const v = toolsVersionOf(['wiki_merge', 'wiki_revert', 'search'].map(tool), '1.0.0');
+    expect(v.newest).toEqual(['wiki_merge’s as: "documents" (fold-in)', 'wiki_revert’s together']);
     expect(v.newestStage).toBe('W3b');
     const r = versionReport(v, v.id);
     expect(r).toMatchObject({
@@ -218,7 +236,7 @@ describe('what bridge_info can know about the tool list', () => {
     });
     expect(r.knows).toMatch(/the list this connection last fetched/);
     expect(r.note).toMatch(
-      /The newest tools and options \(W3b\) are wiki_findings, .*: if your tool list lacks any of them, it is older\./,
+      /The newest tools and options \(W3b\) are wiki_merge’s as: .*: if your tool list lacks any of them, it is older\./,
     );
   });
 

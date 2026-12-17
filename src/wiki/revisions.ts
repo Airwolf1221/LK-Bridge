@@ -95,6 +95,7 @@ import { isHousekeeping } from './wording.js';
 import { wikiChanged } from './events.js';
 import { stillCompeting } from './contests.js';
 import { overlapFindings, overlapsOf, type Overlap } from './checks/overlaps.js';
+import { eventsChanged, sameEventFindings } from './checks/same-event.js';
 import { between, spread } from './order.js';
 import { Findings, type FindingRow } from './checks/findings.js';
 import {
@@ -1419,6 +1420,25 @@ export class Revisions {
         ...overlaps.found,
       ],
     );
+    // W5b.2 (ADR 0141): likely duplicate events, among the events whose date, name or participants changed and those
+    // their open findings pair them with. Reconciled on its own: its scope is each event examined, whole.
+    const events = eventsChanged(this.store, changed);
+    if (events.size) {
+      const same = sameEventFindings(this.store, rev.wiki_id, events);
+      const r = new Findings(this.store).reconcile(
+        rev.wiki_id,
+        rev.id,
+        { kinds: ['same_event'], items: same.examined },
+        same.found,
+      );
+      return {
+        raised: [...rec.raised, ...r.raised],
+        again: [...rec.again, ...r.again],
+        resolved: [...rec.resolved, ...r.resolved],
+        names,
+        alsoUnlinked,
+      };
+    }
     return { ...rec, names, alsoUnlinked };
   }
 
