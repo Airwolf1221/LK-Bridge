@@ -8,11 +8,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { runImport } from '../../src/wiki/import/importer.js';
-import { BridgeReader } from '../../src/wiki/import/source.js';
 import { Findings } from '../../src/wiki/checks/findings.js';
-import { WikiService } from '../../src/wiki/service.js';
-import { buildFixture } from '../wiki/import/fixture.js';
+import type { WikiService } from '../../src/wiki/service.js';
+import { frozenWiki, worldFor } from '../wiki/frozen/worlds.js';
 import { inMode, startAdminStack, type AdminStack } from './helpers.js';
 
 let dir: string;
@@ -26,9 +24,7 @@ beforeAll(async () => {
     env: { WIKI_ENABLED: 'true', WIKI_MODE: 'primary' },
   });
   name = stack.runtime.projects.agentDefault().name;
-  const f = buildFixture();
-  live = WikiService.open(':memory:');
-  await runImport(live, new BridgeReader(f.db), f.world, { wiki: name });
+  live = frozenWiki(worldFor('fixture', name));
   stack.runtime.wiki.attach(live);
 });
 

@@ -56,7 +56,15 @@ export function openWikiDatabase(path: string, options: OpenWikiOptions = {}): O
         `WIKI_DB_PATH and DB_PATH name the same file (${path}): the wiki keeps its own database and never opens the bridge's.`,
       );
   }
-  const db = openDatabase(path, { allowWiki: true });
+  return prepareWikiDatabase(openDatabase(path, { allowWiki: true }), path);
+}
+
+/**
+ * Checks and stamps an open database as the wiki's, sets the wiki's pragmas and applies its migrations (what
+ * {@link openWikiDatabase} does once the file is open). W7a.1 (ADR 0145): the tests' frozen worlds, deserialised into
+ * memory, are migrated forward through this too, as a live wiki is at the bridge's start. Closes `db` on failure.
+ */
+export function prepareWikiDatabase(db: Db, path = ':memory:'): OpenedWiki {
   try {
     const id = db.pragma('application_id', { simple: true }) as number;
     if (id !== 0 && id !== WIKI_APPLICATION_ID)

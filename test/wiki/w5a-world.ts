@@ -9,8 +9,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { runImport } from '../../src/wiki/import/importer.js';
+import type { ImportReport } from '../../src/wiki/import/report.js';
 import { BridgeReader } from '../../src/wiki/import/source.js';
 import { WikiService } from '../../src/wiki/service.js';
+import { frozenWiki } from './frozen/worlds.js';
 import { buildFixture, entryOf, pageSpecs, type Built, type PageSpec } from './import/fixture.js';
 
 export const WIKI = 'arkona';
@@ -103,7 +105,8 @@ export interface ImageWorld {
   close(): void;
 }
 
-export async function imageWorld(o: { more?: (f: Built) => void } = {}): Promise<ImageWorld> {
+/** The image world's bridge side: the fixture's tree with the images above, laid as one full snapshot. */
+async function imageFixture(): Promise<Built> {
   const bytes: Bytes = {
     core: await png(200, 30, 30),
     art1: await png(30, 200, 30),
@@ -122,11 +125,31 @@ export async function imageWorld(o: { more?: (f: Built) => void } = {}): Promise
     Date.UTC(2026, 11, 12),
     specsWith(bytes).map((s) => entryOf(f.world, s)),
   );
-  o.more?.(f);
+  return f;
+}
+
+/**
+ * W7a.1 (ADR 0145): the import that made the frozen `images` world (test/wiki/frozen/freeze.ts), kept for the
+ * generator only.
+ */
+export async function importedImageWorld(): Promise<{ svc: WikiService; dir: string; report: ImportReport }> {
+  const f = await imageFixture();
   const dir = mkdtempSync(join(tmpdir(), 'lkb-w5a-'));
   const svc = WikiService.open(':memory:');
-  const r = await runImport(svc, new BridgeReader(f.db), f.world, { wiki: WIKI, imageDir: dir });
-  if (r.failures.length) throw new Error(`import failed: ${JSON.stringify(r.failures)}`);
+  const report = await runImport(svc, new BridgeReader(f.db), f.world, { wiki: WIKI, imageDir: dir });
+  if (report.failures.length) throw new Error(`import failed: ${JSON.stringify(report.failures)}`);
+  return { svc, dir, report };
+}
+
+/**
+ * The image world: the frozen `images` world (W7a.1, ADR 0145) with its image files in a new directory, then given
+ * the image type as it stood before W5a. `f` is the bridge's side it was imported from (W5a's LegendKeeper outfits pass
+ * reads it).
+ */
+export async function imageWorld(): Promise<ImageWorld> {
+  const f = await imageFixture();
+  const dir = mkdtempSync(join(tmpdir(), 'lkb-w5a-'));
+  const svc = frozenWiki('images', { imageDir: dir });
   // As the live wiki stood before W5a: the image type's outfit was text.
   const w = svc.wiki(WIKI).id;
   svc.store.defineType(w, 'image', IMAGE_BEFORE_W5A, true);

@@ -7,13 +7,12 @@
  */
 import { rmSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { MAP_IMPORT, importLkMaps } from '../../../src/wiki/maps/lk-import.js';
+import { MAP_IMPORT } from '../../../src/wiki/maps/lk-import.js';
 import { MAP_FINDINGS, runMapFindingsPass } from '../../../src/wiki/maps/findings.js';
 import { cleanTextDate } from '../../../src/wiki/import/dates.js';
-import { PROJECT } from '../import/fixture.js';
-import { importedMapWorld, WIKI, type MapWorld } from './map-world.js';
+import { mapWorld, WIKI, type FrozenMapWorld } from './map-world.js';
 
-let w: MapWorld;
+let w: FrozenMapWorld;
 const OWNER = { author: 'owner' } as const;
 const uidOf = (name: string) =>
   w.svc.db
@@ -37,9 +36,8 @@ const square = (x: number, y: number, s: number) => ({
   ],
 });
 
-beforeAll(async () => {
-  w = await importedMapWorld();
-  await importLkMaps(w.svc, WIKI, w.f.world, PROJECT);
+beforeAll(() => {
+  w = mapWorld();
 });
 afterAll(() => {
   w.svc.close();

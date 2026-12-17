@@ -17,23 +17,20 @@ import userEvent from '@testing-library/user-event';
 import { rmSync } from 'node:fs';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { newMoment, saveMap } from '../../src/wiki/maps/editor.js';
-import { importLkMaps } from '../../src/wiki/maps/lk-import.js';
 import { mapsList, mapView } from '../../src/wiki/maps/read.js';
 import { readDate } from '../../src/wiki/reader.js';
 import { WikiError } from '../../src/wiki/store.js';
 import { changesOf, moved, rebased, withDrafts, type Draft } from '../../ui/src/reader/map-editor';
 import type { MapFeature } from '../../ui/src/reader/map-viewer';
-import { PROJECT } from '../wiki/import/fixture.js';
-import { importedMapWorld, WIKI, type MapWorld } from '../wiki/maps/map-world.js';
+import { mapWorld, WIKI, type FrozenMapWorld } from '../wiki/maps/map-world.js';
 import type { Call } from './helpers';
 import { baseRoutes, installApi, renderApp, useDom } from './helpers';
 
 useDom();
 
-let w: MapWorld;
-beforeAll(async () => {
-  w = await importedMapWorld();
-  await importLkMaps(w.svc, WIKI, w.f.world, PROJECT);
+let w: FrozenMapWorld;
+beforeAll(() => {
+  w = mapWorld();
 });
 afterAll(() => {
   w.svc.close();

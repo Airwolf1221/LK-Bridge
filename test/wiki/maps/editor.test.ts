@@ -9,16 +9,14 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { addPainted, newMap, newMoment, saveMap, tilingOf } from '../../../src/wiki/maps/editor.js';
-import { importLkMaps } from '../../../src/wiki/maps/lk-import.js';
 import { featureStateOf, mapStateOf, type FeatureRow, type MapRow } from '../../../src/wiki/maps/model.js';
 import { mapView } from '../../../src/wiki/maps/read.js';
 import { tileDirOf } from '../../../src/wiki/maps/tiles.js';
 import { readDate } from '../../../src/wiki/reader.js';
 import { WikiError } from '../../../src/wiki/store.js';
-import { PROJECT } from '../import/fixture.js';
-import { importedMapWorld, WIKI, type MapWorld } from './map-world.js';
+import { mapWorld, WIKI, type FrozenMapWorld } from './map-world.js';
 
-let w: MapWorld;
+let w: FrozenMapWorld;
 const MAP = 'Ranalore - Map';
 const feat = (name: string) =>
   w.svc.db
@@ -47,9 +45,8 @@ const refusal = (f: () => unknown): WikiError => {
   throw new Error('not refused');
 };
 
-beforeAll(async () => {
-  w = await importedMapWorld();
-  await importLkMaps(w.svc, WIKI, w.f.world, PROJECT);
+beforeAll(() => {
+  w = mapWorld();
 });
 afterAll(() => {
   w.svc.close();

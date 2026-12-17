@@ -18,23 +18,20 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { rmSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { importLkMaps } from '../../src/wiki/maps/lk-import.js';
 import { mapsList, mapsOf, mapView } from '../../src/wiki/maps/read.js';
 import { setMapScale } from '../../src/wiki/maps/owner.js';
 import { entityPage, readDate } from '../../src/wiki/reader.js';
 import { WikiError } from '../../src/wiki/store.js';
 import { distanceOf, layerOf, travelWords, truthAt } from '../../ui/src/reader/map-viewer';
-import { PROJECT } from '../wiki/import/fixture.js';
-import { importedMapWorld, WIKI, type MapWorld } from '../wiki/maps/map-world.js';
+import { mapWorld, WIKI, type FrozenMapWorld } from '../wiki/maps/map-world.js';
 import type { Call } from './helpers';
 import { baseRoutes, installApi, renderApp, useDom } from './helpers';
 
 useDom();
 
-let w: MapWorld;
-beforeAll(async () => {
-  w = await importedMapWorld();
-  await importLkMaps(w.svc, WIKI, w.f.world, PROJECT);
+let w: FrozenMapWorld;
+beforeAll(() => {
+  w = mapWorld();
   // Tidegate is within Ranalore (the fixture says nothing of it): its map then nests under Ranalore's.
   w.svc.edit(WIKI, { author: 'owner', via: 'test' } as never, [
     {

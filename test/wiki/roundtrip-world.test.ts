@@ -8,14 +8,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { runImport } from '../../src/wiki/import/importer.js';
-import { BridgeReader } from '../../src/wiki/import/source.js';
 import { openReadOnly, roundtripReport, shortDiff, summariseRoundtrip } from '../../src/wiki/roundtrip.js';
 import { WikiService } from '../../src/wiki/service.js';
-import { buildFixture } from './import/fixture.js';
+import { frozenWiki, type WorldName } from './frozen/worlds.js';
 import { ARKONA_CALENDAR } from './helpers.js';
-import { buildRealShaped } from './import/realshape.js';
-import { buildW2a2 } from './import/w2a2world.js';
 import { generateWorld, PROVISIONAL, scaled } from './perf/world.js';
 
 describe('the round trip on whole wikis', () => {
@@ -30,13 +26,12 @@ describe('the round trip on whole wikis', () => {
   });
 
   it.each([
-    ['the W2a fixture', () => buildFixture()],
-    ['the real-shaped world', () => buildRealShaped()],
-    ['the W2a.2 world (containers, layouts, tables, collections)', () => buildW2a2()],
-  ])('is clean on %s, imported', async (_name, build) => {
-    const f = build();
-    const svc = WikiService.open(':memory:');
-    await runImport(svc, new BridgeReader(f.db), f.world, { wiki: 'arkona', guard: false });
+    ['the W2a fixture', 'fixture'],
+    ['the real-shaped world', 'real-shaped'],
+    ['the W2a.2 world (containers, layouts, tables, collections)', 'w2a2'],
+  ])('is clean on %s, imported', (_name, world) => {
+    // W7a.1 (ADR 0145): each world as the import made it, frozen.
+    const svc = frozenWiki(world as WorldName);
     const r = roundtripReport(svc);
     expect(r.failures).toEqual([]);
     expect(r.blocks).toBeGreaterThan(10);

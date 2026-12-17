@@ -12,14 +12,12 @@ import type { McpToolProvider } from '../../src/mcp/server.js';
 import type { ToolDeps } from '../../src/mcp/tools/shape.js';
 import { WIKI_GUIDE, wikiWriteTools } from '../../src/mcp/tools/wiki-write.js';
 import { wikiTools } from '../../src/mcp/tools/wiki.js';
-import { runImport } from '../../src/wiki/import/importer.js';
-import { BridgeReader } from '../../src/wiki/import/source.js';
 import { pronounForms, PRONOUN_VALUES } from '../../src/wiki/pronouns.js';
 import { entityPage, readDate } from '../../src/wiki/reader.js';
-import { WikiService } from '../../src/wiki/service.js';
+import type { WikiService } from '../../src/wiki/service.js';
 import type { TypeDefinition } from '../../src/wiki/types.js';
 import { PRONOUNS, runUpgrades } from '../../src/wiki/upgrades.js';
-import { buildFixture } from './import/fixture.js';
+import { frozenWiki } from './frozen/worlds.js';
 import { importTypedWiki, WIKI, yearOf } from './helpers.js';
 
 const OWNER = { author: 'owner' };
@@ -54,10 +52,8 @@ const page = (w: WikiService, ref: string, asOf = '4A 700') =>
   entityPage(w, WIKI, ref, readDate(w, WIKI, asOf));
 
 describe('the once-only pass', () => {
-  it('gives a wiki imported before W4f the field, once, as a revision by the import; a wiki that has it is left alone', async () => {
-    const f = buildFixture();
-    const w = WikiService.open(':memory:');
-    await runImport(w, new BridgeReader(f.db), f.world, { wiki: WIKI });
+  it('gives a wiki imported before W4f the field, once, as a revision by the import; a wiki that has it is left alone', () => {
+    const w = frozenWiki('fixture');
     const id = w.wiki(WIKI).id;
     // The character and incarnation types as they were before W4f: no pronouns.
     for (const key of ['character', 'incarnation']) {
@@ -94,8 +90,7 @@ describe('the once-only pass', () => {
     // Once only.
     expect(runUpgrades(w, [PRONOUNS])).toEqual([]);
     // A wiki made since has it from the starting types.
-    const fresh = WikiService.open(':memory:');
-    await runImport(fresh, new BridgeReader(buildFixture().db), f.world, { wiki: WIKI });
+    const fresh = frozenWiki('fixture');
     expect(runUpgrades(fresh, [PRONOUNS])[0]!.counts).toEqual({ wikis: 1, added: 0, had: 1 });
     w.close();
     fresh.close();

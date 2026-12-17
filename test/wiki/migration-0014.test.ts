@@ -10,13 +10,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, it } from 'vitest';
 import { runMigrations } from '../../src/db/migrate.js';
-import { openDatabase } from '../../src/db/open.js';
-import { WIKI_APPLICATION_ID, wikiMigrationsDir } from '../../src/wiki/db.js';
-import { runImport } from '../../src/wiki/import/importer.js';
-import { BridgeReader } from '../../src/wiki/import/source.js';
+import { wikiMigrationsDir } from '../../src/wiki/db.js';
 import { WikiService } from '../../src/wiki/service.js';
 import { LAST_REV, Sweeps } from '../../src/wiki/sweep.js';
-import { buildFixture } from './import/fixture.js';
+import { frozenDb } from './frozen/worlds.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'wiki-0014-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -32,25 +29,10 @@ const OLD_LAST_REV = `MAX(
 
 const TABLES = ['entities', 'facts', 'documents', 'blocks', 'findings', 'revisions', 'changes'];
 
-it('adds the sweep’s and the findings’ indexes to an imported wiki, changing no row and no answer', async () => {
-  // Schema 0013: the migrations before this one.
-  const before = join(dir, 'before');
-  mkdirSync(before);
-  // W4c.5 (ADR 0126): with 0016 too, whose revision columns today's code writes as it imports.
-  for (const f of readdirSync(wikiMigrationsDir()).filter(
-    // W4g (ADR 0136): not 0022, which rebuilds findings with this index.
-    (f) => /^\d{4}_.*\.sql$/.test(f) && (f < '0014' || (f >= '0016' && f < '0022')),
-  ))
-    copyFileSync(join(wikiMigrationsDir(), f), join(before, f));
-  const db = openDatabase(join(dir, 'wiki.db'), { allowWiki: true });
-  db.pragma(`application_id = ${WIKI_APPLICATION_ID}`);
-  runMigrations(db, before);
-  // W4g.2 (ADR 0138): the side columns of 0023, which today's code writes as it imports.
-  db.exec('ALTER TABLE facts ADD COLUMN side_text TEXT; ALTER TABLE facts ADD COLUMN side_entity INTEGER;');
-
+it('adds the sweep’s and the findings’ indexes to an imported wiki, changing no row and no answer', () => {
+  // W7a.1 (ADR 0145): the fixture world as the import made it at this schema, frozen (before-0014).
+  const db = frozenDb('before-0014', { path: join(dir, 'wiki.db') });
   const svc = new WikiService(db);
-  const f = buildFixture();
-  await runImport(svc, new BridgeReader(f.db), f.world, { wiki: 'arkona', guard: false });
   const w = svc.wiki('arkona');
 
   // Changes after the import, of the kinds the old query had to find: a life's fact, a deleted passage, a retraction.

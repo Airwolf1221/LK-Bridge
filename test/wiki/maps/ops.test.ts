@@ -7,7 +7,6 @@
 import { rmSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { search } from '../../../src/wiki/reader.js';
-import { importLkMaps } from '../../../src/wiki/maps/lk-import.js';
 import {
   featureStateOf,
   mapChangeWords,
@@ -17,10 +16,9 @@ import {
 } from '../../../src/wiki/maps/model.js';
 import { scaleFrom, setMapScale } from '../../../src/wiki/maps/owner.js';
 import { WikiError } from '../../../src/wiki/store.js';
-import { PROJECT } from '../import/fixture.js';
-import { importedMapWorld, WIKI, type MapWorld } from './map-world.js';
+import { mapWorld, WIKI, type FrozenMapWorld } from './map-world.js';
 
-let w: MapWorld;
+let w: FrozenMapWorld;
 let mapUid: string;
 let imageUid: string;
 const OWNER = { author: 'owner' } as const;
@@ -50,9 +48,8 @@ const refusal = (f: () => unknown): WikiError => {
   throw new Error('not refused');
 };
 
-beforeAll(async () => {
-  w = await importedMapWorld();
-  await importLkMaps(w.svc, WIKI, w.f.world, PROJECT);
+beforeAll(() => {
+  w = mapWorld();
   mapUid = uidOf('Ranalore - Map');
   imageUid = map().s.image;
 });
