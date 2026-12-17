@@ -21,6 +21,7 @@ import { imageUrlOf } from './images/store.js';
 import {
   MARKS,
   mapReferences,
+  mapTimeline,
   normalContent,
   shapeOf,
   type BlockContent,
@@ -31,6 +32,8 @@ import {
 } from './content.js';
 import { anchoredContent, quoteDepth, sameContent, segments, segmentLeaves } from './annotated.js';
 import { attrsJson, type Attrs } from './mdparse.js';
+import type { DateSpec } from './dates.js';
+import { laneParam, type LaneSpec } from './timeline-lanes.js';
 
 export interface MarkdownContext {
   /** An entity's current name (for a mention's target). */
@@ -42,6 +45,12 @@ export interface MarkdownContext {
    * is absent), else its uid, so the Markdown always reads back to the same entity.
    */
   mentionTarget?(uid: string): string;
+  /**
+   * W5b.2 (ADR 0141): a calendar date in words (a timeline block's range), and words read back as a date (throws a
+   * WikiError when they are not one). Without them a timeline block's range is written as its stored dates.
+   */
+  dateText?(d: DateSpec): string;
+  readDate?(written: string): DateSpec;
 }
 
 type Mode = 'para' | 'heading' | 'cell' | 'item';
@@ -89,7 +98,7 @@ function escText(s: string, o: { lead: boolean; trail: boolean; lineStart: boole
   }
   if (o.lineStart && head === '' && out !== '') {
     // What would begin another block at the start of a line.
-    if (/^[#+\-=]/.test(out)) out = `\\${out}`;
+    if (/^[#+\-=]/.test(out) || out.startsWith('::')) out = `\\${out}`;
     else {
       const d = /^(\d{1,9})([.)])/.exec(out);
       if (d) out = `${d[1]}\\${d[2]}${out.slice(d[0].length)}`;
@@ -315,7 +324,34 @@ export function blockBody(c: BlockContent, ctx: MarkdownContext, html = false): 
           : '';
       return `![${alt}](${dest(url)}${title})`;
     }
+    case 'timeline':
+      return timelineLine(c, ctx);
   }
+}
+
+/**
+ * W5b.2 (ADR 0141): a timeline block, on a line of its own: `::timeline` and its JSON (`timeline`, a saved timeline's
+ * uid; or `lanes`, each as a page address writes it, an entity by its name when that finds it alone, with `from` and
+ * `to` as dates in words; and `caption`).
+ */
+function timelineLine(c: Extract<BlockContent, { type: 'timeline' }>, ctx: MarkdownContext): string {
+  const o: Record<string, unknown> = {};
+  if (c.timeline !== undefined) o.timeline = c.timeline;
+  if (c.lanes) {
+    const target = (uid: string) => {
+      if (uid.startsWith('$')) return uid;
+      const t = ctx.mentionTarget ? ctx.mentionTarget(uid) : ctx.entityName(uid);
+      return /[~\n]/.test(t) || t.trim() !== t || t === '' ? uid : t;
+    };
+    o.lanes = c.lanes.map((l) =>
+      laneParam(l.kind === 'entity' ? { ...l, entity: target(l.entity) } : (l as LaneSpec)),
+    );
+  }
+  const date = (d: DateSpec | string) => (typeof d === 'string' || !ctx.dateText ? d : ctx.dateText(d));
+  if (c.from !== undefined) o.from = date(c.from);
+  if (c.to !== undefined) o.to = date(c.to);
+  if (c.caption !== undefined) o.caption = c.caption;
+  return `::timeline ${JSON.stringify(o)}`;
 }
 
 const frameOpen = (f: Frame): string | null => {
@@ -357,7 +393,11 @@ const prefixed = (body: string, depth: number) =>
         .join('\n');
 
 /** Reads a written block back, as the parser does (its mentions resolved by the targets the writer used). */
-function readBack(md: string, targets: Map<string, string>): BlockContent | null {
+function readBack(
+  md: string,
+  targets: Map<string, string>,
+  dates: Map<string, DateSpec> = new Map(),
+): BlockContent | null {
   try {
     const segs = segments(md);
     const seg = segs.find((s) => s.anchor !== null);
@@ -369,10 +409,14 @@ function readBack(md: string, targets: Map<string, string>): BlockContent | null
     const depth = quoteDepth(frames);
     if (attrs?.empty ? leaves.length !== 0 : leaves.length !== 1) return null;
     const c = anchoredContent(attrs?.empty ? null : leaves[0]!, attrs, depth);
-    return mapReferences(
-      c,
+    return mapTimeline(
+      mapReferences(
+        c,
+        (t) => targets.get(t) ?? t,
+        (f) => f,
+      ),
       (t) => targets.get(t) ?? t,
-      (f) => f,
+      (d) => dates.get(d) ?? d,
     );
   } catch {
     return null;
@@ -421,6 +465,16 @@ export function blockMarkdown(
       return t;
     },
   };
+  // The dates a timeline block's range is written as, read back to the same dates.
+  const dates = new Map<string, DateSpec>();
+  if (ctx.dateText) {
+    const text = ctx.dateText.bind(ctx);
+    tctx.dateText = (d) => {
+      const t = text(d);
+      dates.set(t, d);
+      return t;
+    };
+  }
   const render = (attrs: Attrs, html: boolean) => {
     const body = blockBody(content, tctx, html);
     const all: Attrs = body === '' ? { ...attrs, empty: true } : attrs;
@@ -440,7 +494,7 @@ export function blockMarkdown(
   ] as const) {
     const md = render(attrs, html);
     first ??= md;
-    const back = readBack(md, targets);
+    const back = readBack(md, targets, dates);
     if (back && sameContent(back, want)) return { markdown: md, exact: true };
   }
   return { markdown: first!, exact: false };

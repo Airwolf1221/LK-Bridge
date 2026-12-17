@@ -15,7 +15,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { anchoredContent, quoteDepth, sameContent, segmentLeaves, segments } from './annotated.js';
-import { mapReferences, type BlockContent, type Frame } from './content.js';
+import { mapReferences, mapTimeline, type BlockContent, type Frame } from './content.js';
 import { blockMarkdown, type MarkdownContext } from './markdown.js';
 import { readAnchor, type Attrs, type Leaf, type LevelOpener } from './mdparse.js';
 import { WikiError } from './store.js';
@@ -240,6 +240,15 @@ export function planEdit(req: EditRequest): EditPlan {
       return t;
     }
   };
+  const readDate = (t: string) => {
+    if (!req.ctx.readDate) return t;
+    try {
+      return req.ctx.readDate(t);
+    } catch (e) {
+      problems.push(`A timeline’s date “${t}”: ${e instanceof Error ? e.message : String(e)}`);
+      return t;
+    }
+  };
   const items: Item[] = [];
   const framesAt: (readonly Frame[])[] = [];
   // The stored frames of each anchored item, for the containers of new blocks next to it.
@@ -280,7 +289,15 @@ export function planEdit(req: EditRequest): EditPlan {
         : newFrames(leaf, prevFrames, nextFrames);
       content = anchoredContent(leaf, { ...(leaf.attrs ?? {}), frames: f.frames }, f.depth);
     }
-    items.push({ uid: r.uid, content: mapReferences(content, resolve, (x) => x) });
+    // W5b.2 (ADR 0141): a timeline block's lanes name entities as mentions do, and its range is dates in words.
+    items.push({
+      uid: r.uid,
+      content: mapTimeline(
+        mapReferences(content, resolve, (x) => x),
+        resolve,
+        readDate,
+      ),
+    });
   }
   if (unresolved.size)
     problems.push(

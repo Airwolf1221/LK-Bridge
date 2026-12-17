@@ -7,61 +7,13 @@
  * A saved timeline has a permanent uid (`tl_…`) and a readable address (its slug, from its title; a renamed timeline's
  * earlier slugs still lead to it).
  */
-import * as z from 'zod';
 import { dateSpecSchema, type DateSpec } from './dates.js';
 import { slugify } from './ids.js';
 import { canonical, WikiError, type WikiStore } from './store.js';
 import type { LaneSpec } from './timeline-lanes.js';
+import { laneSpecSchema, TIMELINE_LANES_MAX } from './timeline-spec.js';
 
-const switchesSchema = z.record(
-  z
-    .string()
-    .regex(/^[a-z][a-z0-9_:]*$/)
-    .max(80),
-  z.boolean(),
-);
-
-export const laneQuerySchema = z
-  .object({
-    type: z.string().min(1).max(60).optional(),
-    species: z.string().min(1).max(200).optional(),
-    culture: z.string().min(1).max(200).optional(),
-    lifeState: z.string().min(1).max(200).optional(),
-    memberOf: z.string().min(1).max(300).optional(),
-    hideStubs: z.boolean().optional(),
-    text: z.string().min(1).max(200).optional(),
-  })
-  .strict();
-
-/** A lane as stored and as an operation gives it (src/wiki/timeline-lanes.ts). */
-export const laneSpecSchema = z.discriminatedUnion('kind', [
-  z
-    .object({
-      kind: z.literal('entity'),
-      entity: z.string().min(1).max(300),
-      rows: switchesSchema.optional(),
-    })
-    .strict(),
-  z
-    .object({
-      kind: z.literal('collection'),
-      collection: z.string().min(1).max(300),
-      rows: switchesSchema.optional(),
-    })
-    .strict(),
-  z.object({ kind: z.literal('query'), query: laneQuerySchema, rows: switchesSchema.optional() }).strict(),
-  z
-    .object({
-      kind: z.literal('all'),
-      type: z.string().min(1).max(60).optional(),
-      participant: z.string().min(1).max(300).optional(),
-      text: z.string().min(1).max(200).optional(),
-    })
-    .strict(),
-]);
-
-/** The most lanes a saved timeline holds. */
-export const TIMELINE_LANES_MAX = 20;
+export { laneQuerySchema, laneSpecSchema, TIMELINE_LANES_MAX } from './timeline-spec.js';
 
 /** A saved timeline's whole state, as each change keeps it. */
 export interface TimelineState {

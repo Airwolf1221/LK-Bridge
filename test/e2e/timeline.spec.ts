@@ -351,3 +351,63 @@ test('a frame of panning or zooming with the whole wiki’s lane: under 16 ms', 
   );
   expect(p95).toBeLessThan(16 * (Number(process.env.WIKI_PERF_MULTIPLIER ?? '1') || 1));
 });
+
+test('a timeline block in a document: drawn where it stands, read-only, and opened in Timelines', async ({
+  page,
+  request,
+}) => {
+  const problems = watch(page);
+  const r = await request.get(`${CONTROL}/wiki-timeline-block`);
+  expect(r.ok()).toBe(true);
+  const b = (await r.json()) as { document: string; saved: string; slug: string };
+  await signIn(page, `/ui/w/doc/${b.document}`);
+  const blocks = page.getByTestId('timeline-block');
+  await expect(blocks).toHaveCount(2);
+  // The saved timeline, by its title, and the block's own lane over its own range (the dates as written).
+  await expect(blocks.nth(0)).toContainText('The Ford in its years');
+  await expect(blocks.nth(0).getByTestId('timeline-mark').first()).toBeVisible();
+  await expect(blocks.nth(1).getByTestId('timeline-range')).toHaveText(/^5A 840 – 5A 85\d$/);
+  await expect(page.locator('figure.wiki-timeline figcaption')).toHaveText([
+    'The saved timeline',
+    'The siege years',
+  ]);
+  // Read-only: the axis sets no date, and the page's address is left as it was.
+  await expect(blocks.nth(1).getByTestId('timeline-axis')).toHaveAttribute('role', 'img');
+  await blocks.nth(1).getByRole('button', { name: 'Zoom in' }).click();
+  await page.waitForTimeout(600);
+  expect(page.url()).not.toMatch(/[?&](from|to|asOf)=/);
+  mkdirSync(SHOTS, { recursive: true });
+  await page.screenshot({ path: `${SHOTS}/timeline-block-desktop.png`, fullPage: true });
+  // “Open in Timelines”: the saved timeline's own page.
+  await blocks.nth(0).getByRole('link', { name: 'Open in Timelines' }).click();
+  await expect(page).toHaveURL(new RegExp(`/ui/w/timelines/${b.slug}`));
+  await expect(page.getByTestId('timeline-chart')).toBeVisible();
+  expect(problems).toEqual([]);
+});
+
+test('the owner inserts a timeline from the editor’s toolbar: the page’s entity, saved and drawn', async ({
+  page,
+  request,
+}) => {
+  const problems = watch(page);
+  const b = (await (await request.get(`${CONTROL}/wiki-timeline-block`)).json()) as { document: string };
+  await signIn(page, `/ui/w/doc/${b.document}`);
+  await expect(page.getByTestId('timeline-block')).toHaveCount(2);
+  await page.getByRole('button', { name: 'edit the whole document' }).click();
+  const editor = page.locator('.editor-surface .ProseMirror');
+  await expect(editor).toBeVisible();
+  // The blocks already there open in the editor as what they will draw.
+  await expect(editor.locator('figure.wiki-timeline')).toHaveCount(2);
+  await editor.getByText('Kael’s years at the Ford.').click();
+  await page.getByRole('button', { name: 'Insert a timeline' }).click();
+  const picker = page.getByTestId('timeline-picker');
+  await expect(picker.getByRole('button', { name: 'The Ford in its years' })).toBeVisible();
+  await picker.getByLabel('Caption').fill('Kael, all of it');
+  await picker.getByRole('button', { name: 'Kael Dorn’s own timeline' }).click();
+  await expect(editor.locator('figure.wiki-timeline')).toHaveCount(3);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await expect(page.getByTestId('timeline-block')).toHaveCount(3);
+  await expect(page.locator('figure.wiki-timeline figcaption').first()).toHaveText('Kael, all of it');
+  expect(problems).toEqual([]);
+});

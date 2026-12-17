@@ -97,6 +97,7 @@ export const registerWikiReview: Register = (api, ctx) => {
       project?: string;
       kind?: string;
       state?: string;
+      different?: string;
       offset?: string;
       limit?: string;
     };
@@ -109,6 +110,8 @@ export const registerWikiReview: Register = (api, ctx) => {
       const r = t.svc.findings(t.slug, {
         ...(q.kind ? { kind: q.kind as FindingKind } : {}),
         ...(q.state ? { state: q.state as 'open' | 'resolved' | 'dismissed' | 'all' } : {}),
+        // W5b.2 (ADR 0141): the pairs agents resolved as different events, still remembered (Review's list, with Reopen).
+        ...(q.different === '1' || q.different === 'true' ? { different: true } : {}),
         ...(q.offset ? { offset: Number(q.offset) } : {}),
         ...(q.limit ? { limit: Number(q.limit) } : {}),
       });
@@ -129,6 +132,24 @@ export const registerWikiReview: Register = (api, ctx) => {
       return {
         finding: f,
         message: `Dismissed ${uid}${f.reason ? ` (“${f.reason}”)` : ''}: it will not be raised again.`,
+      };
+    } catch (e) {
+      return wikiFail(e);
+    }
+  });
+
+  // W5b.2 (ADR 0141): the owner reopens a pair an agent resolved as different events; checked again at once.
+  api.post('/wiki/findings/:finding/reopen', (req) => {
+    const t = target(req.query as { project?: string });
+    const uid = (req.params as { finding: string }).finding;
+    try {
+      const f = t.svc.reopenFinding(t.slug, uid);
+      return {
+        finding: f,
+        message:
+          f.state === 'open'
+            ? `Reopened ${uid}: the two events are listed again as likely one.`
+            : `Reopened ${uid}, and checked again: the two events are no longer alike, so it is resolved.`,
       };
     } catch (e) {
       return wikiFail(e);

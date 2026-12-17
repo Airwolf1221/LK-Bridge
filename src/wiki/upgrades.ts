@@ -7,6 +7,7 @@
 import { DateProblem, rangeOf, type DateSpec } from './dates.js';
 import { recalculateContests } from './contests.js';
 import { Findings, type FindingRow } from './checks/findings.js';
+import { SameEvents } from './checks/same-event.js';
 import { recheckFindings, resolveDuplicateFindings } from './checks/recheck.js';
 import { mentionSyntaxFound } from './checks/live.js';
 import { overlapFindings, singleFieldFacts, undatedOverlapText } from './checks/overlaps.js';
@@ -695,6 +696,41 @@ export const IMAGE_TITLES_UNDATED: Upgrade = {
   },
 };
 
+/**
+ * W5b.2 (ADR 0141): the likely duplicate events already stored, each pair given a `same_event` finding, as the live
+ * check now raises at apply when an event gains or changes a date, name or participant. Nothing is merged: whether two
+ * are one event is for the agent (wiki_merge, or “different events: …”) or the owner. Logs the events examined, the
+ * pairs found (by why: similar names, the same date and a participant; and how many are a span's likely start or end)
+ * and the findings raised.
+ */
+export const STORED_SAME_EVENTS: Upgrade = {
+  name: 'w5b2-same-event-pairs',
+  words: 'likely duplicate events already stored found, each pair given a same_event finding (none merged)',
+  run(svc) {
+    const wikis = svc.db.prepare<[], { id: number }>('SELECT id FROM wikis ORDER BY id').all();
+    let events = 0;
+    let pairs = 0;
+    let names = 0;
+    let participant = 0;
+    let edges = 0;
+    let raised = 0;
+    for (const w of wikis) {
+      const s = new SameEvents(svc.store, w.id);
+      const found = s.allPairs();
+      events += s.dated();
+      for (const f of found) {
+        pairs++;
+        if (f.details?.why === 'names') names++;
+        else participant++;
+        if (f.details?.edge) edges++;
+      }
+      raised += new Findings(svc.store).reconcile(w.id, null, { kinds: [], items: new Set() }, found).raised
+        .length;
+    }
+    return { wikis: wikis.length, events, pairs, names, participant, edges, raised };
+  },
+};
+
 export const UPGRADES: Upgrade[] = [
   SPANS_FROM_TIMELINE_RANGES,
   CONTESTS_RECALCULATED,
@@ -716,6 +752,7 @@ export const UPGRADES: Upgrade[] = [
   ANCHOR_TEXT_REMOVED,
   IMAGE_TITLES_UNDATED,
   CALENDAR_SECONDS,
+  STORED_SAME_EVENTS,
 ];
 
 /** Runs each upgrade the file has not had yet, in order, each in its own transaction; returns those run now. */
