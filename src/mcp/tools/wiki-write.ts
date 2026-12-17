@@ -241,6 +241,9 @@ export function wikiWriteTools(
       ...(v.changes.length > CHANGES_SHOWN ? { more: v.changes.length - CHANGES_SHOWN } : {}),
       ...(Object.keys(r.refs).length ? { created: r.refs } : {}),
       ...(r.revert?.questions.length ? { questions: r.revert.questions } : {}),
+      // W4h (ADR 0147, FB-062): the questions the reverted revision asked: withdrawn, or kept because answered.
+      ...(r.revert?.withdrawn?.length ? { questionsWithdrawn: r.revert.withdrawn } : {}),
+      ...(r.revert?.notWithdrawn?.length ? { questionsKept: r.revert.notWithdrawn.map((q) => q.why) } : {}),
       revert: `wiki_revert ${r.revision} undoes it`,
     };
   };
@@ -331,15 +334,27 @@ export function wikiWriteTools(
    * an end that fell somewhere between the start and that date: as of a date after it the fact no longer holds; between,
    * it possibly does. Never the bound itself as the end. It needs the start.
    */
-  const endWords = (startText: string | null | undefined, endText: string | null | undefined) => {
+  const endWords = (
+    startText: string | null | undefined,
+    endText: string | null | undefined,
+    stored?: { fact: string; start: string | null },
+  ) => {
     const m = typeof endText === 'string' ? /^\s*(?:before|by|no later than)\s+(.+)$/iu.exec(endText) : null;
     if (!m) return endText;
-    if (typeof startText !== 'string')
+    // W4h (ADR 0147, FB-068): on an existing fact, a call that sends no start reads the end against the stored one.
+    const start = typeof startText === 'string' ? startText : stored?.start;
+    if (typeof start !== 'string')
       throw new WikiError(
         'INVALID',
-        `An end “${endText}” needs the start: it is read as ending somewhere between the start and ${m[1]}. Give start, or write the end as “between A and ${m[1]}”.`,
+        `An end “${endText}” needs the start${stored ? `, and ${stored.fact} has none` : ''}: it is read as ending somewhere between the start and ${m[1]}. Give start, or write the end as “between A and ${m[1]}”.`,
       );
-    return `between ${startText} and ${m[1]}`;
+    return `between ${start} and ${m[1]}`;
+  };
+  /** FB-068: the start an existing fact holds, in words (none for a new fact, or a draft's `$ref`). */
+  const storedStart = (c: Ctx, fact: string | undefined) => {
+    if (!fact || !/^f_/.test(fact)) return undefined;
+    const row = c.svc.store.fact(fact);
+    return { fact, start: row.start_date ? c.svc.factView(row).start : null };
   };
 
   const factOps = (c: Ctx, subject: string, facts: z.infer<typeof factArg>[], revision?: string) => {
@@ -351,7 +366,10 @@ export function wikiWriteTools(
         return [{ op: 'retract_fact', fact: f.fact, of: subject }];
       }
       const start = dateSpec(c, f.start);
-      const end = dateSpec(c, endWords(f.start, f.end));
+      const end = dateSpec(
+        c,
+        endWords(f.start, f.end, f.start === undefined ? storedStart(c, f.fact) : undefined),
+      );
       // W4c.6 (ADR 0127): a new unresolved point, recorded in the same revision and cited.
       const point = f.pointText ? freshRef(c, revision, 'point', taken) : undefined;
       const recorded = f.pointText
@@ -483,12 +501,17 @@ export function wikiWriteTools(
   });
 
   /** W4d.1 (ADR 0128, item 5): one-at-a-time facts left overlapping: a warning, never a refusal. */
-  const overlapsOf = (r: ApplyResult) =>
-    r.overlaps?.length
+  const overlapsOf = (r: ApplyResult) => ({
+    ...(r.overlaps?.length
       ? {
           overlapWarnings: r.overlaps.map((o) => ({ facts: o.facts, days: o.days, text: o.text })),
         }
-      : {};
+      : {}),
+    // W4h (ADR 0147, FB-060): a name whose words a longer name of the same call took, never a refusal.
+    ...(r.taken?.length
+      ? { namesTaken: r.taken.map((t) => `“${t.name}” in ${t.block}: taken by “${t.by}” in the same call`) }
+      : {}),
+  });
 
   /** W3b.2: after a split, the mentions and unlinked text that name the new entity, to link in a later edit. */
   const toLinkOf = (list: readonly SplitFollowUp[] | undefined) =>
@@ -656,8 +679,10 @@ export function wikiWriteTools(
     title: 'Edit a wiki document as annotated Markdown',
     access: 'write',
     description:
-      'Edits a document by sending back annotated Markdown as wiki_read gave it: one block, a run of blocks, a section (section: its heading) or the whole document (section: the document). Kept anchors are edits, blocks without one inserts, a new order moves, and in a section edit a left-out block is deleted. A mention names its entity by any name it has had; a name that means more than one entity, or none, is refused with the candidates (write the uid). Applied at once as a revision of its own unless revision is given. Cost: none (the wiki only).',
+      'Edits a document by sending back annotated Markdown as wiki_read gave it: one block, a run of blocks, a section (section: its heading) or the whole document (section: the document). Kept anchors are edits, blocks without one inserts, a new order moves, and in a section edit a left-out block is deleted. A mention names its entity by any name it has had; a name that means more than one entity, or none, is refused with the candidates (write the uid). To link names only, leave markdown out and give names with blocks. Applied at once as a revision of its own unless revision is given. Cost: none (the wiki only).',
     inputSchema: markdownEdit.extend({
+      // W4h (ADR 0147, FB-066): optional when names are given, so a call may only link names in place.
+      markdown: markdownEdit.shape.markdown.optional(),
       names: namesArg,
       summary: summaryArg,
       revision: revisionArg,
@@ -666,13 +691,29 @@ export function wikiWriteTools(
     annotations: WRITE_ANNOTATIONS,
     handler: (a, ctx) =>
       write(a, (c) => {
-        const plan = markdownOps(c, a, a.revision);
-        if (plan.ops.length === 0)
+        const names = nameOps(c, a.names, a.revision);
+        if (a.markdown === undefined) {
+          if (!names.length)
+            throw new WikiError(
+              'INVALID',
+              'Give markdown (the document’s blocks as wiki_read gave them), or names with blocks to link names in place.',
+            );
+          return { ...run(c, ctx, names, a), note: 'No Markdown: only the names were applied.' };
+        }
+        const plan = markdownOps(c, { ...a, markdown: a.markdown }, a.revision);
+        if (plan.ops.length === 0) {
+          if (!names.length)
+            return {
+              applied: false,
+              changes: [],
+              note: 'Nothing changed: the Markdown says what the document already says.',
+            };
+          // W4h (ADR 0147, FB-066): names are never dropped because the Markdown changed nothing.
           return {
-            applied: false,
-            changes: [],
-            note: 'Nothing changed: the Markdown says what the document already says.',
+            ...run(c, ctx, names, a),
+            note: 'The Markdown said what the document already says; the names were applied.',
           };
+        }
         return {
           planned: {
             edited: plan.edited.length,
@@ -681,7 +722,7 @@ export function wikiWriteTools(
             moved: plan.moved.length,
             unchanged: plan.unchanged,
           },
-          ...run(c, ctx, [...plan.ops, ...nameOps(c, a.names, a.revision)], a),
+          ...run(c, ctx, [...plan.ops, ...names], a),
         };
       }),
   });
@@ -1147,8 +1188,8 @@ export function wikiWriteTools(
     }),
     annotations: WRITE_ANNOTATIONS,
     handler: (a, ctx) =>
-      write(a, (c) =>
-        run(
+      write(a, (c) => {
+        const r = run(
           c,
           ctx,
           [
@@ -1163,8 +1204,15 @@ export function wikiWriteTools(
             },
           ],
           { revision: a.revision, summary: `Question: ${a.question.slice(0, 80)}` },
-        ),
-      ),
+        );
+        // W4h (ADR 0147, FB-062): what a revert does to a question, and no more.
+        return 'revert' in r
+          ? {
+              ...r,
+              revert: `wiki_revert ${r.revision} withdraws the question while it is open; once the owner has answered, a new question can correct it`,
+            }
+          : r;
+      }),
   });
 
   const ruling = defineTool({
@@ -1315,7 +1363,7 @@ export const WIKI_GUIDE: Record<string, string> = {
   markdown:
     'Read before you write: wiki_read gives annotated Markdown, each block after its anchor line <!-- b_… -->, which may carry the block’s attributes as JSON (containers, an image’s file, a shape). Edit by block (block: b_…) or by section (section: the heading, or the document for all of it), and send it back with the anchors kept: a kept anchor is an edit of that block (only if its words changed), a block without an anchor is new, a new order moves blocks, and in a section edit a block left out is deleted. Mentions: [[Entity name|words written]] or [[e_…|words]]; [[Name]] alone when the words are the name; |follow makes the words follow renames. A mention’s words are plain text: a mention inside another’s words, or two that overlap, is refused; never escape one. A name that means more than one entity, or none, is refused with the candidates: write the uid. Fact references {{f_…|value}} keep the fact; the value is regenerated. Containers are block quotes opened by > [!NOTE] (a callout; also INFO, WARNING, …), > **▸ Title** (an expand) or > **Secret**; a new block written inside one continues it. A table read by rows (<!-- b_… rows 3–40 of 900 -->) is edited by those rows only. A block read in parts by character cannot be edited from a part. An image: ![caption](e_… the image’s uid), a paragraph of its own (topic art). A timeline, on a line of its own: ::timeline {"timeline":"tl_…","caption":"…"} (a saved one) or {"lanes":["e:Name","all:type=person"],"from":"5A 800","to":"5A 900"}. A map likewise: ::map {"map":"e_…","caption":"…","date":"4A 300"} (topic maps).',
   names:
-    'Every named thing is its own entity. Each proper name in prose you add or change must be a mention ([[…]]) or resolved in the same revision, with names: [{name, entity}] (link it), {name, stub: type} (a new stub, linked; draw out a named figure this way) or {name, notEntity: reason} (a month, a title, a phrase; remembered for the wiki). A revision with a name still open is refused, listing each with the entities it might be; a preview lists them too. Only the names you add or change are asked about: a name already in the block’s words that you leave as it was is listed as information (alsoUnlinked), never refused, and a block whose mentions were only re-pointed (a fold-in, merge or redirect) is not changed prose. Candidates come best first, with type and why: the document’s subject, then what it mentions (Viceroy after HMS Viceroy), then others, images last; you choose. A possessive ends a name (Alvina Su’s name is two people), but one inside a name stays (Tarihm’s Honour). Ranks alone, document labels (Biography), adjectives (Tianluan) and Ages are not asked about. A new entity whose name is near an existing one is refused (say distinct: true if it really is another). After a split (a region rehomed into a new entity) the result’s toLink lists the mentions of the entity it left whose words name the new one, and the unlinked text naming it: link them in a later edit. To link a name already in blocks’ words, never resend them: names {name, entity, blocks: [b_…]} links it in place.',
+    'Every named thing is its own entity. Each proper name in prose you add or change must be a mention ([[…]]) or resolved in the same revision, with names: [{name, entity}] (link it), {name, stub: type} (a new stub, linked; draw out a named figure this way) or {name, notEntity: reason} (a month, a title, a phrase; remembered for the wiki). A revision with a name still open is refused, listing each with the entities it might be; a preview lists them too. Only the names you add or change are asked about: a name already in the block’s words that you leave as it was is listed as information (alsoUnlinked), never refused, and a block whose mentions were only re-pointed (a fold-in, merge or redirect) is not changed prose. Candidates come best first, with type and why: the document’s subject, then what it mentions (Viceroy after HMS Viceroy), then others, images last; you choose. A possessive ends a name (Alvina Su’s name is two people), but one inside a name stays (Tarihm’s Honour). Ranks alone, document labels (Biography), adjectives (Tianluan) and Ages are not asked about. A new entity whose name is near an existing one is refused (say distinct: true if it really is another). After a split (a region rehomed into a new entity) the result’s toLink lists the mentions of the entity it left whose words name the new one, and the unlinked text naming it: link them in a later edit. To link a name already in blocks’ words, never resend them: names {name, entity, blocks: [b_…]} links it in place (wiki_edit with no markdown), keeping its bold; a call’s longest names go first.',
   revisions:
     'wiki_revision open → add (operations or markdown edits; the other write tools take revision) → preview → apply. add checks each operation at once (field names, value kinds, refs) and adds nothing if one fails; remove or replace one by its number (index). show lists a draft’s operations in words. The high-level tools return the refs of what they create in the draft ($desert), and later calls may name it by that ref or by its name. preview says what would change in words, what depends on it, the uids apply will make, and whether it is housekeeping (formatting, whitespace, link targets or spelling only: decided by the wiki from what changed, never claimed). On a conflict (another change touched a block or fact the revision read) nothing is applied, in preview or apply: the error shows the block as it is now; re-read it and redo the edit. wiki_revert undoes a revision; reverting a revert is safe and brings entities back with their original uids. If a later revision is in the way, the result names it: revert it first, or both at once (together). If another writer made an entity your draft creates, remove what you no longer want (allowed while the draft fails; stillFails says what does) and replace the create_entity with use_entity {ref, entity}.',
   operations:
@@ -1329,9 +1377,9 @@ export const WIKI_GUIDE: Record<string, string> = {
   time: 'Dates are in the world’s calendar, at the precision known: “3A 91”, “Surion, 3A 91”, “Surion 17th, 3A 91”, or a day with its time, “Surion 17th, 3A 91, 14:30” (to the second, “14:30:15”); calendar_date reads and orders them (never assume the months’ order). Arkona’s day has 30 hours (0–29) of 60 minutes, each of 60 seconds; its year 716 days in 21 months; its week eight days. A time is shown only where one was given. A date that comes round is a recurring value: “every year on Azah 16th”, “every week on Naelia, 08:00–20:00”; its fact’s start and end say when it was kept. A span lasted from one date to another (“Surion 17th - 27th, 3A 91”: true throughout), while “between A and B” is one moment known only to fall between them. Every form the wiki shows a date in reads back as input: “c. 3A 91 (± 5 years)”, “unknown (by 3A 91)” or “by 3A 91”, “at <event>”, “after <event>”, “before <event>”. Write an event that lasted as a span, never as its beginning alone; a fact’s start and end are each one moment, and a birth or a death is a moment. An end known only to come before a date is end “before X”: it ended between start and X. A death may have an end, its resuscitation (end on the died fact), the last moment dead: from the next moment the death is still true, and undone. A life ends at its last death without one. Topic order: names in order, periods, overlaps, as-of.',
   // W4g (ADR 0136): split from time (each topic under 1,600 characters).
   order:
-    'A name others gave later (a posthumous regnal number) is retrospective (wiki_rename retrospective: true), never lived under; one recorded as lived under is marked so with wiki_set_facts (role retrospective), reopening the name it ended (end null). Values known in order but not dated: order_names {entity, field (default name; or any one-at-a-time field, a culture), names: [earliest … latest]}; no date is written, and an order the dates contradict is refused. The last not ended is current, earlier ones before it (possibly, at a past date: placed only by the order); names show formerly and also known as. An undated fact of a lifelong field (species, soul) holds for its subject’s whole life; any other undated fact holds at the present and possibly before (not dated: known only by the present). A period includes its end day: a fact that ends on Isar 1st holds that day, so a reign that ends as the next begins ends the day before. Two overlapping facts of a one-at-a-time property (a sovereign, a home port) are warned of in the preview and raised as an overlap finding at apply, never refused; the same value twice is named a duplicate: retract one. As of a date (wiki_entity asOf, wiki_as_of) each fact is true, possibly (its dates may or may not reach the date) or false, and nameAsOf is the name it lived under then.',
+    'A name others gave later (a posthumous regnal number) is retrospective (wiki_rename retrospective: true), never lived under; one recorded as lived under is marked so with wiki_set_facts (role retrospective), reopening the name it ended (end null). Values known in order but not dated: order_names {entity, field (default name; or any one-at-a-time field, a culture), names: [earliest … latest]}; no date is written, and an order the dates contradict is refused. Each by its words or fact uid (in a field of entities, also the entity’s uid). The last not ended is current, earlier ones before it (possibly, at a past date: placed only by the order); names show formerly and also known as. An undated fact of a lifelong field (species, soul) holds for its subject’s whole life; any other undated fact holds at the present and possibly before (not dated: known only by the present). A period includes its end day: a fact that ends on Isar 1st holds that day, so a reign that ends as the next begins ends the day before. Two overlapping facts of a one-at-a-time property (a sovereign, a home port) are warned of in the preview and raised as an overlap finding at apply, never refused; the same value twice is named a duplicate: retract one. As of a date (wiki_entity asOf, wiki_as_of) each fact is true, possibly (its dates may or may not reach the date) or false, and nameAsOf is the name it lived under then.',
   findings:
-    'Live checks run after each revision applies: a fact outside its subject’s life (lifespan), prose that contradicts an identity fact, or says someone was called a name not held at its clause’s date (prose; a later name may refer back), a deduction whose sources changed (deduction), a one-at-a-time field holding two values, or one twice, at once (overlap), a block holding mention syntax as text (mention: repair the mention), events that may be one (same_event: a pair, or an occasion, a day’s events with a participant in common, one finding; topic same-event), and a map feature that disagrees with dated facts (map: topic maps). Only an integrity failure refuses a revision; the rest leave it applied with findings (verified when it has none). wiki_findings lists them by entity, kind or revision: put one right with a revision and it closes on its own; only the owner dismisses one. wiki_open_questions lists the owner’s questions and answers (with the ruling an answer became). Answers not yet carried out are its state to_carry_out, oldest first: carry out exactly what each says and no further, citing the question (q_…) in each revision, then mark it (action mark). Before asking anything with wiki_ask, look for an answer already given about it (state answered). Unresolved points are not questions: wiki_entity lists an entity’s points.',
+    'Live checks run after each revision applies: a fact outside its subject’s life (lifespan), prose that contradicts an identity fact, or says someone was called a name not held at its clause’s date (prose; a later name may refer back), a deduction whose sources changed (deduction), a one-at-a-time field holding two values, or one twice, at once (overlap), a block holding mention syntax as text (mention: repair the mention), events that may be one (same_event: a pair, or an occasion, a day’s events with a participant in common, one finding; topic same-event), and a map feature that disagrees with dated facts (map: topic maps). Only an integrity failure refuses a revision; the rest leave it applied with findings (verified when it has none). wiki_findings lists them by entity, kind or revision: put one right with a revision and it closes on its own; only the owner dismisses one. wiki_open_questions lists the owner’s questions and answers (with the ruling an answer became). Answers not yet carried out are its state to_carry_out, oldest first: carry out exactly what each says and no further, citing the question (q_…) in each revision, then mark it (action mark). Before asking anything with wiki_ask, look for an answer already given about it (state answered). To withdraw your own wrongly worded question, revert the revision that asked it, then ask again. Unresolved points are not questions: wiki_entity lists an entity’s points.',
   workstreams:
     'A workstream is the hand-off between conversations: open one for a piece of work (wiki_workstream open, title), record each creative decision agreed in conversation (decide), and name it when you open a revision (wiki_revision open, workstream). show gives the next conversation its decisions and revisions, so it carries on rather than starts again. When its work is done, close it (close, with a hand-off summary: what was done, what is left, the last verified revision); reopen it on purpose to do more.',
   enrichment:

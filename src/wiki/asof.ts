@@ -155,8 +155,11 @@ function undated(
   noStart: boolean,
 ): Judgement | null {
   const life = ctx.life(f.subject_id);
-  if (life?.begin && q.hi <= life.begin.lo) return { truth: 'false' };
-  if (life?.end && q.lo >= life.end.hi) return { truth: 'false' };
+  // W4h (ADR 0147, FB-063): why an undated fact no longer (or not yet) holds, so a list of a life's facts can say it.
+  if (life?.begin && q.hi <= life.begin.lo)
+    return { truth: 'false', reason: `not dated: it holds from the ${life.words.begin}, after this date` };
+  if (life?.end && q.lo >= life.end.hi)
+    return { truth: 'false', reason: `not dated: it held until the ${life.words.end}, before this date` };
   // “unknown (by X)”: true from X, possibly before (the interval rule says so).
   if (!noStart) return null;
   // W4g (decision 4): placed only by an order: the last not ended is current, at the present; any past date is possible.

@@ -12,6 +12,7 @@ import {
   Fragment,
   Slice,
   type DOMOutputSpec,
+  type Mark,
   type Node as PMNode,
   type ResolvedPos,
   type Schema,
@@ -789,12 +790,20 @@ export function triggerAt(state: EditorState): Trigger | null {
   return null;
 }
 
+/** The marks a mention takes from the words around it: all but link (a mention is a link of its own) and code. */
+function mentionMarks(marks: readonly Mark[]): readonly Mark[] {
+  return marks.filter((m) => m.type.name !== 'link' && m.type.name !== 'code');
+}
+
 /** Replaces a trigger's words with a mention of an entity (the words written: the name chosen). */
 export function insertMention(t: Trigger, entity: string, words: string): Command {
   return (state, dispatch) => {
     if (dispatch) {
-      const node = state.schema.nodes.mention!.create({ entity, words, follow: false });
-      const tr = state.tr.replaceWith(t.from, t.to, [node, state.schema.text(' ')]);
+      // W4h.2 (FB-064): an @ or [[ typed inside a bold or italic run gives a mention with the marks active at the
+      // trigger (stored marks, or those at the cursor), and the space after it continues the run.
+      const marks = mentionMarks(state.storedMarks ?? state.selection.$from.marks());
+      const node = state.schema.nodes.mention!.create({ entity, words, follow: false }, null, marks);
+      const tr = state.tr.replaceWith(t.from, t.to, [node, state.schema.text(' ', marks)]);
       tr.setSelection(TextSelection.create(tr.doc, t.from + node.nodeSize + 1));
       dispatch(tr.scrollIntoView());
     }
@@ -823,7 +832,7 @@ export function linkName(
   entity: string,
 ): Transaction | null {
   const tr = state.tr;
-  const found: { from: number; to: number; words: string }[] = [];
+  const found: { from: number; to: number; words: string; marks: readonly Mark[] }[] = [];
   eachBlock(state.doc, (block, pos) => {
     if (!blocks.has(String(block.attrs.uid))) return;
     block.descendants((n, at) => {
@@ -834,7 +843,12 @@ export function linkName(
         const before = i === 0 ? '' : text[i - 1]!;
         const after = text[i + name.length] ?? '';
         if (!/[\p{L}\p{N}]/u.test(before) && !/[\p{L}\p{N}]/u.test(after))
-          found.push({ from: pos + 1 + at + i, to: pos + 1 + at + i + name.length, words: name });
+          found.push({
+            from: pos + 1 + at + i,
+            to: pos + 1 + at + i + name.length,
+            words: name,
+            marks: mentionMarks(n.marks),
+          });
         i = text.indexOf(name, i + name.length);
       }
     });
@@ -844,7 +858,8 @@ export function linkName(
     tr.replaceWith(
       f.from,
       f.to,
-      state.schema.nodes.mention!.create({ entity, words: f.words, follow: false }),
+      // W4h.2 (FB-064): the mention keeps the marks of the words it replaces (a bold name linked stays bold).
+      state.schema.nodes.mention!.create({ entity, words: f.words, follow: false }, null, f.marks),
     );
   return tr;
 }

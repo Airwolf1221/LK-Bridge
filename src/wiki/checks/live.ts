@@ -22,16 +22,27 @@
 import { judgeInterval } from '../asof.js';
 import { describeDate, POS_MAX, POS_MIN, type DateSpec, type Range } from '../dates.js';
 import { cleanTextDate } from '../import/dates.js';
-import { mapRuns, referencesOf, runsOf, type BlockContent, type Inline } from '../content.js';
+import {
+  mapRuns,
+  MARKS,
+  referencesOf,
+  runsOf,
+  type BlockContent,
+  type Inline,
+  type MentionMark,
+} from '../content.js';
 import { WikiError, type BlockState, type FactRow, type ItemKind, type WikiStore } from '../store.js';
 import { RETIRED_FINDING_REASON, type Found, type FindingKind } from './findings.js';
+import { nameOrder } from '../name-order.js';
 import {
   bareName,
+  foldTypography,
   NameDictionary,
   nameContext,
   namesIn,
   normName,
   stripPossessive,
+  TYPOGRAPHIC_CLASS,
   type NameContext,
   type NameHit,
   type NamedEntity,
@@ -439,7 +450,10 @@ export function checkLifeSpans(
         .get(f.subject_id);
       const ex = spans.existence(f.value_entity);
       if (!date || !ex) continue;
-      const j = LifeSpans.judge({ lo: date.value_lo!, hi: date.value_hi! }, ex);
+      // W4h (ADR 0147, FB-061): a participation with its own start or end is judged by those (“kingdom from 4A 30”,
+      // the day it was founded), not by the event's whole span; without them, by the event's span.
+      const own = participation(f, { lo: date.value_lo!, hi: date.value_hi! });
+      const j = LifeSpans.judge(own.range, ex);
       if (!j) continue;
       const word = j.side === 'before' ? ex.words.begin : ex.words.end;
       const when =
@@ -451,7 +465,7 @@ export function checkLifeSpans(
         key: `lifespan:${f.uid}:${j.side}`,
         entity: f.value_entity,
         item: { kind: 'fact', id: f.id },
-        text: `${name(f.value_entity)} takes part in ${name(f.subject_id)} (${spansSay(store, wikiId, date.value_date)}), ${truthWords(j.truth)} ${when}.${j.bound.unresolved ? ` That date is unresolved (${j.bound.unresolved}).` : ''}`,
+        text: `${name(f.value_entity)} takes part in ${name(f.subject_id)} (${own.own ? participationSays(store, wikiId, f) : spansSay(store, wikiId, date.value_date)}), ${truthWords(j.truth)} ${when}.${j.bound.unresolved ? ` That date is unresolved (${j.bound.unresolved}).` : ''}`,
         details: {
           truth: j.truth,
           side: j.side,
@@ -484,6 +498,25 @@ export function checkLifeSpans(
     });
   }
   return { found, examined };
+}
+
+/**
+ * W4h (ADR 0147, FB-061): when a participant takes part: the participant fact's own start and end where it gives them
+ * (a known date, not an open end), the event's span for the rest.
+ */
+export function participation(f: FactRow, event: Range): { range: Range; own: boolean } {
+  const start = f.start_date !== null && f.start_lo !== POS_MIN && f.start_lo !== POS_MAX;
+  const end = f.end_date !== null && f.end_hi !== POS_MAX && f.end_hi !== POS_MIN;
+  if (!start && !end) return { range: event, own: false };
+  const lo = start ? f.start_lo : event.lo;
+  const hi = end ? f.end_hi : event.hi;
+  return { range: { lo, hi: Math.max(lo, hi) }, own: true };
+}
+
+function participationSays(store: WikiStore, wikiId: number, f: FactRow): string {
+  const from = f.start_date !== null && f.start_lo !== POS_MIN ? spansSay(store, wikiId, f.start_date) : null;
+  const to = f.end_date !== null && f.end_hi !== POS_MAX ? spansSay(store, wikiId, f.end_date) : null;
+  return from && to ? `from ${from} to ${to}` : from ? `from ${from}` : `until ${to}`;
 }
 
 const truthWords = (t: 'false' | 'possibly' | 'unresolved') =>
@@ -604,6 +637,7 @@ export function vocabulary(
       .prepare<[number, string], { value_text: string; entity: number | null }>(
         `SELECT DISTINCT COALESCE(f.value_text, v.display_name) AS value_text, f.value_entity AS entity
            FROM facts f LEFT JOIN entities v ON v.id = f.value_entity
+           JOIN entities s ON s.id = f.subject_id AND s.deleted = 0
           WHERE f.wiki_id = ? AND f.property = ? AND f.deleted = 0 AND COALESCE(f.value_text, v.display_name) IS NOT NULL`,
       )
       .all(wikiId, property)) {
@@ -792,6 +826,10 @@ const CLAUSE_WORDS = new Set(
   'and but or nor while whereas although though because when whenever unless which who whom whose where that if yet so'.split(
     ' ',
   ),
+);
+/** W4h (ADR 0147): the clause words that open a subordinate clause, whose date dates its own event only. */
+const SUBORDINATE = new Set(
+  'while whereas although though because when whenever unless which who whom whose where if'.split(' '),
 );
 /** Punctuation that ends a clause. */
 const CLAUSE_MARKS = new Set([
@@ -1110,6 +1148,7 @@ export function checkProse(
   const datesRe = proseDateRegex(store, wikiId);
   const eraYear = eraYearRegex(store, wikiId);
   const claims = new Set<string>();
+  const owners = new Map<number, OwnNames | null>();
   for (const blockId of blocks) {
     const b = store.block(blockId);
     if (b.deleted) continue;
@@ -1121,11 +1160,13 @@ export function checkProse(
       content.type === 'map'
     )
       continue;
+    const own = owners.get(b.document_id) ?? ownNamesOf(store, b.document_id);
+    owners.set(b.document_id, own);
     for (const run of runsOf(content))
       for (const s of proseSentences(store, run, datesRe)) {
         // W3b.2: a reference to an entity that stands for a value is that value, not a subject: a mention always; a name
         // in plain words only when the words are themselves one of the vocabulary's phrases (else they are just words).
-        const toks = withNameRefs(s.toks, dict).map((x): Tok => {
+        const toks = withNameRefs(s.toks, dict, own).map((x): Tok => {
           if (x.t !== 'ref') return x;
           const list = vocab.entities.get(x.entity);
           if (!list) return x;
@@ -1149,6 +1190,22 @@ export function checkProse(
         const clauseAt = (k: number) =>
           clauses.find(([f, t]) => k >= f && k < t) ?? ([k, k + 1] as [number, number]);
         /**
+         * W4h (ADR 0147, FB-059): the sentence's one date, lent to a clause with none of its own, unless it stands in a
+         * subordinate clause (“when appointing her Flame Prophet in 4A 47”): that date is its own clause's event's.
+         */
+        const lone = (() => {
+          if (dated.size !== 1) return null;
+          const [k, d] = [...dated.entries()][0]!;
+          const [from] = clauseAt(k);
+          const opener = toks[from - 1];
+          return opener?.t === 'word' && SUBORDINATE.has(opener.norm) ? null : d;
+        })();
+        /** A date within the clause itself, the first; never lent. */
+        const dateInClause = ([from, to]: [number, number]) => {
+          for (let j = from; j < to; j++) if (dated.has(j)) return dated.get(j)!;
+          return null;
+        };
+        /**
          * The date a claim at `k` is about. W4g (ADR 0136, FB-049): the date of its own clause, the nearest before it in
          * the clause, else one later in it; a clause with no date of its own takes the sentence's date only when the
          * sentence has just one (“The Kingdom … emerged in 2A 60,000; Tianlong founded the Jade Empire … on Camue 33rd,
@@ -1158,7 +1215,7 @@ export function checkProse(
           const [from, to] = clauseAt(k);
           for (let j = k - 1; j >= from; j--) if (dated.has(j)) return dated.get(j)!;
           for (let j = k + 1; j < to; j++) if (dated.has(j)) return dated.get(j)!;
-          return dated.size === 1 ? [...dated.values()][0]! : null;
+          return lone;
         };
         /** W4g: a naming clause's date, the one nearest the naming words in their clause (“named Koharu in 4A 175”). */
         const nearestDate = (k: number) => {
@@ -1172,7 +1229,7 @@ export function checkProse(
               gap = Math.abs(j - k);
             }
           }
-          return best ?? (dated.size === 1 ? [...dated.values()][0]! : null);
+          return best ?? lone;
         };
         const wordsIn = ([f, t]: [number, number]) =>
           toks.slice(f, t).filter((x): x is Extract<Tok, { t: 'word' }> => x.t === 'word');
@@ -1218,24 +1275,28 @@ export function checkProse(
             const when = date ? date.range : early ? birth : null;
             if (early && !when) continue;
             const whenWords = date ? ` in ${date.text}` : early ? ' at the beginning of that life' : '';
-            for (const { property, value } of hit.list) {
+            // W4h (ADR 0147, FB-067): the word is compared with every identity field whose vocabulary holds it (a
+            // culture's or a species' name or alias, entity or text). It agrees when it matches any of the subject's
+            // values for any of those fields at that date (“her Therian daughter”: Therian is her race, whatever else
+            // the word also names), and a field the subject has no value for cannot show it wrong. Only a word that
+            // agrees with none, where every field it names has a value, raises.
+            const truth = (r: FactRow) => {
+              const j = judgeInterval(r, when!);
+              return j === 'true' && r.status !== 'established' ? 'possibly' : j;
+            };
+            const judged = hit.list.map(({ property, value }) => {
               const all = identityOf(ref.entity).values.get(property) ?? [];
-              if (!all.length) continue;
               const same = (v: { value: string }) => sameValue(v.value, value, vocab, property);
-              let theirs: typeof all;
-              if (when) {
-                // A fact possibly holding then (or not established) never contradicts; one that may hold then and
-                // agrees settles it.
-                const truth = (r: FactRow) => {
-                  const j = judgeInterval(r, when);
-                  return j === 'true' && r.status !== 'established' ? 'possibly' : j;
-                };
-                if (all.some((v) => truth(v.row) !== 'false' && same(v))) continue;
-                theirs = all.filter((v) => truth(v.row) === 'true');
-              } else {
-                if (all.some(same)) continue;
-                theirs = all.filter((v) => v.row.status === 'established');
-              }
+              // A fact possibly holding then (or not established) never contradicts; one that may hold then and
+              // agrees settles it.
+              const agrees = when ? all.some((v) => truth(v.row) !== 'false' && same(v)) : all.some(same);
+              const theirs = when
+                ? all.filter((v) => truth(v.row) === 'true')
+                : all.filter((v) => v.row.status === 'established');
+              return { property, value, all, agrees, theirs };
+            });
+            if (judged.some((j) => j.agrees || !j.all.length)) continue;
+            for (const { property, value, theirs } of judged) {
               if (!theirs.length) continue;
               const name = whoIs(store, ref.entity);
               // W4d.1 (ADR 0128, item 3; BR-026): one finding for one claim, however many values its words stand for.
@@ -1283,16 +1344,47 @@ export function checkProse(
           )
             continue;
           if (cue !== 'born' && words.some((w) => EARLY_NAMING.has(w.norm))) continue;
-          const own = nearestDate(cue === 'as-then' ? k : clause[0]);
-          const birth = cue === 'born' && !own ? identityOf(ref.entity).birth : null;
-          const date = own ?? (birth ? { text: 'birth', range: birth } : null);
-          if (!date) continue;
           const { names: mine, held } = identityOf(ref.entity);
           // ADR 0114, amended in W4c: only words equal to a name held at another time, and matching nothing held at
           // the date (a name, alias, given name or surname, or a whole-word part of a name; possessives aside).
           const written = normName(withoutPossessive(ref.words));
           const used = mine.filter((n) => n.norm === written);
           if (!used.length) continue;
+          // W4h (ADR 0147, FB-059): “born X” says X was the name at birth, so it is judged at birth, never by another
+          // clause's date (“Soraya, born Takamori Ayame, … when appointing her Flame Prophet in 4A 47”). A name the
+          // order puts first is a birth name. With no birth date, only a date in the naming's own clause stands in;
+          // without either, it is raised only when the order puts another name first.
+          let birth: Range | null = null;
+          let own: { text: string; range: Range } | null;
+          if (cue === 'born') {
+            const order = nameOrder(store.db, personOf(store, ref.entity));
+            const first = order.ordered ? order.sequence[0] : undefined;
+            const placedFirst = first && order.standing.get(first.id) !== 'aka' ? first : null;
+            if (placedFirst && normName(placedFirst.value_text ?? '') === written) continue;
+            birth = identityOf(ref.entity).birth;
+            own = birth ? null : dateInClause(clause);
+            if (!birth && !own) {
+              if (!placedFirst || !placedFirst.value_text) continue;
+              const name = whoIs(store, ref.entity);
+              found.push({
+                kind: 'prose',
+                key: `prose:${b.uid}:${store.uidOf('entity', ref.entity)}:name:${normName(ref.words)}:birth`,
+                entity: ref.entity,
+                item: { kind: 'block', id: b.id },
+                text: `“${clip(s.text)}” says ${name} was born “${ref.words}”, but ${name}’s names in order begin with “${placedFirst.value_text}” (${placedFirst.uid}).`,
+                details: {
+                  sentence: s.text,
+                  block: b.uid,
+                  written: ref.words,
+                  date: 'birth',
+                  then: [placedFirst.value_text],
+                },
+              });
+              continue;
+            }
+          } else own = nearestDate(cue === 'as-then' ? k : clause[0]);
+          const date = own ?? (birth ? { text: 'birth', range: birth } : null);
+          if (!date) continue;
           const at = (f: FactRow) => (f.role === RETROSPECTIVE ? 'true' : judgeInterval(f, date.range));
           if (heldAt(held, written, at)) continue;
           const then = mine.filter((n) => at(n.fact) === 'true');
@@ -1340,12 +1432,27 @@ function sameValue(theirs: string, written: string, vocab: Vocabulary, property:
 /**
  * References by name: a capitalised run that only one entity bears becomes a reference token. A possessive ends a name
  * (“Alvina Su’s” is Alvina, then Su’s: never one name across it).
+ *
+ * W4h (ADR 0147, FB-071): the longest name written is the one read. A run may hold lower-case particles and end on a
+ * word like “al-Rimali” (“Salma al-Rimali”, “Soraya bint al-Noor”); a shorter name inside a longer written one is never
+ * read alone (“Salma” within “Salma al-Rimali”, though no entity is called that). On an entity's own document a name it
+ * holds is that entity first; words that still name several entities, with nothing to prefer one, are no reference.
  */
-function withNameRefs(toks: Tok[], dict: NameDictionary): Tok[] {
+function withNameRefs(toks: Tok[], dict: NameDictionary, own: OwnNames | null = null): Tok[] {
   const out: Tok[] = [];
   let i = 0;
   const cap = (t: Tok | undefined): t is Extract<Tok, { t: 'word' }> =>
     t?.t === 'word' && /^\p{Lu}/u.test(t.text);
+  /** A word that may end a name: capitalised, or holding a capital after a particle (“al-Rimali”). */
+  const ends = (t: Tok | undefined): t is Extract<Tok, { t: 'word' }> =>
+    t?.t === 'word' && (/^\p{Lu}/u.test(t.text) || NAME_TAIL.test(t.text));
+  /** The words at `k` carry a written name on: a prefixed name word, or a particle before one. */
+  const continues = (k: number): boolean => {
+    const t = toks[k];
+    if (t?.t !== 'word') return false;
+    if (NAME_TAIL.test(t.text)) return true;
+    return NAME_PARTICLES.has(t.norm) && ends(toks[k + 1]);
+  };
   while (i < toks.length) {
     const t = toks[i]!;
     if (!cap(t)) {
@@ -1355,19 +1462,25 @@ function withNameRefs(toks: Tok[], dict: NameDictionary): Tok[] {
     }
     let matched = 0;
     let who: NamedEntity[] = [];
-    for (let n = Math.min(5, toks.length - i); n >= 1; n--) {
+    for (let n = Math.min(6, toks.length - i); n >= 1; n--) {
       const span = toks.slice(i, i + n);
-      if (!span.every((x) => x.t === 'word') || !cap(span[span.length - 1])) continue;
+      if (!span.every((x) => x.t === 'word') || !ends(span[span.length - 1])) continue;
       if (span.slice(0, -1).some((x) => (x as { poss?: boolean }).poss)) continue;
       const raw = span.map((x) => (x as { text: string }).text).join(' ');
-      const named = dict.lookup(raw);
+      let named = dict.lookup(raw);
+      if (own && own.holds(normName(raw))) named = [{ id: own.id, uid: own.uid, type: own.type, name: raw }];
       if (named.length) {
         matched = n;
         who = named;
         break;
       }
     }
-    if (matched && who.length === 1) {
+    // A shorter name inside a longer written one that names nothing (or not one entity): never read alone.
+    const longer =
+      matched > 0 && !(toks[i + matched - 1] as { poss?: boolean }).poss && continues(i + matched);
+    if (matched && who.length > 1 && own && who.some((e) => e.id === own.id))
+      who = who.filter((e) => e.id === own.id);
+    if (matched && who.length === 1 && !longer) {
       const span = toks.slice(i, i + matched) as Extract<Tok, { t: 'word' }>[];
       const raw = span.map((x) => x.text).join(' ');
       out.push({
@@ -1379,9 +1492,10 @@ function withNameRefs(toks: Tok[], dict: NameDictionary): Tok[] {
       });
       i += matched;
     } else if (matched) {
-      // A name several entities share: no reference (never guessed), and its words are not vocabulary.
+      // A name several entities share, or part of a longer name: no reference (never guessed), and not vocabulary.
       out.push({ t: 'gap', p: ',' });
       i += matched;
+      while (continues(i)) i++;
     } else {
       out.push(t);
       i++;
@@ -1389,6 +1503,47 @@ function withNameRefs(toks: Tok[], dict: NameDictionary): Tok[] {
   }
   return out;
 }
+
+/** A name word written with its particle (“al-Rimali”, “ibn-Rashid”): it carries the name before it on. */
+const NAME_TAIL = /^\p{Ll}+[-‐']\p{Lu}/u;
+/** Lower-case particles inside a written name (“bint”, “von”); “of” is left out, as English uses it plainly. */
+const NAME_PARTICLES = new Set(
+  'al el ul bint ibn bin binti abu umm von van der den de del della di da du'.split(' '),
+);
+
+/** W4h (ADR 0147, FB-071): the entity whose own document a block is on, and the names it holds. */
+interface OwnNames {
+  readonly id: number;
+  readonly uid: string;
+  readonly type: string;
+  holds(norm: string): boolean;
+}
+
+/** The entity a document is about (its person, for a life), with every name, alias, given name and surname it holds. */
+function ownNamesOf(store: WikiStore, documentId: number): OwnNames | null {
+  const d = store.db
+    .prepare<[number], { entity_id: number | null }>('SELECT entity_id FROM documents WHERE id = ?')
+    .get(documentId);
+  if (!d || d.entity_id === null) return null;
+  const e = store.entity(d.entity_id);
+  const person = e.person_id !== null ? store.entity(e.person_id) : e;
+  const norms = new Set<string>();
+  for (const s of selves(store, person.id))
+    for (const { value_text, property } of store.db
+      .prepare<[number], { value_text: string | null; property: string }>(
+        "SELECT value_text, property FROM facts WHERE subject_id = ? AND deleted = 0 AND property IN ('name', 'alias', 'given_name', 'surname')",
+      )
+      .all(s)) {
+      if (!value_text) continue;
+      const n = normName(value_text);
+      norms.add(n);
+      // A person's name's capitalised words are names it holds (“Salma” of Salma al-Rimali).
+      if (property === 'name' && PEOPLE_TYPES.has(person.type_key))
+        for (const w of value_text.split(/\s+/u)) if (/^\p{Lu}/u.test(w)) norms.add(normName(w));
+    }
+  return { id: person.id, uid: person.uid, type: person.type_key, holds: (n) => norms.has(n) };
+}
+const PEOPLE_TYPES = new Set(['character', 'incarnation']);
 
 /** The dates a sentence may write: a day of a month (with or without its year), a month and year, or a year. */
 function proseDateRegex(store: WikiStore, wikiId: number): RegExp | null {
@@ -1942,12 +2097,15 @@ export function linkNames(
 ): BlockContent {
   const names = [...links.keys()].sort((a, b) => b.length - a.length);
   if (!names.length) return content;
-  // W4d.2 (BR-017): a name matches written with a possessive inside it or without, either apostrophe.
+  // W4d.2 (BR-017): a name matches written with a possessive inside it or without, either apostrophe. W4h (ADR 0147,
+  // FB-058): any apostrophe, dash or space of the typographic fold matches any other; the prose keeps its own.
+  const APOS = TYPOGRAPHIC_CLASS["'"]!;
   const esc = (s: string) =>
-    s
+    foldTypography(s)
       .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-      .replace(/['’]/g, "['’]")
-      .replace(/ /g, "(?:['’]s)?\\s+");
+      .replace(/'/g, APOS)
+      .replace(/-/g, TYPOGRAPHIC_CLASS['-']!)
+      .replace(/ /g, `(?:${APOS}s)?\\s+`);
   const re = new RegExp(`(?<![\\p{L}\\p{N}])(?:${names.map(esc).join('|')})(?![\\p{L}\\p{N}])`, 'gu');
   type Text = Extract<Inline, { type: 'text' }>;
   /** A stretch of plain text inlines (no link): a name may cross their marks (“Mehrana **al-Khalid**”). */
@@ -1978,7 +2136,13 @@ export function linkNames(
       const to = key ? links.get(key) : undefined;
       if (!to) continue;
       out.push(...slice(last, m.index));
-      out.push({ type: 'mention', entity: to.entity, words: m[0] });
+      // W4h (ADR 0147, FB-064): the mention carries the marks every one of its words had (“**Mehrana al-Azraq**”,
+      // the start of a bold run, a whole one); the run's other words keep theirs.
+      const pieces = slice(m.index, m.index + m[0].length) as Text[];
+      const marks = MARKS.filter(
+        (k): k is MentionMark => k !== 'code' && pieces.every((x) => (x.marks ?? []).includes(k)),
+      );
+      out.push({ type: 'mention', entity: to.entity, words: m[0], ...(marks.length ? { marks } : {}) });
       last = m.index + m[0].length;
     }
     if (last === 0) return parts;

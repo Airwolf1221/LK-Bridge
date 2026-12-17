@@ -99,7 +99,8 @@ it('carries every finding of an imported wiki forward, and then takes the new ki
   for (const f of readdirSync(wikiMigrationsDir()).filter((f) => /^\d{4}_.*\.sql$/.test(f) && f < '0032'))
     copyFileSync(join(wikiMigrationsDir(), f), join(through, f));
   const r = runMigrations(db, through);
-  expect(r.applied).toEqual([expect.stringMatching(/^0031/)]);
+  // W4h (ADR 0147): and 0029, newer than the frozen world (a table of its own, empty).
+  expect(r.applied).toEqual([expect.stringMatching(/^0029/), expect.stringMatching(/^0031/)]);
   expect(all('findings')).toEqual(findings);
   expect(all('finding_revisions')).toEqual(links);
   expect(all('sweep_reviews')).toEqual(reviews);

@@ -5,7 +5,7 @@
  * them. Then the pass runs under its new name although the old one is recorded, marks the cited answer, logs its time,
  * and running it again does nothing more. Nothing needs a re-import; `findings` is not rebuilt.
  */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, it } from 'vitest';
@@ -32,6 +32,12 @@ it('adds the history’s indexes to a wiki as Arkona holds it, and the renamed p
   const applied = db.prepare<[], { version: string }>('SELECT version FROM schema_migrations').all();
   expect(applied.some((m) => m.version.startsWith('0031'))).toBe(true);
   expect(applied.some((m) => m.version.startsWith('0028'))).toBe(false);
+  // W4h (ADR 0147): today's code reads question_withdrawals (0029, newer than the frozen world): applied first.
+  const withdrawals = join(dir, 'w4h');
+  mkdirSync(withdrawals);
+  for (const f of readdirSync(wikiMigrationsDir()).filter((f) => f.startsWith('0029_')))
+    copyFileSync(join(wikiMigrationsDir(), f), join(withdrawals, f));
+  runMigrations(db, withdrawals);
   const svc = new WikiService(db);
   const subject = db
     .prepare<[], { uid: string }>(

@@ -161,41 +161,50 @@ function runMd(run: readonly Inline[], ctx: MarkdownContext, mode: Mode, brk: st
     const i = stack.findIndex((o) => o.m === 'link');
     if (i >= 0) closeTo(i);
   };
+  /** The marks an inline carries (a mention's too: W4h, ADR 0147). */
+  const marksOf = (x: Inline): readonly Mark[] =>
+    x.type === 'text' ? (x.marks ?? []) : x.type === 'mention' ? (x.marks ?? []) : [];
+  /** Opens and closes marks so that exactly `want` stand open (a link outermost). */
+  const openMarks = (idx: number, marks: readonly Mark[], href: string | undefined) => {
+    const plain = marks.filter((m): m is Exclude<Mark, 'code'> => m !== 'code');
+    // How long each mark lasts from here (marks that last longer open first, so fewer are closed and reopened).
+    const lasts = (m: Mark) => {
+      let n = 0;
+      for (let j = idx; j < run.length; j++) {
+        const x = run[j]!;
+        if (x.type === 'fact') continue;
+        if (!marksOf(x).includes(m)) break;
+        n++;
+      }
+      return n;
+    };
+    const want: Opened[] = [
+      ...(href ? [{ m: 'link' as const, href }] : []),
+      ...[...new Set(plain)]
+        .sort((a, b) => lasts(b) - lasts(a) || MARKS.indexOf(a) - MARKS.indexOf(b))
+        .map((m) => ({ m })),
+    ];
+    let keep = 0;
+    while (keep < stack.length && want.some((w) => same(w, stack[keep]!))) keep++;
+    // A link always sits outermost: a mark kept open outside a new link is closed first.
+    if (href && keep > 0 && stack[0]!.m !== 'link') keep = 0;
+    closeTo(keep);
+    for (const w of want)
+      if (!stack.some((s) => same(s, w))) {
+        pieces.push({ k: 'open', o: w });
+        stack.push(w);
+      }
+  };
   run.forEach((i, idx) => {
     if (i.type === 'text') {
-      const marks = (i.marks ?? []).filter((m): m is Exclude<Mark, 'code'> => m !== 'code');
-      // How long each mark lasts from here (marks that last longer open first, so fewer are closed and reopened).
-      const lasts = (m: Mark) => {
-        let n = 0;
-        for (let j = idx; j < run.length; j++) {
-          const x = run[j]!;
-          if (x.type !== 'text') continue;
-          if (!(x.marks ?? []).includes(m)) break;
-          n++;
-        }
-        return n;
-      };
-      const want: Opened[] = [
-        ...(i.href ? [{ m: 'link' as const, href: i.href }] : []),
-        ...[...new Set(marks)]
-          .sort((a, b) => lasts(b) - lasts(a) || MARKS.indexOf(a) - MARKS.indexOf(b))
-          .map((m) => ({ m })),
-      ];
-      let keep = 0;
-      while (keep < stack.length && want.some((w) => same(w, stack[keep]!))) keep++;
-      // A link always sits outermost: a mark kept open outside a new link is closed first.
-      if (i.href && keep > 0 && stack[0]!.m !== 'link') keep = 0;
-      closeTo(keep);
-      for (const w of want)
-        if (!stack.some((s) => same(s, w))) {
-          pieces.push({ k: 'open', o: w });
-          stack.push(w);
-        }
+      openMarks(idx, i.marks ?? [], i.href);
       pieces.push({ k: 'text', s: i.text, code: (i.marks ?? []).includes('code') });
       return;
     }
-    // A break closes every mark (a closer at the start of the next line would not close); a mention closes a link.
+    // A break closes every mark (a closer at the start of the next line would not close); a mention closes a link
+    // and stands inside the marks it carries (W4h, ADR 0147: “**[[Mehrana al-Azraq]]**”).
     if (i.type === 'break') closeTo(0);
+    else if (i.type === 'mention') openMarks(idx, i.marks ?? [], undefined);
     else closeLink();
     if (i.type === 'break') pieces.push({ k: 'raw', s: brk, br: true, next: run[idx + 1] });
     else if (i.type === 'mention') {

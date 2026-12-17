@@ -14,7 +14,7 @@ import { ShadowSync, type ShadowSyncOptions } from './import/sync.js';
 import { BridgeReader, openBridgeReadOnly } from './import/source.js';
 import type { WikiService } from './service.js';
 import { markPrimary, shadowRefusal, type WikiMode } from './mode.js';
-import { WikiError } from './store.js';
+import { NOT_WITHDRAWN, WikiError } from './store.js';
 import { startupPasses } from './startup.js';
 import { Thumbnails } from './images/thumbs.js';
 import { ArtImports, DEFAULT_ART_LIMITS, type ArtImportLimits } from './images/art-import.js';
@@ -192,7 +192,7 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
               openPoints: n("SELECT COUNT(*) AS n FROM points WHERE state = 'open'"),
               settledPoints: n("SELECT COUNT(*) AS n FROM points WHERE state = 'settled'"),
               openQuestions: n(
-                "SELECT COUNT(*) AS n FROM questions WHERE state = 'open' AND became_point IS NULL",
+                `SELECT COUNT(*) AS n FROM questions q WHERE state = 'open' AND became_point IS NULL AND ${NOT_WITHDRAWN}`,
               ),
             },
             'wiki: unresolved points and questions (the import’s unresolved material became points)',

@@ -25,6 +25,7 @@
 import * as z from 'zod';
 import { dateSpecSchema, describeDate, type DateSpec, type WikiCalendar } from './dates.js';
 import type { Db } from '../db/open.js';
+import { NOT_WITHDRAWN } from './store.js';
 
 export const NARRATIVE_ROLES = ['story', 'act', 'plan', 'chapter', 'lifeMap'] as const;
 export type NarrativeRole = (typeof NARRATIVE_ROLES)[number];
@@ -211,7 +212,7 @@ export function documentQuestions(
   return db
     .prepare<[number], { uid: string; text: string; state: 'open' | 'answered'; answer: string | null }>(
       `SELECT q.uid, q.text, q.state, q.answer FROM question_items i JOIN questions q ON q.id = i.question_id
-        WHERE i.item_kind = 'document' AND i.item_id = ? AND q.became_point IS NULL ORDER BY q.id`,
+        WHERE i.item_kind = 'document' AND i.item_id = ? AND q.became_point IS NULL AND ${NOT_WITHDRAWN} ORDER BY q.id`,
     )
     .all(documentId);
 }

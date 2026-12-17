@@ -120,7 +120,19 @@ describe('the frozen worlds against today’s import', () => {
     async (name) => {
       const built = await BUILDERS[name]();
       const db = frozenDb(name);
-      expect(rows(db)).toEqual(rows(built.db));
+      const frozen = rows(db);
+      const today = rows(built.db);
+      // W4h (ADR 0147): a later migration (the world predates it) is among today's, and a table it adds is empty in
+      // what the import makes.
+      expect(schemaOf(built.db)).toEqual(expect.arrayContaining(schemaOf(db)));
+      delete frozen.schema_migrations;
+      delete today.schema_migrations;
+      for (const t of Object.keys(today))
+        if (!(t in frozen)) {
+          expect(today[t], t).toBe(0);
+          delete today[t];
+        }
+      expect(frozen).toEqual(today);
       db.close();
       built.db.close();
       if (built.imageDir) rmSync(built.imageDir, { recursive: true, force: true });

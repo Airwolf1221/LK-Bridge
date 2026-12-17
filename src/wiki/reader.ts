@@ -10,7 +10,7 @@
  * - The generated tabs (`relationshipsTab`, `timelineTab`, `questionsTab`, `mentionsTab`), `search`, `browse`,
  *   `geography`.
  */
-import { pronounForms, pronounsAt, type PronounForms } from './pronouns.js';
+import { pronounForms, type PronounForms } from './pronouns.js';
 import { describer, distinctNames } from './asof.js';
 import type { BlockContent } from './content.js';
 import { runsOf } from './content.js';
@@ -20,7 +20,7 @@ import { slugify } from './ids.js';
 import { writtenDateSpec } from './import/dates.js';
 import { readerHref, factStatus } from './render.js';
 import { nameStanding, type FactAt, type WikiService } from './service.js';
-import { WikiError, type EntityRow } from './store.js';
+import { NOT_WITHDRAWN, WikiError, type EntityRow } from './store.js';
 
 // ------------------------------------------------------------------------------------------------ the date
 
@@ -479,8 +479,9 @@ export function entityPage(svc: WikiService, slug: string, ref: string, date: Re
     href: readerHref(view.address),
     type: e.type_key,
     typeLabel,
+    // W4h (ADR 0147, FB-063): the same rule as wiki_entity (a person whose lives have all ended: the last one's).
     pronouns: pronounForms(
-      pronounsAt(at, lives[0]?.current ? lives[0].uid : undefined),
+      svc.pronounsAsOf(at, lives[0]?.current ? lives[0].uid : undefined).value,
       svc.store.typeDef(w.id, e.type_key)?.incarnations === true || e.person_id !== null,
     ),
     name: { name: name.name, truth: name.truth, ...(name.reason ? { reason: name.reason } : {}) },
@@ -850,7 +851,7 @@ export function questionsTab(svc: WikiService, slug: string, ref: string) {
     >(
       `SELECT DISTINCT q.uid, q.kind, q.text, q.created_at, p.uid AS point FROM questions q
          LEFT JOIN points p ON p.id = q.point_id
-        WHERE q.wiki_id = ? AND q.state = 'open' AND q.became_point IS NULL AND (
+        WHERE q.wiki_id = ? AND q.state = 'open' AND q.became_point IS NULL AND ${NOT_WITHDRAWN} AND (
               q.id IN (SELECT question_id FROM question_items WHERE item_kind = 'entity' AND item_id IN (${m}))
            OR q.id IN (SELECT qi.question_id FROM question_items qi JOIN facts f ON f.id = qi.item_id
                         WHERE qi.item_kind = 'fact' AND f.subject_id IN (${m}))

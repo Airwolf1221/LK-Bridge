@@ -246,8 +246,9 @@ export const opSchema = z.discriminatedUnion('op', [
     .strict(),
   /**
    * W4f (ADR 0135, FB-028): records the order of an entity's names, earliest first, without dates: each name came after
-   * the one before it. A name is given by its words or its fact uid. No date is written; an order that contradicts the
-   * dates, or goes round, is refused naming both.
+   * the one before it. A name is given by its words or its fact uid (W4h, ADR 0147, FB-069: a value of a field that holds
+   * entities also by the entity's uid). No date is written; an order that contradicts the dates, or goes round, is
+   * refused naming both.
    */
   z
     .object({
@@ -930,6 +931,11 @@ export interface ApplyResult {
    * refusal.
    */
   readonly overlaps?: readonly Overlap[];
+  /**
+   * W4h (ADR 0147, FB-060): names linked in place whose words in a block were all inside a longer name of the same call
+   * (“Rangawan” within “restored Rangawan Empire”): that link took them; the shorter name linked its other occurrences.
+   */
+  readonly taken?: readonly { name: string; block: string; by: string }[];
 }
 
 export interface RevertReport {
@@ -952,6 +958,10 @@ export interface RevertReport {
   readonly together?: readonly string[];
   /** W5a (ADR 0133): notes and links between images put back (a note's uid, or a link's key). */
   readonly images?: readonly { kind: 'note' | 'link'; item: string }[];
+  /** W4h (ADR 0147, FB-062): the open questions the reverted revision asked, withdrawn by this revert. */
+  readonly withdrawn?: readonly string[];
+  /** W4h (FB-062): questions it asked that the owner has answered: never withdrawn, each with why. */
+  readonly notWithdrawn?: readonly { question: string; why: string }[];
 }
 
 // ---------------------------------------------------------------------------------------------- the engine
@@ -1244,6 +1254,18 @@ export class Revisions {
             });
           }
         });
+        // W4h (ADR 0147, FB-060): the names linked in place, longest first, once every operation has run.
+        try {
+          run.linkPending();
+        } catch (e) {
+          if (!(e instanceof WikiError)) throw e;
+          const i = (e.details as { operation?: number } | undefined)?.operation ?? 0;
+          const where =
+            i > firstNew
+              ? `Operation ${i} (resolve_name)`
+              : `Operation ${i} (resolve_name), already in the draft,`;
+          throw new WikiError(e.code, `${where} would fail: ${e.message} Nothing was added.`, e.details);
+        }
         throw rollback;
       })();
     } catch (e) {
@@ -1314,6 +1336,7 @@ export class Revisions {
       );
     const run = new Applier(this.store, rev);
     for (const op of JSON.parse(rev.ops) as Op[]) run.op(op);
+    run.linkPending();
     const revert = rev.reverts !== null ? this.revertAll(run, rev) : undefined;
     // W4d.1 (ADR 0128, item 2): a contest one of whose facts this revision retracted, changed or set again is
     // recalculated (a reverting revision's contests were put back by the revert itself).
@@ -1381,6 +1404,7 @@ export class Revisions {
           }
         : {}),
       ...(overlaps.length ? { overlaps } : {}),
+      ...(run.taken.length ? { taken: run.taken } : {}),
     };
     const state = live && live.raised.length + live.again.length === 0 ? 'verified' : 'applied';
     this.db
@@ -1688,6 +1712,12 @@ export class Revisions {
       questions: reports.flatMap((r) => r.questions),
       dependents: reports.flatMap((r) => r.dependents),
       together: reports.map((r) => r.reverted),
+      ...(reports.some((r) => r.withdrawn?.length)
+        ? { withdrawn: reports.flatMap((r) => r.withdrawn ?? []) }
+        : {}),
+      ...(reports.some((r) => r.notWithdrawn?.length)
+        ? { notWithdrawn: reports.flatMap((r) => r.notWithdrawn ?? []) }
+        : {}),
     };
   }
 }
@@ -1778,6 +1808,19 @@ class Applier {
   }
   private readonly wiki: number;
   private readonly rev: number;
+  /** W4h (ADR 0147, FB-060): the operation running (1-based), for a refusal that names an earlier one. */
+  private opIndex = 0;
+  /** W4h: names to link in place, run longest first once the revision's other operations have run. */
+  private readonly pendingLinks: {
+    name: string;
+    entity: string;
+    blocks: readonly string[];
+    index: number;
+  }[] = [];
+  /** W4h: names linked in place in this revision, by block id: the name and its operation. */
+  private readonly linkedIn = new Map<number, { name: string; index: number }[]>();
+  /** W4h: names whose words in a block a longer name of the same call took. */
+  readonly taken: { name: string; block: string; by: string }[] = [];
   /** Appends to a document's end in this revision: keys spread at once, so long runs keep short keys. */
   private readonly appendKeys = new Map<number, string[]>();
 
@@ -1928,23 +1971,46 @@ class Applier {
   /**
    * FB-026: the name's plain words in each block become a mention of the entity, and nothing else changes. A block
    * where nothing would change (the name is not in its plain words, or is a mention already) is named in the refusal.
+   *
+   * W4h (ADR 0147, FB-060): the names of one revision are linked once its other operations have run, longest first in
+   * each block, so “restored Rangawan Empire” takes its words before “Rangawan” links the rest. A name whose words in a
+   * block all lie inside a longer name of the same call is reported (`taken`), never refused; a refusal caused by an
+   * earlier name of the call names that operation.
    */
-  private linkInPlace(name: string, entity: string, blocks: readonly string[]): void {
+  linkPending(): void {
+    const order = this.pendingLinks
+      .map((p, k) => ({ p, k, n: normName(p.name).length }))
+      .sort((x, y) => y.n - x.n || x.k - y.k);
+    this.pendingLinks.length = 0;
+    for (const { p } of order) this.linkInPlace(p.name, p.entity, p.blocks, p.index);
+  }
+
+  private linkInPlace(name: string, entity: string, blocks: readonly string[], index: number): void {
     const unchanged: string[] = [];
+    const causes = new Set<string>();
+    const norm = normName(name);
     for (const ref of new Set(blocks)) {
       const b = this.store.block(this.u(ref));
       if (b.deleted || this.store.document(b.document_id).wiki_id !== this.wiki)
         throw new WikiError('NOT_FOUND', `No block ${ref}.`);
       const st = this.store.blockState(b);
       const content = linkNames(st.content, new Map([[name, { entity }]]));
-      if (canonical(content) === canonical(st.content)) unchanged.push(b.uid);
-      else this.store.writeBlock(this.wiki, this.rev, b.id, { ...st, content: normalContent(content) });
+      const earlier = this.linkedIn.get(b.id) ?? [];
+      if (canonical(content) === canonical(st.content)) {
+        const by = earlier.find((x) => x.name !== name && ` ${normName(x.name)} `.includes(` ${norm} `));
+        if (by) this.taken.push({ name, block: b.uid, by: by.name });
+        else {
+          unchanged.push(b.uid);
+          for (const x of earlier) causes.add(`operation ${x.index} (resolve_name “${x.name}”)`);
+        }
+      } else this.store.writeBlock(this.wiki, this.rev, b.id, { ...st, content: normalContent(content) });
+      this.linkedIn.set(b.id, [...earlier, { name, index }]);
     }
     if (unchanged.length)
       throw new WikiError(
         'INVALID',
-        `“${name}” is not in the plain words of ${unchanged.join(', ')} (written otherwise, or a mention already): nothing would change there. Read the block${unchanged.length === 1 ? '' : 's'} and name only those that hold it.`,
-        { blocks: unchanged },
+        `“${name}” is not in the plain words of ${unchanged.join(', ')} (written otherwise, or a mention already)${causes.size ? `; an earlier name of this call linked words there first: ${[...causes].join(', ')}` : ''}: nothing would change there. Read the block${unchanged.length === 1 ? '' : 's'} and name only those that hold it.`,
+        { blocks: unchanged, operation: index },
       );
   }
 
@@ -1955,6 +2021,7 @@ class Applier {
   }
 
   op(o: Op): void {
+    this.opIndex++;
     switch (o.op) {
       case 'create_entity':
         return this.createEntity(o);
@@ -1973,7 +2040,8 @@ class Applier {
             throw new WikiError('NOT_FOUND', `No entity ${o.entity}.`);
           const blocks = o.blocks?.map((r) => this.store.block(this.u(r)).uid);
           this.choose(norm, { name: o.name, entity: e.uid, ...(blocks ? { blocks } : {}) });
-          if (o.blocks) this.linkInPlace(o.name, e.uid, o.blocks);
+          if (o.blocks)
+            this.pendingLinks.push({ name: o.name, entity: e.uid, blocks: o.blocks, index: this.opIndex });
           return;
         }
         this.choose(norm, { name: o.name, notEntity: o.notEntity! });
@@ -4941,6 +5009,7 @@ class Applier {
       );
       questions.push({ question: q, kind: 'entity', uid, why, ...(later.length ? { later } : {}) });
     });
+    const asked = this.withdrawAsked(targetId);
     // W3a: what the revision changed outside the versioned records is undone, last first (and recorded the other way
     // round, so a revert of this revert does it again).
     for (const fx of this.db
@@ -4955,7 +5024,48 @@ class Applier {
       questions,
       dependents: this.dependents(target, items),
       ...(images.length ? { images } : {}),
+      ...(asked.withdrawn.length ? { withdrawn: asked.withdrawn } : {}),
+      ...(asked.notWithdrawn.length ? { notWithdrawn: asked.notWithdrawn } : {}),
     };
+  }
+
+  /**
+   * W4h (ADR 0147, FB-062): reverting the revision that asked a question withdraws it while it is open (a side effect, so
+   * a revert of this revert opens it again). One the owner has answered is not withdrawn: the answer stands, and a new
+   * question can correct it.
+   */
+  private withdrawAsked(targetId: number): {
+    withdrawn: string[];
+    notWithdrawn: { question: string; why: string }[];
+  } {
+    const withdrawn: string[] = [];
+    const notWithdrawn: { question: string; why: string }[] = [];
+    const asked = this.db
+      .prepare<[number], { id: number; uid: string; state: string; gone: number | null }>(
+        `SELECT q.id, q.uid, q.state, w.question_id AS gone FROM questions q
+           LEFT JOIN question_withdrawals w ON w.question_id = q.id
+          WHERE q.created_rev = ? AND q.kind = 'open' ORDER BY q.id`,
+      )
+      .all(targetId);
+    for (const q of asked) {
+      if (q.gone !== null) continue;
+      if (q.state === 'answered') {
+        notWithdrawn.push({
+          question: q.uid,
+          why: `${q.uid} is not withdrawn: the owner has answered it, and the answer stands. A new question can correct it.`,
+        });
+        continue;
+      }
+      this.side(
+        {
+          sql: 'INSERT INTO question_withdrawals (question_id, revision_id, withdrawn_at) VALUES (?, ?, ?)',
+          params: [q.id, this.rev, this.store.now()],
+        },
+        { sql: 'DELETE FROM question_withdrawals WHERE question_id = ?', params: [q.id] },
+      );
+      withdrawn.push(q.uid);
+    }
+    return { withdrawn, notWithdrawn };
   }
 
   /** Records outside the reverted revision that refer to a record (by reference, or as their subject or document). */

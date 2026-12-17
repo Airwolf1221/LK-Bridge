@@ -32,12 +32,29 @@ import { runsOf, type BlockContent, type Inline } from '../content.js';
 import { isPlaceholderName } from '../import/identity-copies.js';
 
 /** A name normalised for comparison: case, diacritics, hyphens, apostrophes and spacing ignored (“al-” = “Al ”). */
+/**
+ * W4h (ADR 0147, FB-058): typographic variants written as one character: apostrophes (’ ‘ ʼ ′ ‛ and ') as ', dashes
+ * (– — ‐ ‑ ‒ ― and -) as -, and non-breaking and other fixed-width spaces as a space. Every name lookup folds through
+ * this (by way of `normName`), so “Ak’thar” finds “Ak'thar”; what is written in prose is never changed by it.
+ */
+export function foldTypography(s: string): string {
+  return s.replace(APOSTROPHES, "'").replace(DASHES, '-').replace(SPACES, ' ');
+}
+const APOSTROPHES = /[’‘ʼ′‛]/gu;
+const DASHES = /[–—‐‑‒―]/gu;
+const SPACES = /[\u00A0\u2007\u202F\u2000-\u200A\u205F\u3000]/gu;
+/** W4h: a regular-expression class for each folded character, for finding a name's words as written. */
+export const TYPOGRAPHIC_CLASS: Readonly<Record<string, string>> = {
+  "'": "['’‘ʼ′‛]",
+  '-': '[-–—‐‑‒―]',
+};
+
 export function normName(s: string): string {
-  return s
+  return foldTypography(s)
     .normalize('NFKD')
     .replace(/\p{M}/gu, '')
     .toLowerCase()
-    .replace(/['’`ʿʾ]/gu, '')
+    .replace(/['`ʿʾ]/gu, '')
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
 }
@@ -122,7 +139,7 @@ export interface NameContext {
 
 /** A name normalised with its possessives set aside (“Tarihm's Honour” = “Tarihm Honour”). */
 export function bareName(s: string): string {
-  return normName(s.replace(/(\p{L})['’]s(?![\p{L}\p{N}])/gu, '$1'));
+  return normName(foldTypography(s).replace(/(\p{L})'s(?![\p{L}\p{N}])/gu, '$1'));
 }
 
 interface Word {
@@ -467,16 +484,25 @@ export class NameDictionary {
 
   /** Name facts whose words hold these, in order, a possessive's “s” allowed between them. */
   private rows(raw: string) {
-    const tokens = ftsTokens(raw);
-    if (!tokens.length) return [];
-    const phrase = `"${tokens.join(' ')}"`;
-    const rows = this.find.all(phrase, this.wikiId);
-    // W4d.2 (BR-017): “Tarihm Honour” finds “Tarihm's Honour” (the index reads “Tarihm's” as two words).
-    if (tokens.length > 1) {
-      const seen = new Set(rows.map((r) => `${r.id}:${r.value_text}`));
-      const near = `NEAR(${tokens.map((t) => `"${t}"`).join(' ')}, ${tokens.length - 1})`;
-      for (const r of this.find.all(near, this.wikiId))
-        if (!seen.has(`${r.id}:${r.value_text}`)) rows.push(r);
+    // W4h (ADR 0147, FB-058): the name as written and folded; the index reads a modifier apostrophe (ʼ) as a letter.
+    const variants = new Map<string, string[]>();
+    for (const v of [raw, foldTypography(raw)]) {
+      const tokens = ftsTokens(v);
+      if (tokens.length) variants.set(tokens.join(' '), tokens);
+    }
+    const rows: ReturnType<typeof this.find.all> = [];
+    const seen = new Set<string>();
+    const add = (q: string) => {
+      for (const r of this.find.all(q, this.wikiId))
+        if (!seen.has(`${r.id}:${r.value_text}`)) {
+          seen.add(`${r.id}:${r.value_text}`);
+          rows.push(r);
+        }
+    };
+    for (const tokens of variants.values()) {
+      add(`"${tokens.join(' ')}"`);
+      // W4d.2 (BR-017): “Tarihm Honour” finds “Tarihm's Honour” (the index reads “Tarihm's” as two words).
+      if (tokens.length > 1) add(`NEAR(${tokens.map((t) => `"${t}"`).join(' ')}, ${tokens.length - 1})`);
     }
     return rows;
   }
