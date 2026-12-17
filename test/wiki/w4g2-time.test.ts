@@ -1,5 +1,5 @@
 /**
- * W4g.2 part 2e (ADR 0137; the owner's decision 6 of 16 December 2026): time to the second. Arkona's day has 30 hours
+ * W4g.2 part 2e (ADR 0138; the owner's decision 6 of 16 December 2026): time to the second. Arkona's day has 30 hours
  * of 60 minutes, each of 60 seconds; positions are seconds. A once-only pass gives a calendar without seconds 60 a
  * minute and recalculates every position (dates are kept as written). A time is shown only where one was given.
  */

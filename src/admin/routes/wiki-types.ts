@@ -3,7 +3,7 @@
  * sees every type with its fields and the counts of the entities and facts using each, and changes them in place.
  *
  * - `GET /wiki/read/types`: every type, its fields, and what uses each.
- * - `GET /wiki/read/types/convert?type&field&types` (W4g.2, ADR 0137, 2g): what converting a text field to entities
+ * - `GET /wiki/read/types/convert?type&field&types` (W4g.2, ADR 0138, 2g): what converting a text field to entities
  *   would map each value to (matched, unmatched, ambiguous, with fact counts); nothing changes.
  * - `POST /wiki/types/change` `{operation, summary?}`: one type change (add_type, add_field, change_field, remove_field,
  *   change_type, convert_field), as one revision by the owner, on Review with Revert. Refused (409 `WIKI_SHADOW`) while the wiki is a

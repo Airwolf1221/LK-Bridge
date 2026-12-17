@@ -4,6 +4,7 @@
  * and emits a `policy` event, and NONE of this is reachable from MCP: no MCP tool imports this module
  * (test/policy/no-agent-escalation.test.ts enumerates every registered tool and checks).
  */
+import { withArchivedNote } from '../db/lk-archive-record.js';
 import type { AuthStore } from '../auth/store.js';
 import type { JobOrigin } from '../jobs/types.js';
 import type { ConnectionManager } from './connections.js';
@@ -338,7 +339,12 @@ export function createOwnerCommands(d: OwnerCommandDeps): OwnerCommands {
     getProposal(actor, id) {
       assertOwner(actor);
       const p = proposals.detail(id);
-      if (!p) throw new PolicyError('PROPOSAL_NOT_FOUND', `No proposal ${id}`);
+      if (!p)
+        // OPS4 (ADR 0137): a proposal moved to the LegendKeeper-era archive says where it went.
+        throw new PolicyError(
+          'PROPOSAL_NOT_FOUND',
+          withArchivedNote(store.db, 'proposal', id, `Proposal ${id}`, `No proposal ${id}`),
+        );
       return p;
     },
 

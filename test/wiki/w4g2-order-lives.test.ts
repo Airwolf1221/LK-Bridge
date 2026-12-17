@@ -1,5 +1,5 @@
 /**
- * W4g.2 (ADR 0137, FB-056): order_lives renumbers a person's lives, earliest first. Nothing else changes; the entity
+ * W4g.2 (ADR 0138, FB-056): order_lives renumbers a person's lives, earliest first. Nothing else changes; the entity
  * view, the as-of answer and each life's address follow the new ordinals; revert restores the old order exactly. The
  * case: Yue Bailu's first life, Tamamo-no-Mae, recorded after her later life.
  */

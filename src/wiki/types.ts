@@ -9,7 +9,7 @@
  */
 import * as z from 'zod';
 
-// W4g.2 (ADR 0137): `recurring`, a date that comes round again (every year on Azah 16th; src/wiki/recurring.ts).
+// W4g.2 (ADR 0138): `recurring`, a date that comes round again (every year on Azah 16th; src/wiki/recurring.ts).
 export const VALUE_KINDS = ['text', 'entity', 'date', 'number', 'enum', 'recurring'] as const;
 export type ValueKind = (typeof VALUE_KINDS)[number];
 
@@ -31,7 +31,7 @@ export const fieldSchema = z
     /** W4f (ADR 0135): a line for agents saying what the field holds (wiki_guide topic types shows it). */
     about: z.string().min(1).max(300).optional(),
     /**
-     * W4g (ADR 0137, the owner's decision 3 of 16 December 2026): it holds for the subject's whole life (a race, a
+     * W4g (ADR 0138, the owner's decision 3 of 16 December 2026): it holds for the subject's whole life (a race, a
      * soul). An undated fact of it is true across the life, and never before its beginning or after its end; an
      * undated fact of any other field reads "possibly" before the present (not dated: known only by the present).
      */

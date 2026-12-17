@@ -210,7 +210,7 @@ describe('FB-028: names put in order without dates', () => {
 
   it('the guide says how to record the order', () => {
     expect(WIKI_GUIDE.order).toMatch(
-      // W4g.2 (ADR 0137): any one-at-a-time field, the name by default.
+      // W4g.2 (ADR 0138): any one-at-a-time field, the name by default.
       /order_names \{entity, field \(default name; or any one-at-a-time field, a culture\), names: \[earliest … latest\]\}; no date is written/,
     );
     expect(WIKI_GUIDE.order!.length).toBeLessThan(1600);

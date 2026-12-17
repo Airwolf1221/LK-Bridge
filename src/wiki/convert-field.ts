@@ -1,5 +1,5 @@
 /**
- * W4g.2 (ADR 0137, 2g): a text field converted to an entity field (a culture or a species written as words, made the
+ * W4g.2 (ADR 0138, 2g): a text field converted to an entity field (a culture or a species written as words, made the
  * entity it names). The preview lists each distinct value with the entity proposed for it, matched by name or alias,
  * singular or plural (“Faerie” → Faeries), and how many facts hold it; values nothing matches, and values more than one
  * entity matches, are listed apart and never guessed. The operation (`convert_field`) is refused while any value is

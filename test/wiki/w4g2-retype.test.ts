@@ -1,5 +1,5 @@
 /**
- * W4g.2 part 2f (ADR 0137; the owner's decision 7 of 16 December 2026, FB-012): retyping into a type with lives makes
+ * W4g.2 part 2f (ADR 0138; the owner's decision 7 of 16 December 2026, FB-012): retyping into a type with lives makes
  * the first life. Its names and life-level facts (born, died, offices, titles) move to the life; person-level facts and
  * documents stay with the person, which keeps one name, the present one. Revert puts everything back exactly. The other
  * way (a person into a type without lives) stays refused.

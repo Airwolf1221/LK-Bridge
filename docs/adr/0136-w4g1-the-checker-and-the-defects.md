@@ -12,7 +12,7 @@ short (FB-027, FB-029, FB-045). The owner's decisions of 16 December 2026 bear o
 back, and only a sentence that says what someone was called is checked against the date (decision 1); the identity-copy
 check is retired (decision 2, FB-003). This is the first of two parts; the owner's model decisions (lifelong fields,
 order, recurring dates, sides, time to the second, retyping into lives, field conversion) are W4g.2
-(ADR 0137).
+(ADR 0138).
 
 ## Decisions
 

@@ -23,7 +23,7 @@ interface FieldRow {
   types?: string[];
   level?: 'person' | 'life' | 'either';
   single: boolean;
-  /** W4g (ADR 0137): it holds for the subject's whole life. */
+  /** W4g (ADR 0138): it holds for the subject's whole life. */
   lifelong: boolean;
   about?: string;
   facts: number;
@@ -567,7 +567,7 @@ interface ConvertPreview {
 type Choice = string;
 
 /**
- * W4g.2 (ADR 0137, 2g): converts a text field to entities. The preview proposes an entity for each value it matches
+ * W4g.2 (ADR 0138, 2g): converts a text field to entities. The preview proposes an entity for each value it matches
  * (by name or alias, singular or plural); unmatched and ambiguous values are listed apart and never guessed. Converting is
  * refused while any value is unmapped; one revision, reverted exactly.
  */

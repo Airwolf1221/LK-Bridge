@@ -1,3 +1,4 @@
+import type { LkArchiveView } from '../../db/lk-archive-record.js';
 import type { UndatedEvents } from '../../chronology/undated.js';
 /**
  * Result shaping shared by every tool (PLAN §7):
@@ -211,6 +212,11 @@ export interface ToolDeps {
     readonly mode: 'shadow' | 'primary';
     readonly primarySince: number | null;
   };
+  /**
+   * OPS4 (ADR 0137): the LegendKeeper-era archive: an archived job, journal entry or proposal answers LK_ARCHIVED with
+   * the file it is in, and bridge_info names it. Absent in tests of the tool layer alone.
+   */
+  readonly lkArchive?: LkArchiveView | undefined;
 }
 
 /** A tool call's deps, bound to the project the call resolved to (every result names it). */

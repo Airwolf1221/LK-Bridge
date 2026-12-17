@@ -244,7 +244,7 @@ export function judgeSwitchover(f: SwitchoverFacts): SwitchoverCheck {
           },
   );
 
-  // 7. W4b.2 (ADR 0121): LegendKeeper frozen: its automation stopped once primary (the nightly full snapshot goes on).
+  // 7. W4b.2 (ADR 0121): LegendKeeper frozen: its automation stopped once primary (and, OPS4, the nightly full snapshot).
   const lk = f.lkSincePrimary ?? null;
   const ran = lk
     ? [
@@ -263,7 +263,7 @@ export function judgeSwitchover(f: SwitchoverFacts): SwitchoverCheck {
           step: 7,
           title: 'LegendKeeper automation stopped',
           state: 'later',
-          why: `In primary: ${LK_STOPS.join('; ')}. The nightly full snapshot goes on.`,
+          why: `In primary: ${LK_STOPS.join('; ')}.`,
         }
       : lk === null
         ? {
@@ -277,7 +277,7 @@ export function judgeSwitchover(f: SwitchoverFacts): SwitchoverCheck {
               step: 7,
               title: 'LegendKeeper automation stopped',
               state: 'done',
-              why: `Stopped since ${when(f.primarySince)}: no change snapshot, audit, automation, block-id sweep, chronology check or link sweep ran. The nightly full snapshot goes on as the backup.`,
+              why: `Stopped since ${when(f.primarySince)}: no change snapshot, audit, automation, block-id sweep, chronology check or link sweep ran. The nightly full snapshot has stopped too (OPS4); the last full one is kept.`,
             }
           : {
               step: 7,
@@ -399,7 +399,9 @@ function lkSince(
   source: ReturnType<typeof storeSource>,
 ): NonNullable<SwitchoverFacts['lkSincePrimary']> | null {
   try {
-    const jobs = [...FROZEN_JOBS];
+    // OPS4 (ADR 0137): the nightly full snapshot was kept in primary until OPS4 stopped it, so its runs since the
+    // switch-over are not automation that should have stopped.
+    const jobs = [...FROZEN_JOBS].filter((j) => j !== 'snapshot-full');
     const rows = db
       .prepare<unknown[], { job_id: string; n: number }>(
         `SELECT job_id, COUNT(*) AS n FROM maintenance_runs

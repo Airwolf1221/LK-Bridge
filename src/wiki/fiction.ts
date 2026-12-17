@@ -901,7 +901,7 @@ export class Fiction {
   /** Dated events near a date (a year either side), in order: the chronology around a chapter. */
   private eventsAround(d: DateSpec, limit = 15): string[] {
     const r = this.range(d);
-    // About a year either side (this is a window, not a date). W4g.2 (ADR 0137): the calendar's own year (Arkona's has
+    // About a year either side (this is a window, not a date). W4g.2 (ADR 0138): the calendar's own year (Arkona's has
     // 716 days of 30 hours), never an Earth year of 365 days.
     const cal = this.cal();
     const year = cal.definition.months.reduce((n, m) => n + m.length, 0) * cal.perDay;

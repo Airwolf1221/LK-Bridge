@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access -- tool JSON */
 /**
- * W4g.2 (ADR 0137): the type editor's new choices through `wiki_type` and the Types page: lifelong fields (2a).
+ * W4g.2 (ADR 0138): the type editor's new choices through `wiki_type` and the Types page: lifelong fields (2a).
  * Fixtures only.
  */
 import { describe, expect, it } from 'vitest';

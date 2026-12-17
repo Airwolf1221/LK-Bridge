@@ -17,6 +17,7 @@
  * - **Audited** (`job.revert`: the job, the targets and the outcome; once when submitted or refused, once when it ends)
  *   and needs the owner's re-authentication (the admin route). Its result points to the journal and the snapshots.
  */
+import { archivedAnswer } from '../db/lk-archive-record.js';
 import type { BackgroundRunner } from '../background.js';
 import type { Db } from '../db/open.js';
 import type { JobEngine } from '../jobs/engine.js';
@@ -400,8 +401,13 @@ export class RevertService {
     jobId: string,
   ): { ok: true; job: JobView } | { ok: false; code: string; message: string } {
     const job = this.d.engine.queries.getJob(projectId, jobId);
-    if (!job)
-      return { ok: false, code: 'JOB_NOT_FOUND', message: `There is no job ${jobId} in this project.` };
+    if (!job) {
+      // OPS4 (ADR 0137): a job moved to the LegendKeeper-era archive says where it went.
+      const gone = archivedAnswer(this.d.db, 'job', jobId, `Job ${jobId}`, { projectId });
+      return gone
+        ? { ok: false, code: gone.code, message: gone.message }
+        : { ok: false, code: 'JOB_NOT_FOUND', message: `There is no job ${jobId} in this project.` };
+    }
     if (job.origin.tool === REVERT_TOOL)
       return {
         ok: false,
@@ -1336,8 +1342,12 @@ export class RevertService {
       code,
       message,
     });
-    if (!this.d.engine.queries.getJob(projectId, jobId))
-      return refused('JOB_NOT_FOUND', `There is no job ${jobId} in this project.`);
+    if (!this.d.engine.queries.getJob(projectId, jobId)) {
+      const gone = archivedAnswer(this.d.db, 'job', jobId, `Job ${jobId}`, { projectId });
+      return gone
+        ? refused(gone.code, gone.message)
+        : refused('JOB_NOT_FOUND', `There is no job ${jobId} in this project.`);
+    }
     const row = this.d.db
       .prepare(
         `SELECT id, revert_job_id, state, targets FROM job_reverts WHERE project_id = ? AND job_id = ? ORDER BY id DESC LIMIT 1`,

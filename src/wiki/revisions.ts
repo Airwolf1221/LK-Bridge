@@ -140,7 +140,7 @@ export const valueSchema = z.union([
   z.object({ date: dateSpecSchema }).strict(),
   z.object({ number: z.number() }).strict(),
   z.object({ enum: z.string().min(1) }).strict(),
-  // W4g.2 (ADR 0137): a recurring date, in words (“every year on Azah 16th”, “every week on Naelia, 08:00–20:00”)
+  // W4g.2 (ADR 0138): a recurring date, in words (“every year on Azah 16th”, “every week on Naelia, 08:00–20:00”)
   // or as its parts.
   z.object({ recurring: z.union([z.string().min(1).max(200), recurringSpecSchema]) }).strict(),
 ]);
@@ -220,14 +220,14 @@ export const opSchema = z.discriminatedUnion('op', [
       entity: ref,
       names: z.array(z.string().min(1)).min(2).max(30),
       /**
-       * W4g (ADR 0137, the owner's decision 4): any one-at-a-time field (a culture, a sequence of offices), its values
+       * W4g (ADR 0138, the owner's decision 4): any one-at-a-time field (a culture, a sequence of offices), its values
        * given in order as `names`; absent: the names.
        */
       field: z.string().min(1).max(60).optional(),
     })
     .strict(),
   /**
-   * W4g.2 (ADR 0137, FB-056): renumbers a person's lives (their ordinals), earliest first: every live life named once.
+   * W4g.2 (ADR 0138, FB-056): renumbers a person's lives (their ordinals), earliest first: every live life named once.
    * Nothing else changes (each life's address follows its new number; the old one still leads to it).
    */
   z
@@ -255,7 +255,7 @@ export const opSchema = z.discriminatedUnion('op', [
       type: z.string().min(1),
       fields: z.record(z.string(), z.string().min(1)).optional(),
       /**
-       * W4g.2 (ADR 0137, FB-012): into a type with lives, the first life it makes, the person's own name fact, and the
+       * W4g.2 (ADR 0138, FB-012): into a type with lives, the first life it makes, the person's own name fact, and the
        * local reference of the life (assigned when absent).
        */
       firstLife: local.optional(),
@@ -296,7 +296,7 @@ export const opSchema = z.discriminatedUnion('op', [
        */
       of: ref.optional(),
       /**
-       * W4g.2 (ADR 0137, FB-017): whose side an entity-valued fact was on (a battle's participant): words, or an entity.
+       * W4g.2 (ADR 0138, FB-017): whose side an entity-valued fact was on (a battle's participant): words, or an entity.
        * null removes it.
        */
       side: z
@@ -1588,7 +1588,7 @@ class Applier {
     return d ? mapAnchors(d, (x) => this.u(x)) : null;
   }
 
-  /** W4g.2 (ADR 0137): a side as given, its entity resolved. */
+  /** W4g.2 (ADR 0138): a side as given, its entity resolved. */
   private sideOf(v: { text: string } | { entity: string } | null | undefined): FactSide | null {
     if (!v) return null;
     return 'text' in v ? { text: v.text.trim() } : { entity: this.u(v.entity) };
@@ -3347,7 +3347,7 @@ class Applier {
         'INVALID',
         `${said} is a life of ${this.store.entity(e.person_id).display_name}: a life is the type its person's lives are.`,
       );
-    // W4g.2 (ADR 0137, FB-012): into a type with lives, it becomes a person with its first life; the other way stays
+    // W4g.2 (ADR 0138, FB-012): into a type with lives, it becomes a person with its first life; the other way stays
     // refused (which life would it be?).
     const makesLife = to.incarnations === true && from?.incarnations !== true;
     if (from?.incarnations === true && to.incarnations !== true)
@@ -3526,7 +3526,7 @@ class Applier {
   }
 
   /**
-   * W4g.2 (ADR 0137, 2g): see `convert_field` (src/wiki/type-changes.ts, src/wiki/convert-field.ts). The type changes
+   * W4g.2 (ADR 0138, 2g): see `convert_field` (src/wiki/type-changes.ts, src/wiki/convert-field.ts). The type changes
    * first, then every fact of the field takes its entity in place (its uid, dates, status, sources and point kept).
    */
   private convertField(o: Extract<Op, { op: 'convert_field' }>): void {
@@ -3611,7 +3611,7 @@ class Applier {
     }
   }
 
-  /** W4g.2 (ADR 0137, FB-056): see the `order_lives` operation. */
+  /** W4g.2 (ADR 0138, FB-056): see the `order_lives` operation. */
   private orderLives(person: string, lives: readonly string[]): void {
     const p = this.store.entity(this.u(person));
     if (p.wiki_id !== this.wiki || p.deleted) throw new WikiError('NOT_FOUND', `No entity ${person}.`);
@@ -3653,7 +3653,7 @@ class Applier {
   }
 
   /**
-   * W4g.2 (ADR 0137, FB-055): an image's name is a catalogue title, not a name lived under: a new title is undated and
+   * W4g.2 (ADR 0138, FB-055): an image's name is a catalogue title, not a name lived under: a new title is undated and
    * makes no name history. Its name fact takes the new title (its dates cleared); any other name fact goes; each old
    * title becomes an undated alias (where the type has aliases), so it still finds the image.
    */

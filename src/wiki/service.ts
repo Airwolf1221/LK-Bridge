@@ -76,10 +76,10 @@ export interface FactView {
     | number
     | { readonly entity: string; readonly name: string }
     | { readonly date: DateSpec; readonly text: string }
-    /** W4g.2 (ADR 0137): a recurring date, its parts and its words. */
+    /** W4g.2 (ADR 0138): a recurring date, its parts and its words. */
     | { readonly recurring: RecurringSpec; readonly text: string };
   readonly start: string | null;
-  /** W4g.2 (ADR 0137, FB-017): whose side an entity-valued fact was on (a participant's), words or an entity. */
+  /** W4g.2 (ADR 0138, FB-017): whose side an entity-valued fact was on (a participant's), words or an entity. */
   readonly side?: { readonly text: string } | { readonly entity: string; readonly name: string };
   readonly end: string | null;
   /** Established is the default and is never marked (design 3A). */
@@ -159,7 +159,7 @@ export interface AsOf {
     role: string | null;
     date: string;
     via: string;
-    /** W4g.2 (ADR 0137, FB-017): the side it took part on, in words, when one is given. */
+    /** W4g.2 (ADR 0138, FB-017): the side it took part on, in words, when one is given. */
     side?: string;
     /**
      * W4d.1 (ADR 0128): whether it was going on (a span: true throughout) or happened (one moment) within the date:
@@ -946,7 +946,7 @@ export class WikiService {
   }
 
   /**
-   * W4g (ADR 0137, the owner's decision 3): what an as-of answer needs for undated facts: each field's lifelong flag, the
+   * W4g (ADR 0138, the owner's decision 3): what an as-of answer needs for undated facts: each field's lifelong flag, the
    * subject's life (a person's: its lives', first to last), and the world's present. Built once per answer.
    */
   undatedContext(wikiId: number): UndatedContext {
@@ -2058,7 +2058,7 @@ export class WikiService {
   }
 
   /**
-   * W4g.2 (ADR 0137, FB-054): a wiki's workstreams, open (the default), closed or all, most recently active first, paged:
+   * W4g.2 (ADR 0138, FB-054): a wiki's workstreams, open (the default), closed or all, most recently active first, paged:
    * each with its id, name, state, revision count and last activity (its newest revision, decision or its opening).
    */
   workstreams(
@@ -2114,7 +2114,7 @@ export class WikiService {
     return { total: rows.length, workstreams: rows.slice(offset, offset + (o.limit ?? 50)) };
   }
 
-  /** W4g.2 (ADR 0137, 2g): what converting a text field to entities would map each value to (nothing changes). */
+  /** W4g.2 (ADR 0138, 2g): what converting a text field to entities would map each value to (nothing changes). */
   previewConvertField(wiki: string, type: string, field: string, types: readonly string[]): ConvertPreview {
     return previewConvert(this.store, this.wiki(wiki).id, type, field, types);
   }
@@ -2587,7 +2587,7 @@ export class WikiService {
   }
 
   /**
-   * W4g.2 (ADR 0137, FB-053): an agent resolves a sweep finding with a reason and the revisions (applied, of this wiki)
+   * W4g.2 (ADR 0138, FB-053): an agent resolves a sweep finding with a reason and the revisions (applied, of this wiki)
    * that put it right. Only a sweep finding; dismissing stays the owner's.
    */
   resolveFinding(wiki: string, finding: string, reason: string, revisions: readonly string[]): FindingView {

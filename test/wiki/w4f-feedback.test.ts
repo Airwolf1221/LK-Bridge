@@ -220,7 +220,7 @@ describe('migration 0021 carries the log forward', () => {
     const db = openDatabase(join(dir, 'wiki.db'), { allowWiki: true });
     db.pragma(`application_id = ${WIKI_APPLICATION_ID}`);
     runMigrations(db, `${old}/`);
-    // W4g.2 (ADR 0137): the side columns of 0023, which today's code writes as it imports.
+    // W4g.2 (ADR 0138): the side columns of 0023, which today's code writes as it imports.
     db.exec('ALTER TABLE facts ADD COLUMN side_text TEXT; ALTER TABLE facts ADD COLUMN side_entity INTEGER;');
     const svc = new WikiService(db);
     const f = buildFixture();

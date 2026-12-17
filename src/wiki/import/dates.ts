@@ -43,7 +43,7 @@ const DETAIL: Readonly<Record<number, Precision>> = { 1: 'year', 2: 'month', 3: 
  */
 export function ageYearBounds(cal: WikiCalendar, minute: number): { from: DatePoint; to: DatePoint } | null {
   const m = cal.calendar.engine.resolve(minute);
-  // W4g.2 (ADR 0137): the year in the engine's minutes, as `minute` and the era's bounds are.
+  // W4g.2 (ADR 0138): the year in the engine's minutes, as `minute` and the era's bounds are.
   const positions = cal.yearRange(m.kcy);
   const year = { lo: cal.toEngine(positions.lo), hi: cal.toEngine(positions.hi) };
   const lo = Math.max(year.lo, m.era.startsAt);
@@ -229,7 +229,7 @@ function timedDate(
     return { why: `${world}’s day has ${hours} hours (0–${hours - 1}); ${hour} is not one of them` };
   if (minute >= minutes)
     return { why: `${world}’s hour has ${minutes} minutes (0–${minutes - 1}); ${minute} is not one of them` };
-  // W4g.2 (ADR 0137): to the second, where the calendar has seconds (Arkona's minute has 60).
+  // W4g.2 (ADR 0138): to the second, where the calendar has seconds (Arkona's minute has 60).
   if (m[4] === undefined) return { date: { ...day.date, hour, minute } };
   const second = Number(m[4]);
   if (cal.perMinute === 1) return { why: 'this calendar counts no seconds: give the time to the minute' };
@@ -242,7 +242,7 @@ function timedDate(
 
 /**
  * A written date that is one day (with its time, if given), month or year (or an Age's part of a year), as `textDate`
- * reads it; else why not. W4g.2 (ADR 0137): exported for the owner's date inputs.
+ * reads it; else why not. W4g.2 (ADR 0138): exported for the owner's date inputs.
  */
 export function singleDate(
   cal: WikiCalendar,

@@ -1,5 +1,5 @@
 /**
- * W4g.2 part 2c (ADR 0137; the owner's decision 5 of 16 December 2026, FB-013 and FB-010): a date that recurs, as a
+ * W4g.2 part 2c (ADR 0138; the owner's decision 5 of 16 December 2026, FB-013 and FB-010): a date that recurs, as a
  * value of its own kind. A festival on Azah 16th every year, a market every week on one weekday from 08:00 to 20:00.
  *
  * - every year on a month and day; every month on a day; every week on a weekday (Arkona's week has eight);

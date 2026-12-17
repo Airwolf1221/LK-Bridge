@@ -75,7 +75,7 @@ export function livedNameRows(db: Db, entityId: number): NameRow[] {
 }
 
 /**
- * W4g (ADR 0137, the owner's decision 4): the facts of any one-at-a-time field, for an order without dates (a culture,
+ * W4g (ADR 0138, the owner's decision 4): the facts of any one-at-a-time field, for an order without dates (a culture,
  * then another). `value_text` holds the value in words (an entity's name for an entity value).
  */
 const FIELD_ROWS = `SELECT f.id, f.uid,
@@ -230,7 +230,7 @@ export function namesGiven(
   return out;
 }
 
-/** W4g (ADR 0137): matches the values an operation gives (a fact uid, or the value in words) to a field's facts. */
+/** W4g (ADR 0138): matches the values an operation gives (a fact uid, or the value in words) to a field's facts. */
 function valuesGiven(
   rows: readonly NameRow[],
   given: readonly string[],

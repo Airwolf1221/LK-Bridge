@@ -219,7 +219,7 @@ export function wordDiff(a: string, b: string, context = 8): string {
 export interface Sayer {
   entityName(uid: string): string;
   date(d: DateSpec): string;
-  /** W4g.2 (ADR 0137): a recurring date in words. */
+  /** W4g.2 (ADR 0138): a recurring date in words. */
   recurring?(r: RecurringSpec): string;
   documentName(uid: string): string;
   blockText(c: BlockContent): string;

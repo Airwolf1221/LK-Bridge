@@ -1,5 +1,5 @@
 /**
- * W4g.2 (ADR 0137, the owner's decision 6): time to the second, on the fixture world at three times Arkona's estimated
+ * W4g.2 (ADR 0138, the owner's decision 6): time to the second, on the fixture world at three times Arkona's estimated
  * size. The once-only pass gives a calendar without seconds 60 a minute and recalculates every position: measured from
  * a world put back to minutes first (itself a calendar change, reported), all inside a transaction that is rolled
  * back, so the world is left as it was for the budget files after this one. Budget: two minutes for the pass (a

@@ -365,7 +365,7 @@ export interface EntityPage {
     readonly tags: readonly string[];
     readonly workstreams: readonly { uid: string; title: string }[];
     /**
-     * W4g.2 (ADR 0137, FB-017): an event's or a relationship's participants as of the date, grouped by side (each side
+     * W4g.2 (ADR 0138, FB-017): an event's or a relationship's participants as of the date, grouped by side (each side
      * words or an entity; those with no side last, `side` null), each with its role.
      */
     readonly participants: readonly ParticipantSide[];
@@ -563,7 +563,7 @@ export interface ParticipantSide {
   }[];
 }
 
-/** W4g.2 (ADR 0137): an entity's participant facts at the date, grouped by side in the order sides first appear. */
+/** W4g.2 (ADR 0138): an entity's participant facts at the date, grouped by side in the order sides first appear. */
 export function participantsBySide(
   svc: WikiService,
   wikiId: number,

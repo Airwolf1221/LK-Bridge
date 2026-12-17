@@ -84,7 +84,7 @@ const HOW =
 function point(svc: WikiService, slug: string, text: string, what: string) {
   const t = text.trim();
   if (!t) throw new WikiError('INVALID', `Give ${what}. ${HOW}`);
-  // W4g.2 (ADR 0137): a day may carry its time, to the minute or the second, as the wiki shows it.
+  // W4g.2 (ADR 0138): a day may carry its time, to the minute or the second, as the wiki shows it.
   const r = singleDate(svc.calendar(slug), t, svc.wiki(slug).name);
   if ('why' in r) throw new WikiError('INVALID', `I can’t read “${t}” as a date. ${HOW} (${r.why})`);
   return r.date;
@@ -382,7 +382,7 @@ export type FormValue =
   | { readonly date: FormDate }
   | { readonly number: number }
   | { readonly enum: string }
-  /** W4g.2 (ADR 0137): a recurring date, as its words (“every year on Azah 16th”). */
+  /** W4g.2 (ADR 0138): a recurring date, as its words (“every year on Azah 16th”). */
   | { readonly recurring: string };
 
 /** A fact as its form shows it. */

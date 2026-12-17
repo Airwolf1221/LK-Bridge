@@ -257,7 +257,12 @@ export const registerSettings: Register = (api, ctx) => {
     const { id } = parseInput(z.object({ id: z.coerce.number().int().min(1) }), req.params);
     const project = ctx.project(parseInput(z.object({ project: projectParam }), req.query).project);
     const [entry] = engine.queries.journalLookup(project.id, { id, limit: 1, includePreImage: true });
-    if (!entry) throw new AdminHttpError(404, 'JOURNAL_ENTRY_NOT_FOUND', `No journal entry ${id}`);
+    if (!entry) {
+      // OPS4 (ADR 0137): an entry moved to the LegendKeeper-era archive says where it went.
+      const gone = ctx.deps.runtime.lkArchive?.answer('journal', id, `Journal entry ${id}`);
+      if (gone) throw new AdminHttpError(410, gone.code, gone.message, { file: gone.file });
+      throw new AdminHttpError(404, 'JOURNAL_ENTRY_NOT_FOUND', `No journal entry ${id}`);
+    }
     // View only. A pre-image is the owner's own LegendKeeper content, so it is shown whole (secrets still removed).
     // v3 F5a (ADR 0067, H10): how an unknown outcome was (or is being) settled.
     const reconciliation = ctx.deps.runtime.outcomes?.get(entry.id) ?? null;

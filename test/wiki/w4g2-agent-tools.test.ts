@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-explicit-any -- tool JSON */
 /**
- * W4g.2 (ADR 0137): FB-053, an agent resolves its own sweep finding (with a reason and the revisions that fixed it) but
+ * W4g.2 (ADR 0138): FB-053, an agent resolves its own sweep finding (with a reason and the revisions that fixed it) but
  * never dismisses one; FB-054, wiki_workstream lists the workstreams by state, paged. Fixtures only.
  */
 import { beforeEach, describe, expect, it } from 'vitest';

@@ -1,5 +1,5 @@
 /**
- * W4g.2 part 2d (ADR 0137; the owner's decision 5 of 16 December 2026, FB-017): a side on an entity-valued fact. A
+ * W4g.2 part 2d (ADR 0138; the owner's decision 5 of 16 December 2026, FB-017): a side on an entity-valued fact. A
  * battle's participants each fought on a side (words or an entity) in a role (attacker, defender, mediator); the event's
  * page groups them by side, `wiki_entity` returns the side, a merge carries it, and a revert restores it exactly.
  */

@@ -727,7 +727,7 @@ async function submit(pd: ProjectDeps, mctx: McpToolContext, s: Submit): Promise
 // ============================================================================================ calendar_date
 
 /** “between A and B” as the range “A - B”; null for any other text. */
-/** W4g.2 (ADR 0137): a time of day written after one day, “Azah 16th, 4A 640, 14:30” or “…, 14:30:15”. */
+/** W4g.2 (ADR 0138): a time of day written after one day, “Azah 16th, 4A 640, 14:30” or “…, 14:30:15”. */
 interface TimeOfDay {
   readonly day: string;
   readonly hour: number;
@@ -876,7 +876,7 @@ function calendarDateTool(deps: ToolDeps): McpToolProvider {
             p = cal.parser.result(form, args.minutes, args.endMinutes ?? null, '', config.style.date);
             p = { ...p, input: p.text };
           } else {
-            // W4g.2 (ADR 0137): a time after a day, to the minute or the second, checked against the calendar's day.
+            // W4g.2 (ADR 0138): a time after a day, to the minute or the second, checked against the calendar's day.
             const t = args.date !== undefined ? timeOfDay(args.date) : null;
             if (t) {
               const why = timeProblem(cal, t, pd.project.name);

@@ -1,5 +1,5 @@
 /**
- * W4g.2 (ADR 0137; the owner, 17 December 2026): the reader's “Also, at this date” lists each name once. The case:
+ * W4g.2 (ADR 0138; the owner, 17 December 2026): the reader's “Also, at this date” lists each name once. The case:
  * Yue Bailu (e_w3zwka8sn643g8s6 on Arkona), a person with two lives, whose name Tamamo-no-Mae is held by the person,
  * by a life and by its life's own name, so the page listed it once per fact, with copies of the heading's own name.
  *

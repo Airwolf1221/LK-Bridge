@@ -11,6 +11,7 @@ import { TERMINAL_JOB_STATUSES } from '../../jobs/index.js';
 import type { BudgetSnapshot, OperationTierSnapshot, TierSnapshot } from '../../lk/index.js';
 import { defineTool, READ_ANNOTATIONS, renamedTool } from './define.js';
 import { frozenNotice } from '../../wiki/freeze.js';
+import { lkHistoryNote, snapshotStoppedNote } from '../../db/lk-archive-record.js';
 import { ResumeError } from '../../resume/service.js';
 import {
   errorFromThrown,
@@ -209,17 +210,21 @@ function infoTool(deps: ToolDeps) {
 }
 
 /** W4d.3 (ADR 0130, BR-006): what bridge_info says of LegendKeeper and of the wiki, each apart. */
-export function wikiAndLegendKeeper(deps: Pick<ToolDeps, 'wikiState'>, scope: string | null) {
+export function wikiAndLegendKeeper(deps: Pick<ToolDeps, 'wikiState' | 'lkArchive'>, scope: string | null) {
   const w = deps.wikiState?.();
   if (!w?.enabled) return {};
   const primary = w.mode === 'primary';
   const wikiWrites = scope === 'write' || scope === 'propose';
+  // OPS4 (ADR 0137): the nightly full snapshot has stopped (the last one is kept), and the history may be archived.
+  const archive = primary ? (deps.lkArchive?.record() ?? null) : null;
+  const lastFull = primary ? (deps.lkArchive?.lastFullSnapshotAt() ?? null) : null;
   return {
     legendKeeper: primary
       ? {
           state: 'frozen',
           canWrite: false,
-          note: `${frozenNotice(w.primarySince)} readOnly and writes above are LegendKeeper’s: nothing writes to it until W6. Its full snapshot is still taken nightly.`,
+          note: `${frozenNotice(w.primarySince)} readOnly and writes above are LegendKeeper’s: nothing writes to it until W6. ${snapshotStoppedNote(lastFull)}${archive ? ` ${lkHistoryNote(archive)}` : ''}`,
+          ...(archive ? { archive: archive.file } : {}),
         }
       : {
           state: 'live',
@@ -437,8 +442,11 @@ function ownJob(deps: ProjectDeps, ctx: McpToolContext, id: string): JobWithStep
   return job && job.principalId === who ? job : undefined;
 }
 
-const jobNotFound = (deps: ProjectDeps, id: string) =>
-  errorResult(
+const jobNotFound = (deps: ProjectDeps, id: string, ctx: McpToolContext) => {
+  // OPS4 (ADR 0137): the caller's own job that went into the LegendKeeper-era archive says where it went.
+  const gone = archivedTo(deps, ctx, 'job', id, `Job ${id}`);
+  if (gone) return gone;
+  return errorResult(
     {
       code: 'JOB_NOT_FOUND',
       message: `No job ${id} in project "${deps.project.name}"`,
@@ -446,6 +454,24 @@ const jobNotFound = (deps: ProjectDeps, id: string) =>
     },
     deps,
   );
+};
+
+/**
+ * OPS4 (ADR 0137): the caller's own job, stored result or journal entry that went into the LegendKeeper-era archive:
+ * LK_ARCHIVED with the file. Another principal's (or project's) is not told of, as everywhere else.
+ */
+function archivedTo(
+  deps: ProjectDeps,
+  ctx: McpToolContext,
+  kind: 'job' | 'artifact' | 'journal',
+  id: string | number,
+  what: string,
+) {
+  const who = callerId(ctx);
+  if (who === undefined) return null;
+  const gone = deps.lkArchive?.answer(kind, id, what, { projectId: deps.project.id, principalId: who });
+  return gone ? errorResult({ code: gone.code, message: gone.message, file: gone.file }, deps) : null;
+}
 
 function jobTools(deps: ToolDeps) {
   const jobId = z.string().min(1).max(100);
@@ -523,7 +549,7 @@ function jobTools(deps: ToolDeps) {
             );
           }
           // Checked before waiting, so another principal's job returns at once, exactly like an unknown id.
-          if (!ownJob(pd, ctx, id)) return jobNotFound(pd, id);
+          if (!ownJob(pd, ctx, id)) return jobNotFound(pd, id, ctx);
           if (wait !== undefined) {
             try {
               await deps.engine.wait(pd.project.id, id, Math.min(25, wait) * 1000);
@@ -532,7 +558,7 @@ function jobTools(deps: ToolDeps) {
             }
           }
           const job = ownJob(pd, ctx, id);
-          if (!job) return jobNotFound(pd, id);
+          if (!job) return jobNotFound(pd, id, ctx);
           // v3 F3d (ADR 0058): where a package or a rename stopped, and whether you may resume it.
           const stop = pd.services?.resume?.stopOf(pd.project.id, id) ?? null;
           const resume =
@@ -587,7 +613,7 @@ function jobTools(deps: ToolDeps) {
       handler: ({ jobId: id, project: asked }, ctx) =>
         withProject(deps, asked, 'write', (pd) => {
           const own = ownJob(pd, ctx, id);
-          if (!own) return jobNotFound(pd, id);
+          if (!own) return jobNotFound(pd, id, ctx);
           // CR-2026-11 (CR-19): an approved proposal's job runs as its proposer, but it is the owner's work now; stopping
           // it part-way (a lifecycle change, canon accepted) is the owner's decision, on the dashboard.
           if (own.approvedBy !== null) {
@@ -626,7 +652,7 @@ function jobTools(deps: ToolDeps) {
       handler: ({ jobId: id, project: asked }, ctx) =>
         withProject(deps, asked, 'write', async (pd) => {
           const own = ownJob(pd, ctx, id);
-          if (!own) return jobNotFound(pd, id);
+          if (!own) return jobNotFound(pd, id, ctx);
           const svc = pd.services?.resume;
           if (!svc)
             return errorResult(
@@ -947,12 +973,28 @@ function otherTools(deps: ToolDeps) {
                 includePreImage: includePreImage === true,
               });
           const pageSize = limit ?? 10;
+          // OPS4 (ADR 0137): the entries before the switch-over went into the LegendKeeper-era archive. A lookup that
+          // reached the end of what is left, or asked for the caller's own archived job, says so and names the file.
+          const archive = deps.lkArchive?.record() ?? null;
+          const archivedJob =
+            jobId !== undefined && who !== undefined
+              ? deps.lkArchive?.answer('job', jobId, `Job ${jobId} (with its journal entries)`, {
+                  projectId: pd.project.id,
+                  principalId: who,
+                })
+              : null;
+          const archivedNote = archivedJob
+            ? archivedJob.message
+            : archive && entries.length < pageSize
+              ? lkHistoryNote(archive)
+              : null;
           // A removed connection is still named (from its tombstone): never a bare id, never an empty name.
           const names = deps.principalNames?.(entries.map((e) => e.principalId));
           const body = {
             count: entries.length,
             // Paging (chunk 8): the journal records every write, so there are many entries; ask again with before.
             nextBefore: entries.length === pageSize ? (entries.at(-1)?.id ?? null) : null,
+            ...(archivedNote ? { archived: archivedNote } : {}),
             entries: entries.map((e) => ({
               id: e.id,
               at: iso(e.at),
@@ -1035,6 +1077,11 @@ function otherTools(deps: ToolDeps) {
                 },
                 pd,
               );
+          }
+          // OPS4 (ADR 0137): the result of the caller's own job that went into the LegendKeeper-era archive.
+          if (!page) {
+            const gone = archivedTo(pd, ctx, 'artifact', handle, `Stored result ${handle}`);
+            if (gone) return gone;
           }
           // A stored result belongs to the job that stored it: someone else's handle is "not found".
           if (!page || !ownJob(pd, ctx, page.artifact.jobId))

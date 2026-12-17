@@ -114,7 +114,7 @@ export function overlapsOf(store: WikiStore, wikiId: number, factIds: Iterable<n
 }
 
 /**
- * W4g.2 (ADR 0137, 2h): two undated values of a one-at-a-time field both hold by the present, so both at once. Usually
+ * W4g.2 (ADR 0138, 2h): two undated values of a one-at-a-time field both hold by the present, so both at once. Usually
  * one came first: the cure is their order (2b), or each its period when the dates are known.
  */
 export function undatedOverlapText(

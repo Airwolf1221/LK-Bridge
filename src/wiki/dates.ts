@@ -10,7 +10,7 @@
  * presented as more precise than the owner made it.
  *
  * Positions are a half-open interval [lo, hi) of the calendar's smallest unit: every moment the date could denote. W4g.2
- * (ADR 0137, the owner's decision 6 of 16 December 2026): that unit is the second where the calendar has seconds
+ * (ADR 0138, the owner's decision 6 of 16 December 2026): that unit is the second where the calendar has seconds
  * (`secondsInMinute`; Arkona's minute has 60), else the minute. The engine counts minutes, so a position is the
  * engine's minute times the seconds in a minute, plus the second ({@link WikiCalendar.toEngine} and `fromEngine` cross
  * between the two; nothing else may). An open side is {@link POS_MIN} or {@link POS_MAX}, so index range scans need no
@@ -36,7 +36,7 @@ const exact = z
     day: z.number().int().min(1),
     hour: z.number().int().min(0).optional(),
     minute: z.number().int().min(0).optional(),
-    /** W4g.2 (ADR 0137): to the second, where the calendar has seconds. */
+    /** W4g.2 (ADR 0138): to the second, where the calendar has seconds. */
     second: z.number().int().min(0).optional(),
   })
   .strict();
@@ -115,7 +115,7 @@ export class DateProblem extends Error {
 }
 
 /**
- * W4g.2 (ADR 0137, the owner's decision 6): a wiki's time is to the second. LegendKeeper's definitions count minutes
+ * W4g.2 (ADR 0138, the owner's decision 6): a wiki's time is to the second. LegendKeeper's definitions count minutes
  * only, so a wiki calendar's minute has 60 seconds unless its definition says otherwise.
  */
 export function withSeconds(definition: unknown): unknown {
@@ -210,7 +210,7 @@ export class WikiCalendar {
   }
 
   /**
-   * W4g.2 (ADR 0137): positions in a minute: the calendar's seconds in a minute (60 for Arkona), or 1 for a calendar
+   * W4g.2 (ADR 0138): positions in a minute: the calendar's seconds in a minute (60 for Arkona), or 1 for a calendar
    * without seconds (positions in minutes, as before W4g.2).
    */
   get perMinute(): number {
@@ -304,7 +304,7 @@ export class WikiCalendar {
     return { lo, hi: lo + this.perMinute };
   }
 
-  /** W4g.2 (ADR 0137): one second of a day; refused where the calendar has no seconds or the second is not one. */
+  /** W4g.2 (ADR 0138): one second of a day; refused where the calendar has no seconds or the second is not one. */
   secondRange(
     kcy: number,
     monthId: string,

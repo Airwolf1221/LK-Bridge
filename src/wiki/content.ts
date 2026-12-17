@@ -502,7 +502,7 @@ export const normalContent = (c: BlockContent): BlockContent => mapRuns(c, norma
 // ------------------------------------------------------------------------------------- anchor text (FB-051)
 
 /**
- * W4g.2 (ADR 0137, FB-051): a block anchor (`<!-- b_… -->`, or `<!-- new … -->`) written into a block's words rather
+ * W4g.2 (ADR 0138, FB-051): a block anchor (`<!-- b_… -->`, or `<!-- new … -->`) written into a block's words rather
  * than on its own line. Anchor text is never canon: it is refused when written and removed where it was stored.
  */
 const ANCHOR_TEXT_RE = /([ \t]*)<!--\s*(?:b_[0-9a-hjkmnp-tv-z]{16}|new\b)[^]*?-->([ \t]*)/g;

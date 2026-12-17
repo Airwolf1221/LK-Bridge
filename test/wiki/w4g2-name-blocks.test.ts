@@ -1,5 +1,5 @@
 /**
- * W4g.2 (ADR 0137, FB-052): `names[].blocks` links each name only in the blocks listed for it. One name that means two
+ * W4g.2 (ADR 0138, FB-052): `names[].blocks` links each name only in the blocks listed for it. One name that means two
  * entities (Shenxia the place and Shenxia the polity) is linked to each in its own blocks, never to one in every block.
  */
 import { describe, expect, it } from 'vitest';

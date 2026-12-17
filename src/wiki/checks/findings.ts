@@ -246,7 +246,7 @@ export class Findings {
   }
 
   /**
-   * W4g.2 (ADR 0137, FB-053): an agent resolves a sweep finding, its own (what a nightly sweep could not fix), with a
+   * W4g.2 (ADR 0138, FB-053): an agent resolves a sweep finding, its own (what a nightly sweep could not fix), with a
    * reason and the revisions that put it right. Closed as resolved by the last of them; never dismissed (dismissing is
    * the owner's, and remembers the finding so it is never raised again). Any other kind resolves on its own when a
    * revision puts it right.

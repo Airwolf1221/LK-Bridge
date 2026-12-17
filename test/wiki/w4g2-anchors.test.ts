@@ -1,5 +1,5 @@
 /**
- * W4g.2 (ADR 0137, FB-051): a block anchor written anywhere but on its own line is refused, never stored as words; the
+ * W4g.2 (ADR 0138, FB-051): a block anchor written anywhere but on its own line is refused, never stored as words; the
  * once-only pass takes anchor text already stored in prose out, in one housekeeping revision that reverts exactly.
  */
 import { describe, expect, it } from 'vitest';

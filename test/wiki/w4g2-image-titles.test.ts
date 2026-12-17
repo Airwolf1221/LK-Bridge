@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access -- tool JSON */
 /**
- * W4g.2 (ADR 0137, FB-055): an image's name is a catalogue title. wiki_rename on an image needs no date and makes no
+ * W4g.2 (ADR 0138, FB-055): an image's name is a catalogue title. wiki_rename on an image needs no date and makes no
  * dated name history (the old title becomes an undated alias); the once-only pass takes the dates out of image name
  * facts already stored (revision r_s9kpzq1dr21bt7qa gave thirteen of Yue Bailu's images titles “from 5A 931”).
  */

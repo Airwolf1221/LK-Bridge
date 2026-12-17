@@ -1,5 +1,5 @@
 /**
- * W4g.2 part 2a (ADR 0137; the owner's decision 3 of 16 December 2026): lifelong fields and undated facts as of a date.
+ * W4g.2 part 2a (ADR 0138; the owner's decision 3 of 16 December 2026): lifelong fields and undated facts as of a date.
  *
  * - A lifelong field's undated fact holds across its subject's whole life, and never before birth or after death.
  * - Any other undated fact reads “possibly” before the present: not dated, known only by the present.

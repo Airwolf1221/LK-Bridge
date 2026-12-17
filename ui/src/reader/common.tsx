@@ -109,7 +109,7 @@ export interface EntityPageData {
     }[];
     tags: string[];
     workstreams: { uid: string; title: string }[];
-    /** W4g.2 (ADR 0137): an event's or relationship's participants, grouped by side (no side last). */
+    /** W4g.2 (ADR 0138): an event's or relationship's participants, grouped by side (no side last). */
     participants?: {
       side: { name: string; href?: string } | null;
       participants: {

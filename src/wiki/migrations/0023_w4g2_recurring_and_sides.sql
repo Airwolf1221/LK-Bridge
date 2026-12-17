@@ -1,4 +1,4 @@
--- W4g.2 (ADR 0137): a fact's value may be a recurring date (FB-013, FB-010: a festival every year on Azah 16th, a
+-- W4g.2 (ADR 0138): a fact's value may be a recurring date (FB-013, FB-010: a festival every year on Azah 16th, a
 -- market every week on one weekday). Its parts are kept in value_date as JSON, with no position of its own; the fact's
 -- start and end say when it applies, as for any fact.
 --

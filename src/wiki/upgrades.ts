@@ -456,7 +456,7 @@ export const STORED_OVERLAPS: Upgrade = {
 };
 
 /**
- * W4g.2 (ADR 0137, the owner's decision 6 of 16 December 2026): time to the second. Each wiki whose calendar counts no
+ * W4g.2 (ADR 0138, the owner's decision 6 of 16 December 2026): time to the second. Each wiki whose calendar counts no
  * seconds gets a new calendar version with 60 seconds a minute (nothing else in it changes), and every position is
  * recalculated in seconds, as a calendar change always recalculates them (one housekeeping revision, by `calendar`).
  * Dates are kept as written; none is moved. Logs the positions recalculated and the time it took.
@@ -496,7 +496,7 @@ export const CALENDAR_SECONDS: Upgrade = {
 };
 
 /**
- * W4g.2 (ADR 0137, 2h): the open overlap findings whose two facts are both undated say, in their text, to put the two
+ * W4g.2 (ADR 0138, 2h): the open overlap findings whose two facts are both undated say, in their text, to put the two
  * in order (or give each its period), rather than only that both hold. Only the text changes; each keeps its state.
  */
 export const UNDATED_OVERLAPS: Upgrade = {
@@ -541,7 +541,7 @@ export const UNDATED_OVERLAPS: Upgrade = {
 };
 
 /**
- * W4g (ADR 0137, the owner's decision 3 of 16 December 2026): a character's race (`species`) and soul are lifelong: an
+ * W4g (ADR 0138, the owner's decision 3 of 16 December 2026): a character's race (`species`) and soul are lifelong: an
  * undated fact of either holds across the whole life. Made so as a type change (one revision by the import, on Review
  * with Revert) where the character type has the field and it is not lifelong yet; no fact changes.
  */
@@ -571,7 +571,7 @@ export const LIFELONG_FIELDS: Upgrade = {
           author: IMPORTER,
           tool: 'import',
           summary:
-            'Lifelong fields (W4g, ADR 0137; the owner’s decision 3): species and soul hold across the life',
+            'Lifelong fields (W4g, ADR 0138; the owner’s decision 3): species and soul hold across the life',
         },
         ops,
       );
@@ -582,7 +582,7 @@ export const LIFELONG_FIELDS: Upgrade = {
 };
 
 /**
- * W4g.2 (ADR 0137, FB-051): anchor text stored in prose taken out. Before FB-051 an anchor written inside a line (at a
+ * W4g.2 (ADR 0138, FB-051): anchor text stored in prose taken out. Before FB-051 an anchor written inside a line (at a
  * heading's end, in a sentence) was stored as words; now it is refused. Each block whose words hold one is rewritten
  * without it, in one housekeeping revision per wiki (revertible); nothing else in the block changes.
  */
@@ -614,7 +614,7 @@ export const ANCHOR_TEXT_REMOVED: Upgrade = {
         {
           author: IMPORTER,
           tool: 'import',
-          summary: `Anchor text taken out of prose (W4g.2, ADR 0137, FB-051): ${ops.length} block${ops.length === 1 ? '' : 's'}`,
+          summary: `Anchor text taken out of prose (W4g.2, ADR 0138, FB-051): ${ops.length} block${ops.length === 1 ? '' : 's'}`,
         },
         ops,
       );
@@ -626,7 +626,7 @@ export const ANCHOR_TEXT_REMOVED: Upgrade = {
 };
 
 /**
- * W4g.2 (ADR 0137, FB-055): an image's name is a catalogue title, never dated. Revision r_s9kpzq1dr21bt7qa gave
+ * W4g.2 (ADR 0138, FB-055): an image's name is a catalogue title, never dated. Revision r_s9kpzq1dr21bt7qa gave
  * thirteen of Yue Bailu's images titles “from 5A 931”, ending the old ones. Each image with a dated name fact is
  * retitled with its current title, undated: one name fact, the old titles kept as aliases. One revision per wiki, by the
  * import, revertible.
@@ -651,7 +651,7 @@ export const IMAGE_TITLES_UNDATED: Upgrade = {
           {
             author: IMPORTER,
             tool: 'import',
-            summary: 'Images have aliases (W4g.2, ADR 0137, FB-055): old titles',
+            summary: 'Images have aliases (W4g.2, ADR 0138, FB-055): old titles',
           },
           [
             {
@@ -684,7 +684,7 @@ export const IMAGE_TITLES_UNDATED: Upgrade = {
         {
           author: IMPORTER,
           tool: 'import',
-          summary: `Image titles undated (W4g.2, ADR 0137, FB-055): ${rows.length} image${rows.length === 1 ? '' : 's'}`,
+          summary: `Image titles undated (W4g.2, ADR 0138, FB-055): ${rows.length} image${rows.length === 1 ? '' : 's'}`,
         },
         rows.map((r) => ({ op: 'rename_entity' as const, entity: r.uid, name: r.display_name })),
       );

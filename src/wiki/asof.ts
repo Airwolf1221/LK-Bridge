@@ -67,7 +67,7 @@ export function judgeEventDate(
 
 export interface Describer {
   date(d: DateSpec): string;
-  /** W4g.2 (ADR 0137): a recurring date in words, “every year on Azah 16th”. */
+  /** W4g.2 (ADR 0138): a recurring date in words, “every year on Azah 16th”. */
   recurring(r: RecurringSpec): string;
   entityName(id: number): string;
 }
@@ -89,7 +89,7 @@ export function describer(store: WikiStore, wikiId: number): Describer {
 }
 
 /**
- * W4g (ADR 0137, the owner's decision 3 of 16 December 2026): what the judge needs for a fact with no start date. The
+ * W4g (ADR 0138, the owner's decision 3 of 16 December 2026): what the judge needs for a fact with no start date. The
  * service builds it once per answer.
  */
 export interface UndatedContext {
@@ -102,7 +102,7 @@ export interface UndatedContext {
   /** The world's present, as a range (null: none set). */
   readonly present: Range | null;
   /**
-   * W4g (ADR 0137, the owner's decision 4): a fact placed only by an order (no date of its own): whether it is the
+   * W4g (ADR 0138, the owner's decision 4): a fact placed only by an order (no date of its own): whether it is the
    * current value or a former one, and its place in words (“after Faerie”, “before Menkheti”). Null otherwise.
    */
   order?(f: FactRow): { standing: 'current' | 'former'; words: string } | null;
@@ -115,7 +115,7 @@ const NOT_PERIODS: ReadonlySet<string> = new Set(['name', 'alias', 'born', 'died
 export const UNDATED_REASON = 'not dated: known only by the present';
 
 /**
- * W4g (ADR 0137): a fact with no start date, or one only “unknown (by X)”. Never true before its subject's life begins
+ * W4g (ADR 0138): a fact with no start date, or one only “unknown (by X)”. Never true before its subject's life begins
  * or after it ends. With no start at all, a lifelong field's holds across the life, and any other reads “possibly”
  * before the present, known only by then. Null when the interval rule stands.
  */

@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment -- tool JSON */
-/** W4g.2 (ADR 0137): calling wiki_type in tests, with the owner's words. Fixtures only. */
+/** W4g.2 (ADR 0138): calling wiki_type in tests, with the owner's words. Fixtures only. */
 import type { McpToolProvider } from '../../src/mcp/server.js';
 import type { ToolDeps } from '../../src/mcp/tools/shape.js';
 import { wikiWriteTools } from '../../src/mcp/tools/wiki-write.js';

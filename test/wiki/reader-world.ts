@@ -431,7 +431,7 @@ export function addLongDocument(svc: WikiService, slug: string, x: ReaderWorld):
 }
 
 /**
- * W4g.2 (ADR 0137): Yue Bailu (e_w3zwka8sn643g8s6 on Arkona) as the live wiki holds her, added to a reader world: a
+ * W4g.2 (ADR 0138): Yue Bailu (e_w3zwka8sn643g8s6 on Arkona) as the live wiki holds her, added to a reader world: a
  * person with two lives, Tamamo-no-Mae and Yue Bailu, whose names are held several times over (by the person, by each
  * life, in two cases), so the reader's “Also, at this date” once listed each copy. Returns the person's uid.
  */

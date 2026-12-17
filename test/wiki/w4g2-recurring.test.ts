@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- tool JSON */
 /**
- * W4g.2 part 2c (ADR 0137; the owner's decision 5 of 16 December 2026, FB-013 and FB-010): recurring dates, a value
+ * W4g.2 part 2c (ADR 0138; the owner's decision 5 of 16 December 2026, FB-013 and FB-010): recurring dates, a value
  * kind of their own. Every year on a month and day, every month on a day, every week on a weekday (of eight); with a
  * time or a range of times; validated against the calendar; the fact's own dates say when it applies.
  */

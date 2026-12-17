@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-explicit-any -- tool JSON */
 /**
- * W4g.2 (ADR 0137, 2g): convert_field, a text field made an entity field. The preview proposes an entity for each value
+ * W4g.2 (ADR 0138, 2g): convert_field, a text field made an entity field. The preview proposes an entity for each value
  * by name or alias, singular or plural (“Faerie” → Faeries), lists the unmatched and the ambiguous apart and never
  * guesses; the conversion is refused while a value is unmapped; one revision converts every fact in place (uid, dates,
  * status and sources kept) and the field's kind; a revert puts the text and the kind back exactly; the prose check then

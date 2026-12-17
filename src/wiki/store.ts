@@ -77,7 +77,7 @@ export type WikiErrorCode =
   | 'FACT_NOT_OF_ENTITY'
   /** W4g (ADR 0136, FB-047): Markdown that would store a mention inside a mention's words, or two that overlap. */
   | 'MENTION_NESTED'
-  /** W4g.2 (ADR 0137, FB-053): a write asked of a connection that may only read. */
+  /** W4g.2 (ADR 0138, FB-053): a write asked of a connection that may only read. */
   | 'READ_ONLY';
 
 export class WikiError extends Error {
@@ -100,7 +100,7 @@ export type FactValue =
   | { readonly kind: 'date'; readonly date: DateSpec }
   | { readonly kind: 'number'; readonly number: number }
   | { readonly kind: 'enum'; readonly value: string }
-  /** W4g.2 (ADR 0137): a date that recurs, kept as its parts (stored in value_date, with no position of its own). */
+  /** W4g.2 (ADR 0138): a date that recurs, kept as its parts (stored in value_date, with no position of its own). */
   | { readonly kind: 'recurring'; readonly recurring: RecurringSpec };
 
 export type FactStatus = 'established' | 'deduction' | 'unresolved';
@@ -123,7 +123,7 @@ export interface FactState {
   /** W2a: why its dates are as they are, shown beside an as-of answer ("imported without dates"). Absent when none. */
   readonly note?: string;
   /**
-   * W4g.2 (ADR 0137, FB-017): whose side an entity-valued fact was on (a battle's participant): words, or an entity.
+   * W4g.2 (ADR 0138, FB-017): whose side an entity-valued fact was on (a battle's participant): words, or an entity.
    * Absent when none.
    */
   readonly side?: FactSide;
@@ -246,7 +246,7 @@ export interface FactRow {
   readonly sources: string;
   readonly rulings: string;
   readonly note: string | null;
-  /** W4g.2 (ADR 0137): the side an entity-valued fact was on, words or an entity. */
+  /** W4g.2 (ADR 0138): the side an entity-valued fact was on, words or an entity. */
   readonly side_text: string | null;
   readonly side_entity: number | null;
   readonly stale: number;
@@ -473,7 +473,7 @@ export class WikiStore {
   // --------------------------------------------------------------------------------------------- wikis
 
   createWiki(slug: string, name: string, calendar: unknown): WikiRow {
-    // Refuses a calendar the engine or the wiki cannot use. W4g.2 (ADR 0137): with seconds.
+    // Refuses a calendar the engine or the wiki cannot use. W4g.2 (ADR 0138): with seconds.
     const cal = new WikiCalendar(1, withSeconds(calendar));
     const now = this.now();
     return this.db.transaction(() => {
@@ -900,7 +900,7 @@ export class WikiStore {
     const valueEntity = s.value.kind === 'entity' ? this.entity(s.value.entity) : null;
     if (valueEntity && valueEntity.wiki_id !== wikiId)
       throw new WikiError('NOT_FOUND', `No entity ${valueEntity.uid}.`);
-    // W4g.2 (ADR 0137): a side qualifies an entity-valued fact (a participant), and names an entity of this wiki.
+    // W4g.2 (ADR 0138): a side qualifies an entity-valued fact (a participant), and names an entity of this wiki.
     if (s.side && s.value.kind !== 'entity' && !s.deleted)
       throw new WikiError(
         'INVALID',

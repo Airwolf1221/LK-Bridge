@@ -1,10 +1,11 @@
-# ADR 0137 — W4g.2: what the second enrichment found, the owner's model decisions
+# ADR 0138 — W4g.2: what the second enrichment found, the owner's model decisions
 
 **Status** Proposed, 17 December 2026. Governed by [PLAN-v4](../PLAN-v4.md) (W4) and the design record's topics 1
-(identity and names), 2 (time) and 3 (checks). Follows [ADR 0136](0136-w4g1-the-checker-and-the-defects.md) (W4g.1).
-The wiki is primary ([ADR 0121](0121-w4b2-primary-and-nightly-sweeps.md)): nothing here needs a re-import, every
-change to stored data is migration 0023 or a once-only start-up pass that carries live data forward and logs its
-counts, and `IMPORT_VERSION` stays `w4b-1`.
+(identity and names), 2 (time) and 3 (checks). Follows [ADR 0136](0136-w4g1-the-checker-and-the-defects.md) (W4g.1);
+planned as 0137, a number OPS4 took first ([ADR 0137](0137-ops4-faster-deploys-shorter-downtime.md)). The wiki is
+primary ([ADR 0121](0121-w4b2-primary-and-nightly-sweeps.md)): nothing here needs a re-import, every change to stored
+data is migration 0023 or a once-only start-up pass that carries live data forward and logs its counts, and
+`IMPORT_VERSION` stays `w4b-1`.
 
 ## Context
 

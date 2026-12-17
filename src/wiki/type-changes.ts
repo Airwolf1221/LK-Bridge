@@ -37,7 +37,7 @@ const label = z.string().min(1).max(80);
 const about = z.string().min(1).max(300);
 
 /** The value kinds as agents and the owner say them (`vocabulary` is stored as `enum`). */
-// W4g.2 (ADR 0137): `recurring`, a date that comes round again.
+// W4g.2 (ADR 0138): `recurring`, a date that comes round again.
 export const FIELD_KINDS = ['text', 'entity', 'date', 'number', 'vocabulary', 'recurring'] as const;
 export type FieldKind = (typeof FIELD_KINDS)[number];
 
@@ -55,7 +55,7 @@ export const typeFieldInputSchema = z
     level: z.enum(['person', 'life']).optional(),
     /** It holds one value at a time (a second that overlaps is warned of); many when absent. */
     single: z.boolean().optional(),
-    /** W4g (ADR 0137): it holds for the subject's whole life (an undated fact of it is true across the life). */
+    /** W4g (ADR 0138): it holds for the subject's whole life (an undated fact of it is true across the life). */
     lifelong: z.boolean().optional(),
     /** A line for agents: what the field holds and when to record it. */
     about,
@@ -90,7 +90,7 @@ export const changeFieldSchema = z
     removeTypes: z.array(z.string().min(1)).min(1).optional(),
     value: z.enum(FIELD_KINDS).optional(),
     single: z.boolean().optional(),
-    /** W4g (ADR 0137): it holds for the subject's whole life, or (false) no longer. */
+    /** W4g (ADR 0138): it holds for the subject's whole life, or (false) no longer. */
     lifelong: z.boolean().optional(),
   })
   .strict();
@@ -108,7 +108,7 @@ export const changeTypeSchema = z
   .strict();
 
 /**
- * W4g.2 (ADR 0137, 2g): a text (or vocabulary) field made an entity field naming `types`; every fact of it converted
+ * W4g.2 (ADR 0138, 2g): a text (or vocabulary) field made an entity field naming `types`; every fact of it converted
  * in place by `map`, each value to an entity (uid or $ref) or to a stub to create (stub: its type; name: the value
  * unless given). Refused while any value is unmapped. `preview` (wiki_type only) lists the values and the entities
  * proposed for them, and changes nothing.
@@ -631,7 +631,7 @@ export function revertTypes(
       );
     }
   }
-  // W4g.2 (ADR 0137, 2g): in the first phase, facts the target changed (not made) and untouched since go back with the
+  // W4g.2 (ADR 0138, 2g): in the first phase, facts the target changed (not made) and untouched since go back with the
   // revert (a converted field's facts take their text again), so they do not hold its type back.
   const own = new Set<number>();
   if (phase === 'first')
@@ -775,7 +775,7 @@ export interface TypeFieldRow {
   /** For a type with lives: where a fact of it belongs. */
   readonly level?: 'person' | 'life' | 'either';
   readonly single: boolean;
-  /** W4g (ADR 0137): it holds for the subject's whole life. */
+  /** W4g (ADR 0138): it holds for the subject's whole life. */
   readonly lifelong: boolean;
   readonly about?: string;
   /** How many facts use it, and on how many entities (for a life-level field: on the lives). */

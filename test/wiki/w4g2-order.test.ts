@@ -1,5 +1,5 @@
 /**
- * W4g.2 part 2b (ADR 0137; the owner's decision 4 of 16 December 2026): any one-at-a-time field can be put in order
+ * W4g.2 part 2b (ADR 0138; the owner's decision 4 of 16 December 2026): any one-at-a-time field can be put in order
  * without dates, as names could (`order_names` with `field`). An order the dates contradict is refused naming both; the
  * last placed value not ended is current; at a past date each placed only by the order is “possibly”. Names keep
  * “formerly” and “also known as”.

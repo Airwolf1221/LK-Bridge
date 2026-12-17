@@ -612,7 +612,7 @@ export function vocabulary(
       const byEntity = entity !== null || dict.lookup(v).some((e) => !NOT_VOCABULARY.has(e.type));
       if (!byEntity && !recognisedValue(v)) continue;
       add(v, property, v);
-      // W4g.2 (ADR 0137, 2g): a field that holds entities is compared by the entity's names, singular or plural
+      // W4g.2 (ADR 0138, 2g): a field that holds entities is compared by the entity's names, singular or plural
       // (“a Faerie” is the Faeries entity).
       if (entity !== null) for (const form of numberForms(v)) add(form, property, v);
       for (const a of aliasesOf.all(wikiId, v)) add(a.value_text, property, v);
