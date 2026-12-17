@@ -48,7 +48,8 @@ export function typesGuide(store: WikiStore, wikiId: number): TypeGuide[] {
     if (!def) return [];
     const lives = def.incarnations === true || key === 'incarnation';
     const fields = [...commonFields(def), ...def.fields].map((f): FieldGuide => {
-      const single = f.key === 'name' ? false : (f.single ?? SINGLE_VALUED.has(f.key));
+      // W4i (ADR 0150): a name is one at a time too (aliases and retrospective names aside).
+      const single = f.single ?? SINGLE_VALUED.has(f.key);
       return {
         field: f.key,
         label: f.label,

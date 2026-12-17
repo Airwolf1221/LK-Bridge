@@ -13,6 +13,7 @@ import { recheckFindings, resolveDuplicateFindings } from './checks/recheck.js';
 import { mentionSyntaxFound } from './checks/live.js';
 import { mentionMarksRepair } from './mention-marks.js';
 import { overlapFindings, singleFieldFacts, undatedOverlapText } from './checks/overlaps.js';
+import { NAME_FIELDS, namesOneAtATime } from './names-one-at-a-time.js';
 import { yearDate } from './import/dates.js';
 import { anchorTextIn, withoutAnchorText } from './content.js';
 import { MAP, VESSEL } from './import/mapping.js';
@@ -1023,6 +1024,36 @@ export const QUESTIONS_WITHDRAWN: Upgrade = {
   },
 };
 
+/**
+ * W4i (ADR 0150, the owner's decision of 17 December 2026): a name, a given name and a surname are each one at a time.
+ * Where an earlier value has no end and the next has a known start, the earlier is ended the day before an exact start,
+ * or "before" any other (src/wiki/names-one-at-a-time.ts), each with a note citing the rule: one revision per wiki by
+ * the bridge, on Review and revertible as a whole. What it cannot end from a start (an unknown or "by" start, the same
+ * day, dates set deliberately, a duplicate) is raised as an overlap finding for the sweeps. Logs, by field, the subjects
+ * examined, the ends set (exact, and "before"), the findings raised and why, and its time in milliseconds.
+ */
+export const NAMES_ONE_AT_A_TIME: Upgrade = {
+  name: 'w4i-names-one-at-a-time',
+  words:
+    'names, given names and surnames one at a time: earlier values ended where the next began (one revision), overlaps left raised as findings',
+  run(svc) {
+    const t0 = performance.now();
+    const c = namesOneAtATime(svc);
+    const out: Record<string, number | readonly string[]> = { wikis: c.wikis, revisions: c.revisions };
+    for (const f of NAME_FIELDS) {
+      const reasons = c.findings[f];
+      out[`${f}.subjects`] = c.subjects[f];
+      out[`${f}.endedDayBefore`] = c.endedDayBefore[f];
+      out[`${f}.endedBefore`] = c.endedBefore[f];
+      out[`${f}.findingsRaised`] = Object.values(reasons).reduce((n, x) => n + x, 0);
+      // Why each was left (an unknown or "by" start, the same day, dates set deliberately…), only the reasons found.
+      for (const [why, n] of Object.entries(reasons)) if (n) out[`${f}.findings.${why}`] = n;
+    }
+    out.ms = Math.round(performance.now() - t0);
+    return out;
+  },
+};
+
 export const UPGRADES: Upgrade[] = [
   SPANS_FROM_TIMELINE_RANGES,
   CONTESTS_RECALCULATED,
@@ -1051,6 +1082,7 @@ export const UPGRADES: Upgrade[] = [
   W4H_CHECKS_RECHECK,
   MENTION_MARKS_REPAIRED,
   QUESTIONS_WITHDRAWN,
+  NAMES_ONE_AT_A_TIME,
 ];
 
 /** Runs each upgrade the file has not had yet, in order, each in its own transaction; returns those run now. */
