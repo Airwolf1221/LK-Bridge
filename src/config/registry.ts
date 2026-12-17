@@ -1230,6 +1230,24 @@ const SPECS: readonly Spec[] = [
     unit: UNITS.bytesAsMb,
     applies: 'now',
   },
+  {
+    key: 'FEEDBACK_DRIVE_EXPORT',
+    schema: 'tools',
+    group: 'wiki',
+    label: 'Feedback log on Google Drive',
+    description:
+      'OPS5 (ADR 0148): the bridge keeps the feedback log as one Markdown file, rewritten (within a minute) whenever the log changes, and the off-site runner uploads it to Google Drive when it has changed, so build sessions can read the entries a brief names with the Google Drive connector. Needs the off-site copy’s Drive connection. Off: no more writes or uploads; the file stays where it is, here and on Drive.',
+    applies: 'now',
+  },
+  {
+    key: 'FEEDBACK_DRIVE_FOLDER',
+    schema: 'tools',
+    group: 'wiki',
+    label: 'Feedback log’s Drive folder',
+    description:
+      'OPS5 (ADR 0148): the top-level Google Drive folder the feedback log’s export goes into, as “LK-Bridge feedback log.md”. One folder name, never the off-site copy’s own folder: the export is the only unencrypted file the bridge puts on Drive. Read at the runner’s next start; a new name starts a new file there (the old one stays).',
+    applies: 'now',
+  },
 
   // ---------------------------------------------------------------- Dashboard and auth
   {

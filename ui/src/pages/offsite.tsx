@@ -14,7 +14,7 @@ import {
 import { fmtAgo, fmtBytes, fmtDuration, fmtInt, fmtTime } from '../format';
 import { useApi, useNow } from '../hooks';
 import { useReauth } from '../reauth';
-import { useRoute } from '../router';
+import { Link, useRoute } from '../router';
 
 /**
  * The off-site copy to Google Drive (v2 E1b, ADR 0043; docs/dashboard.md › Off-site copy): the Google connection, the
@@ -669,6 +669,10 @@ function CopyCard({ d, onChanged }: { d: OffsiteStatus; onChanged: () => void })
           running since {fmtTime(d.running.startedAt)}.
         </p>
       ) : null}
+      <p className="small-text muted" data-testid="feedback-export-line">
+        This connection also uploads the feedback log for build sessions, unencrypted and in a Drive folder of
+        its own, never this copy’s: see the <Link to="/wiki-feedback">Feedback</Link> page.
+      </p>
       <dl className="facts">
         <dt>Last copy</dt>
         <dd>{d.lastCopy ? runFacts(d.lastCopy, now) : 'None yet.'}</dd>

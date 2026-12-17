@@ -1163,48 +1163,110 @@ export class Feedback {
     return { entry: name, status: to ?? from, notes: count + 1 };
   }
 
-  /** The entries given as Markdown, for a build brief: each with its report, items and notes. */
+  /** The entries given as Markdown, for a build brief: each with its report, items, notes and status changes. */
   brief(entries: readonly string[]): string {
     const out: string[] = [`# Feedback from the wiki (${entries.length})`, ''];
-    for (const e of entries) {
-      const f = this.read(e);
-      const r = f.report;
-      out.push(
-        `## ${f.entry} — ${f.title}`,
-        '',
-        `- **Kind**: ${f.kind}. **Severity**: ${f.severity}. **Status**: ${f.status}${f.fixedIn ? ` (fixed in ${f.fixedIn})` : ''}.`,
-        `- **Tool**: \`${r.did.tool}\`${f.build ? `; build ${f.build}` : ''}${f.toolsHash ? `, tools ${f.toolsHash}` : ''}. Reported by ${f.author}.`,
-        `- **Effect on canon**: ${r.canon.effect}${r.canon.revisions?.length ? ` (${r.canon.revisions.join(', ')})` : ''}. **Confidence**: ${r.confidence}.`,
-        '',
-        '**What was done**',
-        '',
-        ...(r.did.args !== undefined ? ['```json', JSON.stringify(r.did.args, null, 2), '```', ''] : []),
-        ...(r.did.steps ? [r.did.steps, ''] : []),
-        `**What happened**: ${r.happened}`,
-        '',
-        `**Expected**: ${r.expected}`,
-        '',
-        ...(r.workaround ? [`**Workaround**: ${r.workaround}`, ''] : []),
-        ...(f.items.length
-          ? [
-              '**Items**: ' +
-                f.items.map((i) => `${i.uid} (${i.kind}: ${i.label}${i.exists ? '' : ', gone'})`).join('; '),
-              '',
-            ]
-          : []),
-        ...(f.notes.length
-          ? [
-              '**Notes**',
-              '',
-              ...f.notes.map(
-                (n) =>
-                  `- ${new Date(n.at).toISOString().slice(0, 10)}, ${n.author}${n.statusTo ? ` (${n.statusFrom} → ${n.statusTo})` : ''}: ${n.text}`,
-              ),
-              '',
-            ]
-          : []),
-      );
-    }
+    for (const e of entries) out.push(...entryMarkdown(this.read(e)));
     return out.join('\n');
   }
+
+  /**
+   * OPS5 (ADR 0148): the whole log for the Drive export: every open entry (observed, reproduced, fixed) in full, newest
+   * first, then the entries closed in the last `closedDays` days in brief (title, final status, the version it was
+   * fixed in or the entry it duplicates, and the last note). The text is the brief's (`entryMarkdown`), so the Feedback
+   * page's export and this one cannot drift apart.
+   */
+  exportLog(o: { now: number; closedDays?: number }): {
+    open: FeedbackEntry[];
+    closed: { entry: FeedbackEntry; lastNote: FeedbackNote | null }[];
+    counts: Record<FeedbackStatus, number>;
+  } {
+    const since = o.now - (o.closedDays ?? 30) * 86_400_000;
+    const openStored = OPEN_STATUSES.map((s) => STORED_STATUS[s]);
+    const rows = this.db
+      .prepare<[number], Row>('SELECT * FROM feedback WHERE wiki_id = ? ORDER BY number DESC')
+      .all(this.w.id);
+    const open: FeedbackEntry[] = [];
+    const closed: { entry: FeedbackEntry; lastNote: FeedbackNote | null }[] = [];
+    for (const r of rows) {
+      if (openStored.includes(r.status)) open.push(this.read(entryName(r.number)));
+      else if (r.updated_at >= since) {
+        const entry = this.read(entryName(r.number));
+        closed.push({ entry, lastNote: entry.notes.at(-1) ?? null });
+      }
+    }
+    return { open, closed, counts: this.list({ limit: 1 }).counts };
+  }
+}
+
+/** A time as the export shows it: `2026-12-17 09:30 UTC`. */
+export const exportTime = (ms: number): string =>
+  `${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+
+const valuesText = (v: FeedbackValues): string =>
+  Object.entries(v)
+    .map(
+      ([k, x]) =>
+        `${k} ${Array.isArray(x) ? (x.length ? x.join(', ') : 'none') : x === null ? 'none' : String(x)}`,
+    )
+    .join('; ') || 'nothing';
+
+/**
+ * One entry as Markdown (the Feedback page's "Copy for a build brief", and each entry of the Drive export): under its
+ * own heading, so a reader finds it by number; its kind, severity, status, tool, author and times; the report (what was
+ * done, what happened, what was expected, the workaround, the effect on canon, the confidence); its items with their
+ * uids and labels; its notes with author and time; and its status changes, with the owner's words where given.
+ * Everything in it was redacted when it was filed (`Feedback.clean`, the dashboard's redaction of the arguments).
+ */
+export function entryMarkdown(f: FeedbackEntry, o: { heading?: 'dash' | 'colon' } = {}): string[] {
+  const r = f.report;
+  const statusChanges = [
+    ...f.notes
+      .filter((n) => n.statusTo)
+      .map((n) => ({
+        at: n.at,
+        line: `- ${exportTime(n.at)}, ${n.author}: ${n.statusFrom ?? '?'} → ${n.statusTo}`,
+      })),
+    ...f.changes.map((c) => ({
+      at: c.at,
+      line: `- ${exportTime(c.at)}, ${c.author}, ${c.kind === 'undo' ? `undo of change ${c.undoes ?? '?'}` : c.kind === 'edit' ? 'edit' : 'status'}: ${valuesText(c.before)} → ${valuesText(c.after)}${c.ownerWords ? `. The owner’s words: “${c.ownerWords}”` : ''}${c.undoneBy !== undefined ? ` (undone by change ${c.undoneBy})` : ''}`,
+    })),
+  ].sort((a, b) => a.at - b.at);
+  return [
+    `## ${f.entry}${o.heading === 'colon' ? ':' : ' —'} ${f.title}`,
+    '',
+    `- **Kind**: ${f.kind}. **Severity**: ${f.severity}. **Status**: ${f.status}${f.fixedIn ? ` (fixed in ${f.fixedIn})` : ''}${f.duplicateOf ? ` (duplicate of ${f.duplicateOf})` : ''}.`,
+    `- **Tool**: \`${r.did.tool}\`${f.build ? `; build ${f.build}` : ''}${f.toolsHash ? `, tools ${f.toolsHash}` : ''}. Reported by ${f.author}.`,
+    `- **Filed**: ${exportTime(f.createdAt)}. **Updated**: ${exportTime(f.updatedAt)}.`,
+    `- **Effect on canon**: ${r.canon.effect}${r.canon.revisions?.length ? ` (${r.canon.revisions.join(', ')})` : ''}. **Confidence**: ${r.confidence}.`,
+    '',
+    '**What was done**',
+    '',
+    ...(r.did.args !== undefined ? ['```json', JSON.stringify(r.did.args, null, 2), '```', ''] : []),
+    ...(r.did.steps ? [r.did.steps, ''] : []),
+    `**What happened**: ${r.happened}`,
+    '',
+    `**Expected**: ${r.expected}`,
+    '',
+    ...(r.workaround ? [`**Workaround**: ${r.workaround}`, ''] : []),
+    ...(f.items.length
+      ? [
+          '**Items**: ' +
+            f.items.map((i) => `${i.uid} (${i.kind}: ${i.label}${i.exists ? '' : ', gone'})`).join('; '),
+          '',
+        ]
+      : []),
+    ...(f.notes.length
+      ? [
+          '**Notes**',
+          '',
+          ...f.notes.map(
+            (n) =>
+              `- ${exportTime(n.at)}, ${n.author}${n.statusTo ? ` (${n.statusFrom} → ${n.statusTo})` : ''}: ${n.text}`,
+          ),
+          '',
+        ]
+      : []),
+    ...(statusChanges.length ? ['**Status changes**', '', ...statusChanges.map((c) => c.line), ''] : []),
+  ];
 }

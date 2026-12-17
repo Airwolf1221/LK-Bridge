@@ -149,6 +149,8 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/wiki/feedback/brief': { kind: 'no' },
   // W4f (ADR 0135): the owner undoes a change an agent made to an entry on the owner's instruction.
   'POST /api/admin/wiki/feedback/:entry/changes/:change/undo': { kind: 'no' },
+  // OPS5 (ADR 0148): "Upload now", a request to the off-site runner, as the Off-site copy page's "Copy now".
+  'POST /api/admin/wiki/feedback/export/upload': { kind: 'no' },
   // W4f (ADR 0135): the reader's Types page: one type change, a revision by the owner (revertible).
   'POST /api/admin/wiki/types/change': { kind: 'no' },
   // W4c.1 (ADR 0122): the owner's editor in the reader; reads of changes, names and references, and the save (one

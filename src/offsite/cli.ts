@@ -25,7 +25,8 @@
  * is up. Secrets are only ever read from standard input, never from arguments, and nothing prints a value.
  *
  * Settings read from the env file: SECRETS_MASTER_KEY (and _PREVIOUS), DB_PATH, BRIDGE_PUBLIC_URL, SNAPSHOT_DIR,
- * BACKUP_DIR. `LKB_RCLONE` (environment) names the rclone binary (default: `rclone` on PATH).
+ * BACKUP_DIR, and (OPS5, ADR 0148) FEEDBACK_DRIVE_EXPORT and FEEDBACK_DRIVE_FOLDER, each under its Settings page value.
+ * `LKB_RCLONE` (environment) names the rclone binary (default: `rclone` on PATH).
  */
 import { describeProcess } from '../observability/liveness.js';
 import { existsSync, readFileSync } from 'node:fs';
@@ -161,6 +162,8 @@ export async function runOffsiteCli(
       wikiDbPath: env.WIKI_DB_PATH || join(dataDir, 'wiki.db'),
       wikiImageDir: env.WIKI_IMAGE_DIR || join(dataDir, 'wiki-images'),
       requestDir: requestDir(ctx.dbPath),
+      // OPS5 (ADR 0148): FEEDBACK_DRIVE_EXPORT and FEEDBACK_DRIVE_FOLDER, with the Settings page's values on top.
+      env,
       ...(env.BRIDGE_PUBLIC_URL ? { publicUrl: env.BRIDGE_PUBLIC_URL } : {}),
       rcloneBin: process.env.LKB_RCLONE || 'rclone',
       ...(seams.rcloneEnv ? { rcloneEnv: seams.rcloneEnv } : {}),

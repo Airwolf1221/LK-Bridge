@@ -82,6 +82,9 @@ describe('tools configuration', () => {
       wikiImportMaxDispositionShare: 0.9,
       // W5a.3 (ADR 0139): an agent's art import, per call.
       wikiArtImportMaxBytes: 64 * 1024 * 1024,
+      // OPS5 (ADR 0148): the feedback log's export on Google Drive.
+      feedbackDriveExport: true,
+      feedbackDriveFolder: 'LK-Bridge feedback',
       wikiArtImportMaxImages: 20,
       wikiImageConcurrency: 2,
       // W4b.2 (ADR 0121): the nightly sweep's cap.
