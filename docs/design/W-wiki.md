@@ -285,6 +285,10 @@ as the facts change. Collections replace navigation-only pages, and one only exi
 - Facts are canon; the map shows them. A check flags a feature that disagrees with the facts, such as a pin inside a
   region whose sovereignty facts say otherwise.
 - Existing LegendKeeper maps are imported with their pins and regions.
+- As built in W5c.1 ([ADR 0142](../adr/0142-w5c1-maps.md)): no map library; WebP tiles under an SVG of the features,
+  drawn only in view. A political tab's regions are certain at its moment and "possibly" until the next tab's (the
+  owner's decision of 17 December 2026), a polity's own dated facts deciding where they exist. A political tab with an
+  image of the same area is a painted political image of its map; one of another area, a map of its own.
 
 #### Art import
 
