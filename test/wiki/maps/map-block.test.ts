@@ -96,7 +96,10 @@ describe('a map in a document', () => {
       expect(pmContent(blockNode('b_0123456789abcdef', c))).toEqual(c);
     }
     // Words that only begin like a map block stay words.
-    const words = blockContentSchema.parse({ type: 'paragraph', content: [{ type: 'text', text: '::map is a word' }] });
+    const words = blockContentSchema.parse({
+      type: 'paragraph',
+      content: [{ type: 'text', text: '::map is a word' }],
+    });
     const line = blockBody(words, {} as never);
     expect(nodeContent(parseBlocks([line])[0]!)).toEqual(words);
   });
@@ -104,7 +107,11 @@ describe('a map in a document', () => {
   it('is placed with wiki_edit, read back the same, and shown read-only with “Open map” at its view', async () => {
     const read = await call('wiki_read', { document: doc });
     const line = `::map[Tidegate’s harbour in 4A 300](${map}) {"date":"4A 300","centre":[500,250],"zoom":2,"layers":["Political"]}`;
-    const placed = await call('wiki_edit', { document: doc, after: lastAnchor(read.body.markdown), markdown: line });
+    const placed = await call('wiki_edit', {
+      document: doc,
+      after: lastAnchor(read.body.markdown),
+      markdown: line,
+    });
     expect(placed.isError, JSON.stringify(placed.body)).toBe(false);
     const [b] = stored();
     expect(JSON.parse(b!.content)).toEqual({
@@ -122,7 +129,9 @@ describe('a map in a document', () => {
     expect(html).toContain('class="wiki-map"');
     expect(html).toContain('<figcaption>Tidegate’s harbour in 4A 300</figcaption>');
     expect(html).toMatch(
-      new RegExp(`<a href="/ui/w/map/${map}\\?asOf=4A\\+300&amp;at=500%2C250&amp;zoom=2&amp;layers=Political">Open map</a>`),
+      new RegExp(
+        `<a href="/ui/w/map/${map}\\?asOf=4A\\+300&amp;at=500%2C250&amp;zoom=2&amp;layers=Political">Open map</a>`,
+      ),
     );
     expect(html).toContain('Ranalore - Map as of 4A 300');
   });

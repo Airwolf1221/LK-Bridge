@@ -3667,7 +3667,10 @@ class Applier {
         world: this.store.wikiById(this.wiki).name,
       });
       if ('why' in r)
-        throw new WikiError('INVALID', `A map block’s date “${c.date}” is not a date this calendar reads: ${r.why}.`);
+        throw new WikiError(
+          'INVALID',
+          `A map block’s date “${c.date}” is not a date this calendar reads: ${r.why}.`,
+        );
     }
     return { ...c, map: e.uid };
   }

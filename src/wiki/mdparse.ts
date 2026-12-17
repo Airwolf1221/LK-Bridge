@@ -92,7 +92,12 @@ export type Node =
   | { readonly k: 'list'; readonly list: RawList }
   | { readonly k: 'quote'; readonly children: Node[] }
   | { readonly k: 'image'; readonly alt: string; readonly url: string; readonly title: string | undefined }
-  | { readonly k: 'map'; readonly map: string; readonly caption: string; readonly view: Record<string, unknown> }
+  | {
+      readonly k: 'map';
+      readonly map: string;
+      readonly caption: string;
+      readonly view: Record<string, unknown>;
+    }
   | { readonly k: 'attrs'; readonly anchor: Anchor };
 
 export interface RawList {
@@ -141,7 +146,10 @@ function mapNode(line: string): Node {
       v = null;
     }
     if (!v || typeof v !== 'object' || Array.isArray(v))
-      throw new WikiError('INVALID', `A map block’s view is JSON, an object: “${m[3].slice(0, 120)}” is not.`);
+      throw new WikiError(
+        'INVALID',
+        `A map block’s view is JSON, an object: “${m[3].slice(0, 120)}” is not.`,
+      );
     const extra = Object.keys(v).filter((k) => !MAP_VIEW_KEYS.has(k));
     if (extra.length)
       throw new WikiError(

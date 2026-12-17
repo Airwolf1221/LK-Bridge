@@ -18,7 +18,7 @@
  *   collections. `collection?uid=&offset=`: one, with a page of its entities and their headers as of the date.
  *   `collections-of?entity=`: the lists an entity is in, or could be added to.
  * - W5c.1 (ADR 0142): `maps`: every map, nested by the places they depict. `map?ref=`: a map (or a place's first map)
- *   as of the date: its images, features and their truth, the slider's ticks. `maps-of?ref=`: the maps an entity is on.
+ *   as of the date: its images, features and their truth, the slider's ticks (W5c.2: `hidden=1`, hidden ones too). `maps-of?ref=`: the maps an entity is on.
  *   `map-dates?pos=a,b,…&detail=`: positions in the world's calendar, in words (the slider's labels, from the engine).
  * - W5c.2 (ADR 0143): `map-tiles?ref=`: how far the cutting of a map's images has gone (the editor's progress).
  */
@@ -277,7 +277,9 @@ export const registerWikiRead: Register = (api, ctx) => {
 
   api.get(
     '/wiki/read/map',
-    read(({ svc, slug, q }) => mapView(svc, slug, needRef(q), dateOf(svc, slug, q))),
+    read(({ svc, slug, q }) =>
+      mapView(svc, slug, needRef(q), dateOf(svc, slug, q), { hidden: q.hidden === '1' }),
+    ),
   );
 
   api.get(

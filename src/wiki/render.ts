@@ -211,44 +211,49 @@ export function fill(svc: WikiService, wikiId: number, html: string): string {
 
   // W5c.2 (ADR 0143): a map in a document: its picture (the map's smallest tile, once tiled), its caption and "Open
   // map" at the view the block keeps; or, once the map is deleted, that it is no longer in the wiki.
-  out = out.replace(MAP, (_all, id: string | undefined, uid: string, viewAttr: string | undefined, caption: string) => {
-    const e = entityOf(uid);
-    const target = e && e.wiki_id === wikiId ? store.follow(e) : null;
-    const row = target
-      ? svc.db
-          .prepare<[number], { state: string }>('SELECT state FROM maps WHERE entity_id = ? AND deleted = 0')
-          .get(target.id)
-      : undefined;
-    const cap = caption ? `<figcaption>${caption}</figcaption>` : '';
-    if (!target || target.deleted || !row)
-      return `<figure${id ?? ''} class="wiki-map wiki-map-gone" data-map="${uid}"><p class="wiki-map-note">This map is no longer in the wiki.</p>${cap}</figure>`;
-    let view: { date?: string; centre?: [number, number]; zoom?: number; layers?: string[] } = {};
-    try {
-      view = viewAttr ? (JSON.parse(unescape(viewAttr)) as typeof view) : {};
-    } catch {
-      view = {};
-    }
-    const q = new URLSearchParams();
-    if (view.date) q.set('asOf', view.date);
-    if (view.centre) q.set('at', view.centre.join(','));
-    if (view.zoom) q.set('zoom', String(view.zoom));
-    if (view.layers) q.set('layers', view.layers.join(','));
-    const href = `/ui/w/map/${target.uid}${q.size ? `?${q.toString()}` : ''}`;
-    const image = (JSON.parse(row.state) as { image: string }).image;
-    const file = svc.db
-      .prepare<[string], { sha: string; width: number; height: number }>(
-        `SELECT f.sha256 AS sha, f.width, f.height FROM entities e JOIN images i ON i.entity_id = e.id
+  out = out.replace(
+    MAP,
+    (_all, id: string | undefined, uid: string, viewAttr: string | undefined, caption: string) => {
+      const e = entityOf(uid);
+      const target = e && e.wiki_id === wikiId ? store.follow(e) : null;
+      const row = target
+        ? svc.db
+            .prepare<[number], { state: string }>(
+              'SELECT state FROM maps WHERE entity_id = ? AND deleted = 0',
+            )
+            .get(target.id)
+        : undefined;
+      const cap = caption ? `<figcaption>${caption}</figcaption>` : '';
+      if (!target || target.deleted || !row)
+        return `<figure${id ?? ''} class="wiki-map wiki-map-gone" data-map="${uid}"><p class="wiki-map-note">This map is no longer in the wiki.</p>${cap}</figure>`;
+      let view: { date?: string; centre?: [number, number]; zoom?: number; layers?: string[] } = {};
+      try {
+        view = viewAttr ? (JSON.parse(unescape(viewAttr)) as typeof view) : {};
+      } catch {
+        view = {};
+      }
+      const q = new URLSearchParams();
+      if (view.date) q.set('asOf', view.date);
+      if (view.centre) q.set('at', view.centre.join(','));
+      if (view.zoom) q.set('zoom', String(view.zoom));
+      if (view.layers) q.set('layers', view.layers.join(','));
+      const href = `/ui/w/map/${target.uid}${q.size ? `?${q.toString()}` : ''}`;
+      const image = (JSON.parse(row.state) as { image: string }).image;
+      const file = svc.db
+        .prepare<[string], { sha: string; width: number; height: number }>(
+          `SELECT f.sha256 AS sha, f.width, f.height FROM entities e JOIN images i ON i.entity_id = e.id
            JOIN image_files f ON f.sha256 = i.file_sha256 WHERE e.uid = ?`,
-      )
-      .get(image);
-    const tiles = file ? tileInfo(svc.db, file.sha, file.width, file.height) : null;
-    const picture =
-      tiles?.state === 'done'
-        ? `<img class="wiki-map-picture" src="${escapeAttr(tiles.url.replace('{z}', '0').replace('{y}', '0').replace('{x}', '0'))}" alt="${escapeAttr(target.display_name)}" loading="lazy" decoding="async">`
-        : `<span class="wiki-map-picture wiki-map-picture-none">${escapeHtml(target.display_name)}</span>`;
-    const when = view.date ? ` as of ${escapeHtml(view.date)}` : '';
-    return `<figure${id ?? ''} class="wiki-map" data-map="${target.uid}"><a class="wiki-map-link" href="${escapeAttr(href)}">${picture}</a>${cap}<p class="wiki-map-open"><a href="${escapeAttr(href)}">Open map</a> · ${escapeHtml(target.display_name)}${when}</p></figure>`;
-  });
+        )
+        .get(image);
+      const tiles = file ? tileInfo(svc.db, file.sha, file.width, file.height) : null;
+      const picture =
+        tiles?.state === 'done'
+          ? `<img class="wiki-map-picture" src="${escapeAttr(tiles.url.replace('{z}', '0').replace('{y}', '0').replace('{x}', '0'))}" alt="${escapeAttr(target.display_name)}" loading="lazy" decoding="async">`
+          : `<span class="wiki-map-picture wiki-map-picture-none">${escapeHtml(target.display_name)}</span>`;
+      const when = view.date ? ` as of ${escapeHtml(view.date)}` : '';
+      return `<figure${id ?? ''} class="wiki-map" data-map="${target.uid}"><a class="wiki-map-link" href="${escapeAttr(href)}">${picture}</a>${cap}<p class="wiki-map-open"><a href="${escapeAttr(href)}">Open map</a> · ${escapeHtml(target.display_name)}${when}</p></figure>`;
+    },
+  );
   return out;
 }
 

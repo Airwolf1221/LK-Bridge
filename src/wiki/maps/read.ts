@@ -71,6 +71,8 @@ export interface MapFeatureView {
   readonly reason?: string;
   readonly byFacts?: true;
   readonly bounds: readonly [number, number, number, number];
+  /** W5c.2: hidden (sent only to the editor). */
+  readonly hidden?: true;
 }
 
 export interface MapImageView {
@@ -254,7 +256,14 @@ export function placesInside(rows: readonly FeatureRow[] | PinIndex, region: Fea
 }
 
 /** A map as of a date: see the module comment. */
-export function mapView(svc: WikiService, slug: string, ref: string, date: ReaderDate): MapView {
+export function mapView(
+  svc: WikiService,
+  slug: string,
+  ref: string,
+  date: ReaderDate,
+  /** W5c.2 (ADR 0143): the editor's view sends hidden features too, marked (they are still counted). */
+  o: { hidden?: boolean } = {},
+): MapView {
   const w = svc.wiki(slug);
   const e = mapEntity(svc, slug, ref);
   const row = mapRow(svc.store, e.id)!;
@@ -294,7 +303,7 @@ export function mapView(svc: WikiService, slug: string, ref: string, date: Reade
     if (s.certainty === 'at_start') tick(s.start);
     if (s.hidden) {
       hidden++;
-      continue;
+      if (!o.hidden) continue;
     }
     const j = judge.feature(s, () => placesInside((pins ??= pinIndex(rows)), s));
     features.push({
@@ -317,6 +326,7 @@ export function mapView(svc: WikiService, slug: string, ref: string, date: Reade
       ...(j.reason ? { reason: j.reason } : {}),
       ...(j.byFacts ? { byFacts: true as const } : {}),
       bounds: [r.min_x, r.min_y, r.max_x, r.max_y],
+      ...(s.hidden ? { hidden: true as const } : {}),
     });
   }
   const painted = st.painted.map((p) => {
@@ -397,7 +407,11 @@ export function mapView(svc: WikiService, slug: string, ref: string, date: Reade
           ? 2
           : 3,
     features,
-    counts: { features: rows.length, hidden, shown: features.filter((f) => f.truth !== 'false').length },
+    counts: {
+      features: rows.length,
+      hidden,
+      shown: features.filter((f) => f.truth !== 'false' && !f.hidden).length,
+    },
     parent: parentMap(svc, w.id, st.place, q, e.id),
   };
 }

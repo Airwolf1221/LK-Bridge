@@ -15,6 +15,8 @@
  * - The scale: with one, distances and travel times by the map's named speeds, in the world's days and hours; the owner
  *   sets it by two points and a known distance, or as a value.
  * - Focus order: the toolbar, the map, the slider and its ticks, the features in view, the panel.
+ * - W5c.2 (ADR 0143): the owner's editor (`edit=1` in the address, writable wikis only; ./map-editor.tsx). Hidden
+ *   features are shown faded there; the page's drafts are drawn in place of the server's features until Save.
  */
 import {
   useCallback,
@@ -27,6 +29,22 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { ApiError } from '../api';
+import {
+  boundsOf,
+  changesOf,
+  drawn as drawnFeature,
+  EditBar,
+  EditPanel,
+  isConflict,
+  MomentForm,
+  moved as movedGeometry,
+  PaintedForm,
+  rebased,
+  TilingProgress,
+  withDrafts,
+  type Draft,
+  type Tool,
+} from './map-editor';
 import { Loading } from '../components';
 import { useProjectApi } from '../project';
 import { useRoute } from '../router';
@@ -90,6 +108,8 @@ export interface MapFeature {
   truth: Truthy;
   reason?: string;
   byFacts?: true;
+  /** W5c.2: hidden from readers (sent only to the owner's editor). */
+  hidden?: true | undefined;
   bounds: [number, number, number, number];
 }
 export interface MapData {
@@ -288,6 +308,7 @@ function FeatureShape({ f, s, chosen }: { f: MapFeature; s: number; chosen: bool
     'data-uid': f.uid,
     'data-truth': f.truth,
     'data-meaning': f.meaning ?? undefined,
+    'data-hidden': f.hidden ? 'true' : undefined,
     className: `map-f map-f-${f.type}${chosen ? ' map-f-chosen' : ''}`,
   };
   if ('polygons' in g) {
@@ -394,7 +415,8 @@ function sovereigntyDiffers(f: MapFeature, all: readonly MapFeature[]): boolean 
 export function MapViewer({ uid }: { uid: string }) {
   const { query } = useRoute();
   const wanted = query.get('feature');
-  const r = useReadApi<MapData>('map', { ref: uid });
+  const editing = query.get('edit') === '1';
+  const r = useReadApi<MapData>('map', editing ? { ref: uid, hidden: '1' } : { ref: uid });
   const [data, setData] = useState<MapData | undefined>(undefined);
   useEffect(() => {
     if (r.data) setData(r.data);
@@ -407,7 +429,7 @@ export function MapViewer({ uid }: { uid: string }) {
       </p>
     );
   if (!data) return <Loading />;
-  return <Viewer data={data} wanted={wanted} framed={framedOf(query)} reload={r.reload} />;
+  return <Viewer data={data} wanted={wanted} framed={framedOf(query)} reload={r.reload} editMode={editing} />;
 }
 
 /**
@@ -435,15 +457,115 @@ function Viewer({
   wanted,
   framed,
   reload,
+  editMode,
 }: {
   data: MapData;
   wanted: string | null;
   framed: Framed;
   reload: () => void;
+  editMode: boolean;
 }) {
   const go = useGo();
   const api = useProjectApi();
   const info = useReaderInfo();
+  const editing = editMode && !!info?.writable;
+  const stay: Record<string, string> = editing ? { edit: '1' } : {};
+
+  // -------------------------------------------------- the owner's drafts (W5c.2): drawn in place of the server's
+  const [drafts, setDrafts] = useState<Map<string, Draft>>(() => new Map());
+  const [tool, setTool] = useState<Tool>('select');
+  const [sketch, setSketch] = useState<Pixel[]>([]);
+  const [form, setForm] = useState<'moment' | 'painted' | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [said, setSaid] = useState<{ bad: boolean; text: string } | null>(null);
+  const added = useRef(0);
+  const features = useMemo(
+    () => (editing ? withDrafts(data.features, drafts) : data.features),
+    [editing, data.features, drafts],
+  );
+  useEffect(() => {
+    // A reload (after a conflict, or a new date): the drafts are carried onto the features as they are now.
+    setDrafts((d) => (d.size ? rebased(data.features, d) : d));
+  }, [data.features]);
+  useEffect(() => {
+    if (!drafts.size) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [drafts.size]);
+  const draft = useCallback(
+    (f: MapFeature) =>
+      setDrafts((d) => {
+        const n = new Map(d);
+        const had = d.get(f.uid);
+        const was = had?.was ?? data.features.find((x) => x.uid === f.uid);
+        const g = { ...f, bounds: boundsOf(f.geometry) };
+        n.set(f.uid, had?.kind === 'add' || !was ? { kind: 'add', f: g } : { kind: 'change', f: g, was });
+        return n;
+      }),
+    [data.features],
+  );
+  const remove = (f: MapFeature) => {
+    setDrafts((d) => {
+      const n = new Map(d);
+      const had = d.get(f.uid);
+      if (had?.kind === 'add') n.delete(f.uid);
+      else {
+        const was = had?.was ?? data.features.find((x) => x.uid === f.uid);
+        if (was) n.set(f.uid, { kind: 'delete', f: was, was });
+      }
+      return n;
+    });
+    setChosen(null);
+  };
+  const addDrawn = (type: MapFeature['type'], geometry: MapFeature['geometry']) => {
+    const f = drawnFeature(++added.current, type, geometry);
+    setDrafts((d) => new Map(d).set(f.uid, { kind: 'add', f }));
+    setChosen(f.uid);
+  };
+  const finishSketch = () => {
+    if (tool === 'path' && sketch.length >= 2) addDrawn('path', { line: sketch });
+    if (tool === 'region' && sketch.length >= 3) addDrawn('region', { polygons: [sketch] });
+    setSketch([]);
+  };
+  const save = async () => {
+    const changes = changesOf(drafts);
+    if (!changes.length) {
+      setDrafts(new Map());
+      return;
+    }
+    setSaving(true);
+    setSaid(null);
+    try {
+      await api.post('/wiki/edit/map/save', { map: data.uid, changes });
+      setDrafts(new Map());
+      setSaid({
+        bad: false,
+        text: `Saved: ${changes.length} change${changes.length === 1 ? '' : 's'}, one revision (on Review, with Revert).`,
+      });
+      reload();
+    } catch (e) {
+      setSaid({
+        bad: true,
+        text: isConflict(e)
+          ? 'A feature changed since this page read it (an agent may have linked, dated or renamed it). The map is read again and your changes are kept over it: look, then Save again.'
+          : e instanceof Error
+            ? e.message
+            : String(e),
+      });
+      if (isConflict(e)) reload();
+    } finally {
+      setSaving(false);
+    }
+  };
+  const done = () => {
+    if (drafts.size && !window.confirm('Leave the editor and discard the unsaved changes?')) return;
+    setDrafts(new Map());
+    go(`/w/map/${data.uid}`, chosen && !chosen.startsWith('new-') ? { feature: chosen } : {});
+  };
+  const tilesDone = useCallback(() => {
+    if (data.image.tiles.state !== 'done' || data.painted.some((p) => p.tiles.state !== 'done')) reload();
+  }, [data, reload]);
   const W = data.image.width;
   const H = data.image.height;
   const frame = useRef<HTMLDivElement>(null);
@@ -452,7 +574,9 @@ function Viewer({
   const view = useRef<View>({ x: 0, y: 0, s: 1 });
   const [cull, setCull] = useState<Cull>({ minX: 0, minY: 0, maxX: W, maxY: H, s: 1 });
   const [layersOff, setLayersOff] = useState<Set<string>>(() =>
-    framed.layers ? new Set(data.features.map(layerOf).filter((l) => !framed.layers!.includes(l))) : new Set(),
+    framed.layers
+      ? new Set(data.features.map(layerOf).filter((l) => !framed.layers!.includes(l)))
+      : new Set(),
   );
   const [chosen, setChosen] = useState<string | null>(wanted);
   const [hover, setHoverState] = useState<MapFeature | null>(null);
@@ -554,6 +678,7 @@ function Viewer({
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const moved = useRef(0);
   const pinch = useRef<{ d: number; s: number } | null>(null);
+  const drag = useRef<{ f: MapFeature; from: Pixel } | null>(null);
   const local = (e: { clientX: number; clientY: number }) => {
     const r = frame.current!.getBoundingClientRect();
     return { x: e.clientX - r.left, y: e.clientY - r.top };
@@ -571,6 +696,17 @@ function Viewer({
     }
     pointers.current.set(e.pointerId, local(e));
     moved.current = 0;
+    drag.current = null;
+    if (editing && tool === 'select' && chosen && pointers.current.size === 1) {
+      // The chosen feature, pressed: it is dragged (anything else pans the map).
+      const under =
+        typeof document.elementFromPoint === 'function'
+          ? document.elementFromPoint(e.clientX, e.clientY)
+          : null;
+      const hit = under?.closest?.('[data-uid]')?.getAttribute('data-uid');
+      const f = hit === chosen ? features.find((x) => x.uid === chosen) : undefined;
+      if (f) drag.current = { f, from: toImage(local(e)) };
+    }
     if (pointers.current.size === 2) {
       const [a, b] = [...pointers.current.values()];
       pinch.current = { d: Math.hypot(a!.x - b!.x, a!.y - b!.y), s: view.current.s };
@@ -592,6 +728,13 @@ function Viewer({
     const dx = now.x - was.x;
     const dy = now.y - was.y;
     moved.current += Math.abs(dx) + Math.abs(dy);
+    if (drag.current) {
+      if (moved.current <= 5) return;
+      const at = toImage(now);
+      const d = drag.current;
+      draft({ ...d.f, geometry: movedGeometry(d.f.geometry, at[0] - d.from[0], at[1] - d.from[1]) });
+      return;
+    }
     view.current = { ...view.current, x: view.current.x + dx, y: view.current.y + dy };
     apply();
   };
@@ -599,9 +742,19 @@ function Viewer({
     const was = pointers.current.get(e.pointerId);
     pointers.current.delete(e.pointerId);
     if (pointers.current.size < 2) pinch.current = null;
+    drag.current = null;
     if (!was || moved.current > 5) return;
-    // A tap or click: measuring, setting the scale, or choosing a feature.
+    // A tap or click: measuring, setting the scale, drawing, or choosing a feature.
     const p = toImage(local(e));
+    const at: Pixel = [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10];
+    if (editing && (tool === 'pin' || tool === 'label')) {
+      addDrawn(tool, { point: at });
+      return;
+    }
+    if (editing && (tool === 'path' || tool === 'region')) {
+      setSketch((k) => [...k, at]);
+      return;
+    }
     if (measure) {
       setMeasure([...measure, p]);
       return;
@@ -647,33 +800,35 @@ function Viewer({
       setMeasure(null);
       setScaleMode(null);
       setChosen(null);
-    } else return;
+      setSketch([]);
+    } else if (e.key === 'Enter' && sketch.length) finishSketch();
+    else return;
     e.preventDefault();
   };
 
   // -------------------------------------------------- what is drawn
   const layers = useMemo(() => {
     const names = new Set<string>();
-    for (const f of data.features) names.add(layerOf(f));
+    for (const f of features) names.add(layerOf(f));
     const rest = [...names].filter((n) => n !== 'Geography' && n !== 'Political').sort();
     return [
       ...(names.has('Geography') ? ['Geography'] : []),
       ...(names.has('Political') ? ['Political'] : []),
       ...rest,
     ];
-  }, [data.features]);
+  }, [features]);
   const drawn = useMemo(() => {
     const out: Drawn[] = [];
-    for (const f of data.features) {
+    for (const f of features) {
       const layer = layerOf(f);
       if (layersOff.has(layer)) continue;
       const [a, b, c, d] = f.bounds;
       if (c < cull.minX || a > cull.maxX || d < cull.minY || b > cull.maxY) continue;
-      if (!sovereigntyDiffers(f, data.features)) continue;
+      if (!sovereigntyDiffers(f, features)) continue;
       out.push({ f, layer });
     }
     return out.sort((x, y) => ORDER(x) - ORDER(y));
-  }, [data.features, layersOff, cull]);
+  }, [features, layersOff, cull]);
   const hatches = useMemo(() => {
     const set = new Set<string>();
     for (const d of drawn)
@@ -716,10 +871,10 @@ function Viewer({
   const serversTruths = useCallback(() => {
     const root = svg.current;
     if (!root) return;
-    const truth = new Map(data.features.map((f) => [f.uid, f.truth]));
+    const truth = new Map(features.map((f) => [f.uid, f.truth]));
     for (const el of root.querySelectorAll<SVGElement>('[data-uid]'))
       el.setAttribute('data-truth', truth.get(el.getAttribute('data-uid') ?? '') ?? 'false');
-  }, [data.features]);
+  }, [features]);
   const previewAt = (pos: number) => {
     setPreview(pos);
     cancelAnimationFrame(raf.current);
@@ -750,7 +905,12 @@ function Viewer({
         `/wiki/read/map-dates?pos=${Math.round(pos)}&detail=${data.sliderDetail}`,
       );
       const text = x.dates[0]?.text;
-      if (text) go(`/w/map/${data.uid}`, { asOf: text, ...(chosen ? { feature: chosen } : {}) });
+      if (text)
+        go(`/w/map/${data.uid}`, {
+          asOf: text,
+          ...stay,
+          ...(chosen && !chosen.startsWith('new-') ? { feature: chosen } : {}),
+        });
     } finally {
       datesAsked.current++;
       cancelAnimationFrame(raf.current);
@@ -770,7 +930,7 @@ function Viewer({
   const step = Math.max(1, Math.round(span / 400));
 
   // -------------------------------------------------- the chosen feature
-  const chosenF = data.features.find((f) => f.uid === chosen) ?? null;
+  const chosenF = features.find((f) => f.uid === chosen) ?? null;
   const tooltipFor = (f: MapFeature) =>
     [
       f.name || '(unnamed)',
@@ -850,12 +1010,77 @@ function Viewer({
             {measure ? 'Stop measuring' : 'Measure'}
           </button>
         )}
+        {info?.writable && !editing && (
+          <button type="button" className="small" onClick={() => go(`/w/map/${data.uid}`, { edit: '1' })}>
+            Edit the map
+          </button>
+        )}
       </div>
+      {editing && (
+        <EditBar
+          tool={tool}
+          setTool={(t) => {
+            setTool(t);
+            setSketch([]);
+          }}
+          sketch={sketch}
+          onFinish={finishSketch}
+          onCancelSketch={() => setSketch([])}
+          count={drafts.size}
+          busy={saving}
+          onSave={() => void save()}
+          onDiscard={() => {
+            if (window.confirm('Discard the unsaved changes?')) setDrafts(new Map());
+          }}
+          onMoment={() => setForm('moment')}
+          onPainted={() => setForm('painted')}
+          onDone={done}
+        />
+      )}
+      {said && (
+        <p className={`note${said.bad ? ' note-bad' : ''}`} role={said.bad ? 'alert' : 'status'}>
+          {said.text}
+        </p>
+      )}
+      {editing && form === 'moment' && (
+        <MomentForm
+          data={data}
+          onCancel={() => setForm(null)}
+          onDone={() => {
+            setForm(null);
+            setSaid({
+              bad: false,
+              text: 'The moment was copied (one revision, on Review). Choose it on the slider to redraw it.',
+            });
+            reload();
+          }}
+        />
+      )}
+      {editing && form === 'painted' && (
+        <PaintedForm
+          data={data}
+          onCancel={() => setForm(null)}
+          onDone={() => {
+            setForm(null);
+            setSaid({
+              bad: false,
+              text: 'The painted image was added (one revision, on Review); its tiles are being cut.',
+            });
+            reload();
+          }}
+        />
+      )}
+      {info?.writable &&
+        (editing ||
+          data.image.tiles.state !== 'done' ||
+          data.painted.some((p) => p.tiles.state !== 'done')) && (
+          <TilingProgress uid={data.uid} onDone={tilesDone} />
+        )}
 
       <div className="map-body">
         <div
           ref={frame}
-          className={`map-frame${measure || scaleMode ? ' map-frame-measuring' : ''}`}
+          className={`map-frame${measure || scaleMode || (editing && tool !== 'select') ? ' map-frame-measuring' : ''}${editing ? ' map-frame-editing' : ''}`}
           tabIndex={0}
           role="application"
           aria-roledescription="map"
@@ -889,7 +1114,7 @@ function Viewer({
               onMouseMove={(e) => {
                 const t = (e.target as Element).closest?.('[data-uid]');
                 const fuid = t?.getAttribute('data-uid');
-                const f = fuid ? data.features.find((x) => x.uid === fuid) : null;
+                const f = fuid ? features.find((x) => x.uid === fuid) : null;
                 if (!f) return setHover(null);
                 const p = local(e);
                 setHover({ f, x: p.x, y: p.y });
@@ -918,6 +1143,21 @@ function Viewer({
                   vectorEffect="non-scaling-stroke"
                 />
               )}
+              {sketch.length > 0 &&
+                (tool === 'region' ? (
+                  <polygon
+                    className="map-sketch"
+                    points={sketch.map(([x, y]) => `${x},${y}`).join(' ')}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                ) : (
+                  <polyline
+                    className="map-sketch"
+                    points={sketch.map(([x, y]) => `${x},${y}`).join(' ')}
+                    fill="none"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                ))}
               {scaleMode && scaleMode.length > 0 && (
                 <polyline
                   className="map-measure"
@@ -952,8 +1192,20 @@ function Viewer({
         </div>
 
         <aside className="map-side" aria-label="The chosen feature">
-          {chosenF ? (
+          {chosenF && editing ? (
+            <EditPanel
+              f={chosenF}
+              onChange={draft}
+              onDelete={() => remove(chosenF)}
+              onClose={() => setChosen(null)}
+            />
+          ) : chosenF ? (
             <FeaturePanel f={chosenF} onClose={() => setChosen(null)} />
+          ) : editing ? (
+            <p className="muted small-text">
+              Choose a tool to draw, or Select and choose a feature to change it (drag it, once chosen, to
+              move it). Enter finishes a path or region; Escape abandons it.
+            </p>
           ) : (
             <p className="muted small-text">
               Choose a feature on the map, or from the list below, to read about it.
@@ -995,7 +1247,7 @@ function Viewer({
                 <button
                   type="button"
                   className="link-button small-text"
-                  onClick={() => go(`/w/map/${data.uid}`, { asOf: t.text })}
+                  onClick={() => go(`/w/map/${data.uid}`, { asOf: t.text, ...stay })}
                 >
                   {t.text}
                 </button>

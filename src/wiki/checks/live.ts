@@ -1114,7 +1114,12 @@ export function checkProse(
     const b = store.block(blockId);
     if (b.deleted) continue;
     const content = JSON.parse(b.content) as BlockContent;
-    if (content.type === 'code' || content.type === 'image' || content.type === 'rule' || content.type === 'map')
+    if (
+      content.type === 'code' ||
+      content.type === 'image' ||
+      content.type === 'rule' ||
+      content.type === 'map'
+    )
       continue;
     for (const run of runsOf(content))
       for (const s of proseSentences(store, run, datesRe)) {

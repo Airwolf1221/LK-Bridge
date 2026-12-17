@@ -2748,6 +2748,53 @@ img.ProseMirror-separator {
   stroke-width: 2.5;
   stroke-dasharray: 6 3;
 }
+/* W5c.2 (ADR 0143): the owner's editor. */
+.map-edit-bar {
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.map-edit-bar .map-tools button[aria-checked='true'] {
+  background: var(--accent, #2f5d8c);
+  color: #fff;
+}
+.map-edit-end {
+  margin-left: auto;
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+.map-sketch {
+  stroke: #1f6fd0;
+  stroke-width: 2.5;
+  fill: rgb(31 111 208 / 0.15);
+}
+.map-f[data-hidden='true'] {
+  opacity: 0.4;
+}
+.map-frame-editing .map-f-chosen {
+  cursor: move;
+}
+.map-edit-panel label,
+.map-edit-form label {
+  display: inline-block;
+  margin: 0.2rem 0;
+}
+.map-edit-panel fieldset {
+  margin: 0.4rem 0;
+}
+.map-edit-panel input:not([type]),
+.map-edit-panel input[type='text'] {
+  max-width: 11rem;
+}
+.map-edit-form {
+  margin: 0.5rem 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.map-tiling {
+  margin: 0.25rem 0;
+}
 .map-tip {
   position: absolute;
   z-index: 2;
