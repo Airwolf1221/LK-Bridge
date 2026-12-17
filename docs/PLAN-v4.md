@@ -353,7 +353,8 @@ gallery; W6 the LegendKeeper tie; W7 removal of the old code. (W1 left the numbe
 ## Performance budgets
 
 Acceptance criteria for every stage, measured at the 95th percentile on a seeded fixture world three times Arkona's size
-(`npm run test:perf`; the `perf` CI job). The target server is a VPS with 6 cores and 8 GB of RAM.
+(`npm run test:perf`; the `perf` CI job). Since the W5b.3 fix ([ADR 0144, amendment 1](adr/0144-w5b3-one-finding-per-occasion-and-answers-carried-out.md#amendment-1-17-december-2026-the-answers-pass-blocked-the-start)),
+the world has a history at three times Arkona's too: 50,000 revisions and 1,200 answered questions. The target server is a VPS with 6 cores and 8 GB of RAM.
 
 | Operation                                                        | Budget       |
 | ---------------------------------------------------------------- | ------------ |
@@ -389,6 +390,9 @@ Acceptance criteria for every stage, measured at the 95th percentile on a seeded
 | W5b.2: the once-only pass over every stored event                | under 5 s    |
 | W5b.3: the duplicate check for one event, through its occasion   | under 25 ms  |
 | W5b.3: the pass regrouping stored pairs into occasions           | under 5 s    |
+| W5b.3 fix: the answers' pass (1,200 answers, 50,000 revisions)   | under 5 s    |
+| W5b.3 fix: each start-up pass, the map import, the map findings  | under 10 s   |
+| W5b.3 fix: every start-up pass together                          | under 20 s   |
 | Cold start                                                       | under 10 s   |
 | Steady memory use                                                | under 1 GB   |
 

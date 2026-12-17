@@ -227,7 +227,9 @@ describe('the owner’s map editor', () => {
       ).toHaveValue('River Ashen'),
     );
     await user.click(screen.getByRole('button', { name: 'Save (1)' }));
-    expect(await screen.findByText(/Saved: 1 change/u)).toBeInTheDocument();
+    // The second save follows a refusal and a whole re-read: on a loaded CI shard it took over the default second
+    // (run 50100965330, shard 5/9), so it is given five, as test/ui/e2e.test.tsx gives its slow updates.
+    expect(await screen.findByText(/Saved: 1 change/u, {}, { timeout: 5000 })).toBeInTheDocument();
     const [row] = rows('River Ashen');
     expect(row?.entity_id).not.toBeNull();
   });

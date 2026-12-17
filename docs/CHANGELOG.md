@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased — W5b.3 fix: the answers' pass on a real wiki
+
+The bridge starts again after W5b.3's deploy, and no start-up pass can hold it up unnoticed
+([ADR 0144, amendment 1](adr/0144-w5b3-one-finding-per-occasion-and-answers-carried-out.md#amendment-1-17-december-2026-the-answers-pass-blocked-the-start)).
+
+- **Fixed: the first start after W5b.3 never answered.** The once-only pass that marks answers already carried out
+  checked every answer against every later revision, one query at a time, with nothing indexed behind it, and held the
+  start for over six minutes. It now reads the history once, with the same result, in about a third of a second on a
+  world three times Arkona's.
+- **The pass runs once more**, under a new name (`w5b3-answers-carried-out-2`), so your answers are marked although the
+  first run was skipped by hand. Its log adds its time.
+- **Review is faster** on a long history: finding which revisions reverted each change listed no longer reads every
+  revision (about 0.7 s a page of 50 at 50,000 revisions, now well under a millisecond).
+- **Every start-up pass has a budget** in CI: each under 10 s, and all of them together under 20 s, on a world with
+  three times Arkona's history (50,000 revisions, 1,200 answers); the map import and the map findings pass too.
+- **Deploy:** migration 0028 adds three indexes (no table rebuilt). The first start logs the answers marked carried
+  out, the revisions recorded, how many are still to carry out, and the time it took. No new setting; no re-import.
+
 ## Unreleased — W5b.3 One finding per occasion, and answers carried out
 
 A big day told as many events is one finding, and your answers are worked from a queue

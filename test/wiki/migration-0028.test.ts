@@ -1,0 +1,154 @@
+/**
+ * W5b.3 fix (ADR 0144, amendment 1): migration 0028 on an imported wiki, as Arkona stands after the failed start: 0027,
+ * 0030 and 0031 applied, 0028 not, and the first answers' pass (`w5b3-answers-carried-out`) recorded by hand as skipped.
+ * 0028 adds three indexes and nothing else (every row comes through as it was); the queries the history walk makes use
+ * them. Then the pass runs under its new name although the old one is recorded, marks the cited answer, logs its time,
+ * and running it again does nothing more. Nothing needs a re-import; `findings` is not rebuilt.
+ */
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, expect, it } from 'vitest';
+import { runMigrations } from '../../src/db/migrate.js';
+import { openDatabase } from '../../src/db/open.js';
+import { WIKI_APPLICATION_ID, wikiMigrationsDir } from '../../src/wiki/db.js';
+import { runImport } from '../../src/wiki/import/importer.js';
+import { BridgeReader } from '../../src/wiki/import/source.js';
+import { WikiService } from '../../src/wiki/service.js';
+import {
+  ANSWERS_CARRIED_OUT,
+  ANSWERS_CARRIED_OUT_FIRST,
+  runUpgrades,
+  UPGRADES,
+} from '../../src/wiki/upgrades.js';
+import { buildFixture } from './import/fixture.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'wiki-0028-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+const only = (name: string, keep: (f: string) => boolean) => {
+  const to = join(dir, name);
+  mkdirSync(to);
+  for (const f of readdirSync(wikiMigrationsDir()).filter((f) => /^\d{4}_.*\.sql$/.test(f) && keep(f)))
+    copyFileSync(join(wikiMigrationsDir(), f), join(to, f));
+  return to;
+};
+
+const INDEXES = ['revisions_reverts', 'points_created_rev', 'points_settled_rev'];
+
+it('adds the history’s indexes to a wiki as Arkona holds it, and the renamed pass runs once', async () => {
+  const db = openDatabase(join(dir, 'wiki.db'), { allowWiki: true });
+  db.pragma(`application_id = ${WIKI_APPLICATION_ID}`);
+  // As the deployed bridge holds it: every migration up to 0031 but 0028.
+  const before = runMigrations(
+    db,
+    only('before', (f) => !f.startsWith('0028')),
+  );
+  expect(before.applied.some((f) => f.startsWith('0031'))).toBe(true);
+
+  const svc = new WikiService(db);
+  const f = buildFixture();
+  await runImport(svc, new BridgeReader(f.db), f.world, { wiki: 'arkona', guard: false });
+  const subject = db
+    .prepare<[], { uid: string }>(
+      "SELECT uid FROM entities WHERE type_key = 'character' AND deleted = 0 ORDER BY id",
+    )
+    .get()!.uid;
+  const agent = { author: 'mcp:Claude desktop/writer' };
+  const made = svc.edit('arkona', agent, [
+    { op: 'open_question', ref: '$q', text: 'Is the first character the eldest?', items: [subject] },
+    { op: 'record_point', ref: '$p', entity: subject, text: 'Born in spring or autumn?' },
+  ]).refs;
+  const asked = made.$q!;
+  svc.answerQuestion('arkona', asked, { answer: 'Yes, by two years.' });
+  const cites = svc.edit('arkona', { ...agent, summary: `The eldest, as the owner answered (${asked})` }, [
+    { op: 'set_fact', subject, property: 'name', value: { text: 'The Eldest' } },
+  ]);
+  svc.edit('arkona', agent, [{ op: 'settle_point', point: made.$p!, settlement: 'Spring.' }]);
+  const undone = svc.edit('arkona', agent, [
+    { op: 'set_fact', subject, property: 'name', value: { text: 'The Eldest of All' } },
+  ]);
+  svc.revert('arkona', undone.revision, { author: 'owner' });
+  // The owner's workaround: the first pass recorded by hand, as skipped.
+  const skipped = JSON.stringify({ skipped: 'blocked the start; recorded by hand' });
+  db.prepare('INSERT INTO wiki_upgrades (name, applied_at, report) VALUES (?, ?, ?)').run(
+    ANSWERS_CARRIED_OUT_FIRST,
+    svc.store.now(),
+    skipped,
+  );
+
+  const all = (table: string) => db.prepare(`SELECT * FROM ${table} ORDER BY 1`).all();
+  const tables = [
+    'revisions',
+    'points',
+    'questions',
+    'answer_outcomes',
+    'findings',
+    'facts',
+    'wiki_upgrades',
+  ];
+  const kept = Object.fromEntries(tables.map((t) => [t, all(t)]));
+  const findingsSql = () =>
+    db.prepare<[], { sql: string }>("SELECT sql FROM sqlite_master WHERE name = 'findings'").get()!.sql;
+  const findingsBefore = findingsSql();
+
+  const r = runMigrations(db, wikiMigrationsDir());
+  expect(r.applied).toEqual([expect.stringMatching(/^0028/)]);
+  for (const [t, rows] of Object.entries(kept)) expect(all(t), t).toEqual(rows);
+  expect(findingsSql()).toBe(findingsBefore);
+  expect(
+    db
+      .prepare<string[], { name: string }>(
+        `SELECT name FROM sqlite_master WHERE type = 'index' AND name IN (${INDEXES.map(() => '?').join(', ')}) ORDER BY name`,
+      )
+      .all(...INDEXES)
+      .map((x) => x.name),
+  ).toEqual([...INDEXES].sort());
+  expect(db.pragma('foreign_key_check')).toEqual([]);
+  expect(db.pragma('integrity_check', { simple: true })).toBe('ok');
+
+  // The lookups that had no index behind them now have one.
+  const plan = (sql: string, ...p: unknown[]) =>
+    db
+      .prepare<unknown[], { detail: string }>(`EXPLAIN QUERY PLAN ${sql}`)
+      .all(...p)
+      .map((x) => x.detail)
+      .join('; ');
+  expect(plan("SELECT 1 FROM revisions WHERE reverts = ? AND state IN ('applied', 'verified')", 1)).toMatch(
+    /INDEX revisions_reverts/,
+  );
+  expect(plan('SELECT 1 FROM points WHERE created_rev = ?', 1)).toMatch(/INDEX points_created_rev/);
+  expect(plan('SELECT 1 FROM points WHERE settled_rev = ?', 1)).toMatch(/INDEX points_settled_rev/);
+  expect(plan('SELECT 1 FROM points WHERE created_rev = ? OR settled_rev = ?', 1, 1)).toMatch(
+    /points_created_rev.*points_settled_rev|points_settled_rev.*points_created_rev/,
+  );
+
+  // The pass, under its new name: it runs although the old name is recorded, and leaves that record as it was.
+  expect(UPGRADES).toContain(ANSWERS_CARRIED_OUT);
+  expect(UPGRADES.map((u) => u.name)).not.toContain(ANSWERS_CARRIED_OUT_FIRST);
+  const reports = runUpgrades(svc, [ANSWERS_CARRIED_OUT]);
+  expect(reports).toEqual([
+    {
+      name: 'w5b3-answers-carried-out-2',
+      words: ANSWERS_CARRIED_OUT.words,
+      counts: { wikis: 1, carriedOut: 1, revisions: 1, toDo: 0, ms: expect.any(Number) as unknown },
+    },
+  ]);
+  expect(svc.questions('arkona', { state: 'all', uid: asked }).questions[0]!.carryOut).toEqual({
+    state: 'carried_out',
+    revisions: [cites.revision],
+    by: 'bridge (w5b3-answers-carried-out-2)',
+    at: expect.any(Number) as unknown,
+  });
+  expect(
+    db.prepare('SELECT report FROM wiki_upgrades WHERE name = ?').get(ANSWERS_CARRIED_OUT_FIRST),
+  ).toEqual({ report: skipped });
+  // Twice does nothing more: it is recorded, and its work finds nothing left to mark.
+  expect(runUpgrades(svc, [ANSWERS_CARRIED_OUT])).toEqual([]);
+  expect(svc.db.transaction(() => ANSWERS_CARRIED_OUT.run(svc, {}))()).toMatchObject({
+    carriedOut: 0,
+    revisions: 0,
+    toDo: 0,
+  });
+  db.close();
+});
