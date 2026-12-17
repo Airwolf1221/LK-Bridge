@@ -103,6 +103,16 @@ detail: <name> }`, so the governor's P3 floor (default: keep 50% of each tier) a
   `assign-block-ids-sweep` (v3 F3.5) is the one job that writes to LegendKeeper; the others only read it (the tree
   jobs) or write only the bridge's own database (`journal-prune`, `proposal-prune` and `sqlite-optimise`, which keep
   running under read-only mode). The rule is also exercised by a test job.
+- **Stopped in primary** (W4b.2, OPS4; W5a.3, [ADR 0138](adr/0138-w5a3-agents-import-art-and-the-last-lk-sweeps-stop.md)).
+  With the wiki primary, LegendKeeper is frozen and every job that writes to it or reads it on a schedule is stopped
+  (`FROZEN_JOBS` in `src/wiki/freeze.ts`): `automation-run`, `assign-block-ids-sweep`, `audit-run`,
+  `chronology-check`, `link-sweep`, `snapshot-full`, and since W5a.3 `tree-sweep`, `tree-check`, `asset-refresh`,
+  `asset-check` and `templates-refresh`. A stopped job never fires on its schedule (no skip is recorded each time it
+  would have) and shows no next run; its row says "stopped: LegendKeeper is frozen (primary)", whether it is enabled
+  or paused, and its stored flag and schedule are kept for a return to shadow. **Run now** still records the skip
+  ("Skipped: LegendKeeper is frozen"). The Jobs and Maintenance pages and `bridge_info` (`legendKeeper.stoppedJobs`)
+  list them. The bridge's own jobs go on, and so do the backups and their off-site copy (systemd timers, outside the
+  scheduler) and the nightly wiki sweep (`wiki_sweep`, an agent's).
 - **Runs are jobs** (per-project jobs only, since v2 A1). A per-project run is recorded as an engine job in its project
   (origin `maintenance`, priority P3, visible on the Jobs page and linked from the last-run column) when its record
   policy says so. Bridge-wide runs (the five bridge-wide jobs) are in the run history only; the tree jobs' runs are jobs of their

@@ -44,7 +44,11 @@ start:
   LegendKeeper is frozen"); retag runs, the inconsistency sweep and the clean-up; change snapshots;
 - **keeps** one nightly full snapshot (the backup until W7), its retention, verification and off-site copy, and the
   tree and asset sweeps the snapshot reads (since OPS4, [ADR 0137](adr/0137-ops4-faster-deploys-shorter-downtime.md):
-  no more nightly snapshots; the last full one is kept, exempt from every retention);
+  no more nightly snapshots; the last full one is kept, exempt from every retention; since W5a.3,
+  [ADR 0138](adr/0138-w5a3-agents-import-art-and-the-last-lk-sweeps-stop.md): the tree and asset sweeps and checks and
+  the template list refresh stop too, so nothing reads LegendKeeper on a schedule; their Maintenance rows say
+  "stopped: LegendKeeper is frozen (primary)". The backups, their off-site copy, the wiki's own jobs and the nightly
+  wiki sweep go on);
 - shows "LegendKeeper is frozen since <date>: the wiki is primary." on the LegendKeeper-era dashboard pages, which
   offer no actions (the server refuses them too); the Overview's Wiki card shows that date (W4f: the Wiki page is
   gone).

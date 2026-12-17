@@ -87,6 +87,42 @@ export const artChoicesSchema = z
   .strict();
 export type ArtChoices = z.infer<typeof artChoicesSchema>;
 
+/**
+ * W5a.3 (ADR 0138): a batch's choices as recorded: the owner's (above), or an agent's, which may cite the owner's rulings
+ * for an authority other than unreviewed (each must have what the image depicts in its scope; the revision checks it).
+ */
+export type BatchChoices = ArtChoices & { readonly rulings?: readonly string[] };
+
+/**
+ * W5a.3 (ADR 0138): one image an agent brings in, as wiki_image's `import` resolved it: data given in the conversation
+ * (base64) or a public https address fetched through the guarded transport. `load` fetches or decodes it (and refuses
+ * what is not an image, too large, or not public); only the host is ever kept of an address.
+ */
+export interface AgentSource {
+  /** The image's name as the agent gave it (it names the new image), or null. */
+  readonly name: string | null;
+  /** The host it was fetched from; null for data given in the conversation. */
+  readonly host: string | null;
+  /** The artist and source as the agent was given them; null when none was known. */
+  readonly credit: string | null;
+  readonly load: () => Promise<Buffer>;
+}
+
+/** What the agent's batch records beside the images: who brought it in, and with which tool. */
+export interface AgentBatch {
+  readonly author: string;
+  readonly tool?: string;
+  /** The most bytes the batch may bring in, all its images together (WIKI_ART_IMPORT_MAX_BYTES). */
+  readonly maxBytes: number;
+  readonly name?: string;
+}
+
+/** Thrown by a source's `load`: a refusal with a stable code (the image is skipped, with the code and words). */
+export interface SourceRefusal {
+  readonly code?: string;
+  readonly message: string;
+}
+
 export const UPLOAD_ID = /^au_[0-9a-z]{20}$/;
 
 export interface ReceivedFile {
@@ -96,13 +132,25 @@ export interface ReceivedFile {
   readonly kind: 'zip' | 'image' | 'other';
 }
 
+/** W5a.3: where an agent's image came from (the host only; null for data) and its credit, when known. */
+export interface Provenance {
+  readonly host?: string | null;
+  readonly credit?: string | null;
+}
+
 export interface ArtReport {
   readonly files: number;
   readonly images: number;
-  readonly created: { image: string; name: string; file: string }[];
-  readonly held: { file: string; image: string; name: string; applied: boolean }[];
+  readonly created: ({ image: string; name: string; file: string; sha?: string } & Provenance)[];
+  readonly held: ({
+    file: string;
+    image: string;
+    name: string;
+    applied: boolean;
+    sha?: string;
+  } & Provenance)[];
   readonly duplicates: { file: string; sameAs: string }[];
-  readonly skipped: { file: string; reason: string }[];
+  readonly skipped: { file: string; reason: string; code?: string }[];
   /** Files the wiki held once, whose image was since removed (a revert): not made again. */
   readonly removed: { file: string; image: string }[];
   readonly revision: string | null;
@@ -111,6 +159,8 @@ export interface ArtReport {
   readonly recordMs?: number;
   readonly ms: number;
   readonly error?: string;
+  /** W5a.3: the failure's stable code (TOO_LARGE, RULING_REQUIRED, …), when it has one. */
+  readonly errorCode?: string;
 }
 
 export class ArtImportError extends Error {
@@ -142,10 +192,14 @@ const ZIP_MAGIC = [0x50, 0x4b, 0x03, 0x04];
 interface Entry {
   readonly name: string;
   readonly read: () => Promise<Buffer>;
+  /** W5a.3: an agent's image: its name for a new image, where it came from and its credit. */
+  readonly imageName?: string | null;
+  readonly host?: string | null;
+  readonly credit?: string | null;
 }
 
 interface Progress {
-  phase: 'reading' | 'storing' | 'recording';
+  phase: 'fetching' | 'reading' | 'storing' | 'recording';
   done: number;
   total: number;
 }
@@ -287,6 +341,111 @@ export class ArtImports {
     if (this.busy) throw new ArtImportError('BUSY', 'An import is running: wait for it to finish.', 409);
     const files = await this.manifest(upload);
     if (!files.length) throw new ArtImportError('INVALID', 'Choose some files to import first.');
+    const label =
+      name?.trim().slice(0, 200) ||
+      (files.length === 1 ? files[0]!.name : `${files.length} files`) +
+        `, ${new Date(this.now()).toISOString().slice(0, 10)}`;
+    const r = this.begin(svc, slug, label, choices, null, files.length, async () => {
+      const skipped: ArtReport['skipped'] = [];
+      return { ...(await this.entriesOf(upload, files, skipped)), skipped };
+    });
+    void r.done.finally(() => void this.discard(upload).catch(() => undefined));
+    return { batch: r.batch };
+  }
+
+  /**
+   * W5a.3 (ADR 0138): an agent's import. The sources are fetched (or decoded) first, in the background, refusing the
+   * whole batch past `maxBytes`; then each image is stored and recorded as the owner's import does, as ONE revision by
+   * the agent (on Review, revertible), and the batch records the agent and each image's host and credit. Returns the
+   * batch's uid at once and a promise of its end (the tool waits on it for a while, then hands the agent the batch to
+   * follow with bridge_job_status).
+   */
+  startAgent(
+    svc: WikiService,
+    slug: string,
+    sources: readonly AgentSource[],
+    choices: BatchChoices,
+    o: AgentBatch,
+  ): { batch: string; done: Promise<void> } {
+    if (this.busy)
+      throw new ArtImportError(
+        'BUSY',
+        'Another art import is running: try again in a minute (bridge_job_status follows a batch you started).',
+        409,
+      );
+    if (!sources.length) throw new ArtImportError('INVALID', 'Give at least one image to import.');
+    const label =
+      o.name?.trim().slice(0, 200) ||
+      `${sources.length === 1 ? (sources[0]!.name ?? '1 image') : `${sources.length} images`} from an agent, ${new Date(this.now()).toISOString().slice(0, 10)}`;
+    return this.begin(svc, slug, label, choices, o, sources.length, async (uid) => {
+      const prog = this.progress.get(uid)!;
+      prog.phase = 'fetching';
+      prog.total = sources.length;
+      prog.done = 0;
+      const skipped: ArtReport['skipped'] = [];
+      const taken = new Set<string>();
+      const entries: Entry[] = [];
+      let total = 0;
+      const loaded = await mapLimit(
+        sources.map((src, i) => ({ src, i })),
+        Math.max(1, Math.min(4, this.o.concurrency())),
+        async ({ src, i }) => {
+          try {
+            return { bytes: await src.load(), src, i };
+          } catch (e) {
+            const r = e as Partial<SourceRefusal>;
+            return { error: { code: r.code, message: r.message ?? String(e) }, src, i };
+          } finally {
+            prog.done++;
+          }
+        },
+      );
+      for (const x of loaded) {
+        const shown = uniqueName(
+          x.src.name ?? (x.src.host ? `image ${x.i + 1} from ${x.src.host}` : `image ${x.i + 1}`),
+          taken,
+        );
+        if ('error' in x && x.error) {
+          skipped.push({
+            file: shown,
+            reason: x.error.message,
+            ...(x.error.code ? { code: x.error.code } : {}),
+          });
+          continue;
+        }
+        const bytes = (x as { bytes: Buffer }).bytes;
+        total += bytes.length;
+        if (total > o.maxBytes)
+          throw new ArtImportError(
+            'TOO_LARGE',
+            `The images come to more than ${o.maxBytes} bytes in all (WIKI_ART_IMPORT_MAX_BYTES): nothing was imported. Import them in smaller calls.`,
+            413,
+          );
+        entries.push({
+          name: shown,
+          read: () => Promise.resolve(bytes),
+          imageName: x.src.name,
+          host: x.src.host,
+          credit: x.src.credit,
+        });
+      }
+      return { entries, unpacked: total, skipped };
+    });
+  }
+
+  /**
+   * The batch row, its progress and its run in the background (shared by the owner's import and an agent's). Its
+   * callers are async, so what it throws reaches theirs as a rejection.
+   */
+  private begin(
+    svc: WikiService,
+    slug: string,
+    label: string,
+    choices: BatchChoices,
+    agent: AgentBatch | null,
+    count: number,
+    gather: (uid: string) => Promise<{ entries: Entry[]; unpacked: number; skipped: ArtReport['skipped'] }>,
+  ): { batch: string; done: Promise<void> } {
     const w = svc.wiki(slug);
     // The choices name entities of this wiki: checked now, so a mistake is said before anything is stored.
     for (const u of [...(choices.depicts ?? []), ...(choices.outfit ? [choices.outfit] : [])]) {
@@ -296,29 +455,33 @@ export class ArtImports {
     if (choices.outfit && svc.store.entity(choices.outfit).type_key !== 'outfit')
       throw new WikiError('INVALID', `${svc.store.entity(choices.outfit).display_name} is not an outfit.`);
     const uid = `ib_${randomBytes(8).toString('hex')}`;
-    const label =
-      name?.trim().slice(0, 200) ||
-      (files.length === 1 ? files[0]!.name : `${files.length} files`) +
-        `, ${new Date(this.now()).toISOString().slice(0, 10)}`;
     svc.db
       .prepare(
-        `INSERT INTO image_batches (uid, wiki_id, name, source, choices, state, job_id, created_at)
-         VALUES (?, ?, ?, 'upload', ?, 'running', ?, ?)`,
+        `INSERT INTO image_batches (uid, wiki_id, name, source, choices, state, job_id, created_at, author)
+         VALUES (?, ?, ?, 'upload', ?, 'running', ?, ?, ?)`,
       )
-      .run(uid, w.id, label, JSON.stringify(choices), `wiki-art:${uid}`, this.now());
-    this.progress.set(uid, { phase: 'reading', done: 0, total: files.length });
-    const p = this.run(svc, slug, uid, label, upload, files, choices)
+      .run(uid, w.id, label, JSON.stringify(choices), `wiki-art:${uid}`, this.now(), agent?.author ?? null);
+    this.progress.set(uid, { phase: 'reading', done: 0, total: count });
+    const done = (async () => {
+      const started = this.now();
+      const g = await gather(uid);
+      await this.run(svc, slug, uid, label, count, g.entries, g.unpacked, g.skipped, choices, agent, started);
+    })()
       .catch((e: unknown) => {
         const message = e instanceof Error ? e.message : String(e);
-        this.finish(svc, uid, 'failed', { ...emptyReport(files.length), error: message });
+        const code = e instanceof ArtImportError || e instanceof WikiError ? e.code : undefined;
+        this.finish(svc, uid, 'failed', {
+          ...emptyReport(count),
+          error: message,
+          ...(code ? { errorCode: code } : {}),
+        });
       })
       .finally(() => {
         this.progress.delete(uid);
         wikiChanged({ wiki: slug, change: 'images' });
-        void this.discard(upload).catch(() => undefined);
       });
-    this.o.track?.(`wiki art import ${uid}`, p);
-    return { batch: uid };
+    this.o.track?.(`wiki art import ${uid}`, done);
+    return { batch: uid, done };
   }
 
   /** A batch as the Gallery page shows it: its state, progress while running, its report once done. */
@@ -337,9 +500,10 @@ export class ArtImports {
           report: string | null;
           created_at: number;
           finished_at: number | null;
+          author: string | null;
         }
       >(
-        'SELECT uid, name, source, choices, state, report, created_at, finished_at FROM image_batches WHERE uid = ? AND wiki_id = ?',
+        'SELECT uid, name, source, choices, state, report, created_at, finished_at, author FROM image_batches WHERE uid = ? AND wiki_id = ?',
       )
       .get(batch, w.id);
     if (!b) throw new WikiError('NOT_FOUND', `No batch ${batch}.`);
@@ -347,7 +511,9 @@ export class ArtImports {
       uid: b.uid,
       name: b.name,
       source: b.source,
-      choices: JSON.parse(b.choices) as ArtChoices,
+      choices: JSON.parse(b.choices) as BatchChoices,
+      // W5a.3: who imported it (null: the owner; an agent's revision author otherwise).
+      author: b.author,
       state: b.state,
       progress: this.progress.get(b.uid) ?? null,
       report: b.report ? (JSON.parse(b.report) as ArtReport) : null,
@@ -378,21 +544,14 @@ export class ArtImports {
       .run(state, JSON.stringify(report), this.now(), uid);
   }
 
-  private async run(
-    svc: WikiService,
-    slug: string,
-    uid: string,
-    label: string,
+  /** The owner's upload as entries: each loose image, and each image of each ZIP (anything else skipped, listed). */
+  private async entriesOf(
     upload: string,
     files: readonly ReceivedFile[],
-    choices: ArtChoices,
-  ): Promise<void> {
-    const started = this.now();
+    skipped: ArtReport['skipped'],
+  ): Promise<{ entries: Entry[]; unpacked: number }> {
     const limits = this.o.limits();
     const dir = this.dirOf(upload);
-    const prog = this.progress.get(uid)!;
-    const skipped: ArtReport['skipped'] = [];
-    // 1. The entries: each loose image, and each image of each ZIP.
     const entries: Entry[] = [];
     let unpacked = 0;
     for (const f of files) {
@@ -433,6 +592,24 @@ export class ArtImports {
         entries.push({ name: shown, read: () => readArchiveEntry(path, want, limits.maxFileBytes) });
       }
     }
+    return { entries, unpacked };
+  }
+
+  private async run(
+    svc: WikiService,
+    slug: string,
+    uid: string,
+    label: string,
+    files: number,
+    entries: readonly Entry[],
+    unpacked: number,
+    skipped: ArtReport['skipped'],
+    choices: BatchChoices,
+    agent: AgentBatch | null,
+    started: number,
+  ): Promise<void> {
+    const limits = this.o.limits();
+    const prog = this.progress.get(uid)!;
     if (entries.length > limits.maxEntries)
       throw new ArtImportError(
         'TOO_MANY_FILES',
@@ -456,7 +633,7 @@ export class ArtImports {
         const s = await store.put(bytes);
         convertMs += s.ms;
         await this.o.thumbs?.ensure(s.sha256, 320).catch(() => false);
-        return { name: e.name, sha: s.sha256 };
+        return { name: e.name, sha: s.sha256, entry: e };
       } catch (err) {
         skipped.push({
           file: e.name,
@@ -466,18 +643,30 @@ export class ArtImports {
               : err instanceof Error
                 ? err.message
                 : String(err),
+          ...(err instanceof ImageError ? { code: 'UPLOAD_NOT_AN_IMAGE' } : {}),
         });
         return null;
       } finally {
         prog.done++;
       }
     });
-    // 3. One owner revision for the batch.
+    // 3. One revision for the batch: the owner's, or (W5a.3) the agent's.
     prog.phase = 'recording';
     const recording = performance.now();
     const w = svc.wiki(slug);
     const bySha = new Map<string, string[]>();
-    for (const s of stored) if (s) bySha.set(s.sha, [...(bySha.get(s.sha) ?? []), s.name]);
+    const entryOf = new Map<string, Entry>();
+    for (const s of stored)
+      if (s) {
+        bySha.set(s.sha, [...(bySha.get(s.sha) ?? []), s.name]);
+        entryOf.set(s.name, s.entry);
+      }
+    // W5a.3: an agent's image says where it came from (the host only) and its credit, when known.
+    const provenance = (file: string): Provenance => {
+      const e = entryOf.get(file);
+      if (!agent || !e) return {};
+      return { host: e.host ?? null, credit: e.credit ?? null };
+    };
     const created: ArtReport['created'] = [];
     const held: ArtReport['held'] = [];
     const duplicates: ArtReport['duplicates'] = [];
@@ -485,6 +674,7 @@ export class ArtImports {
     const ops: unknown[] = [];
     const fresh: { sha: string; uid: string; file: string }[] = [];
     const heldIds: { id: number; file: string }[] = [];
+    const rulings = agent ? (choices.rulings ?? []) : [];
     let k = 0;
     for (const [sha, names] of bySha) {
       const first = names[0]!;
@@ -500,13 +690,21 @@ export class ArtImports {
         continue;
       }
       if (had) {
-        held.push({ file: first, image: had.uid, name: had.name, applied: choices.alsoHeld === true });
+        held.push({
+          file: first,
+          image: had.uid,
+          name: had.name,
+          applied: choices.alsoHeld === true,
+          sha,
+          ...provenance(first),
+        });
         heldIds.push({ id: had.id, file: first });
         continue;
       }
       const ref = `$img${k++}`;
       const entity = imageEntityUid(slug, sha);
-      const imageName = tidyName(first.split(' › ').pop() ?? first);
+      const given = entryOf.get(first)?.imageName?.trim();
+      const imageName = given ? given.slice(0, 200) : tidyName(first.split(' › ').pop() ?? first);
       ops.push({
         op: 'create_entity',
         ref,
@@ -518,9 +716,11 @@ export class ArtImports {
         // folders, are different images, so the near-duplicate name check (meant for people and places) stands aside.
         distinct: true,
       });
-      ops.push(...newImageOps(ref, choices, choices.period ? periodFact(svc, w.id, choices.period) : null));
+      ops.push(
+        ...newImageOps(ref, choices, choices.period ? periodFact(svc, w.id, choices.period) : null, rulings),
+      );
       fresh.push({ sha, uid: entity, file: first });
-      created.push({ image: entity, name: imageName, file: first });
+      created.push({ image: entity, name: imageName, file: first, sha, ...provenance(first) });
     }
     if (choices.alsoHeld && heldIds.length)
       ops.push(
@@ -533,6 +733,8 @@ export class ArtImports {
             ...(choices.outfit ? { outfit: { add: [choices.outfit] } } : {}),
             ...(choices.period ? { period: { add: choices.period } } : {}),
           },
+          undefined,
+          agent ? { rulings } : undefined,
         ),
       );
     let revision: string | null = null;
@@ -545,7 +747,11 @@ export class ArtImports {
         ].filter(Boolean);
         revision = svc.edit(
           slug,
-          { author: OWNER_AUTHOR, summary: `Art import “${label}”: ${parts.join('; ') || 'no change'}` },
+          {
+            author: agent?.author ?? OWNER_AUTHOR,
+            ...(agent?.tool ? { tool: agent.tool } : {}),
+            summary: `Art import “${label}”: ${parts.join('; ') || 'no change'}`,
+          },
           ops,
         ).revision;
       }
@@ -556,16 +762,21 @@ export class ArtImports {
         'INSERT INTO images (entity_id, wiki_id, file_sha256) VALUES (?, ?, ?) ON CONFLICT (entity_id) DO NOTHING',
       );
       const member = svc.db.prepare(
-        'INSERT INTO image_batch_items (batch_id, image_id, file_name, held) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING',
+        `INSERT INTO image_batch_items (batch_id, image_id, file_name, held, source_host, credit) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT DO NOTHING`,
       );
+      const meta = (file: string) => {
+        const p = provenance(file);
+        return [p.host ?? null, p.credit ?? null] as const;
+      };
       for (const f of fresh) {
         const e = svc.store.entity(f.uid);
         img.run(e.id, w.id, f.sha);
-        member.run(b.id, e.id, f.file, 0);
+        member.run(b.id, e.id, f.file, 0, ...meta(f.file));
       }
-      for (const h of heldIds) member.run(b.id, h.id, h.file, 1);
+      for (const h of heldIds) member.run(b.id, h.id, h.file, 1, ...meta(h.file));
       this.finish(svc, uid, 'done', {
-        files: files.length,
+        files,
         images: entries.length,
         created,
         held,
@@ -581,10 +792,27 @@ export class ArtImports {
   }
 }
 
-/** The facts a new image of the batch starts with: the batch's choices. */
-function newImageOps(ref: string, c: ArtChoices, period: Record<string, unknown> | null): unknown[] {
+/**
+ * The facts a new image of the batch starts with: the batch's choices. W5a.3: an agent's authority other than
+ * unreviewed cites its rulings and comes after what the image depicts, so the revision checks the rulings against it.
+ */
+function newImageOps(
+  ref: string,
+  c: ArtChoices,
+  period: Record<string, unknown> | null,
+  rulings: readonly string[] = [],
+): unknown[] {
+  const authority = c.authority ?? 'unreviewed';
+  const cites = rulings.length > 0 && authority !== 'unreviewed';
+  const first = {
+    op: 'set_fact',
+    subject: ref,
+    property: 'authority',
+    value: { enum: authority },
+    ...(cites ? { rulings: [...rulings] } : {}),
+  };
   return [
-    { op: 'set_fact', subject: ref, property: 'authority', value: { enum: c.authority ?? 'unreviewed' } },
+    ...(cites ? [] : [first]),
     ...(c.depicts ?? []).map((d) => ({
       op: 'set_fact',
       subject: ref,
@@ -593,7 +821,17 @@ function newImageOps(ref: string, c: ArtChoices, period: Record<string, unknown>
     })),
     ...(c.outfit ? [{ op: 'set_fact', subject: ref, property: 'outfit', value: { entity: c.outfit } }] : []),
     ...(period ? [{ op: 'set_fact', subject: ref, property: 'period', ...period }] : []),
+    ...(cites ? [first] : []),
   ];
+}
+
+/** A name not yet taken in this batch (`portrait`, `portrait (2)`, …). */
+function uniqueName(name: string, taken: Set<string>): string {
+  const base = name.trim().slice(0, 200) || 'image';
+  let n = base;
+  for (let i = 2; taken.has(n); i++) n = `${base} (${i})`;
+  taken.add(n);
+  return n;
 }
 
 const emptyReport = (files: number): ArtReport => ({

@@ -67,10 +67,24 @@ describe('the stage each tool arrived in', () => {
     }
   });
 
-  it('the newest are those of the latest stage: W4f’s type changes; before them W5a’s, W4e’s, W4d’s, W4c’s and W4b’s', () => {
+  it('the newest are those of the latest stage: W5a.3’s art import; before them W4f’s, W5a’s, W4e’s, W4d’s, W4c’s and W4b’s', () => {
+    // W5a.3 (ADR 0138): agents import art, place it by its uid, and the guide's topic art.
+    expect(newestOfAll(everyTool())).toEqual({
+      stage: 'W5a.3',
+      words: [
+        'wiki_image’s import (base64, a data: URI or an https url; name, credit, depicts, outfit, period, alsoHeld)',
+        'wiki_edit’s image by its uid (![caption](e_…))',
+        'wiki_guide’s topic art',
+      ],
+    });
     // W4f (ADR 0135): type changes on the owner's instruction, the feedback log's owner statuses and edit, and the
     // types topic for one type.
-    expect(newestOfAll(everyTool())).toEqual({
+    expect(
+      newestOfAll(
+        everyTool(),
+        LATER_OPTIONS.filter((o) => o.stage !== 'W5a.3'),
+      ),
+    ).toEqual({
       stage: 'W4f',
       words: [
         'wiki_type',
@@ -82,7 +96,7 @@ describe('the stage each tool arrived in', () => {
     expect(
       newestOfAll(
         beforeW4f(),
-        LATER_OPTIONS.filter((o) => o.stage !== 'W4f'),
+        LATER_OPTIONS.filter((o) => o.stage !== 'W4f' && o.stage !== 'W5a.3'),
       ),
     ).toEqual({
       stage: 'W5a',
@@ -99,7 +113,7 @@ describe('the stage each tool arrived in', () => {
     expect(
       newestOfAll(
         beforeW4f(),
-        LATER_OPTIONS.filter((o) => o.stage !== 'W5a' && o.stage !== 'W4f'),
+        LATER_OPTIONS.filter((o) => o.stage !== 'W5a' && o.stage !== 'W4f' && o.stage !== 'W5a.3'),
       ),
     ).toEqual({
       stage: 'W4e',
@@ -108,7 +122,9 @@ describe('the stage each tool arrived in', () => {
     const newestOf = (tools: Parameters<typeof newestOfAll>[0]) =>
       newestOfAll(
         tools,
-        LATER_OPTIONS.filter((o) => o.stage !== 'W4e' && o.stage !== 'W5a' && o.stage !== 'W4f'),
+        LATER_OPTIONS.filter(
+          (o) => o.stage !== 'W4e' && o.stage !== 'W5a' && o.stage !== 'W4f' && o.stage !== 'W5a.3',
+        ),
       );
     // W4d (ADRs 0130, 0131): the feedback log's tool, a retrospective rename and the guide's topic types.
     expect(newestOf(beforeW4f())).toEqual({

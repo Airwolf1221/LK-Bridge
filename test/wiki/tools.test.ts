@@ -36,7 +36,7 @@ async function call(name: string, args: Record<string, unknown>): Promise<{ body
 }
 
 describe('the wiki tools', () => {
-  it('are eight, all read-only, each with a short description (W3a: each can read the trial wiki; W3b: wiki_findings)', () => {
+  it('are nine, read-only but wiki_image (W5a.3 imports art), each with a short description (W3a; W3b: wiki_findings)', () => {
     expect([...tools.keys()]).toEqual([
       'wiki_entity',
       'wiki_read',
@@ -50,8 +50,10 @@ describe('the wiki tools', () => {
       'wiki_image',
     ]);
     for (const t of tools.values()) {
-      expect(t.access).toBe('read');
-      expect(t.annotations?.readOnlyHint).toBe(true);
+      // W5a.3 (ADR 0138): wiki_image also imports art, so it is a write tool whose looking stays read-scoped.
+      const write = t.name === 'wiki_image';
+      expect(t.access, t.name).toBe(write ? 'write' : 'read');
+      expect(t.annotations?.readOnlyHint, t.name).toBe(!write);
       expect(t.description.length, t.name).toBeLessThan(900);
     }
   });

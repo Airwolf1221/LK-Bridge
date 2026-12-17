@@ -10,7 +10,8 @@ import { versionReport } from '../tools-version.js';
 import { TERMINAL_JOB_STATUSES } from '../../jobs/index.js';
 import type { BudgetSnapshot, OperationTierSnapshot, TierSnapshot } from '../../lk/index.js';
 import { defineTool, READ_ANNOTATIONS, renamedTool } from './define.js';
-import { frozenNotice } from '../../wiki/freeze.js';
+import { FROZEN_JOBS, FROZEN_JOB_STOPPED, LK_JOBS_STOPPED_NOTE, frozenNotice } from '../../wiki/freeze.js';
+import { followBatch } from './wiki-art.js';
 import { lkHistoryNote, snapshotStoppedNote } from '../../db/lk-archive-record.js';
 import { ResumeError } from '../../resume/service.js';
 import {
@@ -225,6 +226,12 @@ export function wikiAndLegendKeeper(deps: Pick<ToolDeps, 'wikiState' | 'lkArchiv
           canWrite: false,
           note: `${frozenNotice(w.primarySince)} readOnly and writes above are LegendKeeper’s: nothing writes to it until W6. ${snapshotStoppedNote(lastFull)}${archive ? ` ${lkHistoryNote(archive)}` : ''}`,
           ...(archive ? { archive: archive.file } : {}),
+          // W5a.3 (ADR 0138): LegendKeeper's scheduled jobs that are stopped, and why.
+          stoppedJobs: {
+            jobs: [...FROZEN_JOBS].sort(),
+            why: FROZEN_JOB_STOPPED,
+            note: LK_JOBS_STOPPED_NOTE,
+          },
         }
       : {
           state: 'live',
@@ -547,6 +554,11 @@ function jobTools(deps: ToolDeps) {
               },
               pd,
             );
+          }
+          // W5a.3 (ADR 0138): an agent's art import is followed as a job by its batch (ib_…), its own only.
+          if (id.startsWith('ib_') && deps.wikiArt) {
+            const art = await followBatch(deps.wikiArt, pd, id, wait, ctx);
+            if (art) return art;
           }
           // Checked before waiting, so another principal's job returns at once, exactly like an unknown id.
           if (!ownJob(pd, ctx, id)) return jobNotFound(pd, id, ctx);

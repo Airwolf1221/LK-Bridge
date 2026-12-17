@@ -149,8 +149,8 @@ const imagesIn = (r: McpToolResult) =>
   r.content.filter((c): c is { type: 'image'; data: string; mimeType: string } => c.type === 'image');
 
 describe('wiki_image', () => {
-  it('is a read-only wiki tool, kept in primary and in the tool table; arkona_get_art stays withdrawn', () => {
-    expect(tool.access).toBe('read');
+  it('is a wiki tool (a write tool since W5a.3 imports art), kept in primary and in the tool table; arkona_get_art stays withdrawn', () => {
+    expect(tool.access).toBe('write');
     expect(keptInPrimary('wiki_image')).toBe(true);
     expect(PRIMARY_TOOLS.wiki_image).toMatchObject({ verdict: 'kept', group: 'Images and character art' });
     expect(keptInPrimary('arkona_get_art')).toBe(false);

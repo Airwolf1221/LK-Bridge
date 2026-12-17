@@ -20,6 +20,8 @@ import { FINDING_KINDS } from '../../wiki/checks/findings.js';
 import type { McpToolProvider } from '../server.js';
 import { defineTool, READ_ANNOTATIONS } from './define.js';
 import { wikiImageTool } from './wiki-image.js';
+import type { ArtImports } from '../../wiki/images/art-import.js';
+import type { Thumbnails } from '../../wiki/images/thumbs.js';
 import { errorResult, projectArg, render, withProject, type ProjectDeps, type ToolDeps } from './shape.js';
 
 /** The most characters one `wiki_read` call returns (design 5B: never a whole 150,000-character page at once). */
@@ -146,7 +148,13 @@ function factLine(f: FactView & { truth?: string; reason?: string; reasons?: rea
 export function wikiTools(
   deps: ToolDeps,
   wiki: () => WikiService | null,
-  o: { mode?: 'shadow' | 'primary'; imageDir?: () => string | null } = {},
+  o: {
+    mode?: 'shadow' | 'primary';
+    imageDir?: () => string | null;
+    /** W5a.3 (ADR 0138): the gallery's import runner and thumbnails, for wiki_image's import. */
+    art?: () => ArtImports | null;
+    thumbs?: () => Thumbnails | null;
+  } = {},
 ): McpToolProvider[] {
   const SHADOW = o.mode === 'primary' ? PRIMARY_NOTE : SHADOW_NOTE;
   const call = (a: { project?: string | undefined }, fn: (c: Ctx) => unknown) =>
@@ -686,7 +694,11 @@ export function wikiTools(
   });
 
   // W4b.2 (ADR 0121, amendment 1): seeing the wiki's images, from its own store.
-  const image = wikiImageTool(deps, wiki, o.imageDir ?? (() => null));
+  const image = wikiImageTool(deps, wiki, o.imageDir ?? (() => null), {
+    ...(o.mode ? { mode: o.mode } : {}),
+    ...(o.art ? { art: o.art } : {}),
+    ...(o.thumbs ? { thumbs: o.thumbs } : {}),
+  });
   return [entity, read, search, asOf, impact, why, questions, findings, image];
 }
 

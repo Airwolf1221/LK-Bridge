@@ -11,6 +11,10 @@
  *   ruling on its authority), narrowed to one import batch on request; each image with its facts, batch and file name.
  * - W5a: `asOf` on every form: an image whose period is dated applies only within those dates (src/wiki/gallery.ts).
  *
+ * - W5a.3 (ADR 0138): `import` brings images in from the conversation (base64) or the web (a public https address),
+ *   through the owner's import pipeline, as one revision by the agent (src/mcp/tools/wiki-art.ts). So the tool is a
+ *   write tool now (as wiki_feedback and wiki_collection, its reads run at read access); it reaches the open web.
+ *
  * Paged (a few images a call). Each image is returned as MCP image content after the JSON, scaled for the model (its
  * longest side at most 1,568 px, never enlarged; src/art/view/derive.ts), from the stored file, which is never altered.
  */
@@ -31,9 +35,11 @@ import {
 import type { WikiService } from '../../wiki/service.js';
 import { WikiError, type FactRow } from '../../wiki/store.js';
 import type { McpToolProvider, McpToolResult } from '../server.js';
-import { defineTool, READ_ANNOTATIONS } from './define.js';
-import { projectArg, type ToolDeps } from './shape.js';
+import { defineTool } from './define.js';
+import { errorResult, projectArg, withProject, type ToolDeps } from './shape.js';
 import { dateOf, wikiCall } from './wiki.js';
+import { importArg, importArt, type WikiArtRuntime } from './wiki-art.js';
+import { SHADOW_REFUSAL } from './wiki-write.js';
 
 /** The most images one call returns (each is image content the model reads). */
 export const WIKI_IMAGE_MAX = 6;
@@ -112,13 +118,15 @@ export function wikiImageTool(
   deps: ToolDeps,
   wiki: () => WikiService | null,
   imageDir: () => string | null,
+  o: { mode?: 'shadow' | 'primary'; art?: WikiArtRuntime['art']; thumbs?: WikiArtRuntime['thumbs'] } = {},
 ): McpToolProvider {
+  const rt: WikiArtRuntime = { wiki, art: o.art ?? (() => null), thumbs: o.thumbs ?? (() => null) };
   return defineTool({
     name: 'wiki_image',
-    title: 'See the wiki’s images: an entity’s art, or one image (read-only)',
-    access: 'read',
+    title: 'See the wiki’s images, or import art',
+    access: 'write',
     description:
-      'SEE images from the wiki’s own store, as image content after the JSON (at most 1,568 px; the file is never changed). Call it before describing appearance: approved reference art is literal canon for it. entity (any name): the images depicting it or its lives, approved reference first, then alternatives, then mood; unreviewed and retired only when asked. An image entity: that image. queue unidentified (depicting nothing) or unreviewed (no ruling yet), oldest first, optionally one batch: the work of identifying art (wiki_guide topic gallery). asOf (any form): an image with a dated period applies only then. Each comes with its authority (and what it means), depicts, outfit, period, batch, file name and pinned notes. Pass nextCursor for more. Never describe an image you could not see. Cost: none.',
+      'SEE images from the wiki’s store, as image content after the JSON. Call it before describing appearance: approved reference art is literal canon. entity (any name): images depicting it or its lives, approved first; unreviewed and retired only when asked. An image entity: that image. queue unidentified or unreviewed, oldest first, optionally one batch. asOf: dated periods apply only then. Each with authority, depicts, outfit, period, batch, notes; nextCursor for more. import: bring art in from the conversation (base64) or a public https url, with name and credit, optional depicts, outfit, period; one revision, revertible; unreviewed unless rulings; answers each image’s uid and thumbnail, or a jobId for bridge_job_status (wait_seconds). Topic gallery. Never describe an image you could not see. Cost: none.',
     inputSchema: z.object({
       entity: z
         .string()
@@ -157,10 +165,31 @@ export function wikiImageTool(
         .regex(/^\d{1,9}$/)
         .optional()
         .describe('The previous answer’s nextCursor.'),
+      import: importArg
+        .optional()
+        .describe(
+          'W5a.3: import images instead of reading: {images: [{base64 | url, name, credit}], depicts, outfit, period, alsoHeld, waitSeconds}.',
+        ),
       project: projectArg,
     }),
-    annotations: READ_ANNOTATIONS,
-    handler: async (a) => {
+    // W5a.3 (ADR 0138): import writes the wiki and fetches from the open web.
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    handler: async (a, ctx) => {
+      if (a.import !== undefined) {
+        const imp = a.import;
+        if (a.entity !== undefined || a.queue !== undefined)
+          return withProject(deps, a.project, 'read', (pd) =>
+            errorResult(
+              { code: 'INVALID', message: 'import stands alone: give it without entity or queue.' },
+              pd,
+            ),
+          );
+        return withProject(deps, a.project, 'write', (pd) =>
+          o.mode === 'primary'
+            ? importArt(deps, pd, rt, imp, ctx)
+            : errorResult({ code: 'WIKI_SHADOW', message: SHADOW_REFUSAL }, pd),
+        );
+      }
       // The selection is read in the wiki call (its errors and footer as every wiki tool's); the files after it.
       let files: { sha: string; name: string }[] = [];
       const result = await wikiCall(

@@ -3141,11 +3141,54 @@ class Applier {
   private content(c: BlockContent): BlockContent {
     return normalContent(
       mapReferences(
-        c,
+        this.placedImage(c),
         (x) => this.u(x),
         (x) => this.u(x),
       ),
     );
+  }
+
+  /**
+   * W5a.3 (ADR 0138): an image placed in a document by naming an image entity of this wiki. Annotated Markdown writes it
+   * `![words](e_…)` (the image's uid), or with the address wiki_read shows for an image (`/wiki-images/…/<sha>.webp`):
+   * either becomes that image, held locally (its stored file and its entity), as the reader embeds one. Any other address
+   * stays an image awaiting download, as before. An image entity with no stored file, or not an image, is refused.
+   */
+  private placedImage(c: BlockContent): BlockContent {
+    if (c.type !== 'image' || c.state !== 'awaiting_download' || !c.source) return c;
+    const src = c.source.trim();
+    const byUid = /^(e_[0-9a-z]{16})$/.exec(src);
+    const byFile = /^\/wiki-images\/[0-9a-f]{2}\/[0-9a-f]{2}\/([0-9a-f]{64})\.webp$/.exec(src);
+    let image: { uid: string; sha: string } | null = null;
+    if (byUid) {
+      const e = this.store.follow(this.store.entity(byUid[1]!));
+      if (e.wiki_id !== this.wiki || e.deleted) throw new WikiError('NOT_FOUND', `No entity ${byUid[1]}.`);
+      if (e.type_key !== 'image')
+        throw new WikiError(
+          'INVALID',
+          `![…](${e.uid}) places an image, and ${e.display_name} is a ${e.type_key}: name an image entity (wiki_image finds them).`,
+        );
+      const f = this.db
+        .prepare<[number], { sha: string }>('SELECT file_sha256 AS sha FROM images WHERE entity_id = ?')
+        .get(e.id);
+      if (!f)
+        throw new WikiError('INVALID', `${e.display_name} (${e.uid}) has no stored image file to place.`);
+      image = { uid: e.uid, sha: f.sha };
+    } else if (byFile) {
+      const f = this.db
+        .prepare<[number, string], { uid: string }>(
+          `SELECT e.uid FROM images i JOIN entities e ON e.id = i.entity_id
+            WHERE i.wiki_id = ? AND i.file_sha256 = ? AND e.deleted = 0 ORDER BY e.id LIMIT 1`,
+        )
+        .get(this.wiki, byFile[1]!);
+      if (f) image = { uid: f.uid, sha: byFile[1]! };
+    }
+    if (!image) return c;
+    const { source: _s, state: _st, asset: _a, ...rest } = c;
+    void _s;
+    void _st;
+    void _a;
+    return { ...rest, type: 'image', state: 'local', file: image.sha, image: image.uid };
   }
 
   private createEntity(o: Extract<Op, { op: 'create_entity' }>) {
