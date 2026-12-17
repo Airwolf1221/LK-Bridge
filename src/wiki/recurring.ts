@@ -158,3 +158,71 @@ export function readRecurring(cal: WikiCalendar, words: string, world?: string):
   checkRecurring(cal, spec!, world);
   return spec!;
 }
+
+/** The offset of a time of day from the day's first position. */
+function timeOffset(cal: WikiCalendar, t: TimeOfDay | undefined): number {
+  if (!t) return 0;
+  const e = cal.calendar.engine;
+  return (t.hour * e.minutesInHour + t.minute) * cal.perMinute + (t.second ?? 0);
+}
+
+/**
+ * W5b.1 (ADR 0140): where a recurring date falls in [lo, hi), from the calendar engine (each year's month and day, each
+ * month that has the day, each day of the weekday), at its time of day where it has one. Null when there are more than
+ * `max` (the timeline then says it in words, “every year on Azah 16th”, rather than draw ticks no one can tell apart).
+ */
+export function occurrences(
+  cal: WikiCalendar,
+  r: RecurringSpec,
+  lo: number,
+  hi: number,
+  max = 200,
+): number[] | null {
+  if (!(hi > lo)) return [];
+  const e = cal.calendar.engine;
+  const first = e.resolve(cal.toEngine(lo));
+  const last = e.resolve(cal.toEngine(hi - 1));
+  const at = timeOffset(cal, r.at);
+  const out: number[] = [];
+  const push = (dayLo: number) => {
+    const p = dayLo + at;
+    if (p >= lo && p < hi) out.push(p);
+    return out.length <= max;
+  };
+  const months = cal.definition.months;
+  if (r.every === 'year' || r.every === 'month') {
+    const years = last.kcy - first.kcy + 1;
+    if ((r.every === 'year' ? years : years * months.length) > max * 2 + months.length * 2) return null;
+    for (let kcy = first.kcy; kcy <= last.kcy; kcy = cal.shiftYear(kcy, 1)) {
+      for (const m of r.every === 'year' ? months.filter((x) => x.id === r.month) : months) {
+        let d: number;
+        try {
+          d = cal.dayRange(kcy, m.id, r.day!).lo;
+        } catch {
+          continue; // a month without that day (every month on the 40th), or a year the calendar lacks
+        }
+        if (!push(d)) return null;
+      }
+      if (kcy === last.kcy) break;
+    }
+    return out.sort((a, b) => a - b);
+  }
+  // Every week, on a weekday.
+  const week = (cal.definition.weekdays ?? []).length;
+  if (week === 0) return [];
+  const perDay = cal.perDay;
+  if ((hi - lo) / perDay / week > max + 1) return null;
+  let day = cal.fromEngine(e.kcyDayStart(first.kcy, first.monthIndex, first.day) ?? cal.toEngine(lo));
+  while (day < hi) {
+    const m = e.resolve(cal.toEngine(day));
+    if (e.weekdayIndex(m) === r.weekday) {
+      if (!push(day)) return null;
+      if (!cal.definition.weekResetsEachMonth) {
+        for (day += week * perDay; day < hi; day += week * perDay) if (!push(day)) return null;
+        break;
+      }
+    }
+    day += perDay;
+  }
+  return out;
+}

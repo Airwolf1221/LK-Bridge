@@ -50,9 +50,10 @@ describe('“Also, at this date”: each name once', () => {
   it('Yue Bailu: each name once, never the heading’s, at three dates in turn', () => {
     const svc = world();
     const uid = buildYueBailu(svc, W);
-    // Before the fix, the person's and the lives' name facts were each listed: the heading's name among them.
+    // Before the fix, the person's and the lives' name facts were each listed: the heading's name among them. W5b.1
+    // (ADR 0140, FB-057): the as-of answer itself now lists each name once, so the page has nothing to fold.
     const raw = svc.asOf(W, uid, readDate(svc, W, '5A 931').spec).names.filter((n) => n.truth !== 'false');
-    expect(raw.filter((n) => n.name.toLowerCase() === 'tamamo-no-mae').length).toBeGreaterThan(1);
+    expect(raw.filter((n) => n.name.toLowerCase() === 'tamamo-no-mae').length).toBe(1);
 
     for (const when of ['5A 931', '5A 650', 'Isar 5A 910', '5A 931']) {
       const page = entityPage(svc, W, uid, readDate(svc, W, when));

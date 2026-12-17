@@ -24,6 +24,7 @@ import {
 import { collapseChanges, describeChange, type Sayer } from './wording.js';
 import { collectionChangeWords } from './collection-store.js';
 import { mapChangeWords } from './maps/model.js';
+import { timelineChangeWords } from './timeline-store.js';
 import { typeChangeWords } from './type-changes.js';
 import type { DateSpec } from './dates.js';
 
@@ -534,6 +535,8 @@ export function reviewDetail(svc: WikiService, slug: string, revision: string): 
         return uid;
       }
     }),
+    // W5b.1 (ADR 0140): and saved timelines.
+    ...timelineChangeWords(svc.store, rev.id),
   );
   const byPos = (x: { pos: string }, y: { pos: string }) => (x.pos < y.pos ? -1 : x.pos > y.pos ? 1 : 0);
   const prose: ProseChange[] = [...docs].map(([uid, d]) => {

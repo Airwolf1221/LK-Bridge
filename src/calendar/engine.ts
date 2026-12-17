@@ -438,6 +438,18 @@ export class CalendarEngine {
     return this.render(this.templateFor(detail), this.resolve(minute), { yearGrouping: style.yearGrouping });
   }
 
+  /**
+   * A moment's place in the week (from 0), or null for a calendar without weekdays. W5b.1 (ADR 0140): a timeline places
+   * a weekly recurring date by it.
+   */
+  weekdayIndex(m: Pick<Moment, 'day' | 'epochDay'>): number | null {
+    const n = (this.definition.weekdays ?? []).length;
+    if (n === 0) return null;
+    return this.definition.weekResetsEachMonth
+      ? (m.day - 1) % n
+      : (((m.epochDay + (this.definition.epochWeekday ?? 0)) % n) + n) % n;
+  }
+
   /** Renders tokens for a moment. */
   render(tokens: readonly Token[], m: Moment, o: FormatOptions = {}): string {
     const grouping = o.yearGrouping ?? '';
@@ -448,12 +460,8 @@ export class CalendarEngine {
       return t.ordinal ? ordinal(n).replace(String(n), s) : s;
     };
     const weekday = (): string => {
-      if (weekdays.length === 0) return '';
-      const idx = this.definition.weekResetsEachMonth
-        ? (m.day - 1) % weekdays.length
-        : (((m.epochDay + (this.definition.epochWeekday ?? 0)) % weekdays.length) + weekdays.length) %
-          weekdays.length;
-      return weekdays[idx]?.name ?? '';
+      const idx = this.weekdayIndex(m);
+      return idx === null ? '' : (weekdays[idx]?.name ?? '');
     };
     let out = '';
     for (const t of tokens) {

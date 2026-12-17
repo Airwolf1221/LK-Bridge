@@ -62,6 +62,7 @@ export const STAGES = [
   'W5a',
   'W4f',
   'W5a.3',
+  'W5b.1',
   'W5c.2',
 ] as const;
 
@@ -273,6 +274,7 @@ export const TOOL_STAGES: Readonly<Record<string, Stage>> = {
   wiki_feedback: 'W4d',
   // W4f (ADR 0135): type changes, on the owner's instruction.
   wiki_type: 'W4f',
+  wiki_timeline: 'W5b.1',
   // W5c.2 (ADR 0143): maps for agents.
   wiki_map: 'W5c.2',
 };
@@ -319,6 +321,8 @@ export const LATER_OPTIONS: readonly {
   },
   { tool: 'wiki_edit', words: 'wiki_edit’s image by its uid (![caption](e_…))', stage: 'W5a.3' },
   { tool: 'wiki_guide', words: 'wiki_guide’s topic art', stage: 'W5a.3' },
+  // W5b.1 (ADR 0140): timelines, and the owner's saved ones.
+  { tool: 'wiki_guide', words: 'wiki_guide’s topic timelines', stage: 'W5b.1' },
   // W5c.2 (ADR 0143): maps in documents, the map finding and the guide's topic maps.
   { tool: 'wiki_edit', words: 'wiki_edit’s map block (::map[caption](e_…) on its own line)', stage: 'W5c.2' },
   { tool: 'wiki_findings', words: 'wiki_findings’s kind map', stage: 'W5c.2' },

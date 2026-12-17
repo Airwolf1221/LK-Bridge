@@ -3,11 +3,15 @@
  * exact names first), browse by type with filters on identity facts and "hide stubs", the geography tree from
  * `contained_in` facts, the wiki-level documents and the generated chronology, in pages.
  */
-import { useState, type FormEvent } from 'react';
+import { lazy, Suspense, useState, type FormEvent } from 'react';
 import { Badge, Empty, ErrorNote, Loading } from '../components';
 import { useRoute } from '../router';
 import { SaveAsCollection } from './collections';
 import { TYPE_NAMES, WLink, useGo, useReadApi, useReaderInfo, useTabTitle } from './common';
+
+/** W5b.1 (ADR 0140): Chronology drawn, in the timelines' own chunk. */
+const ChronologyTimeline = lazy(() => import('./timeline').then((m) => ({ default: m.ChronologyTimeline })));
+const ViewSwitch = lazy(() => import('./timeline').then((m) => ({ default: m.ViewSwitch })));
 
 interface SearchData {
   names: {
@@ -502,8 +506,26 @@ export function DocumentsView() {
   );
 }
 
+/**
+ * W5b.1 (ADR 0140): Chronology is the whole wiki's timeline, drawn; the list (W4a) stays as its List view
+ * (`view=list`). `wiki:view/chronology` is unchanged for agents.
+ */
 export function ChronologyView() {
   useTabTitle('Chronology');
+  const { query } = useRoute();
+  const list = query.get('view') === 'list';
+  return (
+    <article>
+      <h1>Chronology</h1>
+      <Suspense fallback={<Loading />}>
+        <ViewSwitch href="/w/chronology" list={list} />
+        {list ? <ChronologyList /> : <ChronologyTimeline />}
+      </Suspense>
+    </article>
+  );
+}
+
+function ChronologyList() {
   const { query } = useRoute();
   const go = useGo();
   const offset = Number(query.get('offset') ?? 0) || 0;
@@ -516,8 +538,7 @@ export function ChronologyView() {
   if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   return (
-    <article>
-      <h1>Chronology</h1>
+    <>
       <p className="muted small-text">
         Every dated event, in the calendar’s order, generated from the wiki’s facts.
       </p>
@@ -536,7 +557,7 @@ export function ChronologyView() {
         total={r.data.total}
         offset={offset}
         limit={100}
-        onPage={(o) => go('/w/chronology', o ? { offset: String(o) } : {})}
+        onPage={(o) => go('/w/chronology', o ? { offset: String(o), view: 'list' } : { view: 'list' })}
       />
       {r.data.undated.count > 0 && (
         <p className="muted small-text">
@@ -545,7 +566,7 @@ export function ChronologyView() {
           {r.data.undated.count > 12 ? '…' : '.'}
         </p>
       )}
-    </article>
+    </>
   );
 }
 

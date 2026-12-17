@@ -123,6 +123,8 @@ describe('the wiki write tools', () => {
       'wiki_feedback',
       // W4f (ADR 0135)
       'wiki_type',
+      // W5b.1 (ADR 0140)
+      'wiki_timeline',
       // W5c.2 (ADR 0143)
       'wiki_map',
     ]);

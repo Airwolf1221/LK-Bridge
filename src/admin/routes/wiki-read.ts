@@ -20,6 +20,11 @@
  * - W5c.1 (ADR 0142): `maps`: every map, nested by the places they depict. `map?ref=`: a map (or a place's first map)
  *   as of the date: its images, features and their truth, the slider's ticks (W5c.2: `hidden=1`, hidden ones too). `maps-of?ref=`: the maps an entity is on.
  *   `map-dates?pos=a,b,…&detail=`: positions in the world's calendar, in words (the slider's labels, from the engine).
+ * - W5b.1 (ADR 0140): `timeline-scale`: the calendar's definition, the Ages and the present, so the reader draws with
+ *   the same scale and calendar engine. `timeline-view?lane=…&lane=…&from=&to=&lo=&hi=&width=`: the lanes' rows and marks in
+ *   a range (as written, or as positions) (bins where a row has too many). `timeline-mark?ref=`: one mark's panel (an event's participants
+ *   by side and where it is told; a fact). `timelines`: the saved timelines. `saved-timeline?ref=&lo=&hi=&width=`: one,
+ *   with its lanes drawn (`view=0`: without). `timelines-of?entity=`: those an entity has a lane in, or could be added to.
  * - W5c.2 (ADR 0143): `map-tiles?ref=`: how far the cutting of a map's images has gone (the editor's progress).
  */
 import { tilingOf } from '../../wiki/maps/editor.js';
@@ -36,10 +41,18 @@ import {
   search,
   timelineTab,
 } from '../../wiki/reader.js';
-import { collectionsOf, listCollections, readCollection } from '../../wiki/collections.js';
 import { mapsList, mapsOf, mapView } from '../../wiki/maps/read.js';
 import { DateProblem, POS_MAX, POS_MIN } from '../../wiki/dates.js';
 import { CalendarError } from '../../calendar/errors.js';
+import { collectionsOf, listCollections, readCollection } from '../../wiki/collections.js';
+import {
+  laneFromParam,
+  timelineMark,
+  timelineScale,
+  timelineView,
+  type LaneSpec,
+} from '../../wiki/timeline.js';
+import { listTimelines, rangeOfTimeline, readTimeline, timelinesOf } from '../../wiki/timelines.js';
 import { Fiction } from '../../wiki/fiction.js';
 import { datelineOf, narrativeDoc } from '../../wiki/narrative.js';
 import { renderDocument } from '../../wiki/render.js';
@@ -236,6 +249,73 @@ export const registerWikiRead: Register = (api, ctx) => {
       const ref = q.entity?.trim();
       if (!ref) throw new AdminHttpError(400, 'INVALID', 'Name an entity.');
       return collectionsOf(svc, slug, svc.resolveMention(slug, ref));
+    }),
+  );
+
+  // W5b.1 (ADR 0140): timelines.
+  const num = (s: string | undefined): number | undefined => {
+    if (s === undefined || s.trim() === '') return undefined;
+    const n = Number(s);
+    return Number.isFinite(n) ? n : undefined;
+  };
+  const range = (q: Q) => {
+    const lo = num(q.lo);
+    const hi = num(q.hi);
+    const width = num(q.width);
+    return {
+      ...(lo !== undefined ? { lo } : {}),
+      ...(hi !== undefined ? { hi } : {}),
+      ...(width !== undefined ? { width } : {}),
+    };
+  };
+
+  api.get(
+    '/wiki/read/timeline-scale',
+    read(({ svc, slug }) => timelineScale(svc, slug).info),
+  );
+
+  api.get(
+    '/wiki/read/timeline-view',
+    read(({ svc, slug, q }) => {
+      // A repeated parameter arrives as a list.
+      const raw = (q as Record<string, string | string[] | undefined>).lane;
+      const lanes = (Array.isArray(raw) ? raw : raw ? [raw] : [])
+        .map(laneFromParam)
+        .filter((l): l is LaneSpec => l !== null);
+      // The range as written (`from`, `to`: the page's address), else as positions (`lo`, `hi`: while panning).
+      const from = q.from?.trim() ? readDate(svc, slug, q.from.trim()).spec : null;
+      const to = q.to?.trim() ? readDate(svc, slug, q.to.trim()).spec : null;
+      const written = rangeOfTimeline(svc, slug, from, to);
+      return timelineView(svc, slug, { lanes, ...written, ...range(q), asOf: dateOf(svc, slug, q) });
+    }),
+  );
+
+  api.get(
+    '/wiki/read/timeline-mark',
+    read(({ svc, slug, q }) => timelineMark(svc, slug, needRef(q), dateOf(svc, slug, q))),
+  );
+
+  api.get(
+    '/wiki/read/timelines',
+    read(({ svc, slug }) => listTimelines(svc, slug)),
+  );
+
+  api.get(
+    '/wiki/read/saved-timeline',
+    read(({ svc, slug, q }) =>
+      readTimeline(svc, slug, needRef(q), dateOf(svc, slug, q), {
+        ...range(q),
+        ...(q.view === '0' ? { view: false } : {}),
+      }),
+    ),
+  );
+
+  api.get(
+    '/wiki/read/timelines-of',
+    read(({ svc, slug, q }) => {
+      const ref = q.entity?.trim();
+      if (!ref) throw new AdminHttpError(400, 'INVALID', 'Name an entity.');
+      return timelinesOf(svc, slug, svc.resolveMention(slug, ref));
     }),
   );
 

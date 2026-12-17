@@ -9,7 +9,7 @@
  *   understood and gives a clear message for a date it cannot read. The date (`asOf`) is part of the address, carried
  *   from page to page, so a shared link keeps it.
  * - Addresses: `/w/<entity address>` (its uid, a former name or address too), `/w/<address>/<document or view>`,
- *   `/w/doc/<document>`, `/w/story/<story>` (W4b.1), `/w/search`, `/w/browse`, `/w/geography`, `/w/documents`, `/w/chronology`, `/w/gallery` (W5a.2), `/w/types` (W4f), `/w/maps` and
+ *   `/w/doc/<document>`, `/w/story/<story>` (W4b.1), `/w/search`, `/w/browse`, `/w/geography`, `/w/documents`, `/w/chronology`, `/w/gallery` (W5a.2), `/w/types` (W4f), `/w/timelines`, `/w/timelines/<slug>` and `/w/timeline` (W5b.1), `/w/maps` and
  *   `/w/map/<map>` (W5c.1, ADR 0142: the viewer in its own chunk); `#b_…` reaches a block. W4c.2: `/w/new` (`?name=&type=`) makes an entity, where the wiki is writable.
  */
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
@@ -35,6 +35,14 @@ import {
 const NewEntityPage = lazy(() => import('../reader/facts').then((m) => ({ default: m.NewEntityPage })));
 /** W5a.2 (ADR 0134): the wiki-wide Gallery, in the gallery's own chunk. */
 const GalleryPage = lazy(() => import('../reader/gallery').then((m) => ({ default: m.GalleryPage })));
+/** W5b.1 (ADR 0140): timelines, in their own chunk. */
+const TimelinesPage = lazy(() => import('../reader/timeline').then((m) => ({ default: m.TimelinesPage })));
+const NewTimelinePage = lazy(() =>
+  import('../reader/timeline').then((m) => ({ default: m.NewTimelinePage })),
+);
+const SavedTimelinePage = lazy(() =>
+  import('../reader/timeline').then((m) => ({ default: m.SavedTimelinePage })),
+);
 /** W4f (ADR 0135): the Types page, in its own chunk. */
 const TypesPage = lazy(() => import('../reader/types').then((m) => ({ default: m.TypesPage })));
 
@@ -155,6 +163,18 @@ function Body() {
   if (first === 'documents') return <DocumentsView />;
   if (first === 'chronology') return <ChronologyView />;
   if (first === 'collections') return <CollectionsView />;
+  if (first === 'timelines' || first === 'timeline')
+    return (
+      <Suspense fallback={<Loading />}>
+        {first === 'timelines' && second ? (
+          <SavedTimelinePage key={second} slug={second} />
+        ) : first === 'timelines' ? (
+          <TimelinesPage />
+        ) : (
+          <NewTimelinePage />
+        )}
+      </Suspense>
+    );
   if (first === 'gallery')
     return (
       <Suspense fallback={<Loading />}>
@@ -242,6 +262,9 @@ export function ReaderPage() {
             </WLink>
             <WLink href="/w/collections" className={path.startsWith('/w/collection') ? 'on' : ''}>
               Collections
+            </WLink>
+            <WLink href="/w/timelines" className={path.startsWith('/w/timeline') ? 'on' : ''}>
+              Timelines
             </WLink>
             <WLink href="/w/gallery" className={path.startsWith('/w/gallery') ? 'on' : ''}>
               Gallery

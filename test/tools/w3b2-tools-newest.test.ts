@@ -36,8 +36,10 @@ const tool = (name: string) =>
 /** Every tool the bridge can make: its own, the per-operation tools, the wiki's, the proposal tools and a pack's. */
 /** Every tool but W5c.2's own (the stages before it). */
 const beforeW5c2 = () => everyTool().filter((t) => t.name !== 'wiki_map');
+/** Every tool but W5b.1's and later. */
+const beforeW5b = () => beforeW5c2().filter((t) => t.name !== 'wiki_timeline');
 /** Every tool but W4f's and later (the stages before it). */
-const beforeW4f = () => beforeW5c2().filter((t) => t.name !== 'wiki_type');
+const beforeW4f = () => beforeW5b().filter((t) => t.name !== 'wiki_type');
 
 function everyTool(): McpToolProvider[] {
   const deps = { settings: DEFAULT_TOOLS_SETTINGS } as unknown as ToolDeps;
@@ -69,7 +71,7 @@ describe('the stage each tool arrived in', () => {
     }
   });
 
-  it('the newest are those of the latest stage: W5c.2’s maps; before them W5a.3’s, W4f’s, W5a’s, W4e’s, W4d’s, W4c’s and W4b’s', () => {
+  it('the newest are those of the latest stage: W5c.2’s maps; before them W5b.1’s, W5a.3’s, W4f’s, W5a’s, W4e’s, W4d’s, W4c’s and W4b’s', () => {
     // W5c.2 (ADR 0143): maps for agents, maps in documents, the map finding and the guide's topic maps.
     expect(newestOfAll(everyTool())).toEqual({
       stage: 'W5c.2',
@@ -80,11 +82,21 @@ describe('the stage each tool arrived in', () => {
         'wiki_guide’s topic maps',
       ],
     });
-    // W5a.3 (ADR 0139): agents import art, place it by its uid, and the guide's topic art.
+    // W5b.1 (ADR 0140): the timeline tool and the guide's topic timelines.
     expect(
       newestOfAll(
         beforeW5c2(),
         LATER_OPTIONS.filter((o) => o.stage !== 'W5c.2'),
+      ),
+    ).toEqual({
+      stage: 'W5b.1',
+      words: ['wiki_timeline', 'wiki_guide’s topic timelines'],
+    });
+    // W5a.3 (ADR 0139): agents import art, place it by its uid, and the guide's topic art.
+    expect(
+      newestOfAll(
+        beforeW5b(),
+        LATER_OPTIONS.filter((o) => o.stage !== 'W5b.1' && o.stage !== 'W5c.2'),
       ),
     ).toEqual({
       stage: 'W5a.3',
@@ -98,8 +110,8 @@ describe('the stage each tool arrived in', () => {
     // types topic for one type.
     expect(
       newestOfAll(
-        beforeW5c2(),
-        LATER_OPTIONS.filter((o) => o.stage !== 'W5a.3' && o.stage !== 'W5c.2'),
+        beforeW5b(),
+        LATER_OPTIONS.filter((o) => o.stage !== 'W5a.3' && o.stage !== 'W5b.1' && o.stage !== 'W5c.2'),
       ),
     ).toEqual({
       stage: 'W4f',
@@ -113,7 +125,9 @@ describe('the stage each tool arrived in', () => {
     expect(
       newestOfAll(
         beforeW4f(),
-        LATER_OPTIONS.filter((o) => o.stage !== 'W4f' && o.stage !== 'W5a.3' && o.stage !== 'W5c.2'),
+        LATER_OPTIONS.filter(
+          (o) => o.stage !== 'W4f' && o.stage !== 'W5a.3' && o.stage !== 'W5b.1' && o.stage !== 'W5c.2',
+        ),
       ),
     ).toEqual({
       stage: 'W5a',
@@ -131,7 +145,12 @@ describe('the stage each tool arrived in', () => {
       newestOfAll(
         beforeW4f(),
         LATER_OPTIONS.filter(
-          (o) => o.stage !== 'W5a' && o.stage !== 'W4f' && o.stage !== 'W5a.3' && o.stage !== 'W5c.2',
+          (o) =>
+            o.stage !== 'W5a' &&
+            o.stage !== 'W4f' &&
+            o.stage !== 'W5a.3' &&
+            o.stage !== 'W5b.1' &&
+            o.stage !== 'W5c.2',
         ),
       ),
     ).toEqual({
@@ -147,6 +166,7 @@ describe('the stage each tool arrived in', () => {
             o.stage !== 'W5a' &&
             o.stage !== 'W4f' &&
             o.stage !== 'W5a.3' &&
+            o.stage !== 'W5b.1' &&
             o.stage !== 'W5c.2',
         ),
       );

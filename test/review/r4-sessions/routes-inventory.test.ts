@@ -242,6 +242,11 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/wiki/edit/collection/delete': { kind: 'no' },
   // W5c.1 (ADR 0142): a map's scale and speeds, one owner revision.
   'POST /api/admin/wiki/edit/map/scale': { kind: 'no' },
+  // W5b.1 (ADR 0140): saved timelines, each an owner revision in the wiki (no LegendKeeper request).
+  'POST /api/admin/wiki/edit/timeline': { kind: 'no' },
+  'POST /api/admin/wiki/edit/timeline/change': { kind: 'no' },
+  'POST /api/admin/wiki/edit/timeline/add': { kind: 'no' },
+  'POST /api/admin/wiki/edit/timeline/delete': { kind: 'no' },
   // W5c.2 (ADR 0143): the owner's map editor, each one owner revision.
   'POST /api/admin/wiki/edit/map/save': { kind: 'no' },
   'POST /api/admin/wiki/edit/map/moment': { kind: 'no' },

@@ -11,7 +11,7 @@
  *   `geography`.
  */
 import { pronounForms, pronounsAt, type PronounForms } from './pronouns.js';
-import { describer } from './asof.js';
+import { describer, distinctNames } from './asof.js';
 import type { BlockContent } from './content.js';
 import { runsOf } from './content.js';
 import { IMPORTED_WITHOUT_DATES, type DateSpec } from './dates.js';
@@ -374,9 +374,6 @@ export interface EntityPage {
   };
 }
 
-/** W4g.2: how strongly a name holds at the date, strongest first (a copy of it keeps the strongest). */
-const TRUTH_RANK: Record<string, number> = { true: 0, contested: 1, unresolved: 2, possibly: 3 };
-
 /**
  * W4g.2 (the owner, 17 December 2026): the names beside the heading, “Also, at this date”: each distinct name once
  * (case ignored), never the heading's own name nor the present name already shown. A name several facts hold (the
@@ -388,15 +385,9 @@ export function otherNamesOf(
 ): { name: string; truth: string; reason?: string }[] {
   const key = (s: string) => s.normalize('NFC').trim().toLocaleLowerCase();
   const skip = new Set(shown.map(key));
-  const out = new Map<string, { name: string; truth: string; reason?: string }>();
-  for (const n of names) {
-    const k = key(n.name);
-    if (!k || skip.has(k)) continue;
-    const had = out.get(k);
-    if (had && (TRUTH_RANK[had.truth] ?? 9) <= (TRUTH_RANK[n.truth] ?? 9)) continue;
-    out.set(k, { name: n.name, truth: n.truth, ...(n.reason ? { reason: n.reason } : {}) });
-  }
-  return [...out.values()];
+  return distinctNames(names)
+    .filter((n) => !skip.has(key(n.name)))
+    .map((n) => ({ name: n.name, truth: n.truth, ...(n.reason ? { reason: n.reason } : {}) }));
 }
 
 /** W4f (ADR 0135): an entity's name as of the reader's date, as its page heads it (the browser tab names it so). */

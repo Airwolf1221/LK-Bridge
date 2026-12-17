@@ -22,6 +22,7 @@ import { normName } from '../../wiki/checks/names.js';
 import { wikiFictionTools } from './wiki-fiction.js';
 import { wikiSweepTool } from './wiki-sweep.js';
 import { wikiCollectionTool } from './wiki-collection.js';
+import { wikiTimelineTool } from './wiki-timeline.js';
 import { wikiMapTool } from './wiki-map.js';
 import { wikiFeedbackTool } from './wiki-feedback.js';
 import { wikiTypeTool } from './wiki-type.js';
@@ -1212,7 +1213,7 @@ export function wikiWriteTools(
     title: 'How to write to the wiki (read-only)',
     access: 'read',
     description:
-      'The short wiki guide: finding, reading before writing, editing by block or section, resolving names, revisions and $ refs, regrouping (rehome, merge, fold-in), canon statuses, dates and time, findings and questions, workstreams, the order of enrichment, the nightly sweep, fiction (stories and chapters), the wiki’s types with their fields (types), identifying art (gallery), importing and placing it (art), and maps (maps). Start with overview. Cost: none.',
+      'The short wiki guide: finding, reading before writing, editing by block or section, resolving names, revisions and $ refs, regrouping (rehome, merge, fold-in), canon statuses, dates and time, findings and questions, workstreams, the order of enrichment, the nightly sweep, fiction (stories and chapters), the wiki’s types with their fields (types), identifying art (gallery), importing and placing it (art), timelines (timelines) and maps (maps). Start with overview. Cost: none.',
     inputSchema: z.object({
       topic: z
         .enum([
@@ -1236,6 +1237,7 @@ export function wikiWriteTools(
           'feedback',
           'gallery',
           'art',
+          'timelines',
           'maps',
         ])
         .optional(),
@@ -1297,6 +1299,8 @@ export function wikiWriteTools(
     wikiFeedbackTool(deps, wiki),
     // W4f (ADR 0135): type changes, only when the owner asks.
     wikiTypeTool(deps, { write, run }),
+    // W5b.1 (ADR 0140): timelines, and the owner's saved ones.
+    wikiTimelineTool(deps, { write, read: readWritten, run, entityOf }),
     // W5c.2 (ADR 0143): maps for agents.
     wikiMapTool(deps, { write, read: readWritten, run, entityOf }),
   ];
@@ -1304,7 +1308,7 @@ export function wikiWriteTools(
 
 export const WIKI_GUIDE: Record<string, string> = {
   overview:
-    'The wiki is the world’s canon: entities (people, places, polities…) with documents of prose and dated facts. Find (wiki_search, wiki_entity), read before you write (wiki_read), see an entity’s art before describing how it looks (wiki_image: approved reference art is canon for appearance), then write: wiki_edit for prose, wiki_set_facts for facts, wiki_create, wiki_rename, wiki_rehome, wiki_merge, wiki_delete. Each write is a revision, applied at once or grouped in a draft you preview first; every one can be reverted, and the owner sees it on the Wiki review page. Every proper name in new prose must be resolved. Live checks run after each revision and leave findings; ask the owner (wiki_ask) rather than guess. A point records what isn’t established; a question asks the owner to decide. Never invent past a point; ask when the work needs it settled. Work that spans conversations goes in a workstream. Fiction (stories, chapter plans, chapters) lives in the wiki too: topic fiction. The nightly review is wiki_sweep: topic nightly. Before a fact on a type you have not used, read topic types (its fields, from the wiki). A tool that does wrong or gets in the way goes in the feedback log (wiki_feedback; topic feedback), never in canon. Topics: finding, markdown, names, revisions, operations, structure, canon, time, order, findings, workstreams, enrichment, nightly, fiction, types, feedback, gallery, art, maps.',
+    'The wiki is the world’s canon: entities (people, places, polities…) with documents of prose and dated facts. Find (wiki_search, wiki_entity), read before you write (wiki_read), see an entity’s art before describing how it looks (wiki_image: approved reference art is canon for appearance), then write: wiki_edit for prose, wiki_set_facts for facts, wiki_create, wiki_rename, wiki_rehome, wiki_merge, wiki_delete. Each write is a revision, applied at once or grouped in a draft you preview first; every one can be reverted, and the owner sees it on the Wiki review page. Every proper name in new prose must be resolved. Live checks run after each revision and leave findings; ask the owner (wiki_ask) rather than guess. A point records what isn’t established; a question asks the owner to decide. Never invent past a point; ask when the work needs it settled. Work that spans conversations goes in a workstream. Fiction (stories, chapter plans, chapters) lives in the wiki too: topic fiction. The nightly review is wiki_sweep: topic nightly. Before a fact on a type you have not used, read topic types (its fields, from the wiki). A tool that does wrong or gets in the way goes in the feedback log (wiki_feedback; topic feedback), never in canon. Topics: finding, markdown, names, revisions, operations, structure, canon, time, order, findings, workstreams, enrichment, nightly, fiction, types, feedback, gallery, art, timelines, maps.',
   finding:
     'wiki_search finds passages and facts by any name an entity has ever had (earlier ones marked formerly); stubs: false leaves stubs out. wiki_entity takes a uid or any name and gives the entity as of a date (asOf; default the world’s present): the facts true then, the names it went by, a person’s lives. wiki_as_of says which facts hold at a date and why; wiki_why says why a fact stands (the rulings it cites, what a deduction follows from, every revision that changed it); wiki_impact shows what depends on an entity, fact or block, plus the text naming it without a link.',
   markdown:
@@ -1342,4 +1346,7 @@ export const WIKI_GUIDE: Record<string, string> = {
   // W5c.2 (ADR 0143).
   maps: 'Maps are the owner’s drawings over the world’s facts: facts are canon, a map illustrates them. Read with wiki_map (as of asOf): read (summary, features by type or group), where (the maps showing an entity), at (what lies at a point or pin), held (a polity’s regions and the places inside), distance (straight, or along a path; travel in the world’s days and hours at the owner’s speeds). A region means geography (containment, undated), control, sovereignty or claim; a political region is certain at its moment and possibly until the next (certainty at_start); a polity’s own dated facts take precedence. You may link a feature (link), set its period and meaning (date) and fix its name (rename): never move, reshape, restyle, hide, add or delete one; that is the owner’s drawing. Map findings (kind map) say a map disagrees with dated facts: a region of a polity that did not exist then; a place’s pin in a polity’s control region when the place’s facts name another; a control region when the polity’s facts put it under another. Fix a plainly wrong link, period or meaning; otherwise ask the owner (wiki_ask). Never change facts to match a map. In a document a map is ::map[caption](e_…) on a line of its own (topic markdown).',
   art: 'Bringing art in: wiki_image import. Give images, each as base64 (a data: URI is fine) or a public https url, with a name and, whenever you know it, its credit (the artist or where it came from: it is kept with the image, as is the url’s host, never the whole url). For the whole call: depicts (who or what is shown), outfit, period. A file the wiki already holds makes no new image: the answer names the one it is, and the call’s choices apply to it only with alsoHeld: true. A call is one batch and one revision, on the owner’s Wiki review page and revertible; the answer gives each image’s uid, new or held, and its thumbnail: look at it before you identify it (topic gallery). Authority stays unreviewed: never set it unless the owner ruled in this conversation (wiki_ruling, its scope naming the image or what it depicts) and you cite the ruling (authority with rulings); without one the import is refused. The limits per call are WIKI_ART_IMPORT_MAX_IMAGES and WIKI_ART_IMPORT_MAX_BYTES. An import still running answers with a jobId: follow it with bridge_job_status and wait_seconds. Placing art in a document: wiki_edit markdown ![caption words](the image’s e_ uid), a paragraph of its own; the reader shows it as the image. Point the owner to the Gallery page’s Unreviewed queue for new art.',
+  // W5b.1 (ADR 0140): timelines.
+  timelines:
+    'wiki_timeline read draws lanes as data: entities (uid or any name; a person’s lives each a band), a collection (a row per member), a saved timeline (its own lanes and range), or all (every dated event, narrowed by type, participant or text). Give from and to in any date form; fields keeps only some rows (title, office, residence, events, life, relationships, in:controlled_by for what a polity controls). Each mark has its uid, its date as written and its precision (a day, a month, a year, approximate, between two dates, a span, relative to an event): never read it more precisely than that. truth is true, possibly (with the reason), unresolved or contested (each claim listed). Undated items are listed under their rows, never placed. together lists overlaps, certain or possible: who was alive during a reign, which phase a relationship was in. A row with too many marks for the range says so: narrow from and to. Pages of 100 (offset). Saved timelines are the owner’s, like collections: list them freely; save, change (rename, description, lanes, range) or delete only when the owner asks in this conversation, giving ownerWords; change and delete name the version list gave, and an older one is refused. Each is a revision on Review with Revert, not canon. Dates change only through the facts (wiki_set_facts), never through a timeline.',
 };
