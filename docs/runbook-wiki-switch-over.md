@@ -45,7 +45,7 @@ start:
 - **keeps** one nightly full snapshot (the backup until W7), its retention, verification and off-site copy, and the
   tree and asset sweeps the snapshot reads (since OPS4, [ADR 0137](adr/0137-ops4-faster-deploys-shorter-downtime.md):
   no more nightly snapshots; the last full one is kept, exempt from every retention; since W5a.3,
-  [ADR 0138](adr/0138-w5a3-agents-import-art-and-the-last-lk-sweeps-stop.md): the tree and asset sweeps and checks and
+  [ADR 0139](adr/0139-w5a3-agents-import-art-and-the-last-lk-sweeps-stop.md): the tree and asset sweeps and checks and
   the template list refresh stop too, so nothing reads LegendKeeper on a schedule; their Maintenance rows say
   "stopped: LegendKeeper is frozen (primary)". The backups, their off-site copy, the wiki's own jobs and the nightly
   wiki sweep go on);

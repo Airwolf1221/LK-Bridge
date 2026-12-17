@@ -74,6 +74,22 @@ export function livedNameRows(db: Db, entityId: number): NameRow[] {
   return db.prepare<[number], NameRow>(ROWS).all(entityId);
 }
 
+/**
+ * W4g (ADR 0138, the owner's decision 4): the facts of any one-at-a-time field, for an order without dates (a culture,
+ * then another). `value_text` holds the value in words (an entity's name for an entity value).
+ */
+const FIELD_ROWS = `SELECT f.id, f.uid,
+    COALESCE(f.value_text, (SELECT display_name FROM entities WHERE id = f.value_entity), CAST(f.value_number AS TEXT), f.value_date) AS value_text,
+    f.role, f.start_date, f.end_date, f.start_lo, f.start_hi, f.end_lo, f.end_hi
+  FROM facts f WHERE f.subject_id = ? AND f.property = ? AND f.deleted = 0 ORDER BY f.start_lo, f.id`;
+
+/** The lived facts of a field: names as `livedNameRows`, any other field's every fact. */
+export function fieldRows(db: Db, entityId: number, property: string): NameRow[] {
+  return property === 'name'
+    ? livedNameRows(db, entityId)
+    : db.prepare<[number, string], NameRow>(FIELD_ROWS).all(entityId, property);
+}
+
 /** The order of some name facts (as stored, or as an operation would leave them). */
 export function orderOf(rows: readonly NameRow[]): NameOrder {
   const byUid = new Map(rows.map((r) => [r.uid, r]));
@@ -171,7 +187,9 @@ export function namesGiven(
   all: readonly { uid: string; value_text: string | null; role: string | null }[],
   given: readonly string[],
   who: string,
+  field = 'name',
 ): NameRow[] {
+  if (field !== 'name') return valuesGiven(rows, given, who, field);
   const norm = (s: string) =>
     s.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
   const out = given.map((g) => {
@@ -208,6 +226,42 @@ export function namesGiven(
     throw new WikiError(
       'INVALID',
       `“${dup.value_text}” is given twice: each name has one place in the order.`,
+    );
+  return out;
+}
+
+/** W4g (ADR 0138): matches the values an operation gives (a fact uid, or the value in words) to a field's facts. */
+function valuesGiven(
+  rows: readonly NameRow[],
+  given: readonly string[],
+  who: string,
+  field: string,
+): NameRow[] {
+  const norm = (s: string) =>
+    s.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const out = given.map((g) => {
+    if (/^f_/.test(g)) {
+      const r = rows.find((x) => x.uid === g);
+      if (r) return r;
+      throw new WikiError('INVALID', `${g} is not a ${field} fact of ${who}.`);
+    }
+    const hits = rows.filter((x) => norm(x.value_text ?? '') === norm(g));
+    if (hits.length === 1) return hits[0]!;
+    if (hits.length > 1)
+      throw new WikiError(
+        'INVALID',
+        `${who} has ${field} “${g}” more than once (${hits.map((h) => h.uid).join(', ')}): name it by its fact uid.`,
+      );
+    throw new WikiError(
+      'INVALID',
+      `“${g}” is not a ${field} of ${who} (its values: ${rows.map((r) => r.value_text).join(', ') || 'none'}).`,
+    );
+  });
+  const dup = out.find((r, i) => out.indexOf(r) !== i);
+  if (dup)
+    throw new WikiError(
+      'INVALID',
+      `“${dup.value_text}” is given twice: each value has one place in the order.`,
     );
   return out;
 }

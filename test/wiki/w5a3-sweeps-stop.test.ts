@@ -1,5 +1,5 @@
 /**
- * W5a.3 (ADR 0138): the last LegendKeeper sweeps stop. In primary nothing reads LegendKeeper on a schedule any more: the
+ * W5a.3 (ADR 0139): the last LegendKeeper sweeps stop. In primary nothing reads LegendKeeper on a schedule any more: the
  * repository and asset tree sweeps and checks and the template list refresh join the jobs frozen since W4b.2 and OPS4.
  * A frozen job never fires on its schedule (no skip recorded each time it would have); its view says "stopped:
  * LegendKeeper is frozen (primary)", enabled or paused; run by hand it records the skip. The bridge's own jobs go on,

@@ -1,5 +1,5 @@
 /**
- * W5a.3 (ADR 0138): agents import art. `wiki_image`'s `import` brings images from a conversation (base64, a `data:` URI
+ * W5a.3 (ADR 0139): agents import art. `wiki_image`'s `import` brings images from a conversation (base64, a `data:` URI
  * accepted) or from the web (a public https address) into the wiki's gallery, through the same pipeline as the owner's
  * import (src/wiki/images/art-import.ts): WebP at quality 90 unless already WebP (kept byte for byte), fingerprinted and
  * deduplicated, one import batch per call recording the agent and each image's host and credit, and ONE revision by

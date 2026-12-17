@@ -226,7 +226,7 @@ export function wikiAndLegendKeeper(deps: Pick<ToolDeps, 'wikiState' | 'lkArchiv
           canWrite: false,
           note: `${frozenNotice(w.primarySince)} readOnly and writes above are LegendKeeper’s: nothing writes to it until W6. ${snapshotStoppedNote(lastFull)}${archive ? ` ${lkHistoryNote(archive)}` : ''}`,
           ...(archive ? { archive: archive.file } : {}),
-          // W5a.3 (ADR 0138): LegendKeeper's scheduled jobs that are stopped, and why.
+          // W5a.3 (ADR 0139): LegendKeeper's scheduled jobs that are stopped, and why.
           stoppedJobs: {
             jobs: [...FROZEN_JOBS].sort(),
             why: FROZEN_JOB_STOPPED,
@@ -555,7 +555,7 @@ function jobTools(deps: ToolDeps) {
               pd,
             );
           }
-          // W5a.3 (ADR 0138): an agent's art import is followed as a job by its batch (ib_…), its own only.
+          // W5a.3 (ADR 0139): an agent's art import is followed as a job by its batch (ib_…), its own only.
           if (id.startsWith('ib_') && deps.wikiArt) {
             const art = await followBatch(deps.wikiArt, pd, id, wait, ctx);
             if (art) return art;

@@ -120,7 +120,18 @@ export function AddFact({
 }
 
 /** "A new name from a date". */
-export function AddName({ entity, name, possessive }: { entity: string; name: string; possessive?: string }) {
+export function AddName({
+  entity,
+  name,
+  possessive,
+  undated = false,
+}: {
+  entity: string;
+  name: string;
+  possessive?: string;
+  /** W4g.2 (FB-055): an image's catalogue title, retitled without a date. */
+  undated?: boolean;
+}) {
   const { writable, saved } = useEdit();
   const [open, setOpen] = useState(false);
   if (!writable) return null;
@@ -130,6 +141,7 @@ export function AddName({ entity, name, possessive }: { entity: string; name: st
         entity={entity}
         name={name}
         {...(possessive ? { possessive } : {})}
+        undated={undated}
         onDone={(s) => {
           setOpen(false);
           saved(s);
@@ -138,7 +150,7 @@ export function AddName({ entity, name, possessive }: { entity: string; name: st
     </Suspense>
   ) : (
     <button type="button" className="link-button small-text" onClick={() => setOpen(true)}>
-      A new name from a date
+      {undated ? 'A new title' : 'A new name from a date'}
     </button>
   );
 }

@@ -264,7 +264,7 @@ describe('the registry agrees with the schemas', () => {
       PORT: [8787, 1, 65535],
       // W4b.2 (ADR 0121): the nightly sweep's cap.
       WIKI_SWEEP_NIGHTLY_CAP: [50, 1, 1000],
-      // W5a.3 (ADR 0138): agents' art import, per call.
+      // W5a.3 (ADR 0139): agents' art import, per call.
       WIKI_ART_IMPORT_MAX_IMAGES: [20, 1, 100],
       WIKI_ART_IMPORT_MAX_BYTES: [67108864, 1048576, 1073741824],
     });

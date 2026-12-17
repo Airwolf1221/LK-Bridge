@@ -88,13 +88,13 @@ export const artChoicesSchema = z
 export type ArtChoices = z.infer<typeof artChoicesSchema>;
 
 /**
- * W5a.3 (ADR 0138): a batch's choices as recorded: the owner's (above), or an agent's, which may cite the owner's rulings
+ * W5a.3 (ADR 0139): a batch's choices as recorded: the owner's (above), or an agent's, which may cite the owner's rulings
  * for an authority other than unreviewed (each must have what the image depicts in its scope; the revision checks it).
  */
 export type BatchChoices = ArtChoices & { readonly rulings?: readonly string[] };
 
 /**
- * W5a.3 (ADR 0138): one image an agent brings in, as wiki_image's `import` resolved it: data given in the conversation
+ * W5a.3 (ADR 0139): one image an agent brings in, as wiki_image's `import` resolved it: data given in the conversation
  * (base64) or a public https address fetched through the guarded transport. `load` fetches or decodes it (and refuses
  * what is not an image, too large, or not public); only the host is ever kept of an address.
  */
@@ -354,7 +354,7 @@ export class ArtImports {
   }
 
   /**
-   * W5a.3 (ADR 0138): an agent's import. The sources are fetched (or decoded) first, in the background, refusing the
+   * W5a.3 (ADR 0139): an agent's import. The sources are fetched (or decoded) first, in the background, refusing the
    * whole batch past `maxBytes`; then each image is stored and recorded as the owner's import does, as ONE revision by
    * the agent (on Review, revertible), and the batch records the agent and each image's host and credit. Returns the
    * batch's uid at once and a promise of its end (the tool waits on it for a while, then hands the agent the batch to

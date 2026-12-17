@@ -20,10 +20,11 @@
  */
 import * as z from 'zod';
 import { describer } from './asof.js';
+import type { RecurringSpec } from './recurring.js';
 import { IDENTITY_PROPERTIES } from './checks/live.js';
 import { normName } from './checks/names.js';
-import { dateSpecSchema, type DateSpec } from './dates.js';
-import { textDate } from './import/dates.js';
+import { dateSpecSchema, rangeOf, type DateSpec } from './dates.js';
+import { singleDate } from './import/dates.js';
 import { IDENTITY, LABELS } from './reader.js';
 import { readerHref } from './render.js';
 import { nearDuplicates, OWNER_AUTHOR, type ApplyResult } from './revisions.js';
@@ -78,17 +79,15 @@ export interface FormDate {
 }
 
 const HOW =
-  'Try a year such as “5A 910”, a month such as “Isar 5A 910”, or a day such as “Isar 3rd, 5A 910”.';
+  'Try a year such as “5A 910”, a month such as “Isar 5A 910”, a day such as “Isar 3rd, 5A 910”, or a time on a day such as “Isar 3rd, 5A 910, 14:30” (Arkona’s day has 30 hours; “14:30:15” to the second).';
 
 function point(svc: WikiService, slug: string, text: string, what: string) {
   const t = text.trim();
   if (!t) throw new WikiError('INVALID', `Give ${what}. ${HOW}`);
-  const r = textDate(svc.calendar(slug), t);
+  // W4g.2 (ADR 0138): a day may carry its time, to the minute or the second, as the wiki shows it.
+  const r = singleDate(svc.calendar(slug), t, svc.wiki(slug).name);
   if ('why' in r) throw new WikiError('INVALID', `I can’t read “${t}” as a date. ${HOW} (${r.why})`);
-  const d = r.date;
-  if (d.kind !== 'exact' && d.kind !== 'month' && d.kind !== 'year')
-    throw new WikiError('INVALID', `“${t}” is not a single day, month or year. ${HOW}`);
-  return d;
+  return r.date;
 }
 
 function eventOf(svc: WikiService, slug: string, ref: string): EntityRow {
@@ -134,12 +133,7 @@ export function readDateInput(svc: WikiService, slug: string, input: DateInput):
       const to = point(svc, slug, input.to, span ? 'when it ended' : 'the latest it can be');
       date = { kind: input.kind, from, to };
       const cal = svc.calendar(slug);
-      const range = (d: typeof from) =>
-        d.kind === 'year'
-          ? cal.yearRange(d.year)
-          : d.kind === 'month'
-            ? cal.monthRange(d.year, d.month)
-            : cal.dayRange(d.year, d.month, d.day);
+      const range = (d: typeof from) => rangeOf(cal, d, () => null);
       if (range(from).lo > range(to).hi)
         throw new WikiError(
           'INVALID',
@@ -228,7 +222,7 @@ export interface FieldInfo {
   readonly key: string;
   readonly label: string;
   /** `name` for the name field (a rename is an edit of the names). */
-  readonly kind: 'text' | 'entity' | 'date' | 'number' | 'enum' | 'name';
+  readonly kind: 'text' | 'entity' | 'date' | 'number' | 'enum' | 'recurring' | 'name';
   /** An enum field's values. */
   readonly values?: readonly string[];
   /** An entity field's types (any when absent). */
@@ -387,7 +381,9 @@ export type FormValue =
   | { readonly entity: { uid: string; name: string; type: string } }
   | { readonly date: FormDate }
   | { readonly number: number }
-  | { readonly enum: string };
+  | { readonly enum: string }
+  /** W4g.2 (ADR 0138): a recurring date, as its words (“every year on Azah 16th”). */
+  | { readonly recurring: string };
 
 /** A fact as its form shows it. */
 export interface FactForm {
@@ -437,6 +433,10 @@ function formValue(svc: WikiService, slug: string, f: FactRow): FormValue {
       return { number: f.value_number! };
     case 'enum':
       return { enum: f.value_text ?? '' };
+    case 'recurring':
+      return {
+        recurring: describer(svc.store, f.wiki_id).recurring(JSON.parse(f.value_date!) as RecurringSpec),
+      };
   }
 }
 
@@ -515,6 +515,7 @@ const valueInputSchema = z.union([
   z.object({ date: dateInputSchema }).strict(),
   z.object({ number: z.number() }).strict(),
   z.object({ enum: z.string().min(1).max(200) }).strict(),
+  z.object({ recurring: z.string().min(1).max(200) }).strict(),
 ]);
 
 /** One change a fact form makes. */
@@ -596,6 +597,10 @@ function valueOp(svc: WikiService, slug: string, field: FieldInfo, v: z.infer<ty
   if ('number' in v) {
     if (want !== 'number') throw new WikiError('INVALID', `${field.label} is not a number.`);
     return { number: v.number };
+  }
+  if ('recurring' in v) {
+    if (want !== 'recurring') throw new WikiError('INVALID', `${field.label} is not a recurring date.`);
+    return { recurring: v.recurring.trim() };
   }
   if (want !== 'enum') throw new WikiError('INVALID', `${field.label} is not one of a list.`);
   return { enum: v.enum };
@@ -716,7 +721,9 @@ export function planFacts(
               ? { date: was.value.date }
               : was.value.kind === 'number'
                 ? { number: was.value.number }
-                : { enum: was.value.value }
+                : was.value.kind === 'recurring'
+                  ? { recurring: was.value.recurring }
+                  : { enum: was.value.value }
         : undefined);
     if (v === undefined) throw new WikiError('INVALID', `Give the ${field.label.toLowerCase()}.`);
     const s = start !== undefined ? start : (was?.start ?? null);
@@ -820,7 +827,12 @@ export function saveFacts(svc: WikiService, slug: string, input: SaveFactsInput)
 // ---------------------------------------------------------------------------------------------- renaming
 
 export const renameSchema = z
-  .object({ entity: z.string().min(1).max(300), name: z.string().min(1).max(300), from: dateInputSchema })
+  .object({
+    entity: z.string().min(1).max(300),
+    name: z.string().min(1).max(300),
+    /** W4g.2 (FB-055): not for an image (its name is an undated catalogue title). */
+    from: dateInputSchema.optional(),
+  })
   .strict();
 
 /** A new name from a date: the name in use ends there; nothing earlier is rewritten. */
@@ -832,6 +844,17 @@ export function renameEntity(
   const e = entityIn(svc, slug, input.entity);
   const name = input.name.trim();
   if (!name) throw new WikiError('INVALID', 'Give the new name.');
+  if (e.type_key === 'image') {
+    const r = applyOwner(
+      svc,
+      slug,
+      [{ op: 'rename_entity', entity: e.uid, name }],
+      {},
+      `Retitled ${e.display_name} “${name}” (an image’s title is undated)`,
+    );
+    return { revision: r.revision, made: [], findings: findingsOf(r), message: saidSaved(r) };
+  }
+  if (!input.from) throw new WikiError('INVALID', 'Give the date the new name begins.');
   const from = readDateInput(svc, slug, input.from);
   const r = applyOwner(
     svc,

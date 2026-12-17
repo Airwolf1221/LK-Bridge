@@ -30,7 +30,7 @@ export async function maintenanceRig(
     rig?: Parameters<typeof policyRig>[0];
     /** POLICY_PROPOSAL_RETENTION_DAYS in ms for `proposal-prune` (default 90 days). */
     proposalRetentionMs?: number;
-    /** W5a.3 (ADR 0138): the jobs frozen in primary, as the runtime passes them. */
+    /** W5a.3 (ADR 0139): the jobs frozen in primary, as the runtime passes them. */
     frozen?: { jobs: ReadonlySet<string>; reason: string; stopped?: string };
   } = {},
 ): Promise<MaintenanceRig> {

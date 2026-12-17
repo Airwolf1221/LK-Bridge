@@ -159,9 +159,9 @@ export const TOOLS_ENV_SCHEMA = z.object({
   WIKI_IMAGE_CONCURRENCY: intFrom(2, 1, 4),
   /** W4b.2 (ADR 0121): the most entities one night's sweep hands out for review. */
   WIKI_SWEEP_NIGHTLY_CAP: intFrom(50, 1, 1000),
-  /** W5a.3 (ADR 0138): the most images one call of wiki_image's import brings in. */
+  /** W5a.3 (ADR 0139): the most images one call of wiki_image's import brings in. */
   WIKI_ART_IMPORT_MAX_IMAGES: intFrom(20, 1, 100),
-  /** W5a.3 (ADR 0138): the most bytes (decoded) one call of wiki_image's import brings in, all its images together. */
+  /** W5a.3 (ADR 0139): the most bytes (decoded) one call of wiki_image's import brings in, all its images together. */
   WIKI_ART_IMPORT_MAX_BYTES: intFrom(64 * 1024 * 1024, 1024 * 1024, 1024 * 1024 * 1024),
   // ---- v2 E1a (ADR 0042): the snapshot store
   /** The snapshot store's directory (objects, manifests). Default: `snapshots/` next to the database. */
@@ -348,7 +348,7 @@ export interface ToolsSettings {
   readonly wikiImportMaxDispositionShare?: number;
   readonly wikiImageConcurrency?: number;
   readonly wikiSweepNightlyCap?: number;
-  /** W5a.3 (ADR 0138): WIKI_ART_IMPORT_MAX_IMAGES and WIKI_ART_IMPORT_MAX_BYTES. Optional: the defaults apply. */
+  /** W5a.3 (ADR 0139): WIKI_ART_IMPORT_MAX_IMAGES and WIKI_ART_IMPORT_MAX_BYTES. Optional: the defaults apply. */
   readonly wikiArtImportMaxImages?: number;
   readonly wikiArtImportMaxBytes?: number;
 }

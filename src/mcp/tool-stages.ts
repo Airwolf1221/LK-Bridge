@@ -307,7 +307,7 @@ export const LATER_OPTIONS: readonly {
     stage: 'W4f',
   },
   { tool: 'wiki_guide', words: 'wiki_guide’s topic types for one type', stage: 'W4f' },
-  // W5a.3 (ADR 0138): agents import art, and place it by its uid.
+  // W5a.3 (ADR 0139): agents import art, and place it by its uid.
   {
     tool: 'wiki_image',
     words:

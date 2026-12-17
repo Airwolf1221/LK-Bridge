@@ -71,7 +71,7 @@ export function overlapsOf(store: WikiStore, wikiId: number, factIds: Iterable<n
       const duplicate = valueKey(f) === valueKey(g);
       // Fewer, surer warnings: only when both certainly hold on some day (the as-of rule's "true" for both), not when
       // a year-only end merely may reach into the other's first day.
-      const day = cal?.minutesPerDay ?? 30 * 60;
+      const day = cal?.perDay ?? 30 * 60 * 60;
       if (Math.max(f.start_hi, g.start_hi) > Math.min(f.end_lo, g.end_lo) + day) continue;
       const pair = [Math.min(f.id, g.id), Math.max(f.id, g.id)].join(':');
       if (seen.has(pair)) continue;
@@ -87,10 +87,11 @@ export function overlapsOf(store: WikiStore, wikiId: number, factIds: Iterable<n
               ? `until ${cal.format(hi - 1, 3)}`
               : hi === POS_MAX
                 ? `from ${cal.format(lo, 3)}`
-                : hi - lo <= cal.minutesPerDay
+                : hi - lo <= cal.perDay
                   ? `on ${cal.format(lo, 3)}`
                   : `from ${cal.format(lo, 3)} to ${cal.format(hi - 1, 3)}`;
       const prop = f.property.replace(/_/g, ' ');
+      const undated = !f.start_date && !f.end_date && !g.start_date && !g.end_date;
       out.push({
         subject: subject.uid,
         property: f.property,
@@ -101,13 +102,34 @@ export function overlapsOf(store: WikiStore, wikiId: number, factIds: Iterable<n
           ? `${subject.display_name}’s ${prop} is one at a time, and facts ${f.uid} and ${g.uid} are duplicates: both ` +
             `say ${valueWords(store, f)} ${days}. Retract one (keep the one with the better date or source), or ` +
             `give each the period it holds.`
-          : `${subject.display_name}’s ${prop} is one at a time, but fact ${f.uid} (${valueWords(store, f)}) and fact ` +
-            `${g.uid} (${valueWords(store, g)}) both hold ${days}. A period includes its end day: if one ends as the ` +
-            `other begins, end the first the day before. This is a warning: apply it as it is if both are right.`,
+          : undated
+            ? undatedOverlapText(subject.display_name, prop, f.property, [f, g], store)
+            : `${subject.display_name}’s ${prop} is one at a time, but fact ${f.uid} (${valueWords(store, f)}) and fact ` +
+              `${g.uid} (${valueWords(store, g)}) both hold ${days}. A period includes its end day: if one ends as the ` +
+              `other begins, end the first the day before. This is a warning: apply it as it is if both are right.`,
       });
     }
   }
   return out;
+}
+
+/**
+ * W4g.2 (ADR 0138, 2h): two undated values of a one-at-a-time field both hold by the present, so both at once. Usually
+ * one came first: the cure is their order (2b), or each its period when the dates are known.
+ */
+export function undatedOverlapText(
+  subjectName: string,
+  prop: string,
+  property: string,
+  [f, g]: readonly [FactRow, FactRow],
+  store: WikiStore,
+): string {
+  return (
+    `${subjectName}’s ${prop} is one at a time, but fact ${f.uid} (${valueWords(store, f)}) and fact ${g.uid} ` +
+    `(${valueWords(store, g)}) are both undated, so both hold by the present, at once. If one came before the other, ` +
+    `put them in order (order_names, field ${property}: earliest first; no date is written); if their dates are ` +
+    `known, give each its period.`
+  );
 }
 
 /**

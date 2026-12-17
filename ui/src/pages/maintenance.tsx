@@ -66,7 +66,7 @@ export interface MaintenanceJob {
   runningProjectId?: string | null;
   /** v2 E5.1: a per-project job's state for each project. */
   projects?: MaintenanceProjectLine[];
-  /** W5a.3 (ADR 0138): why the job does not run on its schedule ("stopped: LegendKeeper is frozen (primary)"). */
+  /** W5a.3 (ADR 0139): why the job does not run on its schedule ("stopped: LegendKeeper is frozen (primary)"). */
   stopped?: string;
 }
 
@@ -533,7 +533,7 @@ function DryRunView({ dry }: { dry: DryRunData }) {
 
 function statusOf(j: MaintenanceJob, nameOf: (id: string | null | undefined) => string | null) {
   if (!j.implemented) return <Badge>Not implemented</Badge>;
-  // W5a.3 (ADR 0138): a stopped job says so and why, whether it is enabled or paused.
+  // W5a.3 (ADR 0139): a stopped job says so and why, whether it is enabled or paused.
   if (j.stopped && !j.running)
     return (
       <>

@@ -68,7 +68,7 @@ describe('the stage each tool arrived in', () => {
   });
 
   it('the newest are those of the latest stage: W5a.3’s art import; before them W4f’s, W5a’s, W4e’s, W4d’s, W4c’s and W4b’s', () => {
-    // W5a.3 (ADR 0138): agents import art, place it by its uid, and the guide's topic art.
+    // W5a.3 (ADR 0139): agents import art, place it by its uid, and the guide's topic art.
     expect(newestOfAll(everyTool())).toEqual({
       stage: 'W5a.3',
       words: [

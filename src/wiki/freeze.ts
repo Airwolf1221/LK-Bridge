@@ -11,12 +11,12 @@ import type { Db } from '../db/open.js';
  * nightly audit and the checks that feed LegendKeeper fixes (the chronology check), and the link index sweep (it serves
  * archive_page and move_to_working only). OPS4 (ADR 0137, the owner's decision of 16 December 2026): the nightly full
  * snapshot stops too; the last full snapshot of each project is kept, exempt from every snapshot retention setting
- * (src/snapshots/service.ts). W5a.3 (ADR 0138): the last scheduled LegendKeeper reads stop too (`LK_SWEEP_JOBS`).
+ * (src/snapshots/service.ts). W5a.3 (ADR 0139): the last scheduled LegendKeeper reads stop too (`LK_SWEEP_JOBS`).
  * Snapshot retention (which never removes a kept snapshot) and verification, the wiki's own jobs and the bridge's own
  * upkeep go on; the backups and their off-site copy are systemd timers (deploy/), outside the scheduler.
  */
 /**
- * W5a.3 (ADR 0138): the scheduled jobs that only read LegendKeeper for LegendKeeper-era features, stopped in primary:
+ * W5a.3 (ADR 0139): the scheduled jobs that only read LegendKeeper for LegendKeeper-era features, stopped in primary:
  * the repository tree's hourly sweep and nightly check, the asset tree's refresh and nightly check (the snapshot, the
  * appraisal and the LegendKeeper-era readers they fed are stopped or withdrawn), and the template list refresh (it
  * serves the creation and pack tools, withdrawn in primary). Each id with its name, for the pages and bridge_info.
@@ -51,10 +51,10 @@ export const STOPPED_AFTER_SWITCH_OVER: ReadonlySet<string> = new Set([
 /** A frozen job's skip reason (its run record on the Maintenance page, when it is run by hand). */
 export const FROZEN_JOB_REASON = 'Skipped: LegendKeeper is frozen: the wiki is primary (ADR 0121).';
 
-/** W5a.3 (ADR 0138): what a frozen job says on the Maintenance page and in bridge_info, paused or not. */
+/** W5a.3 (ADR 0139): what a frozen job says on the Maintenance page and in bridge_info, paused or not. */
 export const FROZEN_JOB_STOPPED = 'stopped: LegendKeeper is frozen (primary)';
 
-/** W5a.3 (ADR 0138): the note on the Jobs and Maintenance pages and in bridge_info: which LegendKeeper jobs stopped. */
+/** W5a.3 (ADR 0139): the note on the Jobs and Maintenance pages and in bridge_info: which LegendKeeper jobs stopped. */
 export const LK_JOBS_STOPPED_NOTE =
   'LegendKeeper’s scheduled jobs are stopped: LegendKeeper is frozen (primary). Nothing reads it on a schedule any ' +
   `more: ${LK_SWEEP_JOBS.map((j) => j.name.toLowerCase()).join(', ')}, as well as the automation, the audit, the ` +

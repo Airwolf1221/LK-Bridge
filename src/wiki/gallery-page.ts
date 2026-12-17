@@ -579,7 +579,7 @@ export function choiceOps(
   c: Omit<BulkChange, 'images' | 'summary'>,
   subjectOf: (id: number) => string = (id) => svc.store.entity(id).uid,
   /**
-   * W5a.3 (ADR 0138): an agent's change cites the owner's rulings for an authority other than unreviewed; its authority
+   * W5a.3 (ADR 0139): an agent's change cites the owner's rulings for an authority other than unreviewed; its authority
    * then comes after the image's other facts, so the revision checks the rulings against what the image depicts.
    */
   o: { rulings?: readonly string[] } = {},

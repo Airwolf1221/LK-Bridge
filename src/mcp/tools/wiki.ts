@@ -151,7 +151,7 @@ export function wikiTools(
   o: {
     mode?: 'shadow' | 'primary';
     imageDir?: () => string | null;
-    /** W5a.3 (ADR 0138): the gallery's import runner and thumbnails, for wiki_image's import. */
+    /** W5a.3 (ADR 0139): the gallery's import runner and thumbnails, for wiki_image's import. */
     art?: () => ArtImports | null;
     thumbs?: () => Thumbnails | null;
   } = {},
@@ -652,8 +652,20 @@ export function wikiTools(
     name: 'wiki_findings',
     title: 'The wiki’s findings (read-only)',
     access: 'read',
-    description: `What the live checks found and left open (W3b): a fact dated outside its subject's life (lifespan), prose that contradicts an identity fact or says someone was called a name not held then (prose), a necessary deduction whose sources changed (deduction), what a nightly sweep could not fix (sweep), and a name the owner left unlinked in the reader (unlinked_name: link it, make a stub or mark it not an entity). List them by entity (uid or any name), kind or revision, so a scheduled agent can work through them: a finding closes when a later revision puts it right, or when the owner dismisses it on the Review page. Newest first, paged.${SHADOW} Cost: none.`,
+    description: `What the live checks found and left open: a fact dated outside its subject's life (lifespan), prose that contradicts an identity fact or names someone by a name not held then (prose), a deduction whose sources changed (deduction), what a nightly sweep could not fix (sweep), a name the owner left unlinked (unlinked_name). List them (action list, the default) by entity, kind, revision or state, newest first, paged. A finding closes when a later revision puts it right, or when the owner dismisses it. A sweep finding is the agent's own: action resolve closes it, with finding, reason and the revisions that fixed it (never dismissed: that is the owner's).${SHADOW} Cost: none.`,
     inputSchema: z.object({
+      action: z
+        .enum(['list', 'resolve'])
+        .optional()
+        .describe('list (the default) or resolve (a sweep finding).'),
+      finding: z.string().min(1).max(100).optional().describe('resolve: the sweep finding (fi_…).'),
+      reason: z.string().min(1).max(1000).optional().describe('resolve: why it is resolved, in a sentence.'),
+      revisions: z
+        .array(z.string().min(1).max(100))
+        .min(1)
+        .max(20)
+        .optional()
+        .describe('resolve: the applied revisions (r_…) that put it right.'),
       entity: ref('Entity uid (e_…), address or any name.').optional(),
       kind: z
         .enum(FINDING_KINDS)
@@ -669,8 +681,30 @@ export function wikiTools(
       project: projectArg,
     }),
     annotations: READ_ANNOTATIONS,
-    handler: (a) =>
-      call(a, ({ svc, slug }) => {
+    handler: (a, ctx) => {
+      if (a.action === 'resolve') {
+        return wikiCall(
+          deps,
+          wiki,
+          a.project,
+          ({ svc, slug }) => {
+            // A write: refused for a connection that may only read (the tool is listed for reading).
+            if (ctx?.scope !== undefined && ctx.scope !== 'write' && ctx.scope !== 'propose')
+              throw new WikiError(
+                'READ_ONLY',
+                'Resolving a finding writes to the wiki: this connection may only read.',
+              );
+            if (!a.finding || !a.reason || !a.revisions)
+              throw new WikiError('INVALID', 'resolve takes finding (fi_…), reason and revisions (r_…).');
+            return {
+              finding: svc.resolveFinding(slug, a.finding, a.reason, a.revisions),
+              note: 'Resolved: it stays in the list with state resolved, the revisions and the reason.',
+            };
+          },
+          { access: 'write' },
+        );
+      }
+      return call(a, ({ svc, slug }) => {
         const offset = a.offset ?? 0;
         const r = svc.findings(slug, {
           ...(a.entity !== undefined ? { entity: a.entity } : {}),
@@ -687,10 +721,11 @@ export function wikiTools(
           ...(r.total === 0
             ? { note: 'No findings match.' }
             : {
-                note: 'Put a finding right with a revision (it then resolves on its own); only the owner dismisses one.',
+                note: 'Put a finding right with a revision (it then resolves on its own); a sweep finding, resolve it (action resolve) once fixed; only the owner dismisses one.',
               }),
         };
-      }),
+      });
+    },
   });
 
   // W4b.2 (ADR 0121, amendment 1): seeing the wiki's images, from its own store.

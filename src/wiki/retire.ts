@@ -369,7 +369,9 @@ function factWords(store: WikiStore, f: FactRow, say: ReturnType<typeof describe
           ? String(s.value.number)
           : s.value.kind === 'entity'
             ? store.entity(s.value.entity).display_name
-            : say.date(s.value.date);
+            : s.value.kind === 'recurring'
+              ? say.recurring(s.value.recurring)
+              : say.date(s.value.date);
   return `${store.entity(f.subject_id).display_name}: ${f.property}${f.role ? ` (${f.role})` : ''} ${v}`;
 }
 

@@ -103,7 +103,7 @@ detail: <name> }`, so the governor's P3 floor (default: keep 50% of each tier) a
   `assign-block-ids-sweep` (v3 F3.5) is the one job that writes to LegendKeeper; the others only read it (the tree
   jobs) or write only the bridge's own database (`journal-prune`, `proposal-prune` and `sqlite-optimise`, which keep
   running under read-only mode). The rule is also exercised by a test job.
-- **Stopped in primary** (W4b.2, OPS4; W5a.3, [ADR 0138](adr/0138-w5a3-agents-import-art-and-the-last-lk-sweeps-stop.md)).
+- **Stopped in primary** (W4b.2, OPS4; W5a.3, [ADR 0139](adr/0139-w5a3-agents-import-art-and-the-last-lk-sweeps-stop.md)).
   With the wiki primary, LegendKeeper is frozen and every job that writes to it or reads it on a schedule is stopped
   (`FROZEN_JOBS` in `src/wiki/freeze.ts`): `automation-run`, `assign-block-ids-sweep`, `audit-run`,
   `chronology-check`, `link-sweep`, `snapshot-full`, and since W5a.3 `tree-sweep`, `tree-check`, `asset-refresh`,

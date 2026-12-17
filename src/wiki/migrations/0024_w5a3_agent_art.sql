@@ -1,4 +1,4 @@
--- W5a.3 (ADR 0138): agents import art. An import batch records who brought it in, and each of its images where it came
+-- W5a.3 (ADR 0139): agents import art. An import batch records who brought it in, and each of its images where it came
 -- from, as the agent was given it.
 --
 -- `image_batches.author`: null for the owner's own imports and the LegendKeeper import (every batch already held); an

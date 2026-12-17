@@ -11,7 +11,7 @@
  *   ruling on its authority), narrowed to one import batch on request; each image with its facts, batch and file name.
  * - W5a: `asOf` on every form: an image whose period is dated applies only within those dates (src/wiki/gallery.ts).
  *
- * - W5a.3 (ADR 0138): `import` brings images in from the conversation (base64) or the web (a public https address),
+ * - W5a.3 (ADR 0139): `import` brings images in from the conversation (base64) or the web (a public https address),
  *   through the owner's import pipeline, as one revision by the agent (src/mcp/tools/wiki-art.ts). So the tool is a
  *   write tool now (as wiki_feedback and wiki_collection, its reads run at read access); it reaches the open web.
  *
@@ -172,7 +172,7 @@ export function wikiImageTool(
         ),
       project: projectArg,
     }),
-    // W5a.3 (ADR 0138): import writes the wiki and fetches from the open web.
+    // W5a.3 (ADR 0139): import writes the wiki and fetches from the open web.
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     handler: async (a, ctx) => {
       if (a.import !== undefined) {

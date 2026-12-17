@@ -213,7 +213,7 @@ export const LIVE_TOOL_SETTINGS: Readonly<Record<string, readonly [Section, stri
   WIKI_IMAGE_CONCURRENCY: [null, 'wikiImageConcurrency'],
   // W4b.2 (ADR 0121): read by wiki_sweep each time it starts a night's run.
   WIKI_SWEEP_NIGHTLY_CAP: [null, 'wikiSweepNightlyCap'],
-  // W5a.3 (ADR 0138): read by wiki_image's import on each call.
+  // W5a.3 (ADR 0139): read by wiki_image's import on each call.
   WIKI_ART_IMPORT_MAX_IMAGES: [null, 'wikiArtImportMaxImages'],
   WIKI_ART_IMPORT_MAX_BYTES: [null, 'wikiArtImportMaxBytes'],
 };

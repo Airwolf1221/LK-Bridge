@@ -33,7 +33,7 @@ export const registerOverview: Register = (api, ctx) => {
       primarySince:
         deps.runtime.config.wiki.mode === 'primary' ? primarySinceOf(deps.runtime.wiki?.wiki()?.db) : null,
       // OPS4 (ADR 0137): in primary, the stopped nightly snapshot (the last full one kept) and the LegendKeeper-era
-      // archive, for the Jobs, Maintenance and LegendKeeper-era pages; W5a.3 (ADR 0138): and the LegendKeeper jobs
+      // archive, for the Jobs, Maintenance and LegendKeeper-era pages; W5a.3 (ADR 0139): and the LegendKeeper jobs
       // stopped, and why.
       lkHistory: lkHistoryOf(deps.runtime.config.wiki.mode, deps.runtime.lkArchive?.session() ?? null),
     };
@@ -202,7 +202,7 @@ export const registerOverview: Register = (api, ctx) => {
 };
 
 /**
- * W5a.3 (ADR 0138): the session's LegendKeeper history in primary (OPS4's stopped snapshot and archive), with the
+ * W5a.3 (ADR 0139): the session's LegendKeeper history in primary (OPS4's stopped snapshot and archive), with the
  * LegendKeeper jobs stopped and why; null outside primary.
  */
 function lkHistoryOf<T extends object>(mode: string, archive: T | null) {

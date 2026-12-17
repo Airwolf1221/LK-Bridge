@@ -15,7 +15,7 @@ import { stampOf } from './wiki-feedback.js';
 import type { FictionKit } from './wiki-fiction.js';
 
 export const WIKI_TYPE_DESCRIPTION =
-  'Changes a type: add_type, add_field (one at a time: text, entity, date, number or vocabulary; for a type with lives, level person or life; with about, a line for agents), change_field (label, about, addValues, addTypes), remove_field, change_type (label, about, addLifecycle). ONLY when the owner asked for it in this conversation, with ownerWords (their own words): never on your own initiative, not even for a schema request you filed. Removing a field or values in use, changing a value kind or narrowing the types a field names is refused with the counts (a type change never deletes facts). settles: the schema request (FB-…) it answers, linked to the revision. Each is a revision on Review with Revert. The types: wiki_guide topic types. Cost: none (the wiki only).';
+  'Changes a type: add_type, add_field (text, entity, date, number, vocabulary or recurring; for a type with lives, level person or life; about: a line for agents), change_field (label, about, addValues, addTypes, lifelong), remove_field, change_type, convert_field (a text field made entities: preview: true first lists each value with the entity proposed, the unmatched and the ambiguous; map every value). ONLY when the owner asked for it in this conversation, with ownerWords (their own words): never on your own initiative, not even for a schema request you filed. Taking away what facts use is refused with the counts (a type change never deletes facts). settles: the schema request (FB-…) it answers. Each is a revision on Review with Revert. The types: wiki_guide topic types. Cost: none (the wiki only).';
 
 /** The owner's words, shortened for a revision's summary. */
 const quoted = (w: string) => `“${w.length > 120 ? `${w.slice(0, 119)}…` : w}”`;
@@ -28,8 +28,12 @@ export function wikiTypeTool(_deps: ToolDeps, kit: Pick<FictionKit, 'write' | 'r
     description: WIKI_TYPE_DESCRIPTION,
     inputSchema: z.object({
       change: typeOpSchema.describe(
-        'The change: op add_type, add_field, change_field, remove_field or change_type.',
+        'The change: op add_type, add_field, change_field, remove_field, change_type or convert_field.',
       ),
+      preview: z
+        .literal(true)
+        .optional()
+        .describe('convert_field: list the values and the entities proposed for them; nothing changes.'),
       ownerWords: z
         .string()
         .min(1)
@@ -50,6 +54,17 @@ export function wikiTypeTool(_deps: ToolDeps, kit: Pick<FictionKit, 'write' | 'r
     handler: (a, ctx) =>
       kit.write(a, (c) => {
         const op = a.change;
+        if (a.preview) {
+          if (op.op !== 'convert_field') throw new WikiError('INVALID', 'preview is for convert_field.');
+          const p = c.svc.previewConvertField(c.slug, op.type, op.field, op.types);
+          return {
+            preview: p,
+            next:
+              p.unmatched.length || p.ambiguous.length
+                ? 'Show the owner the unmatched and ambiguous values; map each (entity, or stub: a type) before converting.'
+                : 'Every value has an entity proposed: convert with map (and ownerWords) once the owner agrees.',
+          };
+        }
         if (!a.ownerWords?.trim())
           throw new WikiError(
             'OWNER_WORDS_REQUIRED',

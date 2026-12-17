@@ -1236,7 +1236,7 @@ const SPECS: readonly Spec[] = [
     group: 'wiki',
     label: 'Agents’ art import: images per call',
     description:
-      'W5a.3 (ADR 0138): the most images one call of wiki_image’s import may bring in (each given as data or a public https address). A call with more is refused whole; the agent imports the rest in another call.',
+      'W5a.3 (ADR 0139): the most images one call of wiki_image’s import may bring in (each given as data or a public https address). A call with more is refused whole; the agent imports the rest in another call.',
     unit: UNITS.count,
     applies: 'now',
   },
@@ -1246,7 +1246,7 @@ const SPECS: readonly Spec[] = [
     group: 'wiki',
     label: 'Agents’ art import: bytes per call',
     description:
-      'W5a.3 (ADR 0138): the most bytes one call of wiki_image’s import may bring in, all its images together (as received, before conversion). Each image is also held to UPLOAD_MAX_BYTES. Past it the call stops and imports nothing.',
+      'W5a.3 (ADR 0139): the most bytes one call of wiki_image’s import may bring in, all its images together (as received, before conversion). Each image is also held to UPLOAD_MAX_BYTES. Past it the call stops and imports nothing.',
     unit: UNITS.bytesAsMb,
     applies: 'now',
   },

@@ -124,7 +124,7 @@ export interface MaintenanceJobView {
   /** Why a not-implemented job cannot be switched on. */
   readonly note: string | null;
   /**
-   * W5a.3 (ADR 0138): why the job does not run on its schedule at all (in primary, LegendKeeper's jobs: "stopped:
+   * W5a.3 (ADR 0139): why the job does not run on its schedule at all (in primary, LegendKeeper's jobs: "stopped:
    * LegendKeeper is frozen (primary)"), whether it is enabled or paused; absent when it runs.
    */
   readonly stopped?: string;

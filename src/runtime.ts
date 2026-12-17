@@ -2145,7 +2145,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   const toolDeps: ToolDeps = {
     engine,
     lkArchive,
-    // W5a.3 (ADR 0138): bridge_job_status follows an agent's art import (its batch, ib_…).
+    // W5a.3 (ADR 0139): bridge_job_status follows an agent's art import (its batch, ib_…).
     wikiArt: {
       wiki: () => wikiRuntime.wiki(),
       art: () => wikiRuntime.art,

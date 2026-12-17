@@ -219,7 +219,7 @@ export interface ToolDeps {
    */
   readonly lkArchive?: LkArchiveView | undefined;
   /**
-   * W5a.3 (ADR 0138): the wiki's art import, so bridge_job_status follows an agent's import batch (`ib_…`) as a job.
+   * W5a.3 (ADR 0139): the wiki's art import, so bridge_job_status follows an agent's import batch (`ib_…`) as a job.
    * Absent without the wiki.
    */
   readonly wikiArt?: WikiArtRuntime | undefined;

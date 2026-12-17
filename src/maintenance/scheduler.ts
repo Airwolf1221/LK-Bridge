@@ -69,7 +69,7 @@ export interface SchedulerOptions {
   /**
    * W4b.2 (ADR 0121): jobs that do not run (scheduled or by hand) and the reason their skipped runs give. In primary the
    * wiki holds the canon and LegendKeeper is frozen: its automation and audits stop (src/wiki/freeze.ts). W5a.3 (ADR
-   * 0138): a frozen job no longer fires on its schedule (no skip is recorded each time it would have); `stopped` is
+   * 0139): a frozen job no longer fires on its schedule (no skip is recorded each time it would have); `stopped` is
    * what its view says. Run by hand, it still records the skip with `reason`.
    */
   readonly frozen?: {
@@ -396,7 +396,7 @@ export class MaintenanceScheduler {
     };
   }
 
-  /** W5a.3 (ADR 0138): a frozen job, which never fires on its schedule. */
+  /** W5a.3 (ADR 0139): a frozen job, which never fires on its schedule. */
   private frozen(def: MaintenanceJobDef): boolean {
     return this.o.frozen?.jobs.has(def.id) === true;
   }
@@ -472,7 +472,7 @@ export class MaintenanceScheduler {
           if (this.stopped) break;
           const s = this.store.get(def.id);
           if (!def.implemented || !s?.enabled || s.nextRunAt === null || s.nextRunAt > now) continue;
-          if (this.frozen(def)) continue; // W5a.3 (ADR 0138): stopped, its stored schedule kept for shadow
+          if (this.frozen(def)) continue; // W5a.3 (ADR 0139): stopped, its stored schedule kept for shadow
           if (this.running.has(def.id) || this.inBackground.has(def.id)) continue;
           if ((this.retryAt.get(def.id) ?? 0) > now) continue;
           const trigger: RunTrigger = this.catchUp.delete(def.id) ? 'catch-up' : 'schedule';

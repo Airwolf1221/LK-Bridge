@@ -50,7 +50,7 @@ describe('the wiki tools', () => {
       'wiki_image',
     ]);
     for (const t of tools.values()) {
-      // W5a.3 (ADR 0138): wiki_image also imports art, so it is a write tool whose looking stays read-scoped.
+      // W5a.3 (ADR 0139): wiki_image also imports art, so it is a write tool whose looking stays read-scoped.
       const write = t.name === 'wiki_image';
       expect(t.access, t.name).toBe(write ? 'write' : 'read');
       expect(t.annotations?.readOnlyHint, t.name).toBe(!write);

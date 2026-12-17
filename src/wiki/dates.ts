@@ -9,8 +9,12 @@
  * W4d.1, ADR 0128), relative (after or before events), at an event, and unknown. The kind is kept and shown: no date is
  * presented as more precise than the owner made it.
  *
- * Positions are a half-open interval [lo, hi) of minutes: every moment the date could denote. An open side is
- * {@link POS_MIN} or {@link POS_MAX}, so index range scans need no NULL handling.
+ * Positions are a half-open interval [lo, hi) of the calendar's smallest unit: every moment the date could denote. W4g.2
+ * (ADR 0138, the owner's decision 6 of 16 December 2026): that unit is the second where the calendar has seconds
+ * (`secondsInMinute`; Arkona's minute has 60), else the minute. The engine counts minutes, so a position is the
+ * engine's minute times the seconds in a minute, plus the second ({@link WikiCalendar.toEngine} and `fromEngine` cross
+ * between the two; nothing else may). An open side is {@link POS_MIN} or {@link POS_MAX}, so index range scans need no
+ * NULL handling.
  */
 import * as z from 'zod';
 import { CalendarError, createCalendar, type Calendar, type CalendarDefinition } from '../calendar/index.js';
@@ -32,6 +36,8 @@ const exact = z
     day: z.number().int().min(1),
     hour: z.number().int().min(0).optional(),
     minute: z.number().int().min(0).optional(),
+    /** W4g.2 (ADR 0138): to the second, where the calendar has seconds. */
+    second: z.number().int().min(0).optional(),
   })
   .strict();
 const month = z.object({ kind: z.literal('month'), year, month: monthId }).strict();
@@ -106,6 +112,17 @@ export class DateProblem extends Error {
     super(message);
     this.name = 'DateProblem';
   }
+}
+
+/**
+ * W4g.2 (ADR 0138, the owner's decision 6): a wiki's time is to the second. LegendKeeper's definitions count minutes
+ * only, so a wiki calendar's minute has 60 seconds unless its definition says otherwise.
+ */
+export function withSeconds(definition: unknown): unknown {
+  const given = definition as Record<string, unknown> | null;
+  return given && typeof given === 'object' && given.secondsInMinute === undefined
+    ? { ...given, secondsInMinute: 60 }
+    : definition;
 }
 
 export interface Range {
@@ -192,8 +209,27 @@ export class WikiCalendar {
     return this.calendar.engine.definition;
   }
 
-  get minutesPerDay(): number {
-    return this.calendar.engine.minutesPerDay;
+  /**
+   * W4g.2 (ADR 0138): positions in a minute: the calendar's seconds in a minute (60 for Arkona), or 1 for a calendar
+   * without seconds (positions in minutes, as before W4g.2).
+   */
+  get perMinute(): number {
+    return (this.definition as { secondsInMinute?: number }).secondsInMinute ?? 1;
+  }
+
+  /** Positions in a day (Arkona's: 30 hours of 60 minutes of 60 seconds). */
+  get perDay(): number {
+    return this.calendar.engine.minutesPerDay * this.perMinute;
+  }
+
+  /** The engine's minute a position falls in. */
+  toEngine(pos: number): number {
+    return Math.floor(pos / this.perMinute);
+  }
+
+  /** The first position of an engine minute. */
+  fromEngine(minute: number): number {
+    return minute * this.perMinute;
   }
 
   /** The month's current name (its label; renaming a month changes only this). */
@@ -219,10 +255,10 @@ export class WikiCalendar {
     }
   }
 
-  /** Every minute of the KCY year. */
+  /** Every moment of the KCY year. */
   yearRange(kcy: number): Range {
     const p = this.pieces(kcy);
-    return { lo: p[0]!.from, hi: p[p.length - 1]!.to + 1 };
+    return { lo: this.fromEngine(p[0]!.from), hi: this.fromEngine(p[p.length - 1]!.to + 1) };
   }
 
   /** The era and era year to compose a day of a KCY year with (the epoch frame: any era of the year gives the same minute). */
@@ -231,11 +267,12 @@ export class WikiCalendar {
     return { era: p.era, year: p.year };
   }
 
+  /** A position (the engine's minute, in positions). */
   private compose(kcy: number, monthId: string, day: number, hour = 0, minute = 0): number {
     const { era, year: y } = this.eraYear(kcy);
     const monthIndex = this.monthIndex(monthId);
     try {
-      return this.calendar.engine.compose({ era, year: y, monthIndex, day, hour, minute });
+      return this.fromEngine(this.calendar.engine.compose({ era, year: y, monthIndex, day, hour, minute }));
     } catch (e) {
       if (e instanceof CalendarError) {
         const code: DateProblemCode =
@@ -254,16 +291,36 @@ export class WikiCalendar {
     const lo = this.compose(kcy, monthId, 1);
     const { era, year: y } = this.eraYear(kcy);
     const len = this.calendar.engine.monthLength(era, y, this.monthIndex(monthId));
-    return { lo, hi: lo + len * this.minutesPerDay };
+    return { lo, hi: lo + len * this.perDay };
   }
 
   dayRange(kcy: number, monthId: string, day: number): Range {
     const lo = this.compose(kcy, monthId, day);
-    return { lo, hi: lo + this.minutesPerDay };
+    return { lo, hi: lo + this.perDay };
   }
 
   minuteRange(kcy: number, monthId: string, day: number, hour: number, minute: number): Range {
     const lo = this.compose(kcy, monthId, day, hour, minute);
+    return { lo, hi: lo + this.perMinute };
+  }
+
+  /** W4g.2 (ADR 0138): one second of a day; refused where the calendar has no seconds or the second is not one. */
+  secondRange(
+    kcy: number,
+    monthId: string,
+    day: number,
+    hour: number,
+    minute: number,
+    second: number,
+  ): Range {
+    if (this.perMinute === 1)
+      throw new DateProblem('DATE_INVALID', 'This calendar counts no seconds: give the time to the minute.');
+    if (second >= this.perMinute)
+      throw new DateProblem(
+        'DATE_INVALID',
+        `A minute has ${this.perMinute} seconds (0–${this.perMinute - 1}); ${second} is not one of them.`,
+      );
+    const lo = this.compose(kcy, monthId, day, hour, minute) + second;
     return { lo, hi: lo + 1 };
   }
 
@@ -275,9 +332,15 @@ export class WikiCalendar {
     return index >= 0 ? index + 1 : index;
   }
 
-  /** A minute as the calendar writes it, at a detail (1 year, 2 month, 3 day, 4 time): the Ages are display only. */
-  format(minute: number, detail: 1 | 2 | 3 | 4): string {
-    return this.calendar.engine.format(minute, detail);
+  /**
+   * A position as the calendar writes it, at a detail (1 year, 2 month, 3 day, 4 time to the minute, 5 to the second):
+   * the Ages are display only.
+   */
+  format(pos: number, detail: 1 | 2 | 3 | 4 | 5): string {
+    const minute = this.toEngine(pos);
+    if (detail < 5) return this.calendar.engine.format(minute, detail as 1 | 2 | 3 | 4);
+    const second = pos - this.fromEngine(minute);
+    return `${this.calendar.engine.format(minute, 4)}:${String(second).padStart(2, '0')}`;
   }
 }
 
@@ -289,9 +352,11 @@ export type EventPositions = (event: string, seen: ReadonlySet<string>) => Range
 const pointRange = (cal: WikiCalendar, p: DatePoint): Range => {
   switch (p.kind) {
     case 'exact':
-      return p.hour !== undefined
-        ? cal.minuteRange(p.year, p.month, p.day, p.hour, p.minute ?? 0)
-        : cal.dayRange(p.year, p.month, p.day);
+      return p.hour === undefined
+        ? cal.dayRange(p.year, p.month, p.day)
+        : p.second !== undefined
+          ? cal.secondRange(p.year, p.month, p.day, p.hour, p.minute ?? 0, p.second)
+          : cal.minuteRange(p.year, p.month, p.day, p.hour, p.minute ?? 0);
     case 'month':
       return cal.monthRange(p.year, p.month);
     case 'year':
@@ -322,7 +387,7 @@ export function rangeOf(
             ? cal.monthRange(d.year, d.month)
             : cal.dayRange(d.year, d.month, d.day);
       if (d.tolerance.unit === 'days') {
-        const span = d.tolerance.amount * cal.minutesPerDay;
+        const span = d.tolerance.amount * cal.perDay;
         return { lo: centre.lo - span, hi: centre.hi + span };
       }
       const n = d.tolerance.amount;
@@ -375,9 +440,11 @@ export function describeDate(cal: WikiCalendar, d: DateSpec, eventName: (uid: st
   try {
     switch (d.kind) {
       case 'exact':
-        return d.hour !== undefined
-          ? cal.format(cal.minuteRange(d.year, d.month, d.day, d.hour, d.minute ?? 0).lo, 4)
-          : ordinalDay(cal, d);
+        return d.hour === undefined
+          ? ordinalDay(cal, d)
+          : d.second !== undefined
+            ? cal.format(cal.secondRange(d.year, d.month, d.day, d.hour, d.minute ?? 0, d.second).lo, 5)
+            : cal.format(cal.minuteRange(d.year, d.month, d.day, d.hour, d.minute ?? 0).lo, 4);
       case 'month':
         return cal.format(cal.monthRange(d.year, d.month).lo, 2);
       case 'year':

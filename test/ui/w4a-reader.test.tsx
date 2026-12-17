@@ -30,7 +30,7 @@ import {
 import { renderDocument } from '../../src/wiki/render.js';
 import { WikiService } from '../../src/wiki/service.js';
 import { WikiError } from '../../src/wiki/store.js';
-import { buildReaderWorld } from '../wiki/reader-world.js';
+import { buildReaderWorld, buildYueBailu } from '../wiki/reader-world.js';
 import type { Call } from './helpers';
 import { baseRoutes, installApi, renderApp, useDom } from './helpers';
 
@@ -123,6 +123,38 @@ describe('the reader', () => {
     ]);
     expect(await screen.findByTestId('wiki-document')).toHaveTextContent('In her second life she is Djinn');
     expect(screen.getByTestId('date-said')).toHaveTextContent('Reading as of 5A 931 (the present)');
+  });
+
+  it('W4g.2: “Also, at this date” lists each name once, however often the date changes (Yue Bailu)', async () => {
+    // The owner, 17 December 2026: the line piled up copies of the names, growing at each change of date.
+    const uid = buildYueBailu(svc, W);
+    const user = userEvent.setup();
+    installApi(routes());
+    renderApp(`/ui/w/${uid}`);
+    await waitFor(() => expect(screen.getByTestId('entity-name')).toHaveTextContent(/^Yue Bailu/));
+    const line = () => screen.getByTestId('other-names').textContent;
+    expect(line()).toBe('Also, at this date: Lady Bailu');
+    expect(screen.getByTestId('present-name')).toHaveTextContent('Known now as Tamamo-no-Mae');
+
+    const input = screen.getByLabelText('As of');
+    for (const when of ['5A 650', 'Isar 5A 910', '5A 931']) {
+      await user.clear(input);
+      await user.type(input, when);
+      await user.click(screen.getByRole('button', { name: 'Read' }));
+      await waitFor(() => expect(screen.getByTestId('date-said')).toHaveTextContent(`Reading as of ${when}`));
+      const heading = screen.getByTestId('entity-name').textContent.toLowerCase();
+      const names = (screen.queryByTestId('other-names')?.textContent ?? 'Also, at this date: ')
+        .replace(/^Also, at this date: /, '')
+        .split(', ')
+        .filter(Boolean)
+        .map((n) => n.toLowerCase());
+      expect(new Set(names).size, when).toBe(names.length);
+      expect(
+        names.some((n) => heading.startsWith(n)),
+        when,
+      ).toBe(false);
+    }
+    expect(line()).toBe('Also, at this date: Lady Bailu');
   });
 
   it('reads as of another date: said back, carried in the address, the name following it; a bad date explained', async () => {

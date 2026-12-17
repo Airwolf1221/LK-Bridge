@@ -356,7 +356,12 @@ function Names({ page }: { page: EntityPageData }) {
               </li>
             ))}
           </ul>
-          <AddName entity={page.uid} name={page.name.name} possessive={p.possessive} />
+          <AddName
+            entity={page.uid}
+            name={page.name.name}
+            possessive={p.possessive}
+            undated={page.type === 'image'}
+          />
         </>
       )}
     </div>
@@ -812,10 +817,10 @@ function EntityArticle({
               </p>
             )}
             {page.otherNames.length > 0 && (
-              <p className="small-text muted">
+              <p className="small-text muted" data-testid="other-names">
                 Also, at this date:{' '}
                 {page.otherNames.map((n, i) => (
-                  <span key={n.name}>
+                  <span key={`${i}:${n.name}`}>
                     {i > 0 && ', '}
                     {n.name}
                     <Truth truth={n.truth} {...(n.reason ? { reason: n.reason } : {})} />
@@ -988,6 +993,42 @@ function EntityArticle({
               ))}
             </ul>
             <UndatedNote show={page.sidebar.facts.some((f) => f.importedUndated)} />
+          </section>
+        )}
+        {(page.sidebar.participants?.length ?? 0) > 0 && (
+          <section>
+            <h2>Participants</h2>
+            {page.sidebar.participants!.map((g, i) => (
+              <div key={i}>
+                {page.sidebar.participants!.length > 1 || g.side ? (
+                  <h3 className="small-text">
+                    {g.side ? (
+                      g.side.href ? (
+                        <WLink href={g.side.href}>{g.side.name}</WLink>
+                      ) : (
+                        g.side.name
+                      )
+                    ) : (
+                      'No side given'
+                    )}
+                  </h3>
+                ) : null}
+                <ul className="plain-list">
+                  {g.participants.map((p) => (
+                    <li key={p.fact}>
+                      <WLink href={p.href}>{p.name}</WLink>
+                      {p.role && <span className="muted small-text"> · {p.role.replace(/_/g, ' ')}</span>}
+                      {p.truth !== 'true' && (
+                        <span className="muted small-text" title={p.reason}>
+                          {' '}
+                          ({p.truth})
+                        </span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
           </section>
         )}
         {page.sidebar.links.length > 0 && (

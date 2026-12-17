@@ -9,8 +9,9 @@ import { recalculateContests } from './contests.js';
 import { Findings, type FindingRow } from './checks/findings.js';
 import { recheckFindings, resolveDuplicateFindings } from './checks/recheck.js';
 import { mentionSyntaxFound } from './checks/live.js';
-import { overlapFindings, singleFieldFacts } from './checks/overlaps.js';
+import { overlapFindings, singleFieldFacts, undatedOverlapText } from './checks/overlaps.js';
 import { yearDate } from './import/dates.js';
+import { anchorTextIn, withoutAnchorText } from './content.js';
 import { VESSEL } from './import/mapping.js';
 import { PRONOUNS_FIELD } from './pronouns.js';
 import { carryLkOutfits, convertTextOutfits, type LkOutfitSource } from './outfits.js';
@@ -87,7 +88,7 @@ export const SPANS_FROM_TIMELINE_RANGES: Upgrade = {
         const d = JSON.parse(r.value_date) as Extract<DateSpec, { kind: 'bounded' }>;
         try {
           const lo = rangeOf(cal, d.from, () => null).lo;
-          if (JSON.stringify(yearDate(cal, lo)) === JSON.stringify(d)) {
+          if (JSON.stringify(yearDate(cal, cal.toEngine(lo))) === JSON.stringify(d)) {
             counts.ageYears++;
             continue;
           }
@@ -454,6 +455,246 @@ export const STORED_OVERLAPS: Upgrade = {
   },
 };
 
+/**
+ * W4g.2 (ADR 0138, the owner's decision 6 of 16 December 2026): time to the second. Each wiki whose calendar counts no
+ * seconds gets a new calendar version with 60 seconds a minute (nothing else in it changes), and every position is
+ * recalculated in seconds, as a calendar change always recalculates them (one housekeeping revision, by `calendar`).
+ * Dates are kept as written; none is moved. Logs the positions recalculated and the time it took.
+ */
+export const CALENDAR_SECONDS: Upgrade = {
+  name: 'w4g2-calendar-seconds',
+  words: 'the calendar given 60 seconds a minute, and every position recalculated in seconds',
+  run(svc) {
+    const wikis = svc.db
+      .prepare<[], { id: number; slug: string; calendar_version: number | null }>(
+        'SELECT id, slug, calendar_version FROM wikis ORDER BY id',
+      )
+      .all();
+    let changed = 0;
+    let had = 0;
+    let recalculated = 0;
+    let questions = 0;
+    const began = Date.now();
+    for (const w of wikis) {
+      if (w.calendar_version === null) continue;
+      const cal = svc.store.calendar(w.id);
+      if (cal.perMinute > 1) {
+        had++;
+        continue;
+      }
+      const r = svc.setCalendar(
+        w.slug,
+        { ...cal.definition, ageStarts: cal.ageStarts, secondsInMinute: 60 },
+        'time to the second: a minute has 60 seconds (W4g.2)',
+      );
+      changed++;
+      recalculated += r.recalculated;
+      questions += r.questions.length;
+    }
+    return { wikis: changed, had, recalculated, questions, ms: Date.now() - began };
+  },
+};
+
+/**
+ * W4g.2 (ADR 0138, 2h): the open overlap findings whose two facts are both undated say, in their text, to put the two
+ * in order (or give each its period), rather than only that both hold. Only the text changes; each keeps its state.
+ */
+export const UNDATED_OVERLAPS: Upgrade = {
+  name: 'w4g2-undated-overlaps',
+  words:
+    'open overlap findings between two undated facts reworded: put them in order, or give each its period',
+  run(svc) {
+    const rows = svc.db
+      .prepare<[], { id: number; text: string; details: string }>(
+        "SELECT id, text, details FROM findings WHERE kind = 'overlap' AND state = 'open' ORDER BY id",
+      )
+      .all();
+    const set = svc.db.prepare<[string, number]>('UPDATE findings SET text = ? WHERE id = ?');
+    let undated = 0;
+    let rewritten = 0;
+    for (const r of rows) {
+      const d = JSON.parse(r.details) as { facts?: string[]; duplicate?: boolean; property?: string };
+      if (d.duplicate || d.facts?.length !== 2) continue;
+      const pair = d.facts.map((u) => {
+        try {
+          return svc.store.fact(u);
+        } catch {
+          return null;
+        }
+      });
+      const [f, g] = pair;
+      if (!f || !g || f.start_date || f.end_date || g.start_date || g.end_date) continue;
+      undated++;
+      const text = undatedOverlapText(
+        svc.store.entity(f.subject_id).display_name,
+        f.property.replace(/_/g, ' '),
+        f.property,
+        [f, g],
+        svc.store,
+      );
+      if (text === r.text) continue;
+      set.run(text, r.id);
+      rewritten++;
+    }
+    return { open: rows.length, undated, rewritten };
+  },
+};
+
+/**
+ * W4g (ADR 0138, the owner's decision 3 of 16 December 2026): a character's race (`species`) and soul are lifelong: an
+ * undated fact of either holds across the whole life. Made so as a type change (one revision by the import, on Review
+ * with Revert) where the character type has the field and it is not lifelong yet; no fact changes.
+ */
+export const LIFELONG_FIELDS: Upgrade = {
+  name: 'w4g-lifelong-fields',
+  words: 'the character fields species and soul made lifelong (an undated fact holds across the life)',
+  run(svc) {
+    const wikis = svc.db
+      .prepare<[], { id: number; slug: string }>('SELECT id, slug FROM wikis ORDER BY id')
+      .all();
+    let made = 0;
+    let had = 0;
+    for (const w of wikis) {
+      const def = svc.store.typeDef(w.id, 'character');
+      if (!def) continue;
+      const ops = [];
+      for (const key of ['species', 'soul']) {
+        const f = def.fields.find((x) => x.key === key);
+        if (!f) continue;
+        if (f.lifelong) had++;
+        else ops.push({ op: 'change_field' as const, type: 'character', field: key, lifelong: true });
+      }
+      if (!ops.length) continue;
+      svc.edit(
+        w.slug,
+        {
+          author: IMPORTER,
+          tool: 'import',
+          summary:
+            'Lifelong fields (W4g, ADR 0138; the owner’s decision 3): species and soul hold across the life',
+        },
+        ops,
+      );
+      made += ops.length;
+    }
+    return { wikis: wikis.length, made, had };
+  },
+};
+
+/**
+ * W4g.2 (ADR 0138, FB-051): anchor text stored in prose taken out. Before FB-051 an anchor written inside a line (at a
+ * heading's end, in a sentence) was stored as words; now it is refused. Each block whose words hold one is rewritten
+ * without it, in one housekeeping revision per wiki (revertible); nothing else in the block changes.
+ */
+export const ANCHOR_TEXT_REMOVED: Upgrade = {
+  name: 'w4g2-anchor-text-removed',
+  words: 'block anchors stored as words in prose taken out (one housekeeping revision)',
+  run(svc) {
+    const wikis = svc.db
+      .prepare<[], { id: number; slug: string }>('SELECT id, slug FROM wikis ORDER BY id')
+      .all();
+    let blocks = 0;
+    let revisions = 0;
+    for (const w of wikis) {
+      const rows = svc.db
+        .prepare<[number], { id: number; uid: string }>(
+          `SELECT b.id, b.uid FROM blocks b JOIN documents d ON d.id = b.document_id
+            WHERE d.wiki_id = ? AND b.deleted = 0 AND d.deleted = 0 AND b.text LIKE '%<!--%' ORDER BY b.id`,
+        )
+        .all(w.id);
+      const ops = [];
+      for (const r of rows) {
+        const content = svc.store.blockState(svc.store.block(r.id)).content;
+        if (anchorTextIn(content) === null) continue;
+        ops.push({ op: 'edit_block' as const, block: r.uid, content: withoutAnchorText(content) });
+      }
+      if (!ops.length) continue;
+      svc.edit(
+        w.slug,
+        {
+          author: IMPORTER,
+          tool: 'import',
+          summary: `Anchor text taken out of prose (W4g.2, ADR 0138, FB-051): ${ops.length} block${ops.length === 1 ? '' : 's'}`,
+        },
+        ops,
+      );
+      blocks += ops.length;
+      revisions++;
+    }
+    return { wikis: wikis.length, blocks, revisions };
+  },
+};
+
+/**
+ * W4g.2 (ADR 0138, FB-055): an image's name is a catalogue title, never dated. Revision r_s9kpzq1dr21bt7qa gave
+ * thirteen of Yue Bailu's images titles “from 5A 931”, ending the old ones. Each image with a dated name fact is
+ * retitled with its current title, undated: one name fact, the old titles kept as aliases. One revision per wiki, by the
+ * import, revertible.
+ */
+export const IMAGE_TITLES_UNDATED: Upgrade = {
+  name: 'w4g2-image-titles-undated',
+  words: 'image entities’ name facts made undated catalogue titles (old titles kept as aliases)',
+  run(svc) {
+    const wikis = svc.db
+      .prepare<[], { id: number; slug: string }>('SELECT id, slug FROM wikis ORDER BY id')
+      .all();
+    let images = 0;
+    let revisions = 0;
+    let aliasField = 0;
+    for (const w of wikis) {
+      const def = svc.store.typeDef(w.id, 'image');
+      if (!def) continue;
+      // The old titles are kept as aliases: the image type has them, as every other type does.
+      if (!def.fields.some((f) => f.key === 'alias')) {
+        svc.edit(
+          w.slug,
+          {
+            author: IMPORTER,
+            tool: 'import',
+            summary: 'Images have aliases (W4g.2, ADR 0138, FB-055): old titles',
+          },
+          [
+            {
+              op: 'add_field',
+              type: 'image',
+              field: {
+                key: 'alias',
+                label: 'Also known as',
+                value: 'text',
+                about:
+                  'Another title the image is found by: an old catalogue title, kept when it was retitled.',
+              },
+            },
+          ],
+        );
+        aliasField++;
+      }
+      const rows = svc.db
+        .prepare<[number], { uid: string; display_name: string }>(
+          `SELECT DISTINCT e.uid, e.display_name FROM entities e JOIN facts f ON f.subject_id = e.id
+            WHERE e.wiki_id = ? AND e.type_key = 'image' AND e.deleted = 0 AND f.property = 'name' AND f.deleted = 0
+              AND (f.start_date IS NOT NULL OR f.end_date IS NOT NULL OR
+                   (SELECT COUNT(*) FROM facts g WHERE g.subject_id = e.id AND g.property = 'name' AND g.deleted = 0) > 1)
+            ORDER BY e.id`,
+        )
+        .all(w.id);
+      if (!rows.length) continue;
+      svc.edit(
+        w.slug,
+        {
+          author: IMPORTER,
+          tool: 'import',
+          summary: `Image titles undated (W4g.2, ADR 0138, FB-055): ${rows.length} image${rows.length === 1 ? '' : 's'}`,
+        },
+        rows.map((r) => ({ op: 'rename_entity' as const, entity: r.uid, name: r.display_name })),
+      );
+      images += rows.length;
+      revisions++;
+    }
+    return { wikis: wikis.length, aliasField, images, revisions };
+  },
+};
+
 export const UPGRADES: Upgrade[] = [
   SPANS_FROM_TIMELINE_RANGES,
   CONTESTS_RECALCULATED,
@@ -470,6 +711,11 @@ export const UPGRADES: Upgrade[] = [
   IDENTITY_COPY_RETIRED,
   ESCAPED_MENTIONS,
   STORED_OVERLAPS,
+  LIFELONG_FIELDS,
+  UNDATED_OVERLAPS,
+  ANCHOR_TEXT_REMOVED,
+  IMAGE_TITLES_UNDATED,
+  CALENDAR_SECONDS,
 ];
 
 /** Runs each upgrade the file has not had yet, in order, each in its own transaction; returns those run now. */

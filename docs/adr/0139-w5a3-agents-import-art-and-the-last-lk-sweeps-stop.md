@@ -1,4 +1,4 @@
-# ADR 0138 — W5a.3: agents import art, and the last LegendKeeper sweeps stop
+# ADR 0139 — W5a.3: agents import art, and the last LegendKeeper sweeps stop
 
 **Status** Proposed, 17 December 2026. Governed by [PLAN-v4](../PLAN-v4.md) (W5) and the design record's topic 7 (art,
 [W-wiki](../design/W-wiki.md)). Extends [ADR 0133](0133-w5a1-images-in-the-model-and-identifying-art.md) (agents
@@ -37,7 +37,7 @@ nothing.
   batch per call, one revision for it, by the agent (`mcp:<connection>/<profile>`, tool `wiki_image`), on the Wiki
   review page and revertible. An image reverted away is not brought back by importing it again (`IMAGE_REMOVED`): the
   owner restores it from Review.
-- **Provenance** (migration 0023): the batch records its author (null for the owner's and the LegendKeeper import);
+- **Provenance** (migration 0024): the batch records its author (null for the owner's and the LegendKeeper import);
   each item its source host (the URL's host only, null for base64) and credit. Nothing about a source URL beyond its
   host is stored or logged: the tool-call log keeps argument names and sizes only.
 - **The answer:** the batch (`ib_…`), its revision and how to revert it, and each image's uid, name, whether it is new,
@@ -115,7 +115,7 @@ declared `usesLk` is frozen.
 - Agents can bring art into the wiki again, safely: deduplicated, credited, unreviewed until the owner rules, one
   revertible revision per call, and placed in prose by uid.
 - Nothing reads LegendKeeper on a schedule in primary.
-- Deploy: migration 0023 (three nullable columns, nothing rewritten); two new settings with defaults; **no re-import**.
+- Deploy: migration 0024 (three nullable columns, nothing rewritten); two new settings with defaults; **no re-import**.
 - A read-scope connection loses `wiki_image`.
 
 ## Not done

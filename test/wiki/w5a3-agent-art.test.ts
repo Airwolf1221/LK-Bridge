@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-explicit-any -- tool JSON */
 /**
- * W5a.3 (ADR 0138): agents import art. `wiki_image`'s `import` on the imported fixture world (test/wiki/w5a-world.ts),
+ * W5a.3 (ADR 0139): agents import art. `wiki_image`'s `import` on the imported fixture world (test/wiki/w5a-world.ts),
  * with outbound fetching mocked by loopback https servers and a scripted DNS, as the upload guard's own tests do
  * (test/review/r2-images/ssrf-guard.test.ts): 127.0.0.2 plays a public host, 127.0.0.1 an internal one. Nothing here
  * leaves the machine; nothing live is touched.

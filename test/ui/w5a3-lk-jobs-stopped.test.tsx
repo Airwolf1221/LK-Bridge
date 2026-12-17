@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * W5a.3 (ADR 0138) on the dashboard: in primary, the Jobs and Maintenance pages say which LegendKeeper jobs are stopped
+ * W5a.3 (ADR 0139) on the dashboard: in primary, the Jobs and Maintenance pages say which LegendKeeper jobs are stopped
  * and why, and each stopped job's row on the Maintenance page says "stopped: LegendKeeper is frozen (primary)", whether
  * it is enabled or paused.
  */

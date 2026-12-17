@@ -13,6 +13,7 @@
  *   before Q begins;
  * - possibly otherwise, naming the imprecise side.
  */
+import { recurringWords, type RecurringSpec } from './recurring.js';
 import {
   describeDate,
   POS_MAX,
@@ -66,6 +67,8 @@ export function judgeEventDate(
 
 export interface Describer {
   date(d: DateSpec): string;
+  /** W4g.2 (ADR 0138): a recurring date in words, “every year on Azah 16th”. */
+  recurring(r: RecurringSpec): string;
   entityName(id: number): string;
 }
 
@@ -80,12 +83,83 @@ export function describer(store: WikiStore, wikiId: number): Describer {
   };
   return {
     date: (d) => describeDate(cal, d, eventName),
+    recurring: (r) => recurringWords(cal, r),
     entityName: (id) => store.entity(id).display_name,
   };
 }
 
+/**
+ * W4g (ADR 0138, the owner's decision 3 of 16 December 2026): what the judge needs for a fact with no start date. The
+ * service builds it once per answer.
+ */
+export interface UndatedContext {
+  /** Whether the fact's field holds for its subject's whole life (`lifelong` on the type). */
+  lifelong(f: FactRow): boolean;
+  /** When the subject exists: a life's birth and death, a lifecycle type's founding and dissolution; null if unknown. */
+  life(
+    subjectId: number,
+  ): { begin: Range | null; end: Range | null; words: { begin: string; end: string } } | null;
+  /** The world's present, as a range (null: none set). */
+  readonly present: Range | null;
+  /**
+   * W4g (ADR 0138, the owner's decision 4): a fact placed only by an order (no date of its own): whether it is the
+   * current value or a former one, and its place in words (“after Faerie”, “before Menkheti”). Null otherwise.
+   */
+  order?(f: FactRow): { standing: 'current' | 'former'; words: string } | null;
+}
+
+/** Facts whose start is never a period's: names (their own rules), moments, and the parties to a thing. */
+const NOT_PERIODS: ReadonlySet<string> = new Set(['name', 'alias', 'born', 'died', 'date', 'participant']);
+
+/** The reason an undated fact reads “possibly” before the present. */
+export const UNDATED_REASON = 'not dated: known only by the present';
+
+/**
+ * W4g (ADR 0138): a fact with no start date, or one only “unknown (by X)”. Never true before its subject's life begins
+ * or after it ends. With no start at all, a lifelong field's holds across the life, and any other reads “possibly”
+ * before the present, known only by then. Null when the interval rule stands.
+ */
+function undated(
+  ctx: UndatedContext,
+  f: FactRow,
+  q: Range,
+  base: 'true' | 'possibly',
+  noStart: boolean,
+): Judgement | null {
+  const life = ctx.life(f.subject_id);
+  if (life?.begin && q.hi <= life.begin.lo) return { truth: 'false' };
+  if (life?.end && q.lo >= life.end.hi) return { truth: 'false' };
+  // “unknown (by X)”: true from X, possibly before (the interval rule says so).
+  if (!noStart) return null;
+  // W4g (decision 4): placed only by an order: the last not ended is current, at the present; any past date is possible.
+  const o = ctx.order?.(f);
+  if (o) {
+    const now = ctx.present !== null && q.lo >= ctx.present.lo;
+    if (o.standing === 'former' && now) return { truth: 'false' };
+    if (!now) return { truth: 'possibly', reason: `not dated: placed only by its order (${o.words})` };
+    return null;
+  }
+  if (ctx.lifelong(f)) {
+    if (life?.begin && life.begin.hi > q.hi)
+      return {
+        truth: 'possibly',
+        reason: `lifelong, it holds from the ${life.words.begin}, which may fall after this date`,
+      };
+    return null;
+  }
+  if (base === 'true' && ctx.present && q.hi <= ctx.present.lo)
+    return { truth: 'possibly', reason: UNDATED_REASON };
+  return null;
+}
+
 /** Judges one fact at `q`, its status and any contest included. */
-export function judge(store: WikiStore, f: FactRow, q: Range, say: Describer): Judgement {
+export function judge(
+  store: WikiStore,
+  f: FactRow,
+  q: Range,
+  say: Describer,
+  ctx?: UndatedContext,
+): Judgement {
   const base = judgeInterval(f, q);
   if (base === 'false') return { truth: 'false' };
   // W4c.6 (ADR 0127): an explicitly unresolved fact cites its unresolved point; settled, the fact is judged as written.
@@ -111,6 +185,11 @@ export function judge(store: WikiStore, f: FactRow, q: Range, say: Describer): J
       truth: 'possibly',
       reason: `one of its dates does not exist in the current calendar (question ${qn.uid})`,
     };
+  }
+  const startKind = f.start_date ? (JSON.parse(f.start_date) as DateSpec).kind : null;
+  if (ctx && (startKind === null || startKind === 'unknown') && !NOT_PERIODS.has(f.property)) {
+    const u = undated(ctx, f, q, base, startKind === null);
+    if (u) return u;
   }
   if (base === 'true') return { truth: 'true' };
   const reasons: string[] = [];

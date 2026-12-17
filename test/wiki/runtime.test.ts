@@ -32,7 +32,7 @@ const WIKI_WRITE_TOOLS = [
   'wiki_workstream',
   'wiki_ask',
   'wiki_ruling',
-  // W5a.3 (ADR 0138): it imports art too.
+  // W5a.3 (ADR 0139): it imports art too.
   'wiki_image',
 ];
 
