@@ -12,13 +12,11 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { BlockContent, Inline } from '../../src/wiki/content.js';
 import { MARKS, normalContent } from '../../src/wiki/content.js';
-import { runImport } from '../../src/wiki/import/importer.js';
-import { BridgeReader } from '../../src/wiki/import/source.js';
 import { renderCacheStats, renderDocument } from '../../src/wiki/render.js';
 import { blocksToDoc, blocksToHtml, docToBlocks, safeHref, wikiSchema } from '../../src/wiki/schema.js';
-import { WikiService } from '../../src/wiki/service.js';
+import type { WikiService } from '../../src/wiki/service.js';
 import { freshWiki, WIKI, yearOf } from './helpers.js';
-import { buildFixture } from './import/fixture.js';
+import { frozenWiki } from './frozen/worlds.js';
 
 const t = (text: string, extra: Partial<Extract<Inline, { type: 'text' }>> = {}): Inline => ({
   type: 'text',
@@ -194,10 +192,8 @@ describe('the schema covers content.ts', () => {
 
 describe('the whole imported world', () => {
   let svc: WikiService;
-  beforeAll(async () => {
-    const f = buildFixture();
-    svc = WikiService.open(':memory:');
-    await runImport(svc, new BridgeReader(f.db), f.world, { wiki: WIKI });
+  beforeAll(() => {
+    svc = frozenWiki('fixture');
   });
 
   it('renders every document, every block by its uid, and reads each back unchanged', () => {

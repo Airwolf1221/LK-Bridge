@@ -13,13 +13,12 @@ import type { ToolDeps } from '../../../src/mcp/tools/shape.js';
 import { wikiTools } from '../../../src/mcp/tools/wiki.js';
 import { wikiWriteTools } from '../../../src/mcp/tools/wiki-write.js';
 import { blockContentSchema } from '../../../src/wiki/content.js';
-import { importLkMaps } from '../../../src/wiki/maps/lk-import.js';
 import { blockBody } from '../../../src/wiki/markdown.js';
 import { nodeContent, parseBlocks } from '../../../src/wiki/mdparse.js';
 import { renderDocument } from '../../../src/wiki/render.js';
 import { blockNode, nodeContent as pmContent } from '../../../src/wiki/schema.js';
-import { PROJECT } from '../import/fixture.js';
-import { importedMapWorld, WIKI, type MapWorld } from './map-world.js';
+import { PROJECT } from '../frozen/worlds.js';
+import { mapWorld, WIKI, type FrozenMapWorld } from './map-world.js';
 
 const deps = {
   selector: { select: () => ({ ok: true, project: { id: PROJECT, name: 'arkona', isDefault: true } }) },
@@ -27,14 +26,13 @@ const deps = {
 } as unknown as ToolDeps;
 const CTX = { principal: { principalId: 'grant_1', profile: 'writer', label: 'Claude desktop' } } as never;
 
-let w: MapWorld;
+let w: FrozenMapWorld;
 let tools: Map<string, McpToolProvider>;
 let map: string;
 let doc: string;
 
-beforeAll(async () => {
-  w = await importedMapWorld();
-  await importLkMaps(w.svc, WIKI, w.f.world, PROJECT);
+beforeAll(() => {
+  w = mapWorld();
   tools = new Map(
     [...wikiTools(deps, () => w.svc), ...wikiWriteTools(deps, () => w.svc, { mode: 'primary' })].map((t) => [
       t.name,

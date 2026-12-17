@@ -30,16 +30,11 @@ const __parseFromClipboard = (
 import fc from 'fast-check';
 import { afterEach, describe, expect, it } from 'vitest';
 import { normalContent, type BlockContent } from '../../src/wiki/content.js';
-import { runImport } from '../../src/wiki/import/importer.js';
-import { BridgeReader } from '../../src/wiki/import/source.js';
 import { roundtripReport } from '../../src/wiki/roundtrip.js';
 import { blocksToDoc, docToBlocks } from '../../src/wiki/schema.js';
-import { WikiService } from '../../src/wiki/service.js';
 import { canonical } from '../../src/wiki/store.js';
 import { createWikiEditor, type EditorHooks } from '../../ui/src/editor/behaviour.js';
-import { buildFixture } from '../wiki/import/fixture.js';
-import { buildRealShaped } from '../wiki/import/realshape.js';
-import { buildW2a2 } from '../wiki/import/w2a2world.js';
+import { frozenWiki, type WorldName } from '../wiki/frozen/worlds.js';
 import { block } from '../wiki/roundtrip-gen.js';
 
 type Stored = { uid: string; content: BlockContent };
@@ -110,13 +105,12 @@ function checkDocument(blocks: readonly Stored[], exact = true) {
 
 describe('the editor’s round trip on the imported fixture worlds', () => {
   it.each([
-    ['the W2a fixture', () => buildFixture()],
-    ['the real-shaped world', () => buildRealShaped()],
-    ['the W2a.2 world (containers, layouts, tables, collections)', () => buildW2a2()],
-  ])('every document of %s comes back the same, and through copy and paste', async (_name, build) => {
-    const f = build();
-    const svc = WikiService.open(':memory:');
-    await runImport(svc, new BridgeReader(f.db), f.world, { wiki: 'arkona', guard: false });
+    ['the W2a fixture', 'fixture'],
+    ['the real-shaped world', 'real-shaped'],
+    ['the W2a.2 world (containers, layouts, tables, collections)', 'w2a2'],
+  ])('every document of %s comes back the same, and through copy and paste', (_name, world) => {
+    // W7a.1 (ADR 0145): each world as the import made it, frozen.
+    const svc = frozenWiki(world as WorldName);
     const docs = svc.db
       .prepare<[], { uid: string }>('SELECT uid FROM documents WHERE deleted = 0 ORDER BY id')
       .all();

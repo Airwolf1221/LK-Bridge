@@ -1,0 +1,316 @@
+{
+ "name": "big-ledger",
+ "about": "a page with a table of 2,000 rows and a block of 25,000 characters (tools.test.ts)",
+ "slug": "arkona",
+ "schema": [
+  "0001",
+  "0002",
+  "0003",
+  "0004",
+  "0005",
+  "0006",
+  "0007",
+  "0008",
+  "0009",
+  "0010",
+  "0011",
+  "0012",
+  "0013",
+  "0014",
+  "0015",
+  "0016",
+  "0017",
+  "0018",
+  "0019",
+  "0020",
+  "0021",
+  "0022",
+  "0023",
+  "0024",
+  "0025",
+  "0026",
+  "0027",
+  "0028",
+  "0030",
+  "0031"
+ ],
+ "report": {
+  "wiki": "arkona",
+  "project": "arkona",
+  "kind": "full",
+  "startedAt": "2026-12-17T17:16:54.526Z",
+  "finishedAt": "2026-12-17T17:16:54.673Z",
+  "ms": 147,
+  "createdWiki": true,
+  "snapshot": {
+   "base": "20261210T000000Z-full-000000",
+   "newest": "20261210T000000Z-full-000000",
+   "changes": 0,
+   "takenAt": "2026-12-12T00:00:00.000Z"
+  },
+  "pages": {
+   "total": 2,
+   "byDisposition": {
+    "root": 1,
+    "canon": 1
+   }
+  },
+  "notImported": [
+   {
+    "disposition": "root",
+    "reason": "the AI REPOSITORY’s root: navigation",
+    "count": 1,
+    "pages": [
+     "AI REPOSITORY"
+    ]
+   }
+  ],
+  "unclassified": [
+   {
+    "page": "[BSRC] Big Ledger",
+    "why": "no Reference Type, and no registry type above it"
+   }
+  ],
+  "unknownReferenceTypes": {},
+  "enrichment": [],
+  "types": [
+   "character: a draft version with the fields the import needs",
+   "incarnation: a draft version with the fields the import needs",
+   "polity: a draft version with the fields the import needs",
+   "place: a draft version with the fields the import needs",
+   "office: a draft version with the fields the import needs",
+   "relationship: a draft version with the fields the import needs",
+   "event: a draft version with the fields the import needs",
+   "institution: a draft version with the fields the import needs",
+   "artefact: a draft version with the fields the import needs",
+   "culture: a draft version",
+   "religion: a draft version",
+   "magic: a draft version",
+   "technology: a draft version",
+   "programme: a draft version",
+   "equipment: a draft version",
+   "material: a draft version",
+   "law: a draft version",
+   "species: a draft version",
+   "creature: a draft version",
+   "condition: a draft version",
+   "ceremony: a draft version",
+   "unclassified: a draft version",
+   "vessel: a draft version",
+   "image: a draft version",
+   "outfit: a draft version"
+  ],
+  "entities": {
+   "created": 1,
+   "written": 1,
+   "updated": 0,
+   "unchanged": 0,
+   "byType": {
+    "unclassified": 1
+   }
+  },
+  "documents": {
+   "total": 1,
+   "deleted": 0
+  },
+  "blocks": {
+   "total": 4,
+   "written": 4,
+   "reborn": 0
+  },
+  "links": 0,
+  "typedLinks": {
+   "collections": 0,
+   "items": 0,
+   "byRel": {},
+   "toDocuments": 0,
+   "toView": 0,
+   "unknownTitles": {},
+   "unresolved": [],
+   "self": 0,
+   "duplicates": 0
+  },
+  "tags": {
+   "source": {
+    "tree": 0,
+    "snapshot": 2
+   },
+   "groups": {},
+   "imported": 0,
+   "entities": 0,
+   "notBackedByFact": [],
+   "typeDisagrees": [],
+   "skippedPages": 0
+  },
+  "collections": {
+   "converted": 0,
+   "items": 0,
+   "navigation": {}
+  },
+  "wikiDocuments": [],
+  "unlistedTabs": [],
+  "eventPairs": [],
+  "governance": [],
+  "working": [],
+  "drafts": 0,
+  "content": {
+   "notImported": [],
+   "droppedMarks": {},
+   "flattened": {},
+   "mergedCells": 0,
+   "images": 0,
+   "links": 0,
+   "pageLinks": 0,
+   "viewLinks": 0,
+   "proseAddresses": 0
+  },
+  "sidebarImages": [],
+  "images": {
+   "inDocuments": 0,
+   "inSidebars": 0,
+   "library": 1
+  },
+  "identity": {
+   "rulings": [],
+   "candidates": []
+  },
+  "grouping": {
+   "rejoined": [],
+   "likelySplits": [],
+   "joins": [],
+   "declined": [],
+   "rulings": [],
+   "types": []
+  },
+  "relationships": {
+   "short": []
+  },
+  "questions": {
+   "created": 0,
+   "pages": []
+  },
+  "points": {
+   "created": 0,
+   "pages": []
+  },
+  "mentions": {
+   "total": 0,
+   "resolved": 0,
+   "unresolved": []
+  },
+  "facts": {
+   "mapped": 0,
+   "written": 0,
+   "structure": 0,
+   "unestablished": 0,
+   "dropped": {},
+   "unknownFields": {},
+   "unmapped": [],
+   "identityCopies": {
+    "dropped": 0,
+    "placeholders": 0,
+    "deferrals": 0,
+    "disagree": [],
+    "notCompared": [],
+    "grouped": [],
+    "enrichment": []
+   }
+  },
+  "lifeDates": {
+   "imported": 0,
+   "conflicting": [],
+   "unreadable": [],
+   "legacy": [],
+   "gaps": 0,
+   "other": [
+    {
+     "kind": "identity",
+     "count": 1
+    }
+   ]
+  },
+  "names": {
+   "former": 0
+  },
+  "events": {
+   "total": 0,
+   "dated": 0,
+   "undated": [],
+   "fromTableRows": 0,
+   "placeholders": 0
+  },
+  "rulings": {
+   "imported": 2,
+   "skipped": []
+  },
+  "retired": 1,
+  "revisions": 3,
+  "failures": [],
+  "retried": [],
+  "redirected": 0,
+  "drift": [],
+  "warnings": [],
+  "plan": {
+   "pages": 2,
+   "dispositions": {
+    "root": {
+     "count": 1,
+     "examples": [
+      "AI REPOSITORY"
+     ]
+    },
+    "canon": {
+     "count": 1,
+     "examples": [
+      "[BSRC] Big Ledger"
+     ]
+    }
+   },
+   "types": {
+    "none": {
+     "count": 1,
+     "examples": [
+      "AI REPOSITORY"
+     ]
+    },
+    "unclassified": {
+     "count": 1,
+     "examples": [
+      "[BSRC] Big Ledger"
+     ]
+    }
+   },
+   "table": {
+    "root": {
+     "none": 1
+    },
+    "canon": {
+     "unclassified": 1
+    }
+   },
+   "entities": {
+    "total": 1,
+    "byType": {
+     "unclassified": 1
+    }
+   },
+   "events": {
+    "total": 0,
+    "dated": 0,
+    "fromTableRows": 0,
+    "placeholders": 0
+   },
+   "governance": []
+  },
+  "refused": [],
+  "narrative": {
+   "stories": 0,
+   "acts": 0,
+   "plans": 0,
+   "chapters": 0,
+   "lifeMaps": 0,
+   "unstructured": []
+  }
+ },
+ "images": []
+}

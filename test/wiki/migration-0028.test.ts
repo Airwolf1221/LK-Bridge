@@ -5,15 +5,12 @@
  * them. Then the pass runs under its new name although the old one is recorded, marks the cited answer, logs its time,
  * and running it again does nothing more. Nothing needs a re-import; `findings` is not rebuilt.
  */
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, it } from 'vitest';
 import { runMigrations } from '../../src/db/migrate.js';
-import { openDatabase } from '../../src/db/open.js';
-import { WIKI_APPLICATION_ID, wikiMigrationsDir } from '../../src/wiki/db.js';
-import { runImport } from '../../src/wiki/import/importer.js';
-import { BridgeReader } from '../../src/wiki/import/source.js';
+import { wikiMigrationsDir } from '../../src/wiki/db.js';
 import { WikiService } from '../../src/wiki/service.js';
 import {
   ANSWERS_CARRIED_OUT,
@@ -21,34 +18,21 @@ import {
   runUpgrades,
   UPGRADES,
 } from '../../src/wiki/upgrades.js';
-import { buildFixture } from './import/fixture.js';
+import { frozenDb } from './frozen/worlds.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'wiki-0028-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-const only = (name: string, keep: (f: string) => boolean) => {
-  const to = join(dir, name);
-  mkdirSync(to);
-  for (const f of readdirSync(wikiMigrationsDir()).filter((f) => /^\d{4}_.*\.sql$/.test(f) && keep(f)))
-    copyFileSync(join(wikiMigrationsDir(), f), join(to, f));
-  return to;
-};
-
 const INDEXES = ['revisions_reverts', 'points_created_rev', 'points_settled_rev'];
 
-it('adds the history’s indexes to a wiki as Arkona holds it, and the renamed pass runs once', async () => {
-  const db = openDatabase(join(dir, 'wiki.db'), { allowWiki: true });
-  db.pragma(`application_id = ${WIKI_APPLICATION_ID}`);
+it('adds the history’s indexes to a wiki as Arkona holds it, and the renamed pass runs once', () => {
+  // W7a.1 (ADR 0145): the fixture world as the import made it at this schema, frozen (before-0028).
+  const db = frozenDb('before-0028', { path: join(dir, 'wiki.db') });
   // As the deployed bridge holds it: every migration up to 0031 but 0028.
-  const before = runMigrations(
-    db,
-    only('before', (f) => !f.startsWith('0028')),
-  );
-  expect(before.applied.some((f) => f.startsWith('0031'))).toBe(true);
-
+  const applied = db.prepare<[], { version: string }>('SELECT version FROM schema_migrations').all();
+  expect(applied.some((m) => m.version.startsWith('0031'))).toBe(true);
+  expect(applied.some((m) => m.version.startsWith('0028'))).toBe(false);
   const svc = new WikiService(db);
-  const f = buildFixture();
-  await runImport(svc, new BridgeReader(f.db), f.world, { wiki: 'arkona', guard: false });
   const subject = db
     .prepare<[], { uid: string }>(
       "SELECT uid FROM entities WHERE type_key = 'character' AND deleted = 0 ORDER BY id",

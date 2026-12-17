@@ -10,12 +10,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, it } from 'vitest';
 import { runMigrations } from '../../src/db/migrate.js';
-import { openDatabase } from '../../src/db/open.js';
-import { WIKI_APPLICATION_ID, wikiMigrationsDir } from '../../src/wiki/db.js';
-import { runImport } from '../../src/wiki/import/importer.js';
-import { BridgeReader } from '../../src/wiki/import/source.js';
+import { wikiMigrationsDir } from '../../src/wiki/db.js';
 import { WikiService } from '../../src/wiki/service.js';
-import { buildFixture } from './import/fixture.js';
+import { frozenDb } from './frozen/worlds.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'wiki-0023-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -27,15 +24,10 @@ const migrationsBefore = (into: string, before: string) => {
   return into;
 };
 
-it('carries every fact of an imported wiki forward, its words still found once, knowledge untouched', async () => {
-  const db = openDatabase(join(dir, 'wiki.db'), { allowWiki: true });
-  db.pragma(`application_id = ${WIKI_APPLICATION_ID}`);
-  runMigrations(db, migrationsBefore(join(dir, 'before'), '0023'));
-  // Today's import writes the side columns of 0023: they are added for it, then taken away, so the wiki is at 0022.
-  db.exec('ALTER TABLE facts ADD COLUMN side_text TEXT; ALTER TABLE facts ADD COLUMN side_entity INTEGER;');
+it('carries every fact of an imported wiki forward, its words still found once, knowledge untouched', () => {
+  // W7a.1 (ADR 0145): the fixture world as the import made it at this schema, frozen (before-0023).
+  const db = frozenDb('before-0023', { path: join(dir, 'wiki.db') });
   const svc = new WikiService(db);
-  const f = buildFixture();
-  await runImport(svc, new BridgeReader(f.db), f.world, { wiki: 'arkona', guard: false });
   db.exec('ALTER TABLE facts DROP COLUMN side_text; ALTER TABLE facts DROP COLUMN side_entity;');
   const columns = () =>
     db

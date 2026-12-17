@@ -10,24 +10,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, it } from 'vitest';
 import { runMigrations } from '../../src/db/migrate.js';
-import { openDatabase } from '../../src/db/open.js';
-import { WIKI_APPLICATION_ID, wikiMigrationsDir } from '../../src/wiki/db.js';
-import { runImport } from '../../src/wiki/import/importer.js';
-import { BridgeReader } from '../../src/wiki/import/source.js';
+import { wikiMigrationsDir } from '../../src/wiki/db.js';
 import { WikiService } from '../../src/wiki/service.js';
 import { startupPasses } from '../../src/wiki/startup.js';
-import { buildFixture } from './import/fixture.js';
+import { frozenDb } from './frozen/worlds.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'wiki-0018-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-it('adds the upgrades record and each sweep run’s last activity, carrying every record forward', async () => {
-  const db = openDatabase(join(dir, 'wiki.db'), { allowWiki: true });
-  db.pragma(`application_id = ${WIKI_APPLICATION_ID}`);
+it('adds the upgrades record and each sweep run’s last activity, carrying every record forward', () => {
+  // W7a.1 (ADR 0145): the fixture world as the import made it, frozen, migrated forward.
+  const db = frozenDb('fixture', { path: join(dir, 'wiki.db') });
   runMigrations(db, wikiMigrationsDir());
   const svc = new WikiService(db);
-  const f = buildFixture();
-  await runImport(svc, new BridgeReader(f.db), f.world, { wiki: 'arkona', guard: false });
   const wikiId = svc.wiki('arkona').id;
 
   // Two sweep runs: one with a review an hour after it started, one never touched since it started.

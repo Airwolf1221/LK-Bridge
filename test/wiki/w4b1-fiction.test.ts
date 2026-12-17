@@ -10,11 +10,9 @@ import type { McpToolProvider } from '../../src/mcp/server.js';
 import type { ToolDeps } from '../../src/mcp/tools/shape.js';
 import { wikiTools } from '../../src/mcp/tools/wiki.js';
 import { wikiWriteTools } from '../../src/mcp/tools/wiki-write.js';
-import { runImport } from '../../src/wiki/import/importer.js';
-import { BridgeReader } from '../../src/wiki/import/source.js';
 import { narrativeDoc } from '../../src/wiki/narrative.js';
-import { WikiService } from '../../src/wiki/service.js';
-import { buildFixture, PROJECT } from './import/fixture.js';
+import type { WikiService } from '../../src/wiki/service.js';
+import { frozenWiki, PROJECT } from './frozen/worlds.js';
 
 const deps = {
   selector: { select: () => ({ ok: true, project: { id: PROJECT, name: 'arkona', isDefault: true } }) },
@@ -27,10 +25,8 @@ let svc: WikiService;
 let tools: Map<string, McpToolProvider>;
 let shadow: Map<string, McpToolProvider>;
 
-beforeAll(async () => {
-  const f = buildFixture();
-  svc = WikiService.open(':memory:');
-  await runImport(svc, new BridgeReader(f.db), f.world, { wiki: WIKI, guard: false });
+beforeAll(() => {
+  svc = frozenWiki('fixture');
   // Primary: the writes go to this wiki (in shadow they would go to the trial).
   tools = new Map(
     [...wikiTools(deps, () => svc), ...wikiWriteTools(deps, () => svc, { mode: 'primary' })].map((t) => [

@@ -27,3 +27,6 @@ docs/design/F5-orchestration.md
 
 # W4c.1: hand-made clipboard contents, kept exactly as an application puts them on the clipboard (whitespace matters).
 test/fixtures/clipboard/*.html
+
+# W7a.1 (ADR 0145): the frozen fixture worlds, written by test/wiki/frozen/freeze.ts (never by hand).
+test/fixtures/wiki-worlds/*.json

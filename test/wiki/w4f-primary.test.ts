@@ -16,14 +16,12 @@ import type { ToolDeps } from '../../src/mcp/tools/shape.js';
 import { wikiTools } from '../../src/mcp/tools/wiki.js';
 import { wikiWriteTools } from '../../src/mcp/tools/wiki-write.js';
 import { retiredTrialOption } from '../../src/runtime.js';
-import { runImport } from '../../src/wiki/import/importer.js';
-import { BridgeReader } from '../../src/wiki/import/source.js';
 import { markPrimary } from '../../src/wiki/mode.js';
 import { WikiService } from '../../src/wiki/service.js';
 import { startupPasses } from '../../src/wiki/startup.js';
 import { WikiError } from '../../src/wiki/store.js';
 import { startStack } from '../tools/helpers.js';
-import { buildFixture, PROJECT } from './import/fixture.js';
+import { frozenWiki, PROJECT } from './frozen/worlds.js';
 import { ARKONA_CALENDAR } from './helpers.js';
 
 const dirs: string[] = [];
@@ -43,11 +41,9 @@ function logger() {
 }
 
 describe('the trial wiki is deleted, once', () => {
-  it('deletes its file, -wal and -shm at the first start, logging the size; the second start does nothing', async () => {
+  it('deletes its file, -wal and -shm at the first start, logging the size; the second start does nothing', () => {
     const dir = tmp();
-    const f = buildFixture();
-    const svc = WikiService.open(join(dir, 'wiki.db'));
-    await runImport(svc, new BridgeReader(f.db), f.world, { wiki: 'arkona' });
+    const svc = frozenWiki('fixture', { path: join(dir, 'wiki.db') });
     const before = readFileSync(join(dir, 'wiki.db')).length;
     const trial = join(dir, 'wiki-trial.db');
     writeFileSync(trial, Buffer.alloc(4096, 1));

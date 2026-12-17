@@ -15,20 +15,20 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, it } from 'vitest';
 import { runMigrations } from '../../src/db/migrate.js';
-import { openDatabase } from '../../src/db/open.js';
-import { WIKI_APPLICATION_ID, wikiMigrationsDir } from '../../src/wiki/db.js';
+import { wikiMigrationsDir } from '../../src/wiki/db.js';
 import { derivedUid } from '../../src/wiki/import/blocks.js';
 import { runImport } from '../../src/wiki/import/importer.js';
+import type { ImportReport } from '../../src/wiki/import/report.js';
 import { BridgeReader } from '../../src/wiki/import/source.js';
 import { WikiService } from '../../src/wiki/service.js';
 import { canonical } from '../../src/wiki/store.js';
-import { buildFixture, pageSpecs } from './import/fixture.js';
+import { unresolvedSpecs } from './frozen/freeze.js';
+import { frozenDb, importReportOf } from './frozen/worlds.js';
+import { buildFixture } from './import/fixture.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'wiki-0017-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-const t = (text: string) => ({ text });
-const row = (id: string, key: string, ...content: unknown[]) => ({ id, rank: id, key, content });
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 /** The uids the import derives for an "Unresolved Material" item (its point now; its question before W4c.6). */
 const derived = (kind: 'point' | 'question', doc: string, text: string) =>
@@ -44,29 +44,12 @@ type Row = Record<string, unknown>;
 type Stmt = { sql: string; params: unknown[] };
 
 it('makes the import’s unresolved material points and keeps the questions for the owner, carrying every record forward', async () => {
-  const db = openDatabase(join(dir, 'wiki.db'), { allowWiki: true });
-  db.pragma(`application_id = ${WIKI_APPLICATION_ID}`);
+  // W7a.1 (ADR 0145): the fixture world with a mononym's surname and the bio's "Unresolved Material" (ITEMS), as the
+  // import made it, frozen, migrated forward; and the import's report as it returned it.
+  const db = frozenDb('unresolved', { path: join(dir, 'wiki.db') });
   runMigrations(db, wikiMigrationsDir());
   const svc = new WikiService(db);
-  const specs = pageSpecs();
-  (specs.find((s) => s.id === 'core')!.rows as unknown[]).push(
-    row('y', 'Family / Surname', t('None established (mononym)')),
-  );
-  const bio = specs.find((s) => s.id === 'bio')!.docs![0]!;
-  bio.blocks!.push(
-    { id: 'bu', kind: 'heading', level: 2, content: [t('Unresolved Material')] },
-    {
-      id: 'bul',
-      kind: 'bulletList',
-      children: ITEMS.map((text, i) => ({
-        id: `bul${i}`,
-        kind: 'listItem',
-        children: [{ id: `bul${i}p`, kind: 'paragraph', content: [t(text)] }],
-      })),
-    },
-  );
-  const f = buildFixture({ specs });
-  const r = await runImport(svc, new BridgeReader(f.db), f.world, { wiki: 'arkona', guard: false });
+  const r = importReportOf<ImportReport>('unresolved');
   expect(r.points.created).toBe(4);
   expect(r.questions.created).toBe(1);
   const pointOf = (text: string) =>
@@ -319,7 +302,8 @@ it('makes the import’s unresolved material points and keeps the questions for 
   expect(svc.questions('arkona').questions.map((q) => q.question)).toContain(asked.refs.$q);
   expect(svc.questions('arkona').questions.map((q) => q.question)).toContain(plain);
 
-  // Nothing needs a re-import, and a re-run makes nothing twice.
+  // Nothing needs a re-import, and a re-run makes nothing twice (over the snapshot the world was imported from).
+  const f = buildFixture({ specs: unresolvedSpecs() });
   const again = await runImport(svc, new BridgeReader(f.db), f.world, { wiki: 'arkona', guard: false });
   expect(again.points.created).toBe(0);
   expect(again.questions.created).toBe(0);

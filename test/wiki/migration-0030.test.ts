@@ -4,18 +4,16 @@
  * through as it was, and the maps arrive by the once-only passes (the `map` type, then the map import from the kept
  * snapshot), never by a re-import.
  */
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, it } from 'vitest';
 import { runMigrations } from '../../src/db/migrate.js';
-import { openDatabase } from '../../src/db/open.js';
-import { WIKI_APPLICATION_ID, wikiMigrationsDir } from '../../src/wiki/db.js';
-import { runImport } from '../../src/wiki/import/importer.js';
-import { BridgeReader } from '../../src/wiki/import/source.js';
+import { wikiMigrationsDir } from '../../src/wiki/db.js';
 import { importLkMaps } from '../../src/wiki/maps/lk-import.js';
 import { WikiService } from '../../src/wiki/service.js';
 import { MAP_TYPE_DEFINED, runUpgrades } from '../../src/wiki/upgrades.js';
+import { frozenDb, frozenImages } from './frozen/worlds.js';
 import { buildFixture, entryOf, PROJECT } from './import/fixture.js';
 import { mapSpecs, png } from './maps/map-world.js';
 
@@ -23,15 +21,12 @@ const dir = mkdtempSync(join(tmpdir(), 'wiki-0030-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 it('keeps an imported wiki as it was, and the maps arrive by the once-only passes', async () => {
-  const before = join(dir, 'before');
-  mkdirSync(before);
-  for (const f of readdirSync(wikiMigrationsDir()).filter((f) => /^\d{4}_.*\.sql$/.test(f) && f < '0030'))
-    copyFileSync(join(wikiMigrationsDir(), f), join(before, f));
-  const db = openDatabase(join(dir, 'wiki.db'), { allowWiki: true });
-  db.pragma(`application_id = ${WIKI_APPLICATION_ID}`);
-  runMigrations(db, before);
+  // W7a.1 (ADR 0145): the map world as the import made it at schema 0028 (before 0030), frozen, with its images.
+  const db = frozenDb('before-0030', { path: join(dir, 'wiki.db') });
+  frozenImages('before-0030', join(dir, 'images'));
 
   const svc = new WikiService(db);
+  // The snapshot it was imported from: the map import's input.
   const bytes = { a: await png(1000, 500, 10), b: await png(2000, 1000, 200), c: await png(600, 600, 120) };
   const f = buildFixture({ specs: mapSpecs(bytes) });
   f.world.snapshots.length = 0;
@@ -41,11 +36,6 @@ it('keeps an imported wiki as it was, and the maps arrive by the once-only passe
     Date.UTC(2026, 11, 12),
     mapSpecs(bytes).map((s) => entryOf(f.world, s)),
   );
-  await runImport(svc, new BridgeReader(f.db), f.world, {
-    wiki: 'arkona',
-    guard: false,
-    imageDir: join(dir, 'images'),
-  });
   const snapshot = (t: string) => db.prepare(`SELECT * FROM ${t} ORDER BY 1`).all();
   const kept = ['entities', 'facts', 'documents', 'blocks', 'images', 'image_lk', 'revisions'].map((t) => [
     t,

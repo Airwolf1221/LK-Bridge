@@ -4,36 +4,25 @@
  * Every entity, fact and block comes through as it was, the timeline of an imported entity is drawn from its stored
  * facts, and a timeline can be saved over it, then reverted exactly. Nothing needs a re-import.
  */
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, it } from 'vitest';
 import { runMigrations } from '../../src/db/migrate.js';
-import { openDatabase } from '../../src/db/open.js';
-import { WIKI_APPLICATION_ID, wikiMigrationsDir } from '../../src/wiki/db.js';
-import { runImport } from '../../src/wiki/import/importer.js';
-import { BridgeReader } from '../../src/wiki/import/source.js';
+import { wikiMigrationsDir } from '../../src/wiki/db.js';
 import { readDate } from '../../src/wiki/reader.js';
 import { WikiService } from '../../src/wiki/service.js';
 import { timelineView } from '../../src/wiki/timeline.js';
 import { listTimelines, makeTimeline } from '../../src/wiki/timelines.js';
-import { buildFixture } from './import/fixture.js';
+import { frozenDb } from './frozen/worlds.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'wiki-0025-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-it('keeps an imported wiki as it was, adds the timelines’ tables, and draws and saves a timeline over it', async () => {
-  const before = join(dir, 'before');
-  mkdirSync(before);
-  for (const f of readdirSync(wikiMigrationsDir()).filter((f) => /^\d{4}_.*\.sql$/.test(f) && f < '0025'))
-    copyFileSync(join(wikiMigrationsDir(), f), join(before, f));
-  const db = openDatabase(join(dir, 'wiki.db'), { allowWiki: true });
-  db.pragma(`application_id = ${WIKI_APPLICATION_ID}`);
-  runMigrations(db, before);
-
+it('keeps an imported wiki as it was, adds the timelines’ tables, and draws and saves a timeline over it', () => {
+  // W7a.1 (ADR 0145): the fixture world as the import made it at this schema, frozen (before-0025).
+  const db = frozenDb('before-0025', { path: join(dir, 'wiki.db') });
   const svc = new WikiService(db);
-  const f = buildFixture();
-  await runImport(svc, new BridgeReader(f.db), f.world, { wiki: 'arkona', guard: false });
   const snapshot = (table: string) => db.prepare(`SELECT * FROM ${table} ORDER BY id`).all();
   const kept = Object.fromEntries(
     ['entities', 'facts', 'blocks', 'documents', 'revisions'].map((t) => [t, snapshot(t)]),

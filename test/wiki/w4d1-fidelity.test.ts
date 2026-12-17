@@ -23,13 +23,11 @@ import { DUPLICATE_REASON, resolveDuplicateFindings } from '../../src/wiki/check
 import type { BlockContent, Inline } from '../../src/wiki/content.js';
 import { describeDate, rangeOf, type DateSpec } from '../../src/wiki/dates.js';
 import { cleanTextDate, writtenDateSpec } from '../../src/wiki/import/dates.js';
-import { runImport } from '../../src/wiki/import/importer.js';
-import { BridgeReader } from '../../src/wiki/import/source.js';
 import { WikiService } from '../../src/wiki/service.js';
 import { startupPasses } from '../../src/wiki/startup.js';
 import { runUpgrades, SPANS_FROM_TIMELINE_RANGES, CONTESTS_RECALCULATED } from '../../src/wiki/upgrades.js';
 import { checkedWiki, freshWiki, WIKI } from './helpers.js';
-import { buildFixture } from './import/fixture.js';
+import { frozenWiki } from './frozen/worlds.js';
 
 const t = (text: string): Inline => ({ type: 'text', text });
 const p = (...content: Inline[]): BlockContent => ({ type: 'paragraph', content });
@@ -159,10 +157,8 @@ describe('1. spans', () => {
 });
 
 describe('1. the upgrade: the import’s timeline ranges become spans, on the imported fixture world', () => {
-  it('converts the bounded timeline dates the import stored, once, as one revertible import revision, with counts', async () => {
-    const f = buildFixture();
-    const svc = WikiService.open(':memory:', { liveChecks: true });
-    await runImport(svc, new BridgeReader(f.db), f.world, { wiki: WIKI });
+  it('converts the bounded timeline dates the import stored, once, as one revertible import revision, with counts', () => {
+    const svc = frozenWiki('fixture', { options: { liveChecks: true } });
     // As the import before W4d.1 stored it: The Red Ford's range as a bounded date (same positions), and no upgrades.
     const ford = svc.db
       .prepare<[], { id: number; uid: string; value_date: string; updated_rev: number }>(
