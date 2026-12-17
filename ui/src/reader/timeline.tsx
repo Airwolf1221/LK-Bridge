@@ -178,11 +178,17 @@ export function useAddressLanes(): LaneSpec[] | null {
   );
 }
 
-/** Changes the timeline's parameters in the address, keeping the rest (the reader's date among them). */
+/**
+ * Changes the timeline's parameters in the address, keeping the rest (the reader's date among them). A write that
+ * comes after the page has moved on (the range written once the view settles, after a save opened the saved
+ * timeline) is dropped: it would take the reader back to the page it left.
+ */
 function useSetAddress() {
   const { path, navigate } = useRoute();
   return useCallback(
     (set: (q: URLSearchParams) => void, replace = false) => {
+      const at = window.location.pathname;
+      if ((at.startsWith(BASE) ? at.slice(BASE.length) : at).replace(/\/+$/, '') !== path) return;
       const q = new URLSearchParams(window.location.search);
       set(q);
       const s = q.toString();
