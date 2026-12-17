@@ -90,12 +90,18 @@ const inline: fc.Arbitrary<Inline> = fc.oneof(
         entity: fc.constantFrom(...Object.keys(ENTITIES)),
         words: fc.oneof(text, fc.constant('Shenxia'), fc.constant('Mehrana al-Azraq')),
         follow: fc.option(fc.boolean(), { nil: undefined }),
+        // W4h (ADR 0147, FB-064): a mention carries the marks its words were written in.
+        marks: fc.subarray(
+          MARKS.filter((x) => x !== 'code'),
+          { maxLength: 3 },
+        ),
       })
       .map((m) => ({
         type: 'mention' as const,
         entity: m.entity,
         words: m.words,
         ...(m.follow !== undefined ? { follow: m.follow } : {}),
+        ...(m.marks.length ? { marks: m.marks } : {}),
       })),
   },
   {

@@ -11,6 +11,7 @@ import { SameEvents } from './checks/same-event.js';
 import { Answers, TO_CARRY_OUT } from './answers.js';
 import { recheckFindings, resolveDuplicateFindings } from './checks/recheck.js';
 import { mentionSyntaxFound } from './checks/live.js';
+import { mentionMarksRepair } from './mention-marks.js';
 import { overlapFindings, singleFieldFacts, undatedOverlapText } from './checks/overlaps.js';
 import { yearDate } from './import/dates.js';
 import { anchorTextIn, withoutAnchorText } from './content.js';
@@ -903,6 +904,125 @@ export const W4H_CHECKS_RECHECK: Upgrade = {
   },
 };
 
+/** W4h (ADR 0147): who the mention-marks repair is by. */
+export const MARKS_REPAIR_AUTHOR = 'bridge (w4h-mention-marks-repaired)';
+
+/**
+ * W4h.2 (ADR 0147, FB-064): the bold (or italic, or any mark) that names-with-blocks revisions took off the words they
+ * linked, put back exactly where the block still reads as that revision left it: one housekeeping revision per wiki, by
+ * the bridge, on Review and revertible. Blocks changed since (or changed by the revision in more than its links) are
+ * listed, not touched.
+ */
+export const MENTION_MARKS_REPAIRED: Upgrade = {
+  name: 'w4h-mention-marks-repaired',
+  words:
+    'marks that names-with-blocks revisions took off linked words put back (one housekeeping revision; blocks changed since listed)',
+  run(svc) {
+    const t0 = performance.now();
+    const wikis = svc.db
+      .prepare<[], { id: number; slug: string }>('SELECT id, slug FROM wikis ORDER BY id')
+      .all();
+    let revisions = 0;
+    let blocks = 0;
+    let mentions = 0;
+    let made = 0;
+    const notExact: string[] = [];
+    for (const w of wikis) {
+      const r = mentionMarksRepair(svc, w.id);
+      revisions += r.revisions;
+      notExact.push(...r.notExact);
+      if (!r.repairs.length) continue;
+      svc.edit(
+        w.slug,
+        {
+          author: MARKS_REPAIR_AUTHOR,
+          housekeeping: true,
+          summary: `Marks put back on names linked in place (W4h, ADR 0147, FB-064): ${r.repairs.length} block${r.repairs.length === 1 ? '' : 's'}, as before ${[...new Set(r.repairs.flatMap((x) => x.revisions))].join(', ')}`,
+        },
+        r.repairs.map((x) => ({ op: 'edit_block' as const, block: x.block, content: x.content })),
+      );
+      made++;
+      blocks += r.repairs.length;
+      mentions += r.repairs.reduce((n, x) => n + x.mentions, 0);
+    }
+    return {
+      wikis: wikis.length,
+      revisions,
+      blocks,
+      mentions,
+      repairRevisions: made,
+      notExact,
+      ms: Math.round(performance.now() - t0),
+    };
+  },
+};
+
+/**
+ * W4h.2 (ADR 0147, FB-062): a question still open whose asking revision was reverted before W4h (when a revert left
+ * questions alone) is withdrawn now, by that revert: recorded as one of the revert's side effects, so reverting the revert
+ * opens it again, as for a revert made after W4h. A revision counts as reverted while a revert of it stands (one not
+ * itself reverted). Answered questions are left alone.
+ */
+export const QUESTIONS_WITHDRAWN: Upgrade = {
+  name: 'w4h-questions-withdrawn',
+  words: 'open questions whose asking revision had been reverted withdrawn by that revert',
+  run(svc) {
+    const t0 = performance.now();
+    const db = svc.db;
+    const revertsOf = db.prepare<[number, number], { id: number; applied_at: number | null }>(
+      `SELECT r.id, r.applied_at FROM revisions r
+        WHERE r.state IN ('applied', 'verified')
+          AND (r.reverts = ? OR r.id IN (SELECT revision_id FROM revert_targets WHERE target_id = ?))
+        ORDER BY r.id`,
+    );
+    const standing = new Map<number, { id: number; applied_at: number | null } | null>();
+    /** The revert of a revision that stands (not itself reverted), or null. */
+    const standingRevert = (id: number, depth = 0): { id: number; applied_at: number | null } | null => {
+      if (standing.has(id)) return standing.get(id)!;
+      let out: { id: number; applied_at: number | null } | null = null;
+      if (depth < 50) for (const r of revertsOf.all(id, id)) if (!standingRevert(r.id, depth + 1)) out = r;
+      standing.set(id, out);
+      return out;
+    };
+    const asked = db
+      .prepare<[], { id: number; uid: string; created_rev: number }>(
+        `SELECT q.id, q.uid, q.created_rev FROM questions q
+          WHERE q.kind = 'open' AND q.state = 'open' AND q.created_rev IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM question_withdrawals qw WHERE qw.question_id = q.id)
+          ORDER BY q.id`,
+      )
+      .all();
+    const nextSeq = db.prepare<[number], { n: number | null }>(
+      'SELECT MAX(seq) AS n FROM side_effects WHERE revision_id = ?',
+    );
+    const withdrawn: string[] = [];
+    for (const q of asked) {
+      const by = standingRevert(q.created_rev);
+      if (!by) continue;
+      const when = by.applied_at ?? Date.now();
+      const doStmt = {
+        sql: 'INSERT INTO question_withdrawals (question_id, revision_id, withdrawn_at) VALUES (?, ?, ?)',
+        params: [q.id, by.id, when],
+      };
+      const undoStmt = { sql: 'DELETE FROM question_withdrawals WHERE question_id = ?', params: [q.id] };
+      db.prepare(doStmt.sql).run(...doStmt.params);
+      db.prepare('INSERT INTO side_effects (revision_id, seq, do_stmt, undo_stmt) VALUES (?, ?, ?, ?)').run(
+        by.id,
+        (nextSeq.get(by.id)?.n ?? 0) + 1,
+        JSON.stringify(doStmt),
+        JSON.stringify(undoStmt),
+      );
+      withdrawn.push(q.uid);
+    }
+    return {
+      checked: asked.length,
+      withdrawn: withdrawn.length,
+      questions: withdrawn,
+      ms: Math.round(performance.now() - t0),
+    };
+  },
+};
+
 export const UPGRADES: Upgrade[] = [
   SPANS_FROM_TIMELINE_RANGES,
   CONTESTS_RECALCULATED,
@@ -929,6 +1049,8 @@ export const UPGRADES: Upgrade[] = [
   SAME_EVENT_OCCASIONS,
   ANSWERS_CARRIED_OUT,
   W4H_CHECKS_RECHECK,
+  MENTION_MARKS_REPAIRED,
+  QUESTIONS_WITHDRAWN,
 ];
 
 /** Runs each upgrade the file has not had yet, in order, each in its own transaction; returns those run now. */

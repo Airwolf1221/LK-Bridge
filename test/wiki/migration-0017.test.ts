@@ -297,9 +297,13 @@ it('makes the import’s unresolved material points and keeps the questions for 
   expect(svc.points('arkona', { state: 'open' }).points.map((p) => p.text)).toContain(ITEMS[0]);
   svc.revert('arkona', undo, { author: 'owner' });
   expect(svc.store.point(kept.point).state).toBe('settled');
-  // The agent's revision reverts as before: its fact goes, its question stays for the owner.
-  svc.revert('arkona', asked.revision, { author: 'owner' });
-  expect(svc.questions('arkona').questions.map((q) => q.question)).toContain(asked.refs.$q);
+  // The agent's revision reverts: its fact goes, and (W4h, ADR 0147, FB-062) the open question it asked is withdrawn,
+  // kept in history with the revert; the other question stays for the owner.
+  const withdrew = svc.revert('arkona', asked.revision, { author: 'owner' }).revision;
+  expect(svc.questions('arkona').questions.map((q) => q.question)).not.toContain(asked.refs.$q);
+  expect(
+    svc.questions('arkona', { state: 'all' }).questions.find((q) => q.question === asked.refs.$q)?.withdrawn,
+  ).toMatchObject({ revision: withdrew });
   expect(svc.questions('arkona').questions.map((q) => q.question)).toContain(plain);
 
   // Nothing needs a re-import, and a re-run makes nothing twice (over the snapshot the world was imported from).

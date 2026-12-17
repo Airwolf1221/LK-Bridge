@@ -23,6 +23,8 @@ import {
   type UndatedContext,
 } from './asof.js';
 import { LifeSpans } from './checks/live.js';
+import { pronounsAt } from './pronouns.js';
+import { foldTypography } from './checks/names.js';
 import {
   datePointSchema,
   dateSpecSchema,
@@ -62,6 +64,7 @@ import {
   type StoreOptions,
   type WikiDocumentKind,
   type WikiRow,
+  NOT_WITHDRAWN,
 } from './store.js';
 import type { BlockContent } from './content.js';
 import { planEdit, type EditPlan } from './edit.js';
@@ -256,11 +259,14 @@ export interface ChronologyView {
   readonly undated: { readonly count: number; readonly names: readonly string[] };
 }
 
+/**
+ * A name compared as the service compares display names (case, accents and typographic variants ignored, punctuation
+ * kept). W4h (ADR 0147, FB-058): it folds through `foldTypography`, the one fold `normName` in checks/names.ts uses too.
+ */
 const normName = (s: string) =>
-  s
+  foldTypography(s)
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[–—]/g, '-')
     .replace(/\s+/g, ' ')
     .toLowerCase()
     .trim();
@@ -374,6 +380,8 @@ export interface QuestionView {
    * carried_out with its revisions, or nothing_to_change with the reason), who recorded it and when.
    */
   readonly carryOut?: AnswerOutcome;
+  /** W4h (ADR 0147, FB-062): withdrawn by reverting the revision that asked it (that revert, and when). */
+  readonly withdrawn?: { readonly revision: string; readonly at: number };
 }
 
 /**
@@ -597,9 +605,14 @@ export class WikiService {
     w: WikiRow,
     name: string,
   ): { hits: { uid: string; name: string }[]; tier: number; others: { uid: string; name: string }[] } {
-    const q = ftsPhrase(name);
-    if (!q) return { hits: [], tier: -1, others: [] };
-    const norm = (s: string) => s.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+    // W4h (ADR 0147, FB-058): the name as written and folded (“Ak’thar”, “Akʼthar” and “Ak'thar” are one name), each
+    // compared by `normName`, the one fold every name lookup shares.
+    const phrases = [...new Set([ftsPhrase(name), ftsPhrase(foldTypography(name))])].filter(
+      (x): x is string => x !== null,
+    );
+    if (!phrases.length) return { hits: [], tier: -1, others: [] };
+    const q = phrases.join(' OR ');
+    const norm = normName;
     const rows = this.db
       .prepare<
         [string, number],
@@ -1235,6 +1248,39 @@ export class WikiService {
     };
   }
 
+  /**
+   * W4h (ADR 0147, FB-063): a person's pronouns as of a date (the same rule for wiki_entity and the reader's header).
+   * Recorded at the date (a life's own, else the preferred life's, else the latest life's with one): those. When none of
+   * its lives holds at the date and one has ended before it, the pronouns of the last life to end, as they stood at
+   * its end, marked `from: 'last life'`. Otherwise null: none recorded.
+   */
+  pronounsAsOf(
+    at: AsOf,
+    preferredLife?: string,
+  ): { value: string | null; from?: 'last life'; life?: string } {
+    const value = pronounsAt(at, preferredLife);
+    if (value) return { value };
+    const e = this.store.entity(at.entity.uid);
+    const lives = e.person_id !== null ? [e] : at.incarnations.map((l) => this.store.entity(l.uid));
+    if (!lives.length) return { value: null };
+    const spans = new LifeSpans(this.store, e.wiki_id);
+    const ended: { life: EntityRow; end: Range }[] = [];
+    for (const l of lives) {
+      const x = spans.existence(l.id);
+      const end = x?.end?.range;
+      // A life that may hold at the date (not known to have ended before it) keeps “none recorded”.
+      if (!end || end.hi > at.date.lo) return { value: null };
+      ended.push({ life: l, end });
+    }
+    const last = ended.sort((a, b) => b.end.hi - a.end.hi || b.life.ordinal! - a.life.ordinal!)[0]!;
+    const ctx = this.undatedContext(e.wiki_id);
+    const facts = this.factsAt(last.life.id, last.end, describer(this.store, e.wiki_id), false, ctx).filter(
+      (f) => f.property === 'pronouns' && typeof f.value === 'string',
+    );
+    const f = facts.find((x) => x.truth === 'true') ?? facts[0];
+    return f ? { value: f.value as string, from: 'last life', life: last.life.uid } : { value: null };
+  }
+
   /** W2b (amendment E): the dated events an entity or its lives took part in, overlapping a query range. */
   private eventsWithin(
     entityId: number,
@@ -1429,8 +1475,9 @@ export class WikiService {
     const say = describer(this.store, w.id);
     const facts = this.db
       .prepare<[string, number, number], FactRow>(
-        `SELECT f.* FROM facts_fts JOIN facts f ON f.id = facts_fts.rowid
-          WHERE facts_fts MATCH ? AND f.wiki_id = ? AND f.deleted = 0 ORDER BY rank LIMIT ?`,
+        // W4h (ADR 0147, FB-065): a deleted or merged entity's facts are not live (merged is deleted, redirected).
+        `SELECT f.* FROM facts_fts JOIN facts f ON f.id = facts_fts.rowid JOIN entities e ON e.id = f.subject_id
+          WHERE facts_fts MATCH ? AND f.wiki_id = ? AND f.deleted = 0 AND e.deleted = 0 ORDER BY rank LIMIT ?`,
       )
       .all(q, w.id, o.stubs === false ? limit * 5 : limit)
       .map((f) => ({ f, stub: this.isStub(f.subject_id) }))
@@ -1843,7 +1890,9 @@ export class WikiService {
     const w = this.wiki(wiki);
     return this.db
       .prepare<[number], { id: number; uid: string; kind: string; text: string }>(
-        "SELECT id, uid, kind, text FROM questions WHERE wiki_id = ? AND state = 'open' AND became_point IS NULL ORDER BY id",
+        // W4h (ADR 0147, FB-062): a withdrawn question is not open.
+        `SELECT id, uid, kind, text FROM questions q WHERE wiki_id = ? AND state = 'open' AND became_point IS NULL
+           AND NOT EXISTS (SELECT 1 FROM question_withdrawals qw WHERE qw.question_id = q.id) ORDER BY id`,
       )
       .all(w.id)
       .map((q) => ({
@@ -1885,7 +1934,7 @@ export class WikiService {
     const queue = state === 'to_carry_out';
     const where = queue
       ? ` AND ${TO_CARRY_OUT}${o.answeredBefore !== undefined ? ' AND q.answered_at < ?' : ''}`
-      : `${state === 'all' ? '' : ' AND q.state = ?'} AND q.became_point IS NULL${o.uid !== undefined ? ' AND q.uid = ?' : ''}`;
+      : `${state === 'all' ? '' : ' AND q.state = ?'} AND q.became_point IS NULL${state === 'open' ? ` AND ${NOT_WITHDRAWN}` : ''}${o.uid !== undefined ? ' AND q.uid = ?' : ''}`;
     const params: (string | number)[] = queue
       ? [w.id, ...(o.answeredBefore !== undefined ? [o.answeredBefore] : [])]
       : [w.id, ...(state === 'all' ? [] : [state]), ...(o.uid !== undefined ? [o.uid] : [])];
@@ -1912,14 +1961,18 @@ export class WikiService {
           point: string | null;
           point_text: string | null;
           point_state: PointView['state'] | null;
+          withdrawn_by: string | null;
+          withdrawn_at: number | null;
         }
       >(
         `SELECT q.id, q.uid, q.kind, q.text, q.details, q.state, q.answer, q.answered_at, q.created_at,
-                r.uid AS ruling, v.author, p.uid AS point, p.text AS point_text, p.state AS point_state
+                r.uid AS ruling, v.author, p.uid AS point, p.text AS point_text, p.state AS point_state,
+                wr.uid AS withdrawn_by, qw.withdrawn_at
            FROM questions q LEFT JOIN rulings r ON r.id = q.ruling_id LEFT JOIN revisions v ON v.id = q.created_rev
                 LEFT JOIN points p ON p.id = q.point_id
+                LEFT JOIN question_withdrawals qw ON qw.question_id = q.id LEFT JOIN revisions wr ON wr.id = qw.revision_id
           WHERE q.wiki_id = ?${where}
-          ORDER BY ${queue ? 'q.answered_at, q.id' : "q.state = 'open' DESC, COALESCE(q.answered_at, q.created_at) DESC, q.id DESC"} LIMIT ? OFFSET ?`,
+          ORDER BY ${queue ? 'q.answered_at, q.id' : "q.state = 'open' AND qw.question_id IS NULL DESC, COALESCE(q.answered_at, q.created_at) DESC, q.id DESC"} LIMIT ? OFFSET ?`,
       )
       .all(...params, Math.min(Math.max(1, o.limit ?? 50), 200), Math.max(0, o.offset ?? 0));
     const items = this.db.prepare<
@@ -1950,6 +2003,7 @@ export class WikiService {
           ...(q.ruling ? { ruling: q.ruling } : {}),
           ...(q.point ? { point: { uid: q.point, text: q.point_text!, state: q.point_state! } } : {}),
           ...(carryOut ? { carryOut } : {}),
+          ...(q.withdrawn_by ? { withdrawn: { revision: q.withdrawn_by, at: q.withdrawn_at! } } : {}),
         };
       }),
     };
@@ -2057,7 +2111,8 @@ export class WikiService {
        UNION SELECT 'fact', id FROM facts WHERE point_id = ? AND deleted = 0`,
     );
     const questions = this.db.prepare<[number], { uid: string; text: string; state: string }>(
-      "SELECT uid, text, state FROM questions WHERE point_id = ? AND became_point IS NULL ORDER BY state = 'open' DESC, id",
+      `SELECT uid, text, state FROM questions q WHERE point_id = ? AND became_point IS NULL AND ${NOT_WITHDRAWN}
+        ORDER BY state = 'open' DESC, id`,
     );
     // W4e (ADR 0132): a point keeps a block of a retired document among its items; that block is listed as retired.
     const retiredBlock = this.db.prepare<[number], { n: number }>(
@@ -2114,11 +2169,19 @@ export class WikiService {
   ): ApplyResult & { ruling?: string } {
     const w = this.wiki(wiki);
     const q = this.db
-      .prepare<[string, number], { id: number; state: string; kind: string }>(
-        'SELECT id, state, kind FROM questions WHERE uid = ? AND wiki_id = ? AND became_point IS NULL',
+      .prepare<[string, number], { id: number; state: string; kind: string; withdrawn: string | null }>(
+        `SELECT id, state, kind, (SELECT r.uid FROM question_withdrawals qw JOIN revisions r ON r.id = qw.revision_id
+                                   WHERE qw.question_id = questions.id) AS withdrawn
+           FROM questions WHERE uid = ? AND wiki_id = ? AND became_point IS NULL`,
       )
       .get(question, w.id);
     if (!q) throw new WikiError('NOT_FOUND', `No question ${question}.`);
+    // W4h (ADR 0147, FB-062): a withdrawn question takes no answer.
+    if (q.withdrawn)
+      throw new WikiError(
+        'REVISION_STATE',
+        `Question ${question} was withdrawn by ${q.withdrawn} (the revision that asked it was reverted).`,
+      );
     if (q.state !== 'open')
       throw new WikiError('REVISION_STATE', `Question ${question} is already answered.`);
     const answer = o.answer.trim();
@@ -3133,7 +3196,8 @@ export class WikiService {
           .get(id)!.n;
         const qs = this.db
           .prepare<[number], { n: number }>(
-            "SELECT COUNT(*) AS n FROM question_items i JOIN questions q ON q.id = i.question_id WHERE i.item_kind = 'entity' AND i.item_id = ? AND q.state = 'open' AND q.became_point IS NULL",
+            "SELECT COUNT(*) AS n FROM question_items i JOIN questions q ON q.id = i.question_id WHERE i.item_kind = 'entity' AND i.item_id = ? AND q.state = 'open' AND q.became_point IS NULL AND " +
+              NOT_WITHDRAWN,
           )
           .get(id)!.n;
         const withs = [
@@ -3153,6 +3217,15 @@ export class WikiService {
     if (r.questions.length)
       parts.push(
         `left ${r.questions.length} question${r.questions.length === 1 ? '' : 's'} where later work changed the same thing${r.questions.some((q) => q.later?.length) ? ` (in the way: ${[...new Set(r.questions.flatMap((q) => q.later ?? []))].join(', ')})` : ''}`,
+      );
+    // W4h (ADR 0147, FB-062): the questions the reverted revision asked.
+    if (r.withdrawn?.length)
+      parts.push(
+        `withdrew ${r.withdrawn.length === 1 ? 'the question' : `${r.withdrawn.length} questions`} it asked (${r.withdrawn.join(', ')})`,
+      );
+    if (r.notWithdrawn?.length)
+      parts.push(
+        `kept ${r.notWithdrawn.map((q) => q.question).join(', ')}, which the owner has answered (a new question can correct it)`,
       );
     return parts.length
       ? `Reverting ${r.reverted}: ${parts.join('; ')}.`

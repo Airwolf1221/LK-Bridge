@@ -203,6 +203,12 @@ export interface WikiRow {
   readonly present: string | null;
 }
 
+/**
+ * W4h (ADR 0147, FB-062): a question (aliased `q`) not withdrawn. A question is withdrawn by reverting the revision that
+ * asked it while it was open (migration 0029); it is then on no open list.
+ */
+export const NOT_WITHDRAWN = 'NOT EXISTS (SELECT 1 FROM question_withdrawals qw WHERE qw.question_id = q.id)';
+
 export interface EntityRow {
   readonly id: number;
   readonly uid: string;

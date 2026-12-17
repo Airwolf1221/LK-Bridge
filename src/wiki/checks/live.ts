@@ -22,17 +22,27 @@
 import { judgeInterval } from '../asof.js';
 import { describeDate, POS_MAX, POS_MIN, type DateSpec, type Range } from '../dates.js';
 import { cleanTextDate } from '../import/dates.js';
-import { mapRuns, referencesOf, runsOf, type BlockContent, type Inline } from '../content.js';
+import {
+  mapRuns,
+  MARKS,
+  referencesOf,
+  runsOf,
+  type BlockContent,
+  type Inline,
+  type MentionMark,
+} from '../content.js';
 import { WikiError, type BlockState, type FactRow, type ItemKind, type WikiStore } from '../store.js';
 import { RETIRED_FINDING_REASON, type Found, type FindingKind } from './findings.js';
 import { nameOrder } from '../name-order.js';
 import {
   bareName,
+  foldTypography,
   NameDictionary,
   nameContext,
   namesIn,
   normName,
   stripPossessive,
+  TYPOGRAPHIC_CLASS,
   type NameContext,
   type NameHit,
   type NamedEntity,
@@ -627,6 +637,7 @@ export function vocabulary(
       .prepare<[number, string], { value_text: string; entity: number | null }>(
         `SELECT DISTINCT COALESCE(f.value_text, v.display_name) AS value_text, f.value_entity AS entity
            FROM facts f LEFT JOIN entities v ON v.id = f.value_entity
+           JOIN entities s ON s.id = f.subject_id AND s.deleted = 0
           WHERE f.wiki_id = ? AND f.property = ? AND f.deleted = 0 AND COALESCE(f.value_text, v.display_name) IS NOT NULL`,
       )
       .all(wikiId, property)) {
@@ -2086,12 +2097,15 @@ export function linkNames(
 ): BlockContent {
   const names = [...links.keys()].sort((a, b) => b.length - a.length);
   if (!names.length) return content;
-  // W4d.2 (BR-017): a name matches written with a possessive inside it or without, either apostrophe.
+  // W4d.2 (BR-017): a name matches written with a possessive inside it or without, either apostrophe. W4h (ADR 0147,
+  // FB-058): any apostrophe, dash or space of the typographic fold matches any other; the prose keeps its own.
+  const APOS = TYPOGRAPHIC_CLASS["'"]!;
   const esc = (s: string) =>
-    s
+    foldTypography(s)
       .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-      .replace(/['’]/g, "['’]")
-      .replace(/ /g, "(?:['’]s)?\\s+");
+      .replace(/'/g, APOS)
+      .replace(/-/g, TYPOGRAPHIC_CLASS['-']!)
+      .replace(/ /g, `(?:${APOS}s)?\\s+`);
   const re = new RegExp(`(?<![\\p{L}\\p{N}])(?:${names.map(esc).join('|')})(?![\\p{L}\\p{N}])`, 'gu');
   type Text = Extract<Inline, { type: 'text' }>;
   /** A stretch of plain text inlines (no link): a name may cross their marks (“Mehrana **al-Khalid**”). */
@@ -2122,7 +2136,13 @@ export function linkNames(
       const to = key ? links.get(key) : undefined;
       if (!to) continue;
       out.push(...slice(last, m.index));
-      out.push({ type: 'mention', entity: to.entity, words: m[0] });
+      // W4h (ADR 0147, FB-064): the mention carries the marks every one of its words had (“**Mehrana al-Azraq**”,
+      // the start of a bold run, a whole one); the run's other words keep theirs.
+      const pieces = slice(m.index, m.index + m[0].length) as Text[];
+      const marks = MARKS.filter(
+        (k): k is MentionMark => k !== 'code' && pieces.every((x) => (x.marks ?? []).includes(k)),
+      );
+      out.push({ type: 'mention', entity: to.entity, words: m[0], ...(marks.length ? { marks } : {}) });
       last = m.index + m[0].length;
     }
     if (last === 0) return parts;
