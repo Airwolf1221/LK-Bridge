@@ -29,7 +29,7 @@ The owner's decisions of 17 December 2026:
 ### 0. FB-057: a name once
 
 `namesAsOf` listed a name twice for a person with lives (the person's and a life's). Each distinct name is listed once,
-case ignored, with the strongest truth any copy has (true, then possibly, unresolved, contested) and that copy's reason
+case ignored, with the strongest truth any copy has (true, then contested, unresolved, possibly: `NAME_TRUTH_RANK`) and that copy's reason
 (`distinctNames`, `src/wiki/asof.ts`), in `wiki_as_of`, `wiki_entity` and the reader's “Also, at this date”.
 
 ### 1. Lanes and rows (`src/wiki/timeline.ts`, `src/wiki/timeline-lanes.ts`)
