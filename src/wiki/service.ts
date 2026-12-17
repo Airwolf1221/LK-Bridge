@@ -41,7 +41,8 @@ import { wikiChanged } from './events.js';
 import { localRefs, Revisions, type ApplyResult, type Authorship, type Op } from './revisions.js';
 import { operationWords, type OpNamer } from './op-words.js';
 import { Findings, type FindingKind, type FindingRow } from './checks/findings.js';
-import { DIFFERENT_EVENTS, sameEventFindings } from './checks/same-event.js';
+import { Answers, TO_CARRY_OUT, type AnswerOutcome } from './answers.js';
+import { DIFFERENT_EVENTS, reconcileSameEvents } from './checks/same-event.js';
 import {
   WikiError,
   WikiStore,
@@ -317,6 +318,20 @@ export interface FindingView {
   readonly reason?: string;
   /** W5b.2 (ADR 0141): a pair resolved as different events, still remembered: who said so, and when (the owner may reopen). */
   readonly different?: { readonly by: string; readonly at: number };
+  /**
+   * W5b.3 (ADR 0144): an occasion (a day's events joined by a participant in common): every event with its date and
+   * participants, how many pairs within it are to decide, and the pairs within it raised for similar names.
+   */
+  readonly occasion?: {
+    readonly events: readonly {
+      readonly uid: string;
+      readonly name: string;
+      readonly date: string;
+      readonly participants: readonly string[];
+    }[];
+    readonly pairs: number;
+    readonly similar: readonly (readonly [string, string])[];
+  };
   readonly createdAt: number;
 }
 
@@ -337,6 +352,11 @@ export interface QuestionView {
   readonly ruling?: string;
   /** W4c.6 (ADR 0127): the unresolved point it asks about. */
   readonly point?: { readonly uid: string; readonly text: string; readonly state: PointView['state'] };
+  /**
+   * W5b.3 (ADR 0144): an answer the owner gave, and whether it has been carried out into the wiki (to_carry_out,
+   * carried_out with its revisions, or nothing_to_change with the reason), who recorded it and when.
+   */
+  readonly carryOut?: AnswerOutcome;
 }
 
 /**
@@ -1804,13 +1824,27 @@ export class WikiService {
    */
   questions(
     wiki: string,
-    o: { state?: 'open' | 'answered' | 'all'; offset?: number; limit?: number } = {},
+    o: {
+      state?: 'open' | 'answered' | 'all' | 'to_carry_out';
+      /** W5b.3 (ADR 0144), to_carry_out: only the answers given before this time (ms). */
+      answeredBefore?: number;
+      /** Only this question (by uid). */
+      uid?: string;
+      offset?: number;
+      limit?: number;
+    } = {},
   ): { total: number; questions: QuestionView[] } {
     const w = this.wiki(wiki);
     const state = o.state ?? 'open';
     // W4c.6 (ADR 0127): the import's questions that became unresolved points are not questions.
-    const where = `${state === 'all' ? '' : ' AND q.state = ?'} AND q.became_point IS NULL`;
-    const params: (string | number)[] = state === 'all' ? [w.id] : [w.id, state];
+    // W5b.3 (ADR 0144): to_carry_out is the queue of answers not yet carried out, oldest first.
+    const queue = state === 'to_carry_out';
+    const where = queue
+      ? ` AND ${TO_CARRY_OUT}${o.answeredBefore !== undefined ? ' AND q.answered_at < ?' : ''}`
+      : `${state === 'all' ? '' : ' AND q.state = ?'} AND q.became_point IS NULL${o.uid !== undefined ? ' AND q.uid = ?' : ''}`;
+    const params: (string | number)[] = queue
+      ? [w.id, ...(o.answeredBefore !== undefined ? [o.answeredBefore] : [])]
+      : [w.id, ...(state === 'all' ? [] : [state]), ...(o.uid !== undefined ? [o.uid] : [])];
     const total = this.db
       .prepare<(string | number)[], { n: number }>(
         `SELECT COUNT(*) AS n FROM questions q WHERE q.wiki_id = ?${where}`,
@@ -1841,7 +1875,7 @@ export class WikiService {
            FROM questions q LEFT JOIN rulings r ON r.id = q.ruling_id LEFT JOIN revisions v ON v.id = q.created_rev
                 LEFT JOIN points p ON p.id = q.point_id
           WHERE q.wiki_id = ?${where}
-          ORDER BY q.state = 'open' DESC, COALESCE(q.answered_at, q.created_at) DESC, q.id DESC LIMIT ? OFFSET ?`,
+          ORDER BY ${queue ? 'q.answered_at, q.id' : "q.state = 'open' DESC, COALESCE(q.answered_at, q.created_at) DESC, q.id DESC"} LIMIT ? OFFSET ?`,
       )
       .all(...params, Math.min(Math.max(1, o.limit ?? 50), 200), Math.max(0, o.offset ?? 0));
     const items = this.db.prepare<
@@ -1851,10 +1885,12 @@ export class WikiService {
       `SELECT item_kind, item_id FROM question_items WHERE question_id = ?
        UNION SELECT 'fact', f.id FROM facts f JOIN questions q2 ON q2.point_id = f.point_id WHERE q2.id = ? AND f.deleted = 0`,
     );
+    const answers = new Answers(this.store);
     return {
       total,
       questions: rows.map((q) => {
         const d = JSON.parse(q.details) as { sides?: string[]; context?: string };
+        const carryOut = q.state === 'answered' ? answers.outcomeOfId(q.id) : undefined;
         return {
           question: q.uid,
           kind: q.kind,
@@ -1869,9 +1905,50 @@ export class WikiService {
           ...(q.answered_at !== null ? { answeredAt: q.answered_at } : {}),
           ...(q.ruling ? { ruling: q.ruling } : {}),
           ...(q.point ? { point: { uid: q.point, text: q.point_text!, state: q.point_state! } } : {}),
+          ...(carryOut ? { carryOut } : {}),
         };
       }),
     };
+  }
+
+  /**
+   * W5b.3 (ADR 0144): an agent records that an answer has been carried out (with the revisions that did it) or that
+   * there is nothing to change (with the reason). Not a revision: a record about canon, which the owner can set back.
+   */
+  markAnswer(
+    wiki: string,
+    question: string,
+    o: {
+      outcome: 'carried_out' | 'nothing_to_change';
+      revisions?: readonly string[];
+      reason?: string;
+      author?: string;
+    },
+  ): QuestionView {
+    const w = this.wiki(wiki);
+    new Answers(this.store).mark(w.id, question, {
+      outcome: o.outcome,
+      revisions: o.revisions ?? [],
+      ...(o.reason !== undefined ? { reason: o.reason } : {}),
+      author: o.author ?? 'mcp',
+    });
+    wikiChanged({ wiki, change: 'question' });
+    return this.questionView(wiki, question);
+  }
+
+  /** W5b.3 (ADR 0144): the owner sets an answer back to carry out (on the Questions page). */
+  answerToCarryOut(wiki: string, question: string): QuestionView {
+    const w = this.wiki(wiki);
+    new Answers(this.store).setBack(w.id, question);
+    wikiChanged({ wiki, change: 'question' });
+    return this.questionView(wiki, question);
+  }
+
+  /** One question as the questions list shows it. */
+  private questionView(wiki: string, question: string): QuestionView {
+    const found = this.questions(wiki, { state: 'all', uid: question }).questions[0];
+    if (!found) throw new WikiError('NOT_FOUND', `No question ${question}.`);
+    return found;
   }
 
   /**
@@ -2563,6 +2640,7 @@ export class WikiService {
     const e = f.entity_id !== null ? this.store.entity(f.entity_id) : null;
     const resolvedBy = f.state === 'resolved' ? revUid(f.closed_rev) : null;
     const different = f.state === 'resolved' ? new Findings(this.store).different(f) : null;
+    const occasion = occasionOf(f);
     return {
       finding: f.uid,
       kind: f.kind,
@@ -2580,6 +2658,7 @@ export class WikiService {
         ? { reason: f.reason }
         : {}),
       ...(different ? { different: { by: different.author, at: different.at } } : {}),
+      ...(occasion ? { occasion } : {}),
       createdAt: f.created_at,
     };
   }
@@ -2596,6 +2675,7 @@ export class WikiService {
       revision?: string;
       state?: 'open' | 'resolved' | 'dismissed' | 'all';
       different?: boolean;
+      group?: 'pairs' | 'occasions';
       offset?: number;
       limit?: number;
     } = {},
@@ -2609,6 +2689,7 @@ export class WikiService {
       ...(revision !== undefined ? { revision } : {}),
       ...(o.state ? { state: o.state } : {}),
       ...(o.different ? { different: true } : {}),
+      ...(o.group ? { group: o.group } : {}),
       ...(o.offset !== undefined ? { offset: o.offset } : {}),
       ...(o.limit !== undefined ? { limit: o.limit } : {}),
     });
@@ -2646,7 +2727,9 @@ export class WikiService {
       if (!DIFFERENT_EVENTS.test(reason.trim()))
         throw new WikiError(
           'INVALID',
-          `Finding ${finding} pairs two events that may be one. If they are, merge them (wiki_merge): the finding closes on its own. If they are not, resolve it with the reason “different events: …”, saying how they differ.`,
+          occasionOf(fr)
+            ? `Finding ${finding} is an occasion: events of one day with a participant in common. Merge any that are one event (wiki_merge): the occasion follows. Then resolve the rest with the reason “different events: …”, saying in a sentence what the occasion was and why its events differ.`
+            : `Finding ${finding} pairs two events that may be one. If they are, merge them (wiki_merge): the finding closes on its own. If they are not, resolve it with the reason “different events: …”, saying how they differ.`,
         );
       const out = this.findingView(new Findings(this.store).resolveDifferent(w.id, finding, reason, author));
       wikiChanged({ wiki, change: 'finding' });
@@ -2695,8 +2778,7 @@ export class WikiService {
         const e = this.db.prepare<[string], { id: number }>('SELECT id FROM entities WHERE uid = ?').get(u);
         return e ? [e.id] : [];
       });
-      const same = sameEventFindings(this.store, w.id, events);
-      findings.reconcile(w.id, null, { kinds: ['same_event'], items: same.examined }, same.found);
+      reconcileSameEvents(this.store, w.id, null, events);
       return findings.finding(finding);
     })();
     wikiChanged({ wiki, change: 'finding' });
@@ -3123,3 +3205,28 @@ function ftsPhrase(text: string): string | null {
 }
 
 export { POS_MAX, POS_MIN };
+
+/** W5b.3 (ADR 0144): an occasion's events and pairs, from its finding's details (undefined: not an occasion). */
+function occasionOf(f: FindingRow): FindingView['occasion'] {
+  if (f.kind !== 'same_event') return undefined;
+  const d = JSON.parse(f.details) as {
+    occasion?: boolean;
+    events?: string[];
+    names?: string[];
+    dates?: string[];
+    participants?: string[][];
+    pairs?: unknown[];
+    similar?: [string, string][];
+  };
+  if (!d.occasion) return undefined;
+  return {
+    events: (d.events ?? []).map((uid, i) => ({
+      uid,
+      name: d.names?.[i] ?? uid,
+      date: d.dates?.[i] ?? '',
+      participants: d.participants?.[i] ?? [],
+    })),
+    pairs: d.pairs?.length ?? 0,
+    similar: d.similar ?? [],
+  };
+}

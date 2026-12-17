@@ -95,7 +95,7 @@ import { isHousekeeping } from './wording.js';
 import { wikiChanged } from './events.js';
 import { stillCompeting } from './contests.js';
 import { overlapFindings, overlapsOf, type Overlap } from './checks/overlaps.js';
-import { eventsChanged, sameEventFindings } from './checks/same-event.js';
+import { eventsChanged, reconcileSameEvents } from './checks/same-event.js';
 import { between, spread } from './order.js';
 import { Findings, type FindingRow } from './checks/findings.js';
 import {
@@ -1424,13 +1424,8 @@ export class Revisions {
     // their open findings pair them with. Reconciled on its own: its scope is each event examined, whole.
     const events = eventsChanged(this.store, changed);
     if (events.size) {
-      const same = sameEventFindings(this.store, rev.wiki_id, events);
-      const r = new Findings(this.store).reconcile(
-        rev.wiki_id,
-        rev.id,
-        { kinds: ['same_event'], items: same.examined },
-        same.found,
-      );
+      // W5b.3 (ADR 0144): the participant-only matches as occasions, one finding each.
+      const r = reconcileSameEvents(this.store, rev.wiki_id, rev.id, events);
       return {
         raised: [...rec.raised, ...r.raised],
         again: [...rec.again, ...r.again],

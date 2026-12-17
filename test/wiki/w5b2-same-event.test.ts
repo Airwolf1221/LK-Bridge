@@ -111,8 +111,9 @@ describe('same_event: likely duplicate events', () => {
     event(svc, 'Manasteel forged', 'Azaakh 24th, 1A 34238');
     event(svc, 'Manasteel lost', 'Azaakh 24th, 1A 34238');
     expect(pairs(svc)).toEqual(['Kumiko’s first sermon | The Night of Lanterns']);
+    // W5b.3 (ADR 0144): a participant-only match is an occasion, here of two events.
     const f = open(svc)[0]!;
-    expect(f.text).toMatch(/the same date, and a participant in common/);
+    expect(f.text).toMatch(/^An occasion: 2 events on Kumikas 1st, 1A 1 that share a participant/);
   });
 
   it('names a point on a span’s first or last date its likely start or end; one in its middle is not', () => {
@@ -295,13 +296,22 @@ describe('same_event: likely duplicate events', () => {
     event(svc, 'Coronation', '1A 3');
     event(svc, 'Kumiko names the rivers', '1A 5', [kumiko]);
     event(svc, 'Kumiko walks the coast', '1A 5', [kumiko]);
-    const live = svc.db
-      .prepare<[], { key: string }>(
-        "SELECT key FROM findings WHERE kind = 'same_event' AND state = 'open' ORDER BY key",
-      )
-      .all();
-    // Vokrac's two; three on Kumikas 1st, each two sharing Kumiko and the day; the siege's end; the coronations.
-    expect(live.length).toBe(6);
+    // W5b.3 (ADR 0144): an occasion's key is its own, so the two are compared by what they hold.
+    const held = () =>
+      svc.db
+        .prepare<[], { key: string; details: string }>(
+          "SELECT key, details FROM findings WHERE kind = 'same_event' AND state = 'open'",
+        )
+        .all()
+        .map((r) => {
+          const d = JSON.parse(r.details) as { occasion?: boolean; events: string[] };
+          return d.occasion ? `occasion:${[...d.events].sort().join(':')}` : r.key;
+        })
+        .sort();
+    const live = held();
+    // Vokrac's two; the occasion of three on Kumikas 1st, sharing Kumiko and the day; the siege's end; the coronations.
+    expect(live.length).toBe(4);
+    expect(live.filter((k) => k.startsWith('occasion:'))).toHaveLength(1);
     svc.db
       .prepare(
         "DELETE FROM finding_revisions WHERE finding_id IN (SELECT id FROM findings WHERE kind = 'same_event')",
@@ -309,13 +319,7 @@ describe('same_event: likely duplicate events', () => {
       .run();
     svc.db.prepare("DELETE FROM findings WHERE kind = 'same_event'").run();
     runUpgrades(svc, [STORED_SAME_EVENTS]);
-    expect(
-      svc.db
-        .prepare<[], { key: string }>(
-          "SELECT key FROM findings WHERE kind = 'same_event' AND state = 'open' ORDER BY key",
-        )
-        .all(),
-    ).toEqual(live);
+    expect(held()).toEqual(live);
   });
 
   it('the agents’ guide has the sweep’s topic, within the limit', () => {

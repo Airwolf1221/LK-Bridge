@@ -1,0 +1,159 @@
+// @vitest-environment jsdom
+/**
+ * W5b.3 (ADR 0144) in the dashboard: the Wiki Questions page shows whether each answer has been carried out (to carry
+ * out; carried out, with links to its revisions; nothing to change, with the reason) and sets one back; Review's
+ * Different events list shows an occasion as one line with its events.
+ */
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it } from 'vitest';
+import type { Call } from './helpers';
+import { baseRoutes, installApi, renderApp, useDom } from './helpers';
+
+useDom();
+
+const NOW = Date.now();
+
+const answered = (question: string, carryOut: Record<string, unknown>) => ({
+  question,
+  kind: 'open',
+  text: `Question ${question}?`,
+  items: [],
+  state: 'answered',
+  askedBy: 'mcp:Claude desktop/writer',
+  createdAt: NOW - 600_000,
+  answer: `Answer to ${question}.`,
+  answeredAt: NOW - 300_000,
+  carryOut,
+});
+
+const questions = [
+  answered('q_1', { state: 'to_carry_out' }),
+  answered('q_2', {
+    state: 'carried_out',
+    revisions: ['r_a', 'r_b'],
+    by: 'mcp:Claude Code/nightly',
+    at: NOW - 60_000,
+  }),
+  answered('q_3', {
+    state: 'nothing_to_change',
+    reason: 'Her page already says so.',
+    by: 'mcp:Claude Code/nightly',
+    at: NOW - 60_000,
+  }),
+];
+
+const routes = () => ({
+  ...baseRoutes(),
+  'GET /wiki/questions': (c: Call) => {
+    const answeredOnly = new URLSearchParams(c.query).get('state') === 'answered';
+    return answeredOnly
+      ? { slug: 'baisheng', writable: true, total: 3, questions }
+      : { slug: 'baisheng', writable: true, total: 0, questions: [] };
+  },
+  'POST /wiki/questions/q_2/to-carry-out': {
+    question: { ...questions[1], carryOut: { state: 'to_carry_out' } },
+    message:
+      'Set back to carry out: agents find q_2 in the queue again (wiki_open_questions state to_carry_out).',
+  },
+});
+
+const item = (uid: string) => within(document.querySelector<HTMLElement>(`li[data-question="${uid}"]`)!);
+
+describe('the Wiki Questions page: answers carried out (W5b.3)', () => {
+  it('shows each answer’s state, links its revisions, and sets one back', async () => {
+    const api = installApi(routes());
+    const user = userEvent.setup();
+    renderApp('/ui/wiki-questions');
+    await screen.findByTestId('answered');
+    const states = [...document.querySelectorAll<HTMLElement>('[data-testid="carry-out"]')].map(
+      (e) => e.dataset.state,
+    );
+    expect(states).toEqual(['to_carry_out', 'carried_out', 'nothing_to_change']);
+    expect(item('q_1').getByText('to carry out')).toBeInTheDocument();
+    expect(item('q_1').queryByRole('button', { name: /back to carry out/ })).toBeNull();
+    expect(item('q_2').getByText('carried out')).toBeInTheDocument();
+    expect(item('q_2').getByRole('link', { name: 'r_a' })).toHaveAttribute(
+      'href',
+      expect.stringMatching(/\/review\?revision=r_a$/),
+    );
+    expect(item('q_2').getByRole('link', { name: 'r_b' })).toBeInTheDocument();
+    expect(item('q_3').getByText('nothing to change')).toBeInTheDocument();
+    expect(item('q_3').getByText(/Her page already says so/)).toBeInTheDocument();
+    await user.click(item('q_2').getByRole('button', { name: 'Set q_2 back to carry out' }));
+    await waitFor(() => expect(api.find('POST', '/wiki/questions/q_2/to-carry-out')).toHaveLength(1));
+    await waitFor(() =>
+      expect(screen.getByTestId('questions-status')).toHaveTextContent('in the queue again'),
+    );
+  });
+});
+
+describe('Review’s different events: an occasion as one line (W5b.3)', () => {
+  it('lists the occasion with its events, and reopens it', async () => {
+    const occasion = {
+      finding: 'fi_7',
+      kind: 'same_event',
+      state: 'resolved',
+      text: 'An occasion: 3 events on Jehet 13th, 4A 424 that share a participant…',
+      entity: 'e_1',
+      entityName: 'Fangyi is crowned',
+      item: null,
+      raisedBy: 'r_1',
+      reason: 'different events: Fangyi’s coronation day, each pledge its own ceremony',
+      different: { by: 'mcp:Claude Code/nightly', at: NOW - 60_000 },
+      occasion: {
+        events: [
+          { uid: 'e_1', name: 'Fangyi is crowned', date: 'Jehet 13th, 4A 424', participants: ['Fangyi'] },
+          {
+            uid: 'e_2',
+            name: 'The Lotus Guard swears fealty',
+            date: 'Jehet 13th, 4A 424',
+            participants: ['Fangyi'],
+          },
+          {
+            uid: 'e_3',
+            name: 'Envoys of Kurogane arrive',
+            date: 'Jehet 13th, 4A 424',
+            participants: ['Fangyi'],
+          },
+        ],
+        pairs: 3,
+        similar: [],
+      },
+      createdAt: NOW - 3_600_000,
+    };
+    const api = installApi({
+      ...baseRoutes(),
+      'GET /wiki/review': {
+        slug: 'baisheng',
+        writable: true,
+        mode: 'primary',
+        total: 0,
+        offset: 0,
+        counts: { unreviewed: 0, matching: 0, unreviewedMatching: 0 },
+        markAll: { count: 0, fingerprint: 'fp' },
+        facets: { authors: [] },
+        entity: null,
+        items: [],
+        openQuestions: 0,
+      },
+      'GET /wiki/revisions': { questions: [] },
+      'GET /wiki/findings': (c: Call) =>
+        c.query.includes('different=1') ? { total: 1, findings: [occasion] } : { total: 0, findings: [] },
+      'POST /wiki/findings/fi_7/reopen': {
+        message: 'Reopened fi_7: the occasion’s 3 events are listed again.',
+      },
+    });
+    const user = userEvent.setup();
+    renderApp('/ui/review');
+    const list = within(await screen.findByTestId('different-events'));
+    expect(
+      list.getByText(
+        /An occasion of 3 events on Jehet 13th, 4A 424: “Fangyi is crowned”; “The Lotus Guard swears fealty”; “Envoys of Kurogane arrive”/,
+      ),
+    ).toBeInTheDocument();
+    expect(document.querySelector('li[data-finding="fi_7"]')).toHaveAttribute('data-occasion', '3');
+    await user.click(list.getByRole('button', { name: 'Reopen fi_7' }));
+    await waitFor(() => expect(api.find('POST', '/wiki/findings/fi_7/reopen')).toHaveLength(1));
+  });
+});

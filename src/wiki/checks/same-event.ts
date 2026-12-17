@@ -22,7 +22,7 @@
 import { describer } from '../asof.js';
 import { rangeOf, type DateSpec, type Range } from '../dates.js';
 import type { WikiStore } from '../store.js';
-import type { Found } from './findings.js';
+import { Findings, type Found, type Reconciled } from './findings.js';
 import type { Changed } from './live.js';
 
 /** The reason an agent resolves a `same_event` finding with, when the two are different events. */
@@ -121,8 +121,84 @@ interface Pair {
 const overlaps = (a: Range, b: Range) => a.lo < b.hi && b.lo < a.hi;
 const within = (p: Range, r: Range) => p.lo >= r.lo && p.hi <= r.hi;
 
+/** A pair's key: `same_event:<uid>:<uid>`, in uid order (a pair finding's, and a pair found different). */
+const pairKey = (a: { uid: string }, b: { uid: string }) =>
+  a.uid < b.uid ? `same_event:${a.uid}:${b.uid}` : `same_event:${b.uid}:${a.uid}`;
+
+/** W5b.3 (ADR 0144): a stored occasion, as matched to the groups found now. */
+interface OccasionRow {
+  readonly id: number;
+  readonly key: string;
+  readonly state: 'open' | 'dismissed';
+  readonly details: string;
+}
+
+/**
+ * W5b.3 (ADR 0144): the participant-only links among events (`adj`, each with the date of its event that matched),
+ * and the participant-only pairs already decided (found different, or dismissed).
+ */
+interface Graph {
+  readonly adj: Map<number, Map<number, When>>;
+  /** Each linked event's date that matched (the first link's), as its occasion tells it. */
+  readonly at: Map<number, When>;
+  readonly decided: [number, number][];
+}
+
+const newGraph = (): Graph => ({
+  adj: new Map<number, Map<number, When>>(),
+  at: new Map<number, When>(),
+  decided: [],
+});
+
+function link(g: Graph, a: Ev, b: Ev, p: Pair): void {
+  const side = (x: Ev, y: Ev, w: When) => {
+    let m = g.adj.get(x.id);
+    if (!m) g.adj.set(x.id, (m = new Map<number, When>()));
+    m.set(y.id, w);
+    if (!g.at.has(x.id)) g.at.set(x.id, w);
+  };
+  side(a, b, p.at[0]);
+  side(b, a, p.at[1]);
+}
+
+/** The connected groups of a graph's links, each in event order, the groups in the order of their first event. */
+function components(g: Graph): number[][] {
+  const seen = new Set<number>();
+  const out: number[][] = [];
+  for (const start of [...g.adj.keys()].sort((x, y) => x - y)) {
+    if (seen.has(start)) continue;
+    const group: number[] = [];
+    const stack = [start];
+    seen.add(start);
+    while (stack.length) {
+      const id = stack.pop()!;
+      group.push(id);
+      for (const o of g.adj.get(id)?.keys() ?? [])
+        if (!seen.has(o)) {
+          seen.add(o);
+          stack.push(o);
+        }
+    }
+    out.push(group.sort((x, y) => x - y));
+  }
+  return out;
+}
+
+const uniquePairs = (xs: readonly [number, number][]): [number, number][] => {
+  const m = new Map<string, [number, number]>();
+  for (const [x, y] of xs) {
+    const p: [number, number] = x < y ? [x, y] : [y, x];
+    m.set(`${p[0]}:${p[1]}`, p);
+  }
+  return [...m.values()];
+};
+
 export class SameEvents {
   private readonly cache = new Map<number, Ev | null>();
+  private raw: { a: Ev; b: Ev; p: Pair }[] | null = null;
+  /** Pair keys never raised again: found different (same_event_distinct) or dismissed by the owner. */
+  private excluded: Set<string> | null = null;
+  private readonly excludedOne = new Map<string, boolean>();
   private readonly say;
   constructor(
     private readonly store: WikiStore,
@@ -261,6 +337,12 @@ export class SameEvents {
    * looked for only where one can be: names with two words in common (or the same name), and days shared exactly.
    */
   allPairs(): Found[] {
+    return this.allRaw().map((r) => this.found(r.a, r.b, r.p));
+  }
+
+  /** The pairs of allPairs, unwritten: both events and why. */
+  private allRaw(): { a: Ev; b: Ev; p: Pair }[] {
+    if (this.raw) return this.raw;
     const db = this.db;
     const evs = new Map<number, { uid: string; name: string; dates: When[]; people: Set<number> }>();
     for (const e of db
@@ -324,12 +406,12 @@ export class SameEvents {
         for (const k of new Set(e.dates.filter((d) => d.date.kind === 'exact').map((d) => `${d.lo}:${d.hi}`)))
           add(byDay, k, e);
     }
-    const out = new Map<string, Found>();
+    const out = new Map<string, { a: Ev; b: Ev; p: Pair }>();
     const consider = (a: Ev, b: Ev) => {
-      const key = a.uid < b.uid ? `${a.uid}:${b.uid}` : `${b.uid}:${a.uid}`;
+      const key = pairKey(a, b);
       if (out.has(key)) return;
       const p = this.pairOf(a, b);
-      if (p) out.set(key, this.found(a, b, p));
+      if (p) out.set(key, { a, b, p });
     };
     for (const a of all) {
       const shared = new Map<number, number>();
@@ -339,7 +421,35 @@ export class SameEvents {
     }
     for (const xs of [...byPlain.values(), ...byDay.values()])
       for (let i = 0; i < xs.length; i++) for (let j = i + 1; j < xs.length; j++) consider(xs[i]!, xs[j]!);
-    return [...out.values()];
+    this.raw = [...out.values()];
+    return this.raw;
+  }
+
+  /**
+   * W5b.3 (ADR 0144): every finding the live check would raise over the whole wiki, read at once (the once-only
+   * passes): the pairs by name (and a span's likely start or end) as pairs, and the participant-only matches as
+   * occasions, each keeping the key of the stored occasion it continues.
+   */
+  allFindings(): { pairs: Found[]; occasions: Found[]; joined: Map<string, string> } {
+    const raw = this.allRaw();
+    this.loadExcluded();
+    const g = newGraph();
+    const pairs: Found[] = [];
+    for (const { a, b, p } of raw) {
+      if (p.why !== 'date and participant') {
+        pairs.push(this.found(a, b, p));
+        continue;
+      }
+      if (this.isExcluded(pairKey(a, b))) g.decided.push([a.id, b.id]);
+      else link(g, a, b, p);
+    }
+    const existing = this.db
+      .prepare<[number], OccasionRow>(
+        `SELECT id, key, state, details FROM findings WHERE wiki_id = ? AND kind = 'same_event'
+            AND state IN ('open', 'dismissed') AND json_extract(details, '$.occasion') = 1`,
+      )
+      .all(this.wikiId);
+    return { pairs, ...this.occasionsOf(g, existing) };
   }
 
   /** The dated events read so far (after allPairs: every dated event of the wiki). */
@@ -349,18 +459,196 @@ export class SameEvents {
     return n;
   }
 
-  /** Every likely pair one event is in. */
-  pairsOf(id: number): Found[] {
+  /**
+   * W5b.3 (ADR 0144): what one event matches: its pairs by name (or a span's likely start or end), raised as pairs, and
+   * its participant-only matches (the same day, a participant in common, names unalike), the links of an occasion.
+   * A participant-only match found different or dismissed is no link: it only counts as decided.
+   */
+  matchesOf(id: number): { pairs: Found[]; links: { a: Ev; b: Ev; p: Pair }[]; decided: { a: Ev; b: Ev }[] } {
     const a = this.event(id);
-    if (!a) return [];
-    const out: Found[] = [];
+    const out = {
+      pairs: [] as Found[],
+      links: [] as { a: Ev; b: Ev; p: Pair }[],
+      decided: [] as { a: Ev; b: Ev }[],
+    };
+    if (!a) return out;
     for (const other of this.candidates(a)) {
       const b = this.event(other);
       if (!b) continue;
       const p = this.pairOf(a, b);
-      if (p) out.push(this.found(a, b, p));
+      if (!p) continue;
+      if (p.why !== 'date and participant') out.pairs.push(this.found(a, b, p));
+      else if (this.isExcluded(pairKey(a, b))) out.decided.push({ a, b });
+      else out.links.push({ a, b, p });
     }
     return out;
+  }
+
+  /** Every pair key found different or dismissed, read at once (the passes). */
+  loadExcluded(): void {
+    if (this.excluded) return;
+    this.excluded = new Set(
+      this.db
+        .prepare<[number, number], { key: string }>(
+          `SELECT key FROM same_event_distinct WHERE wiki_id = ?
+           UNION SELECT key FROM finding_dismissals WHERE wiki_id = ? AND key LIKE 'same_event:%'`,
+        )
+        .all(this.wikiId, this.wikiId)
+        .map((r) => r.key),
+    );
+  }
+
+  isExcluded(key: string): boolean {
+    if (this.excluded) return this.excluded.has(key);
+    let x = this.excludedOne.get(key);
+    if (x === undefined) {
+      x =
+        this.db
+          .prepare<[number, string, number, string], { n: number }>(
+            `SELECT 1 AS n FROM same_event_distinct WHERE wiki_id = ? AND key = ?
+             UNION ALL SELECT 1 AS n FROM finding_dismissals WHERE wiki_id = ? AND key = ? LIMIT 1`,
+          )
+          .get(this.wikiId, key, this.wikiId, key) !== undefined;
+      this.excludedOne.set(key, x);
+    }
+    return x;
+  }
+
+  /** The stored occasions (open, or dismissed by the owner) that hold any of these events. */
+  occasionsHolding(uids: Iterable<string>): OccasionRow[] {
+    const q = this.db.prepare<[number, string], OccasionRow>(
+      `SELECT id, key, state, details FROM findings WHERE wiki_id = ? AND kind = 'same_event'
+          AND state IN ('open', 'dismissed') AND instr(details, ?) > 0`,
+    );
+    const out = new Map<number, OccasionRow>();
+    for (const u of uids)
+      for (const r of q.all(this.wikiId, `"${u}"`))
+        if ((JSON.parse(r.details) as { occasion?: boolean }).occasion) out.set(r.id, r);
+    return [...out.values()];
+  }
+
+  /**
+   * The occasions a graph of participant-only links forms (its connected groups), each keyed as the stored occasion
+   * it continues: an occasion keeps its key while it lasts, through events joining, merged or taken out. Two stored
+   * occasions now one group: the older keeps its key, and the other is `joined` into it (closed, saying so). A group
+   * split in two: the part holding most of the occasion keeps the key; the other is a new occasion.
+   */
+  occasionsOf(
+    g: Graph,
+    existing: readonly OccasionRow[],
+  ): { occasions: Found[]; joined: Map<string, string> } {
+    const groups = components(g);
+    const uidsOf = groups.map((c) => new Set(c.map((id) => this.cache.get(id)!.uid)));
+    const keys: (string | undefined)[] = groups.map(() => undefined);
+    const joined = new Map<string, string>();
+    const later: [number, string][] = [];
+    const order = [...existing].sort((x, y) =>
+      x.state === y.state ? x.id - y.id : x.state === 'open' ? -1 : 1,
+    );
+    for (const f of order) {
+      const events = (JSON.parse(f.details) as { events?: string[] }).events ?? [];
+      let best = -1;
+      let bestN = 0;
+      let taken = -1;
+      uidsOf.forEach((u, i) => {
+        const n = events.filter((e) => u.has(e)).length;
+        if (!n) return;
+        if (keys[i] === undefined) {
+          if (n > bestN) {
+            best = i;
+            bestN = n;
+          }
+        } else if (taken < 0) taken = i;
+      });
+      if (best >= 0) keys[best] = f.key;
+      else if (taken >= 0 && f.state === 'open') later.push([taken, f.key]);
+    }
+    for (const [i, key] of later) joined.set(key, keys[i]!);
+    const occasions = groups.map((c, i) =>
+      this.occasion(c, g, (keys[i] ??= `same_event:occasion:${this.store.uid('fi')}`)),
+    );
+    return { occasions, joined };
+  }
+
+  /** One occasion's finding: every event with its date and participants, the pairs to decide, and those by name. */
+  private occasion(ids: readonly number[], g: Graph, key: string): Found {
+    const members = [...ids].sort((x, y) => x - y).map((id) => this.cache.get(id)!);
+    const inside = new Set(ids);
+    const owner = members[0]!;
+    const person = this.db.prepare<[number], { display_name: string }>(
+      'SELECT display_name FROM entities WHERE id = ?',
+    );
+    const peopleNames = new Map<number, string>();
+    const nameOf = (p: number) => {
+      let n = peopleNames.get(p);
+      if (n === undefined) {
+        n = person.get(p)?.display_name ?? String(p);
+        peopleNames.set(p, n);
+      }
+      return n;
+    };
+    const pairs: [string, string][] = [];
+    const shared = new Map<number, Set<number>>();
+    for (const e of members)
+      for (const [o] of g.adj.get(e.id) ?? []) {
+        if (o <= e.id) continue;
+        const other = this.cache.get(o)!;
+        pairs.push(e.uid < other.uid ? [e.uid, other.uid] : [other.uid, e.uid]);
+        for (const p of e.people)
+          if (other.people.has(p))
+            for (const x of [e.id, o]) (shared.get(x) ?? shared.set(x, new Set()).get(x)!).add(p);
+      }
+    pairs.sort((x, y) => (x[0] === y[0] ? (x[1] < y[1] ? -1 : 1) : x[0] < y[0] ? -1 : 1));
+    const dates = members.map((e) => this.say.date(g.at.get(e.id)!.date));
+    const participants = members.map((e) =>
+      [...(shared.get(e.id) ?? []), ...[...e.people].filter((p) => !shared.get(e.id)?.has(p))].map(nameOf),
+    );
+    // The pairs within it raised for similar names (its events share a day, so names alone make a pair).
+    const similar: [Ev, Ev][] = [];
+    for (let i = 0; i < members.length; i++)
+      for (let j = i + 1; j < members.length; j++) {
+        const [x, y] = [members[i]!, members[j]!];
+        if (!similarNames(x.words, y.words, x.plain, y.plain) || this.isExcluded(pairKey(x, y))) continue;
+        if (this.pairOf(x, y)?.why === 'names') similar.push(x.uid < y.uid ? [x, y] : [y, x]);
+      }
+    const decided = uniquePairs(g.decided.filter(([x, y]) => inside.has(x) && inside.has(y))).length;
+    const oneDay = new Set(dates).size === 1;
+    const list = members
+      .map((e, i) => {
+        const who = participants[i]!.length ? `with ${participants[i]!.join(', ')}` : '';
+        const inner = [oneDay ? '' : dates[i]!, who].filter((x) => x !== '').join('; ');
+        return `“${e.name}”${inner ? ` (${inner})` : ''}`;
+      })
+      .join('; ');
+    const text = [
+      `An occasion: ${members.length} events ${oneDay ? `on ${dates[0]} ` : 'on the same day '}that share a participant, where an event may be told twice: ${list}.`,
+      similar.length
+        ? `Also raised as pairs, for similar names: ${similar.map(([x, y]) => `“${x.name}” and “${y.name}”`).join('; ')}.`
+        : '',
+      decided
+        ? `${decided} other pair${decided === 1 ? '' : 's'} among them ${decided === 1 ? 'was' : 'were'} already found to be different events.`
+        : '',
+      'Read them together; merge any that are one event (wiki_merge); resolve the rest at once with the reason “different events: …”, saying what the occasion was.',
+    ]
+      .filter((x) => x !== '')
+      .join(' ');
+    return {
+      kind: 'same_event',
+      key,
+      entity: owner.id,
+      item: null,
+      text,
+      details: {
+        occasion: true,
+        events: members.map((e) => e.uid),
+        names: members.map((e) => e.name),
+        dates,
+        participants,
+        pairs,
+        similar: similar.map(([x, y]) => [x.uid, y.uid]),
+        ...(decided ? { decided } : {}),
+      },
+    };
   }
 
   private found(a: Ev, b: Ev, p: Pair): Found {
@@ -376,7 +664,7 @@ export class SameEvents {
       text = `${when(x)} and ${when(y)} may be one event (${p.why === 'names' ? 'similar names, and dates that can coincide' : 'the same date, and a participant in common'}). If they are, merge them (wiki_merge); if not, resolve this with the reason “different events: …”.`;
     return {
       kind: 'same_event',
-      key: `same_event:${x.uid}:${y.uid}`,
+      key: pairKey(x, y),
       entity: owner.id,
       item: null,
       text,
@@ -389,9 +677,14 @@ export class SameEvents {
     };
   }
 
-  /** The events of open `same_event` findings that name any of these events (so a change to one examines the pair). */
-  partnersOf(ids: Iterable<number>): Set<number> {
-    const out = new Set<number>();
+  /**
+   * The events of open `same_event` findings that name any of these events (so a change to one examines the pair):
+   * `full`, a pair's two and an occasion's own event (the one it stands on), whose findings are all checked again;
+   * `members`, an occasion's other events, followed only for its links (W5b.3, ADR 0144).
+   */
+  partnersOf(ids: Iterable<number>): { full: Set<number>; members: Set<number> } {
+    const full = new Set<number>();
+    const members = new Set<number>();
     const q = this.db.prepare<[number, string], { details: string; entity_id: number | null }>(
       `SELECT details, entity_id FROM findings WHERE wiki_id = ? AND kind = 'same_event' AND state = 'open'
           AND instr(details, ?) > 0`,
@@ -402,11 +695,42 @@ export class SameEvents {
       const u = uidOf.get(id)?.uid;
       if (!u) continue;
       for (const r of q.all(this.wikiId, `"${u}"`)) {
-        if (r.entity_id !== null) out.add(r.entity_id);
-        for (const x of (JSON.parse(r.details) as { events?: string[] }).events ?? []) {
+        if (r.entity_id !== null) full.add(r.entity_id);
+        const d = JSON.parse(r.details) as { events?: string[]; occasion?: boolean };
+        for (const x of d.events ?? []) {
           const e = idOf.get(x);
-          if (e) out.add(e.id);
+          if (e) (d.occasion ? members : full).add(e.id);
         }
+      }
+    }
+    for (const id of full) members.delete(id);
+    return { full, members };
+  }
+
+  /**
+   * W5b.3 (ADR 0144): one event's participant-only matches alone, read by its days (the events dated to exactly the
+   * same day): an occasion's other events are followed this way, without reading every event its dates overlap.
+   */
+  linksOf(id: number): { links: { a: Ev; b: Ev; p: Pair }[]; decided: { a: Ev; b: Ev }[] } {
+    const out = { links: [] as { a: Ev; b: Ev; p: Pair }[], decided: [] as { a: Ev; b: Ev }[] };
+    const a = this.event(id);
+    if (!a || !a.people.size) return out;
+    const q = this.db.prepare<[number, number, number, number], { id: number }>(
+      `SELECT DISTINCT subject_id AS id FROM facts WHERE wiki_id = ? AND property = 'date' AND deleted = 0
+          AND value_lo = ? AND value_hi = ? AND subject_id <> ?`,
+    );
+    const seen = new Set<number>();
+    for (const d of a.dates) {
+      if (d.date.kind !== 'exact') continue;
+      for (const r of q.all(this.wikiId, d.lo, d.hi, id)) {
+        if (seen.has(r.id)) continue;
+        seen.add(r.id);
+        const b = this.event(r.id);
+        if (!b) continue;
+        const p = this.pairOf(a, b);
+        if (!p || p.why !== 'date and participant') continue;
+        if (this.isExcluded(pairKey(a, b))) out.decided.push({ a, b });
+        else out.links.push({ a, b, p });
       }
     }
     return out;
@@ -441,22 +765,95 @@ export function eventsChanged(store: WikiStore, changed: readonly Changed[]): Se
 }
 
 /**
- * The `same_event` findings of the events given, and of the events their open findings pair them with: what reconcile
- * stores, and the scope it resolves in (every event examined, whole).
+ * The `same_event` findings of the events given, and of the events their open findings name (a pair's two, an
+ * occasion's every event): what reconcile stores, and the scope it resolves in (every event examined, whole).
+ *
+ * W5b.3 (ADR 0144): the participant-only matches are followed from event to event until the whole occasion is read
+ * (every event linked to it, by any chain), and each occasion is one finding; the pairs by name stay pairs. `joined`
+ * names each stored occasion now part of another (its key, and the key it joined).
  */
 export function sameEventFindings(
   store: WikiStore,
   wikiId: number,
   events: Iterable<number>,
-): { found: Found[]; examined: Set<string> } {
+): { found: Found[]; examined: Set<string>; joined: Map<string, string> } {
   const s = new SameEvents(store, wikiId);
-  const ids = new Set(events);
-  for (const p of s.partnersOf(ids)) ids.add(p);
+  const changed = new Set(events);
+  const partners = s.partnersOf(changed);
   const found: Found[] = [];
   const examined = new Set<string>();
-  for (const id of ids) {
-    examined.add(`entity:${id}`);
-    found.push(...s.pairsOf(id));
+  const g = newGraph();
+  // Read whole (every pair it is in, and its scope resolved): the events changed, a pair's partners and the event each
+  // occasion stands on. Followed by their links alone: an occasion's other events, and the events a link reaches.
+  const whole = new Set<number>();
+  const followed = new Set<number>();
+  const queue: [number, boolean][] = [
+    ...[...changed, ...partners.full].map((id): [number, boolean] => [id, true]),
+    ...[...partners.members].map((id): [number, boolean] => [id, false]),
+  ];
+  const take = (id: number, full: boolean) => {
+    const m = full ? s.matchesOf(id) : s.linksOf(id);
+    if (full) {
+      whole.add(id);
+      examined.add(`entity:${id}`);
+      found.push(...(m as ReturnType<SameEvents['matchesOf']>).pairs);
+    }
+    if (followed.has(id)) return;
+    followed.add(id);
+    for (const { a, b } of m.decided) g.decided.push([a.id, b.id]);
+    for (const { a, b, p } of m.links) {
+      link(g, a, b, p);
+      if (!followed.has(b.id)) queue.push([b.id, false]);
+    }
+  };
+  let existing: ReturnType<SameEvents['occasionsHolding']>;
+  for (;;) {
+    while (queue.length) {
+      const [id, full] = queue.pop()!;
+      if (full ? whole.has(id) : followed.has(id)) continue;
+      take(id, full);
+    }
+    // The stored occasions the groups continue: each one's own event is read whole, so the occasion is resolved there
+    // when it is found no more (and a new link it brings is followed).
+    existing = s.occasionsHolding([...g.adj.keys()].map((id) => s.event(id)!.uid));
+    const owners = store.db.prepare<[number], { entity_id: number | null }>(
+      'SELECT entity_id FROM findings WHERE id = ?',
+    );
+    for (const o of existing) {
+      const e = owners.get(o.id)?.entity_id;
+      if (e != null && !whole.has(e)) queue.push([e, true]);
+    }
+    if (!queue.length) break;
   }
-  return { found, examined };
+  const o = s.occasionsOf(g, existing);
+  found.push(...o.occasions);
+  return { found, examined, joined: o.joined };
+}
+
+/**
+ * W5b.3 (ADR 0144): checks the events given for likely duplicates and stores what it finds (`same_event` alone, over
+ * the events examined), for revision `rev` (null: the owner's reopen). A stored occasion now part of another is closed
+ * saying which (“joined into fi_…”).
+ */
+export function reconcileSameEvents(
+  store: WikiStore,
+  wikiId: number,
+  rev: number | null,
+  events: Iterable<number>,
+): Reconciled {
+  const same = sameEventFindings(store, wikiId, events);
+  const findings = new Findings(store);
+  const r = findings.reconcile(wikiId, rev, { kinds: ['same_event'], items: same.examined }, same.found);
+  if (same.joined.size) {
+    const uidOf = store.db.prepare<[number, string], { uid: string }>(
+      "SELECT uid FROM findings WHERE wiki_id = ? AND key = ? AND state = 'open'",
+    );
+    const say = store.db.prepare<[string, number]>('UPDATE findings SET reason = ? WHERE id = ?');
+    for (const f of r.resolved) {
+      const into = same.joined.get(f.key);
+      const u = into ? uidOf.get(wikiId, into)?.uid : undefined;
+      if (u) say.run(`joined into ${u}`, f.id);
+    }
+  }
+  return r;
 }

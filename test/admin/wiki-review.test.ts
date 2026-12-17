@@ -206,6 +206,81 @@ describe('the Wiki review routes', () => {
     expect(none.status).toBe(404);
   });
 
+  it('lists an occasion resolved as different events with its events, and reopens it from Review (W5b.3)', async () => {
+    // A day: an occasion needs dates written to the day.
+    const year = JSON.parse(
+      live.db
+        .prepare<[], { value_date: string }>(
+          `SELECT f.value_date FROM facts f JOIN entities e ON e.id = f.subject_id
+            WHERE e.display_name = 'Coronation of Ashar' AND f.property = 'date' AND f.deleted = 0`,
+        )
+        .get()!.value_date,
+    ) as { kind: string; year?: number };
+    const month = w.calendar(name).calendar.engine.definition.months[0]!.id;
+    const date = { kind: 'exact', year: year.year ?? 1, month, day: 1 };
+    const agent = { author: 'mcp:Claude desktop/writer' };
+    const tarek = w.entity(name, 'Tarek Voss').uid;
+    for (const n of ['The envoys kneel', 'Lanterns over the river', 'The amnesty proclaimed'])
+      w.edit(name, agent, [
+        { op: 'create_entity', ref: '$e', type: 'event', name: n, distinct: true },
+        { op: 'set_fact', subject: '$e', property: 'date', value: { date } },
+        { op: 'link', from: '$e', property: 'participant', to: tarek },
+      ]);
+    const open = await stack.get('/api/admin/wiki/findings?kind=same_event');
+    const occ = (open.json.findings as { finding: string; occasion?: { events: unknown[] } }[]).find(
+      (f) => f.occasion,
+    )!;
+    expect(occ.occasion!.events).toHaveLength(3);
+    w.resolveFinding(
+      name,
+      occ.finding,
+      'different events: the coronation’s three ceremonies',
+      [],
+      agent.author,
+    );
+    const listed = await stack.get('/api/admin/wiki/findings?state=resolved&different=1');
+    expect(listed.json.findings).toEqual([
+      expect.objectContaining({
+        finding: occ.finding,
+        occasion: expect.objectContaining({ pairs: 3, events: expect.any(Array) }),
+      }),
+    ]);
+    const r = await stack.post(`/api/admin/wiki/findings/${occ.finding}/reopen`, {});
+    expect(r.status, r.text).toBe(200);
+    expect(r.json.message).toBe(
+      `Reopened ${occ.finding}: the occasion’s 3 events are listed again, its pairs to decide anew.`,
+    );
+    expect((await stack.get('/api/admin/wiki/findings?state=resolved&different=1')).json.total).toBe(0);
+  });
+
+  it('shows whether each answer has been carried out, and the owner sets one back (W5b.3)', async () => {
+    const tarek = w.entity(name, 'Tarek Voss').uid;
+    const q = w.edit(name, { author: 'mcp:Claude desktop/writer' }, [
+      { op: 'open_question', ref: '$q', text: 'Is Tarek the younger?', items: [tarek] },
+    ]).refs.$q!;
+    w.answerQuestion(name, q, { answer: 'No.' });
+    const queue = await stack.get('/api/admin/wiki/questions?state=to_carry_out');
+    expect(queue.status, queue.text).toBe(200);
+    expect(queue.json.questions.map((x: { question: string }) => x.question)).toContain(q);
+    w.markAnswer(name, q, {
+      outcome: 'nothing_to_change',
+      reason: 'His page says the elder.',
+      author: 'mcp:a',
+    });
+    const answered = await stack.get('/api/admin/wiki/questions?state=answered');
+    expect(
+      answered.json.questions.find((x: { question: string }) => x.question === q).carryOut,
+    ).toMatchObject({
+      state: 'nothing_to_change',
+      reason: 'His page says the elder.',
+    });
+    const r = await stack.post(`/api/admin/wiki/questions/${q}/to-carry-out`, {});
+    expect(r.status, r.text).toBe(200);
+    expect(r.json.question.carryOut).toEqual({ state: 'to_carry_out' });
+    expect((await stack.post(`/api/admin/wiki/questions/${q}/to-carry-out`, {})).status).toBe(400);
+    expect((await stack.get('/api/admin/wiki/questions?state=nonsense')).status).toBe(400);
+  });
+
   it('lists the wiki’s questions and answers one, made a ruling in the owner’s words (W3b part 9)', async () => {
     const slug = name;
     const tarek = w.entity(slug, 'Tarek Voss').uid;

@@ -362,6 +362,8 @@ Acceptance criteria for every stage, measured at the 95th percentile on a seeded
 | W5b: a frame of pan or zoom, the whole wiki's lane (browser)     | under 16 ms  |
 | W5b.2: the likely-duplicate check for one changed event          | under 25 ms  |
 | W5b.2: the once-only pass over every stored event                | under 5 s    |
+| W5b.3: the duplicate check for one event, through its occasion   | under 25 ms  |
+| W5b.3: the pass regrouping stored pairs into occasions           | under 5 s    |
 | Cold start                                                       | under 10 s   |
 | Steady memory use                                                | under 1 GB   |
 

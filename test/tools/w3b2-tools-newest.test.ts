@@ -69,9 +69,22 @@ describe('the stage each tool arrived in', () => {
     }
   });
 
-  it('the newest are those of the latest stage: W5b.2’s; before them W5b.1’s timelines, W5a.3’s, W4f’s, W5a’s, W4e’s, W4d’s, W4c’s and W4b’s', () => {
-    // W5b.2 (ADR 0141): the timeline block, resolving a likely duplicate pair as different events, and its topic.
+  it('the newest are those of the latest stage: W5b.3’s; before them W5b.2’s, W5b.1’s timelines, W5a.3’s, W4f’s, W5a’s, W4e’s, W4d’s, W4c’s and W4b’s', () => {
+    // W5b.3 (ADR 0144): occasions listed apart, and the queue of answers to carry out with its mark.
     expect(newestOfAll(everyTool())).toEqual({
+      stage: 'W5b.3',
+      words: [
+        'wiki_findings’ group (same_event pairs or occasions) and an occasion’s resolve',
+        'wiki_open_questions’ to_carry_out queue (answeredBefore) and mark',
+      ],
+    });
+    // W5b.2 (ADR 0141): the timeline block, resolving a likely duplicate pair as different events, and its topic.
+    expect(
+      newestOfAll(
+        everyTool(),
+        LATER_OPTIONS.filter((o) => o.stage !== 'W5b.3'),
+      ),
+    ).toEqual({
       stage: 'W5b.2',
       words: [
         'wiki_edit’s timeline block (::timeline {…})',
@@ -83,7 +96,7 @@ describe('the stage each tool arrived in', () => {
     expect(
       newestOfAll(
         everyTool(),
-        LATER_OPTIONS.filter((o) => o.stage !== 'W5b.2'),
+        LATER_OPTIONS.filter((o) => o.stage !== 'W5b.2' && o.stage !== 'W5b.3'),
       ),
     ).toEqual({
       stage: 'W5b.1',
@@ -93,7 +106,7 @@ describe('the stage each tool arrived in', () => {
     expect(
       newestOfAll(
         beforeW5b(),
-        LATER_OPTIONS.filter((o) => o.stage !== 'W5b.1' && o.stage !== 'W5b.2'),
+        LATER_OPTIONS.filter((o) => o.stage !== 'W5b.1' && o.stage !== 'W5b.2' && o.stage !== 'W5b.3'),
       ),
     ).toEqual({
       stage: 'W5a.3',
@@ -108,7 +121,9 @@ describe('the stage each tool arrived in', () => {
     expect(
       newestOfAll(
         beforeW5b(),
-        LATER_OPTIONS.filter((o) => o.stage !== 'W5a.3' && o.stage !== 'W5b.1' && o.stage !== 'W5b.2'),
+        LATER_OPTIONS.filter(
+          (o) => o.stage !== 'W5a.3' && o.stage !== 'W5b.1' && o.stage !== 'W5b.2' && o.stage !== 'W5b.3',
+        ),
       ),
     ).toEqual({
       stage: 'W4f',
@@ -123,7 +138,12 @@ describe('the stage each tool arrived in', () => {
       newestOfAll(
         beforeW4f(),
         LATER_OPTIONS.filter(
-          (o) => o.stage !== 'W4f' && o.stage !== 'W5a.3' && o.stage !== 'W5b.1' && o.stage !== 'W5b.2',
+          (o) =>
+            o.stage !== 'W4f' &&
+            o.stage !== 'W5a.3' &&
+            o.stage !== 'W5b.1' &&
+            o.stage !== 'W5b.2' &&
+            o.stage !== 'W5b.3',
         ),
       ),
     ).toEqual({
@@ -147,7 +167,8 @@ describe('the stage each tool arrived in', () => {
             o.stage !== 'W4f' &&
             o.stage !== 'W5a.3' &&
             o.stage !== 'W5b.1' &&
-            o.stage !== 'W5b.2',
+            o.stage !== 'W5b.2' &&
+            o.stage !== 'W5b.3',
         ),
       ),
     ).toEqual({
@@ -164,7 +185,8 @@ describe('the stage each tool arrived in', () => {
             o.stage !== 'W4f' &&
             o.stage !== 'W5a.3' &&
             o.stage !== 'W5b.1' &&
-            o.stage !== 'W5b.2',
+            o.stage !== 'W5b.2' &&
+            o.stage !== 'W5b.3',
         ),
       );
     // W4d (ADRs 0130, 0131): the feedback log's tool, a retrospective rename and the guide's topic types.

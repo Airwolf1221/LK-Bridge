@@ -216,6 +216,7 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/wiki/findings/:finding/dismiss': { kind: 'no' },
   'POST /api/admin/wiki/findings/:finding/reopen': { kind: 'no' }, // W5b.2 (ADR 0141): forgets a pair, checks again
   'POST /api/admin/wiki/questions/:question/answer': { kind: 'no' },
+  'POST /api/admin/wiki/questions/:question/to-carry-out': { kind: 'no' }, // W5b.3 (ADR 0144): sets an answer back
   // W4d.4 (ADR 0131): the feedback log (never canon): the owner's note and status, and the Markdown brief.
   'POST /api/admin/wiki/feedback/:entry/note': { kind: 'no' },
   'POST /api/admin/wiki/feedback/brief': { kind: 'no' },

@@ -46,7 +46,20 @@ export interface FindingView {
   reason?: string;
   /** W5b.2 (ADR 0141): a pair an agent resolved as different events, still remembered. */
   different?: { by: string; at: number };
+  /** W5b.3 (ADR 0144): an occasion: a day's events joined by a participant in common, one finding. */
+  occasion?: {
+    events: { uid: string; name: string; date: string; participants: string[] }[];
+    pairs: number;
+    similar: [string, string][];
+  };
   createdAt: number;
+}
+
+/** W5b.3 (ADR 0144): an occasion in one line: its day (or days) and its events. */
+export function occasionLine(o: NonNullable<FindingView['occasion']>): string {
+  const days = [...new Set(o.events.map((e) => e.date))];
+  const names = o.events.map((e) => (days.length > 1 ? `“${e.name}” (${e.date})` : `“${e.name}”`));
+  return `An occasion of ${o.events.length} events${days.length === 1 ? ` on ${days[0]}` : ''}: ${names.join('; ')}`;
 }
 
 interface FindingsPayload {
@@ -166,6 +179,8 @@ type Show = 'unreviewed' | 'reviewed' | 'all';
 
 export function WikiReviewPage() {
   const { selected } = useProject();
+  // W5b.3 (ADR 0144): `?revision=r_…` (the Questions page's link to a revision that carried an answer out) shows it first.
+  const linked = new URLSearchParams(window.location.search).get('revision')?.match(/^r_\w+$/)?.[0] ?? null;
   const [show, setShow] = useState<Show>('unreviewed');
   const [author, setAuthor] = useState('');
   const [entity, setEntity] = useState('');
@@ -308,6 +323,13 @@ export function WikiReviewPage() {
         {status?.doing && !status.done && <p>{status.doing}</p>}
         {status?.done && <p className={status.failed ? 'bad' : 'ok'}>{status.done}</p>}
       </div>
+
+      {linked && (
+        <section className="card" aria-labelledby="wr-one-h" data-testid="linked-revision">
+          <h2 id="wr-one-h">Revision {linked}</h2>
+          <ItemDetail revision={linked} busy={busy} onDismiss={(f, reason) => void dismiss(f, reason)} />
+        </section>
+      )}
 
       <section className="card" aria-labelledby="wr-h">
         <h2 id="wr-h" className="visually-hidden">
@@ -495,13 +517,18 @@ export function WikiReviewPage() {
           <>
             <h3 id="wd-h">Different events</h3>
             <p className="muted">
-              Pairs of events an agent found to be different, with its reason: they are not raised again.
-              Reopen one to have it checked again.
+              Pairs and occasions of events an agent found to be different, with its reason: they are not
+              raised again. Reopen one to have it checked again.
             </p>
             <ul className="findings" data-testid="different-events" aria-labelledby="wd-h">
               {distinct.map((f) => (
-                <li key={f.finding} className="finding" data-finding={f.finding}>
-                  {f.text}
+                <li
+                  key={f.finding}
+                  className="finding"
+                  data-finding={f.finding}
+                  data-occasion={f.occasion ? f.occasion.events.length : undefined}
+                >
+                  {f.occasion ? occasionLine(f.occasion) : f.text}
                   {f.reason && <span> · “{f.reason}”</span>}
                   {f.different && (
                     <span className="muted">

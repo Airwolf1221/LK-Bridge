@@ -64,6 +64,7 @@ export const STAGES = [
   'W5a.3',
   'W5b.1',
   'W5b.2',
+  'W5b.3',
 ] as const;
 
 export type Stage = (typeof STAGES)[number];
@@ -329,6 +330,17 @@ export const LATER_OPTIONS: readonly {
     stage: 'W5b.2',
   },
   { tool: 'wiki_guide', words: 'wiki_guide’s topic same-event', stage: 'W5b.2' },
+  // W5b.3 (ADR 0144): one finding per occasion.
+  {
+    tool: 'wiki_findings',
+    words: 'wiki_findings’ group (same_event pairs or occasions) and an occasion’s resolve',
+    stage: 'W5b.3',
+  },
+  {
+    tool: 'wiki_open_questions',
+    words: 'wiki_open_questions’ to_carry_out queue (answeredBefore) and mark',
+    stage: 'W5b.3',
+  },
 ];
 
 /** A tool's stage: its own (`since`, for tools made from data), else the table's; undefined when neither has one. */

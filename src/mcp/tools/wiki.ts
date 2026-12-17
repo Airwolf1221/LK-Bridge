@@ -631,19 +631,81 @@ export function wikiTools(
     name: 'wiki_open_questions',
     title: 'The wiki’s questions and their answers (read-only)',
     access: 'read',
-    description: `The wiki's questions for the owner (an agent's wiki_ask, a revert's overlap, a date a calendar change could not keep, the import's own questions; never an unresolved point, which wiki_entity lists), each with its sides, context and the records it names, open first; and the owner's answers, each with the ruling it became when the owner said it settles canon. state: open (the default; the latest answers come too), answered or all. Paged.${SHADOW} Cost: none.`,
+    description: `The wiki's questions for the owner (wiki_ask's, a revert's overlap, a date a calendar change could not keep, the import's; never an unresolved point: see wiki_entity), each with its sides, context and the records it names, open first; and the owner's answers, each with its ruling when it settles canon and carryOut: to_carry_out, carried_out or nothing_to_change. state: open (the default; the latest answers come too), answered, all, or to_carry_out: the answers not yet carried out, oldest first (answeredBefore: only those given before a time, such as your run's start). Paged. Action mark, once you have carried an answer out: question, outcome carried_out with the revisions (r_…), or nothing_to_change with reason (canon already says it). Not a revision; the owner may set it back.${SHADOW} Cost: none.`,
     inputSchema: z.object({
-      state: z.enum(['open', 'answered', 'all']).optional(),
+      action: z.enum(['list', 'mark']).optional().describe('list (the default), or mark an answer.'),
+      state: z.enum(['open', 'answered', 'all', 'to_carry_out']).optional(),
+      answeredBefore: z
+        .string()
+        .min(4)
+        .max(40)
+        .optional()
+        .describe('to_carry_out: only answers given before this time (ISO 8601, e.g. 2026-12-17T02:00:00Z).'),
+      question: z.string().min(1).max(100).optional().describe('mark: the question (q_…).'),
+      outcome: z
+        .enum(['carried_out', 'nothing_to_change'])
+        .optional()
+        .describe('mark: carried_out (with revisions) or nothing_to_change (with reason).'),
+      revisions: z
+        .array(z.string().min(1).max(100))
+        .min(1)
+        .max(20)
+        .optional()
+        .describe('mark, carried_out: the applied revisions (r_…) that carried the answer out.'),
+      reason: z.string().min(1).max(1000).optional().describe('mark, nothing_to_change: why, in a sentence.'),
       limit: z.number().int().min(1).max(200).optional(),
       offset: z.number().int().min(0).max(100_000).optional(),
       project: projectArg,
     }),
     annotations: READ_ANNOTATIONS,
-    handler: (a) =>
-      call(a, ({ svc, slug }) => {
+    handler: (a, ctx) => {
+      if (a.action === 'mark')
+        return wikiCall(
+          deps,
+          wiki,
+          a.project,
+          ({ svc, slug }) => {
+            // A write: refused for a connection that may only read (the tool is listed for reading).
+            if (ctx?.scope !== undefined && ctx.scope !== 'write' && ctx.scope !== 'propose')
+              throw new WikiError(
+                'READ_ONLY',
+                'Marking an answer writes to the wiki: this connection may only read.',
+              );
+            if (!a.question || !a.outcome)
+              throw new WikiError(
+                'INVALID',
+                'mark takes question (q_…) and outcome: carried_out with revisions (r_…), or nothing_to_change with reason.',
+              );
+            const q = svc.markAnswer(slug, a.question, {
+              outcome: a.outcome,
+              ...(a.revisions ? { revisions: a.revisions } : {}),
+              ...(a.reason !== undefined ? { reason: a.reason } : {}),
+              author: authorOf(ctx),
+            });
+            return {
+              question: q,
+              note: 'Recorded: the answer leaves the to_carry_out queue. The owner sees it on the Questions page and can set it back.',
+            };
+          },
+          { access: 'write' },
+        );
+      return call(a, ({ svc, slug }) => {
         const offset = a.offset ?? 0;
         const state = a.state ?? 'open';
-        const r = svc.questions(slug, { state, offset, limit: a.limit ?? 50 });
+        let before: number | undefined;
+        if (a.answeredBefore !== undefined) {
+          if (state !== 'to_carry_out')
+            throw new WikiError('INVALID', 'answeredBefore goes with state to_carry_out.');
+          before = Date.parse(a.answeredBefore);
+          if (Number.isNaN(before))
+            throw new WikiError('INVALID', `answeredBefore “${a.answeredBefore}” is not a time (ISO 8601).`);
+        }
+        const r = svc.questions(slug, {
+          state,
+          offset,
+          limit: a.limit ?? 50,
+          ...(before !== undefined ? { answeredBefore: before } : {}),
+        });
         // W3b (ADR 0114): with the open questions, the latest answers, so an agent that asked sees what the owner said.
         const answered = state === 'open' ? svc.questions(slug, { state: 'answered', limit: 10 }) : null;
         return {
@@ -653,15 +715,21 @@ export function wikiTools(
           ...(answered && answered.total
             ? { answered: answered.questions, answeredTotal: answered.total }
             : {}),
+          ...(state === 'to_carry_out' && r.total
+            ? {
+                note: 'Carry out exactly what each answer says (wiki_guide topic nightly), citing the question in each revision, then mark it.',
+              }
+            : {}),
         };
-      }),
+      });
+    },
   });
 
   const findings = defineTool({
     name: 'wiki_findings',
     title: 'The wiki’s findings (read-only)',
     access: 'read',
-    description: `What the live checks found and left open: a fact dated outside its subject's life (lifespan), prose that contradicts an identity fact (prose), a deduction whose sources changed (deduction), what a sweep could not fix (sweep), a name left unlinked (unlinked_name), two events that may be one (same_event). List them (action list, the default) by entity, kind, revision or state, newest first. A finding closes when a revision puts it right, or the owner dismisses it. Action resolve: a sweep finding, with finding, reason and the revisions that fixed it; a same_event pair you find to be two events, with the reason “different events: …” (no revisions), never raised again unless the owner reopens it. Same event: merge them (wiki_merge).${SHADOW} Cost: none.`,
+    description: `What the live checks found and left open: a fact dated outside its subject's life (lifespan), prose that contradicts an identity fact (prose), a deduction whose sources changed (deduction), what a sweep could not fix (sweep), a name left unlinked (unlinked_name), events that may be one (same_event: a pair, or an occasion: a day's events sharing a participant). List them (action list, the default) by entity, kind, group, revision or state, newest first. A finding closes when a revision puts it right, or the owner dismisses it. Action resolve: a sweep finding, with finding, reason and the revisions that fixed it; a same_event pair or occasion whose events differ, with the reason “different events: …” (no revisions), not raised again unless the owner reopens it. One event: wiki_merge.${SHADOW} Cost: none.`,
     inputSchema: z.object({
       action: z
         .enum(['list', 'resolve'])
@@ -680,6 +748,10 @@ export function wikiTools(
         .enum(FINDING_KINDS)
         .optional()
         .describe('lifespan, prose, deduction, sweep, unlinked_name or same_event (identity_copy: retired).'),
+      group: z
+        .enum(['pairs', 'occasions'])
+        .optional()
+        .describe('same_event only: pairs, or occasions (each with its events).'),
       revision: z.string().min(1).max(100).optional().describe('The revision (r_…) whose checks found them.'),
       state: z
         .enum(['open', 'resolved', 'dismissed', 'all'])
@@ -712,7 +784,9 @@ export function wikiTools(
             return {
               finding: f,
               note: f.different
-                ? 'Resolved as different events: the pair is remembered and never raised again, unless the owner reopens it on Review.'
+                ? f.occasion
+                  ? `Resolved as different events: the occasion's ${f.occasion.pairs} pair${f.occasion.pairs === 1 ? ' is' : 's are'} remembered and never raised again, unless the owner reopens it on Review; a new event on that day raises only its own pairs.`
+                  : 'Resolved as different events: the pair is remembered and never raised again, unless the owner reopens it on Review.'
                 : 'Resolved: it stays in the list with state resolved, the revisions and the reason.',
             };
           },
@@ -724,6 +798,7 @@ export function wikiTools(
         const r = svc.findings(slug, {
           ...(a.entity !== undefined ? { entity: a.entity } : {}),
           ...(a.kind ? { kind: a.kind } : {}),
+          ...(a.group ? { group: a.group } : {}),
           ...(a.revision !== undefined ? { revision: a.revision } : {}),
           ...(a.state ? { state: a.state } : {}),
           offset,
