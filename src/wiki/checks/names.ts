@@ -618,8 +618,10 @@ export function nameContext(
       vocabulary ??= new Set(
         db
           .prepare<[number], { value_text: string }>(
-            `SELECT DISTINCT value_text FROM facts WHERE wiki_id = ? AND deleted = 0 AND value_text IS NOT NULL
-               AND property IN ('culture', 'species')`,
+            `SELECT DISTINCT COALESCE(f.value_text, v.display_name) AS value_text FROM facts f
+               LEFT JOIN entities v ON v.id = f.value_entity
+              WHERE f.wiki_id = ? AND f.deleted = 0 AND COALESCE(f.value_text, v.display_name) IS NOT NULL
+               AND f.property IN ('culture', 'species')`,
           )
           .all(wikiId)
           .map((r) => normName(r.value_text)),

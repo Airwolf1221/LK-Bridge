@@ -245,6 +245,28 @@ export class Findings {
     );
   }
 
+  /**
+   * W4g.2 (ADR 0138, FB-053): an agent resolves a sweep finding, its own (what a nightly sweep could not fix), with a
+   * reason and the revisions that put it right. Closed as resolved by the last of them; never dismissed (dismissing is
+   * the owner's, and remembers the finding so it is never raised again). Any other kind resolves on its own when a
+   * revision puts it right.
+   */
+  resolveSweep(wikiId: number, uid: string, reason: string, revisions: readonly number[]): FindingRow {
+    const f = this.finding(uid);
+    if (f.wiki_id !== wikiId) throw new WikiError('NOT_FOUND', `No finding ${uid} in this wiki.`);
+    if (f.kind !== 'sweep')
+      throw new WikiError(
+        'INVALID',
+        `Finding ${uid} is a ${f.kind} finding: it resolves on its own when a revision puts it right, and only the owner dismisses one. An agent resolves only a sweep finding (its own).`,
+      );
+    if (f.state !== 'open') throw new WikiError('INVALID', `Finding ${uid} is already ${f.state}.`);
+    if (!reason.trim()) throw new WikiError('INVALID', 'Say why the finding is resolved (reason).');
+    if (!revisions.length)
+      throw new WikiError('INVALID', 'Name the revisions (r_…) that put the finding right (revisions).');
+    this.close(f, 'resolved', revisions[revisions.length - 1]!, reason.trim());
+    return this.finding(uid);
+  }
+
   /** The owner dismisses a finding: closed, and its key remembered so it is never raised again in this wiki. */
   dismiss(wikiId: number, uid: string, reason = ''): FindingRow {
     const f = this.finding(uid);

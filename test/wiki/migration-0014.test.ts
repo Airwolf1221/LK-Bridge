@@ -45,6 +45,8 @@ it('adds the sweep’s and the findings’ indexes to an imported wiki, changing
   const db = openDatabase(join(dir, 'wiki.db'), { allowWiki: true });
   db.pragma(`application_id = ${WIKI_APPLICATION_ID}`);
   runMigrations(db, before);
+  // W4g.2 (ADR 0138): the side columns of 0023, which today's code writes as it imports.
+  db.exec('ALTER TABLE facts ADD COLUMN side_text TEXT; ALTER TABLE facts ADD COLUMN side_entity INTEGER;');
 
   const svc = new WikiService(db);
   const f = buildFixture();

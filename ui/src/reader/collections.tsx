@@ -720,8 +720,8 @@ function QueryForm({
         {q[k] && !(f.data?.facets[k] ?? []).some((o) => o.value === q[k]) && (
           <option value={q[k]}>{q[k]}</option>
         )}
-        {(f.data?.facets[k] ?? []).map((o) => (
-          <option key={o.value} value={o.value}>
+        {(f.data?.facets[k] ?? []).map((o, i) => (
+          <option key={`${i}:${o.value}`} value={o.value}>
             {o.value} ({o.n})
           </option>
         ))}

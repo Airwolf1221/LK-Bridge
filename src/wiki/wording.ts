@@ -8,7 +8,8 @@
  *   a fact reference, a number, a date or a name (a capitalised word), any fact, entity or document, and any block
  *   added, deleted, moved or put in another container, is not housekeeping.
  */
-import { runsOf, type BlockContent, type Inline } from './content.js';
+import type { RecurringSpec } from './recurring.js';
+import { runsOf, withoutAnchorText, type BlockContent, type Inline } from './content.js';
 import {
   canonical,
   type BlockState,
@@ -129,7 +130,10 @@ function editDistance(a: string, b: string): number {
 const correctable = (w: Word) => w.t === 'w' && /^[\p{Ll}'’\-.]+$/u.test(w.s);
 
 /** Whether `b` differs from `a` only as housekeeping allows (formatting, whitespace, link targets, spelling). */
-export function isHousekeepingEdit(a: BlockContent, b: BlockContent): boolean {
+export function isHousekeepingEdit(a0: BlockContent, b0: BlockContent): boolean {
+  // W4g.2 (FB-051): anchor text is never words, so taking it out is housekeeping.
+  const a = withoutAnchorText(a0);
+  const b = withoutAnchorText(b0);
   if (canonical(a.frames ?? null) !== canonical(b.frames ?? null)) return false;
   if (a.type === 'image' || b.type === 'image') {
     if (a.type !== 'image' || b.type !== 'image') return false;
@@ -215,6 +219,8 @@ export function wordDiff(a: string, b: string, context = 8): string {
 export interface Sayer {
   entityName(uid: string): string;
   date(d: DateSpec): string;
+  /** W4g.2 (ADR 0138): a recurring date in words. */
+  recurring?(r: RecurringSpec): string;
   documentName(uid: string): string;
   blockText(c: BlockContent): string;
   /** W4f (ADR 0135): a fact's words (a name's text), for the order of names. */
@@ -245,6 +251,8 @@ function valueWords(v: FactValue, say: Sayer): string {
       return String(v.number);
     case 'enum':
       return v.value;
+    case 'recurring':
+      return say.recurring?.(v.recurring) ?? `every ${v.recurring.every}`;
   }
 }
 
@@ -252,7 +260,10 @@ function factWords(f: FactState, say: Sayer): string {
   const when = [f.start ? `from ${say.date(f.start)}` : '', f.end ? `until ${say.date(f.end)}` : '']
     .filter(Boolean)
     .join(' ');
-  return `${valueWords(f.value, say)}${when ? `, ${when}` : ''}${f.status !== 'established' ? ` (${f.status})` : ''}`;
+  const side = f.side
+    ? ` (on the side of ${'entity' in f.side ? say.entityName(f.side.entity) : f.side.text})`
+    : '';
+  return `${valueWords(f.value, say)}${side}${when ? `, ${when}` : ''}${f.status !== 'established' ? ` (${f.status})` : ''}`;
 }
 
 /** W3a: one version of a record in words (an overlap question's two sides on the Wiki review page). */

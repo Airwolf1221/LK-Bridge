@@ -110,8 +110,12 @@ const valueArg = z
     z.object({ entity: ref('An entity by uid, address or name.') }).strict(),
     z.object({ date: date('A date in the world’s calendar.') }).strict(),
     z.object({ enum: z.string().min(1) }).strict(),
+    z
+      .object({ recurring: z.string().min(1).max(200) })
+      .strict()
+      .describe('W4g.2: a recurring date, “every year on Azah 16th”, “every week on Naelia, 08:00–20:00”.'),
   ])
-  .describe('Text, a number, {entity}, {date} or {enum}.');
+  .describe('Text, a number, {entity}, {date}, {enum} or {recurring}.');
 
 const factArg = z
   .object({
@@ -140,6 +144,13 @@ const factArg = z
       .nullable()
       .optional(),
     note: z.string().min(1).max(500).nullable().optional(),
+    side: z
+      .union([z.string().min(1).max(200), z.object({ entity: ref('The side as an entity.') }).strict()])
+      .nullable()
+      .optional()
+      .describe(
+        'A participant’s side: words, or {entity}; null removes it. With role attacker, defender or mediator.',
+      ),
     retract: z.literal(true).optional().describe('Retract the fact (it stays in history).'),
   })
   .strict();
@@ -288,7 +299,9 @@ export function wikiWriteTools(
           ? { entity: entityOf(c, v.entity, revision) }
           : 'date' in v
             ? { date: dateOf(c.svc, c.slug, v.date) }
-            : { enum: v.enum };
+            : 'recurring' in v
+              ? { recurring: v.recurring }
+              : { enum: v.enum };
 
   /**
    * W5a (FB-018): raw operations take the value forms wiki_set_facts takes: a value written as text or a number, and a
@@ -368,6 +381,16 @@ export function wikiWriteTools(
           ...(point ? { point } : f.point !== undefined ? { point: f.point } : {}),
           ...(f.question !== undefined && !point && f.point === undefined ? { question: f.question } : {}),
           ...(f.note !== undefined ? { note: f.note } : {}),
+          ...(f.side !== undefined
+            ? {
+                side:
+                  f.side === null
+                    ? null
+                    : typeof f.side === 'string'
+                      ? { text: f.side }
+                      : { entity: entityOf(c, f.side.entity, revision) },
+              }
+            : {}),
         },
       ];
     });
@@ -666,7 +689,7 @@ export function wikiWriteTools(
     title: 'Set facts of a wiki entity',
     access: 'write',
     description:
-      'Sets, changes or retracts facts of one entity: each with its property, value (text, number, {entity}, {date}), role, the dates it holds from and until, and its canon (established, a deduction citing its sources, or unresolved citing an unresolved point: point, or pointText to record one). Dates are written in the world’s calendar. Applied at once unless revision is given. Cost: none (the wiki only).',
+      'Sets, changes or retracts facts of one entity: each with its property, value (text, number, {entity}, {date}, or {recurring}: “every year on Azah 16th”), role (and a participant’s side: words or {entity}), the dates it holds from and until, and its canon (established, a deduction citing its sources, or unresolved citing an unresolved point: point, or pointText to record one). Dates are written in the world’s calendar. Applied at once unless revision is given. Cost: none (the wiki only).',
     inputSchema: z.object({
       entity: ref('The entity (uid, address or name) the new facts are about.'),
       facts: z.array(factArg).min(1).max(100),
@@ -747,7 +770,7 @@ export function wikiWriteTools(
     title: 'Rename a wiki entity from a date, or a document',
     access: 'write',
     description:
-      'Gives an entity a new name from a date in the world (entity, name, from): the name in use ends there and nothing earlier is rewritten (its old names still find it). retrospective: true for a name others gave later (a posthumous regnal number, “Mehrana I al-Khalid”): dated from when it came into use, never a name lived under, ending none. Or renames a document (document, name): a document’s name is a title, not dated. Applied at once unless revision is given. Cost: none (the wiki only).',
+      'Gives an entity a new name from a date in the world (entity, name, from): the name in use ends there and nothing earlier is rewritten (its old names still find it). retrospective: true for a name others gave later (a posthumous regnal number, “Mehrana I al-Khalid”): dated from when it came into use, never a name lived under, ending none. An image’s name is a catalogue title: no from, no name history; the old title becomes an alias. Or renames a document (document, name): a title, not dated. Applied at once unless revision is given. Cost: none (the wiki only).',
     inputSchema: z.object({
       entity: ref('The entity (uid, address or name).').optional(),
       document: ref('Or the document (d_…, or a $ref made earlier in the draft) to retitle.').optional(),
@@ -776,7 +799,10 @@ export function wikiWriteTools(
             [{ op: 'update_document', document: documentOf(c, a.document, a.revision), name: a.name }],
             a,
           );
-        if (!a.from)
+        const target = entityOf(c, a.entity!, a.revision);
+        // W4g.2 (FB-055): an image's name is a catalogue title: undated, no name history.
+        const image = /^e_/.test(target) && c.svc.store.entity(target).type_key === 'image';
+        if (!a.from && !image)
           throw new WikiError(
             'INVALID',
             'An entity’s new name needs from: when it begins, in the world’s calendar.',
@@ -787,9 +813,9 @@ export function wikiWriteTools(
           [
             {
               op: 'rename_entity',
-              entity: entityOf(c, a.entity!, a.revision),
+              entity: target,
               name: a.name,
-              start: dateOf(c.svc, c.slug, a.from),
+              ...(a.from && !image ? { start: dateOf(c.svc, c.slug, a.from) } : {}),
               ...(a.retrospective ? { retrospective: true as const } : {}),
             },
           ],
@@ -1031,9 +1057,15 @@ export function wikiWriteTools(
     title: 'A workstream: the hand-off of a piece of work',
     access: 'write',
     description:
-      'A workstream holds a piece of work across conversations: open one (title), record a creative decision agreed in conversation (decide), show it (its state, decisions and revisions), close it when its work is done (close, with a hand-off summary: what was done, what is left, its last verified revision), or reopen it on purpose (reopen). A closed workstream takes no new revision until reopened. Cost: none (the wiki only).',
+      'A workstream holds a piece of work across conversations: list them (state open, the default, closed or all; most recently active first, paged: each with its id, name, revision count and last activity), open one (title), record a creative decision agreed in conversation (decide), show it (its state, decisions and revisions), close it when its work is done (close, with a hand-off summary: what was done, what is left, its last verified revision), or reopen it on purpose (reopen). A closed workstream takes no new revision until reopened. Cost: none (the wiki only).',
     inputSchema: z.object({
-      action: z.enum(['open', 'decide', 'show', 'close', 'reopen']),
+      action: z.enum(['list', 'open', 'decide', 'show', 'close', 'reopen']),
+      state: z
+        .enum(['open', 'closed', 'all'])
+        .optional()
+        .describe('list: open (the default), closed or all.'),
+      limit: z.number().int().min(1).max(200).optional().describe('list: how many (default 50).'),
+      offset: z.number().int().min(0).max(100_000).optional().describe('list: from which (default 0).'),
       title: z.string().min(1).max(200).optional(),
       workstream: ref('The workstream (w_…).').optional(),
       decision: z.string().min(1).max(1000).optional(),
@@ -1048,6 +1080,25 @@ export function wikiWriteTools(
     annotations: WRITE_ANNOTATIONS,
     handler: (a) =>
       write(a, (c) => {
+        if (a.action === 'list') {
+          const r = c.svc.workstreams(c.slug, {
+            ...(a.state ? { state: a.state } : {}),
+            ...(a.offset !== undefined ? { offset: a.offset } : {}),
+            ...(a.limit !== undefined ? { limit: a.limit } : {}),
+          });
+          const offset = a.offset ?? 0;
+          return {
+            total: r.total,
+            offset,
+            workstreams: r.workstreams.map((x) => ({
+              ...x,
+              lastActivity: new Date(x.lastActivity).toISOString(),
+            })),
+            ...(offset + r.workstreams.length < r.total
+              ? { next: { offset: offset + r.workstreams.length } }
+              : {}),
+          };
+        }
         if (a.action === 'open') {
           if (!a.title) throw new WikiError('INVALID', 'open needs a title.');
           return { workstream: c.svc.workstream(c.slug, a.title) };
@@ -1170,6 +1221,7 @@ export function wikiWriteTools(
           'names',
           'revisions',
           'operations',
+          'operations-model',
           'structure',
           'canon',
           'time',
@@ -1257,15 +1309,17 @@ export const WIKI_GUIDE: Record<string, string> = {
   revisions:
     'wiki_revision open → add (operations or markdown edits; the other write tools take revision) → preview → apply. add checks each operation at once (field names, value kinds, refs) and adds nothing if one fails; remove or replace one by its number (index). show lists a draft’s operations in words. The high-level tools return the refs of what they create in the draft ($desert), and later calls may name it by that ref or by its name. preview says what would change in words, what depends on it, the uids apply will make, and whether it is housekeeping (formatting, whitespace, link targets or spelling only: decided by the wiki from what changed, never claimed). On a conflict (another change touched a block or fact the revision read) nothing is applied, in preview or apply: the error shows the block as it is now; re-read it and redo the edit. wiki_revert undoes a revision; reverting a revert is safe and brings entities back with their original uids. If a later revision is in the way, the result names it: revert it first, or both at once (together). If another writer made an entity your draft creates, remove what you no longer want (allowed while the draft fails; stillFails says what does) and replace the create_entity with use_entity {ref, entity}.',
   operations:
-    'Operations (wiki_revision add): create_entity {type, name, ref}, rename_entity {entity, name, start}, retype {entity, type, fields: {old: new}}, set_fact {fact|subject, property, value, start, end, status, sources, point}, retract_fact {fact}, create_document {entity, name, ref}, update_document {document, name, scope}, insert_block {document, after|before, content, ref} (neither: first if empty), edit_block {block, content}, delete_block {block}, move_block {block, after|before}, resolve_name {name, entity|notEntity}, open_question {text, items, sides, context, point}, answer_question {question, answer, ruling, settles}, record_point {entity, text, items, ref}, edit_point {point, text}, narrow_point {point, items, text}, settle_point {point, settlement, ruling}, create_ruling {summary, words, decidedOn, scope}, rehome_document {document, to, facts}, merge_entities {from, into, allowTypeChange}, fold_entity {from, into}, delete_entity {entity, redirect}, retire_document {document, redirect, facts: {to}}, set_link {from, rel: depends_on|related, to|document, remove}. Images (topic gallery): add_image_note {image, region, text}, edit_image_note, delete_image_note {note}, link_images {from, rel, to, position}, unlink_images. Types (wiki_type, owner’s ask only): add_type, add_field, change_field, remove_field, change_type. $ref: what an earlier op made (ref: "$desert", then to: "$desert"). A block’s content is a node, never a string: {"type": "paragraph", "content": [{"type":"text","text":"Words."},{"type":"mention","entity":"e_…","words":"Name"}]}. Prose: prefer wiki_edit.',
+    'Operations (wiki_revision add): create_entity {type, name, ref}, rename_entity {entity, name, start (an image: none)}, retype {entity, type, fields: {old: new}}, set_fact {fact|subject, property, value, start, end, status, sources, point}, retract_fact {fact}, create_document {entity, name, ref}, update_document {document, name, scope}, insert_block {document, after|before, content, ref} (neither: first if empty), edit_block {block, content}, delete_block {block}, move_block {block, after|before}, resolve_name {name, entity|notEntity}, open_question {text, items, sides, context, point}, answer_question {question, answer, ruling, settles}, record_point {entity, text, items, ref}, edit_point {point, text}, narrow_point {point, items, text}, settle_point {point, settlement, ruling}, create_ruling {summary, words, decidedOn, scope}, rehome_document {document, to, facts}, merge_entities {from, into, allowTypeChange}, fold_entity {from, into}, delete_entity {entity, redirect}, retire_document {document, redirect, facts: {to}}, set_link {from, rel: depends_on|related, to|document, remove}. Lives, order, images and type changes: topic operations-model. $ref: what an earlier op made (ref: "$desert", then to: "$desert"). A block’s content is a node, never a string: {"type": "paragraph", "content": [{"type":"text","text":"Words."},{"type":"mention","entity":"e_…","words":"Name"}]}. Prose: prefer wiki_edit.',
+  'operations-model':
+    'More operations (wiki_revision add). order_names {entity, field, names: [earliest … latest]}: values known in order, not dated (topic order). order_lives {person, lives: [earliest … latest]}: renumbers a person’s lives (every life once; nothing else changes), when the first was recorded after a later one; the reader and as-of answers follow. retype into a type with lives makes the entity a person whose first life takes its names and life facts. set_fact side {text}|{entity} on an event’s participant: whose side it was on (role attacker, defender or mediator; null removes it). Images (topic gallery): add_image_note {image, region, text}, edit_image_note, delete_image_note {note}, link_images {from, rel, to, position}, unlink_images; an image’s name is an undated title (wiki_rename, no from). Types (wiki_type, owner’s ask only, with ownerWords): add_type, add_field, change_field, remove_field, change_type, convert_field {type, field, types, map: [{value, entity}|{value, stub: type}]}: a text field (a culture, a species) made entities. Preview it first (wiki_type preview: true): each value with the entity proposed (by name or alias, singular or plural), the unmatched and the ambiguous (never guessed); refused while a value is unmapped; one revision, reverted exactly; prose untouched.',
   structure:
     'Three ways to regroup. Rehome (wiki_rehome) moves a document to another entity, keeping its uid; to {type, name} creates that entity in the same revision (a region split out of a polity); its facts move (the default) or stay. Merge (wiki_merge) says two entities are one: documents, facts, names (as aliases), references (their words kept), links, tags, questions and rulings all go to the target, and the merged uid redirects; Kulu Menkhet’s pages are one person, so they merge (a separate incarnation is an identity, not a merge). Fold-in (wiki_merge as: documents) says an entity was only ever a page of another: its documents and their facts move, references and links redirect, its uid and addresses redirect, but its names are not added; each document takes its distinguishing title (Devlet-i Aliyye-i Mehraniye Census and Territorial Records folds into the Devlet as “Census and Territorial Records”). wiki_delete removes an entity with no documents (no references unless given a redirect), or retires one document (document; preview first): an index, or one clean-up emptied (kept in history). Links to it need a redirect (a document, or the entity); its facts move (factsTo, else the entity); findings resolve. Check wiki_impact before a merge or fold-in. Places nest by contained_in (a fact: the region a place lies in), not by documents; control and sovereignty are separate, dated facts. All of these are revertible. Collections (wiki_collection) are the owner’s lists and saved queries, not structure: read them freely; make or change one only when the owner asked in this conversation.',
   canon:
     'A fact has a status. established: the owner wrote or said it (the default). deduction: a necessary deduction from established facts; give its sources, and a finding opens if they change. unresolved: explicitly not established; it cites an unresolved point (point, or pointText to record one with wiki_set_facts). A point records what isn’t established about an entity (its words, the facts or blocks it concerns where known); a question asks the owner to decide (wiki_ask). They are different things: never open a question just to record that something is unknown, and never invent past a point. When the work needs a point settled, ask about it (wiki_ask with point): the owner’s answer can settle it. Points are recorded, reworded (edit_point), narrowed to the facts or blocks they concern (narrow_point) and settled with what settled them (settle_point: the owner’s ruling, or what canon now establishes) in revisions, each revertible; wiki_entity lists them. Never present a guess as established. A ruling (wiki_ruling) records the owner’s decision, made in this conversation, with its words and the records it settles; an answer the owner marks as settling canon becomes one.',
-  time: 'Dates are in the world’s calendar, at the precision known: “3A 91”, “Surion, 3A 91”, “Surion 17th, 3A 91”, or a day with its time, “Surion 17th, 3A 91, 14:30”; calendar_date reads and orders them (never assume the months’ order). A span lasted from one date to another (“Surion 17th - 27th, 3A 91”: true throughout), while “between A and B” is one moment known only to fall between them. Every form the wiki shows a date in reads back as input: “c. 3A 91 (± 5 years)”, “unknown (by 3A 91)” or “by 3A 91”, “at <event>”, “after <event>”, “before <event>”. Write an event that lasted as a span, never as its beginning alone; a fact’s start and end are each one moment, and a birth or a death is a moment. An end known only to come before a date is end “before X”: it ended between start and X. A death may have an end, its resuscitation (end on the died fact), the last moment dead: from the next moment the death is still true, and undone. A life ends at its last death without one. Topic order: names in order, periods, overlaps, as-of.',
+  time: 'Dates are in the world’s calendar, at the precision known: “3A 91”, “Surion, 3A 91”, “Surion 17th, 3A 91”, or a day with its time, “Surion 17th, 3A 91, 14:30” (to the second, “14:30:15”); calendar_date reads and orders them (never assume the months’ order). Arkona’s day has 30 hours (0–29) of 60 minutes, each of 60 seconds; its year 716 days in 21 months; its week eight days. A time is shown only where one was given. A date that comes round is a recurring value: “every year on Azah 16th”, “every week on Naelia, 08:00–20:00”; its fact’s start and end say when it was kept. A span lasted from one date to another (“Surion 17th - 27th, 3A 91”: true throughout), while “between A and B” is one moment known only to fall between them. Every form the wiki shows a date in reads back as input: “c. 3A 91 (± 5 years)”, “unknown (by 3A 91)” or “by 3A 91”, “at <event>”, “after <event>”, “before <event>”. Write an event that lasted as a span, never as its beginning alone; a fact’s start and end are each one moment, and a birth or a death is a moment. An end known only to come before a date is end “before X”: it ended between start and X. A death may have an end, its resuscitation (end on the died fact), the last moment dead: from the next moment the death is still true, and undone. A life ends at its last death without one. Topic order: names in order, periods, overlaps, as-of.',
   // W4g (ADR 0136): split from time (each topic under 1,600 characters).
   order:
-    'A name others gave later (a posthumous regnal number) is retrospective (wiki_rename retrospective: true), never lived under; one recorded as lived under is marked so with wiki_set_facts (role retrospective), reopening the name it ended (end null). Names known in order but not dated: order_names {entity, names: [earliest … latest]}; no date is written, and an order the dates contradict is refused. The last not ended is current, earlier ones formerly, an unplaced one also known as. A period includes its end day: a fact that ends on Isar 1st holds that day, so a reign that ends as the next begins ends the day before. Two overlapping facts of a one-at-a-time property (a sovereign, a home port) are warned of in the preview and raised as an overlap finding at apply, never refused; the same value twice is named a duplicate: retract one. As of a date (wiki_entity asOf, wiki_as_of) each fact is true, possibly (its dates may or may not reach the date) or false, and nameAsOf is the name it lived under then.',
+    'A name others gave later (a posthumous regnal number) is retrospective (wiki_rename retrospective: true), never lived under; one recorded as lived under is marked so with wiki_set_facts (role retrospective), reopening the name it ended (end null). Values known in order but not dated: order_names {entity, field (default name; or any one-at-a-time field, a culture), names: [earliest … latest]}; no date is written, and an order the dates contradict is refused. The last not ended is current, earlier ones before it (possibly, at a past date: placed only by the order); names show formerly and also known as. An undated fact of a lifelong field (species, soul) holds for its subject’s whole life; any other undated fact holds at the present and possibly before (not dated: known only by the present). A period includes its end day: a fact that ends on Isar 1st holds that day, so a reign that ends as the next begins ends the day before. Two overlapping facts of a one-at-a-time property (a sovereign, a home port) are warned of in the preview and raised as an overlap finding at apply, never refused; the same value twice is named a duplicate: retract one. As of a date (wiki_entity asOf, wiki_as_of) each fact is true, possibly (its dates may or may not reach the date) or false, and nameAsOf is the name it lived under then.',
   findings:
     'Live checks run after each revision applies: a fact outside its subject’s life (lifespan), prose that contradicts an identity fact, or says someone was called a name not held at its clause’s date (prose; a later name may refer back), a deduction whose sources changed (deduction), a one-at-a-time field holding two values, or one twice, at once (overlap), and a block holding mention syntax as text (mention: repair the mention). Only an integrity failure refuses a revision; the rest leave it applied with findings (verified when it has none). wiki_findings lists them by entity, kind or revision: put one right with a revision and it closes on its own; only the owner dismisses one. wiki_open_questions lists the owner’s questions and their answers (with the ruling an answer became): read the answers before you work on what they name. Unresolved points are not questions: wiki_entity lists an entity’s points.',
   workstreams:

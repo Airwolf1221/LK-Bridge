@@ -9,6 +9,7 @@
  */
 import { nameOrder } from './name-order.js';
 import type { Db } from '../db/open.js';
+import type { RecurringSpec } from './recurring.js';
 import { blockContentSchema, plainText, referencesOf, type BlockContent } from './content.js';
 import {
   anchorsOf,
@@ -18,6 +19,7 @@ import {
   POS_MIN,
   rangeOf,
   WikiCalendar,
+  withSeconds,
   type DateSpec,
   type Range,
 } from './dates.js';
@@ -74,7 +76,9 @@ export type WikiErrorCode =
   /** W4g (ADR 0136, FB-044): a fact named for a change that is not the named entity's (nor its person's or lives'). */
   | 'FACT_NOT_OF_ENTITY'
   /** W4g (ADR 0136, FB-047): Markdown that would store a mention inside a mention's words, or two that overlap. */
-  | 'MENTION_NESTED';
+  | 'MENTION_NESTED'
+  /** W4g.2 (ADR 0138, FB-053): a write asked of a connection that may only read. */
+  | 'READ_ONLY';
 
 export class WikiError extends Error {
   constructor(
@@ -95,7 +99,9 @@ export type FactValue =
   | { readonly kind: 'entity'; readonly entity: string }
   | { readonly kind: 'date'; readonly date: DateSpec }
   | { readonly kind: 'number'; readonly number: number }
-  | { readonly kind: 'enum'; readonly value: string };
+  | { readonly kind: 'enum'; readonly value: string }
+  /** W4g.2 (ADR 0138): a date that recurs, kept as its parts (stored in value_date, with no position of its own). */
+  | { readonly kind: 'recurring'; readonly recurring: RecurringSpec };
 
 export type FactStatus = 'established' | 'deduction' | 'unresolved';
 
@@ -116,7 +122,14 @@ export interface FactState {
   readonly deleted: boolean;
   /** W2a: why its dates are as they are, shown beside an as-of answer ("imported without dates"). Absent when none. */
   readonly note?: string;
+  /**
+   * W4g.2 (ADR 0138, FB-017): whose side an entity-valued fact was on (a battle's participant): words, or an entity.
+   * Absent when none.
+   */
+  readonly side?: FactSide;
 }
+
+export type FactSide = { readonly text: string } | { readonly entity: string };
 
 export interface EntityState {
   readonly type: string;
@@ -233,6 +246,9 @@ export interface FactRow {
   readonly sources: string;
   readonly rulings: string;
   readonly note: string | null;
+  /** W4g.2 (ADR 0138): the side an entity-valued fact was on, words or an entity. */
+  readonly side_text: string | null;
+  readonly side_entity: number | null;
   readonly stale: number;
   readonly version: number;
   readonly deleted: number;
@@ -457,7 +473,8 @@ export class WikiStore {
   // --------------------------------------------------------------------------------------------- wikis
 
   createWiki(slug: string, name: string, calendar: unknown): WikiRow {
-    const cal = new WikiCalendar(1, calendar); // refuses a calendar the engine or the wiki cannot use
+    // Refuses a calendar the engine or the wiki cannot use. W4g.2 (ADR 0138): with seconds.
+    const cal = new WikiCalendar(1, withSeconds(calendar));
     const now = this.now();
     return this.db.transaction(() => {
       const id = Number(
@@ -638,7 +655,9 @@ export class WikiStore {
             ? { kind: 'date', date: JSON.parse(f.value_date!) as DateSpec }
             : f.value_kind === 'number'
               ? { kind: 'number', number: f.value_number! }
-              : { kind: 'enum', value: f.value_text ?? '' };
+              : f.value_kind === 'recurring'
+                ? { kind: 'recurring', recurring: JSON.parse(f.value_date!) as RecurringSpec }
+                : { kind: 'enum', value: f.value_text ?? '' };
     return {
       subject: this.uidOf('entity', f.subject_id),
       property: f.property,
@@ -654,6 +673,11 @@ export class WikiStore {
       rulings: JSON.parse(f.rulings) as string[],
       deleted: f.deleted === 1,
       ...(f.note !== null ? { note: f.note } : {}),
+      ...(f.side_entity !== null
+        ? { side: { entity: this.uidOf('entity', f.side_entity) } }
+        : f.side_text !== null
+          ? { side: { text: f.side_text } }
+          : {}),
     };
   }
 
@@ -876,6 +900,15 @@ export class WikiStore {
     const valueEntity = s.value.kind === 'entity' ? this.entity(s.value.entity) : null;
     if (valueEntity && valueEntity.wiki_id !== wikiId)
       throw new WikiError('NOT_FOUND', `No entity ${valueEntity.uid}.`);
+    // W4g.2 (ADR 0138): a side qualifies an entity-valued fact (a participant), and names an entity of this wiki.
+    if (s.side && s.value.kind !== 'entity' && !s.deleted)
+      throw new WikiError(
+        'INVALID',
+        'A side says whose side an entity was on: give it only on a fact whose value is an entity (a participant).',
+      );
+    const sideEntity = s.side && 'entity' in s.side ? this.entity(s.side.entity) : null;
+    if (sideEntity && sideEntity.wiki_id !== wikiId)
+      throw new WikiError('NOT_FOUND', `No entity ${sideEntity.uid}.`);
     for (const d of [s.start, s.end, s.value.kind === 'date' ? s.value.date : null])
       if (d) dateSpecSchema.parse(d);
     // W4d.1 (ADR 0128): a span lasts; a fact's start and end are each one moment, and so are a birth and a death.
@@ -940,7 +973,11 @@ export class WikiStore {
       s.value.kind === 'text' ? s.value.text : s.value.kind === 'enum' ? s.value.value : null,
       valueEntity?.id ?? null,
       s.value.kind === 'number' ? s.value.number : null,
-      s.value.kind === 'date' ? JSON.stringify(s.value.date) : null,
+      s.value.kind === 'date'
+        ? JSON.stringify(s.value.date)
+        : s.value.kind === 'recurring'
+          ? JSON.stringify(s.value.recurring)
+          : null,
       pos.value?.lo ?? null,
       pos.value?.hi ?? null,
       s.start ? JSON.stringify(s.start) : null,
@@ -956,6 +993,8 @@ export class WikiStore {
       JSON.stringify(s.sources),
       JSON.stringify(s.rulings),
       s.note ?? null,
+      s.side && 'text' in s.side ? s.side.text : null,
+      sideEntity?.id ?? null,
       s.deleted ? 1 : 0,
     ] as const;
     let rowId: number;
@@ -965,7 +1004,7 @@ export class WikiStore {
           `UPDATE facts SET subject_id = ?, property = ?, role = ?, value_kind = ?, value_text = ?, value_entity = ?,
              value_number = ?, value_date = ?, value_lo = ?, value_hi = ?, start_date = ?, end_date = ?, start_lo = ?,
              start_hi = ?, end_lo = ?, end_hi = ?, status = ?, point_id = ?, contest_id = ?, document_id = ?,
-             sources = ?, rulings = ?, note = ?, deleted = ?, date_problem = NULL, stale = 0, version = version + 1, updated_rev = ?
+             sources = ?, rulings = ?, note = ?, side_text = ?, side_entity = ?, deleted = ?, date_problem = NULL, stale = 0, version = version + 1, updated_rev = ?
            WHERE id = ?`,
         )
         .run(...cols, rev, prev.id);
@@ -976,8 +1015,9 @@ export class WikiStore {
           .prepare(
             `INSERT INTO facts (subject_id, property, role, value_kind, value_text, value_entity, value_number, value_date,
                value_lo, value_hi, start_date, end_date, start_lo, start_hi, end_lo, end_hi, status, point_id,
-               contest_id, document_id, sources, rulings, note, deleted, uid, wiki_id, created_rev, updated_rev)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+               contest_id, document_id, sources, rulings, note, side_text, side_entity, deleted, uid, wiki_id, created_rev,
+               updated_rev)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .run(...cols, uid ?? this.uid('f'), wikiId, rev, rev).lastInsertRowid,
       );
@@ -986,6 +1026,7 @@ export class WikiStore {
     this.stmt.deleteRefs.run('fact', rowId);
     if (!s.deleted) {
       if (valueEntity) this.stmt.insertRef.run('fact', rowId, 'entity', valueEntity.id, 'value');
+      if (sideEntity) this.stmt.insertRef.run('fact', rowId, 'entity', sideEntity.id, 'value');
       for (const f of sources) this.stmt.insertRef.run('fact', rowId, 'fact', f.id, 'source');
       for (const r of rulings) this.stmt.insertRef.run('fact', rowId, 'ruling', r, 'ruling');
       const anchors = new Set([

@@ -33,6 +33,8 @@ it('carries every finding of an imported wiki forward, and then takes the new ki
   const db = openDatabase(join(dir, 'wiki.db'), { allowWiki: true });
   db.pragma(`application_id = ${WIKI_APPLICATION_ID}`);
   runMigrations(db, before);
+  // W4g.2 (ADR 0138): the side columns of 0023, which today's code writes as it imports.
+  db.exec('ALTER TABLE facts ADD COLUMN side_text TEXT; ALTER TABLE facts ADD COLUMN side_entity INTEGER;');
   expect(
     db
       .prepare<[], { n: number }>("SELECT count(*) AS n FROM schema_migrations WHERE version LIKE '0013%'")

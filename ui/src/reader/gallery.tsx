@@ -922,7 +922,7 @@ function ImageFacts({ page, writable }: { page: ImageData; writable: boolean }) 
         <span className="muted">Period: </span>
         {page.periods.length === 0 && <span className="muted">none</span>}
         {page.periods.map((p, i) => (
-          <span key={p.text}>
+          <span key={`${i}:${p.text}`}>
             {i > 0 && ', '}
             {p.text}
             {writable && (

@@ -43,7 +43,9 @@ const DETAIL: Readonly<Record<number, Precision>> = { 1: 'year', 2: 'month', 3: 
  */
 export function ageYearBounds(cal: WikiCalendar, minute: number): { from: DatePoint; to: DatePoint } | null {
   const m = cal.calendar.engine.resolve(minute);
-  const year = cal.yearRange(m.kcy);
+  // W4g.2 (ADR 0138): the year in the engine's minutes, as `minute` and the era's bounds are.
+  const positions = cal.yearRange(m.kcy);
+  const year = { lo: cal.toEngine(positions.lo), hi: cal.toEngine(positions.hi) };
   const lo = Math.max(year.lo, m.era.startsAt);
   const hi =
     m.era.endsBefore === null || m.era.endsBefore === undefined
@@ -208,7 +210,7 @@ export function textDate(
  * W4g (ADR 0136, FB-050): a time of day after a day, as the wiki shows it (“Azah 16th, 4A 640, 14:30”), checked
  * against the calendar's day (Arkona's has 30 hours of 60 minutes): null when the text has no time.
  */
-const TIME = /^(.+?),?\s+(\d{1,2}):(\d{2})$/u;
+const TIME = /^(.+?),?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?$/u;
 function timedDate(
   cal: WikiCalendar,
   text: string,
@@ -227,11 +229,22 @@ function timedDate(
     return { why: `${world}’s day has ${hours} hours (0–${hours - 1}); ${hour} is not one of them` };
   if (minute >= minutes)
     return { why: `${world}’s hour has ${minutes} minutes (0–${minutes - 1}); ${minute} is not one of them` };
-  return { date: { ...day.date, hour, minute } };
+  // W4g.2 (ADR 0138): to the second, where the calendar has seconds (Arkona's minute has 60).
+  if (m[4] === undefined) return { date: { ...day.date, hour, minute } };
+  const second = Number(m[4]);
+  if (cal.perMinute === 1) return { why: 'this calendar counts no seconds: give the time to the minute' };
+  if (second >= cal.perMinute)
+    return {
+      why: `${world}’s minute has ${cal.perMinute} seconds (0–${cal.perMinute - 1}); ${second} is not one of them`,
+    };
+  return { date: { ...day.date, hour, minute, second } };
 }
 
-/** A written date that is one day, month or year (or an Age's part of a year), as `textDate` reads it; else why not. */
-function singleDate(
+/**
+ * A written date that is one day (with its time, if given), month or year (or an Age's part of a year), as `textDate`
+ * reads it; else why not. W4g.2 (ADR 0138): exported for the owner's date inputs.
+ */
+export function singleDate(
   cal: WikiCalendar,
   text: string,
   world = 'The world',

@@ -364,9 +364,39 @@ export interface EntityPage {
     }[];
     readonly tags: readonly string[];
     readonly workstreams: readonly { uid: string; title: string }[];
+    /**
+     * W4g.2 (ADR 0138, FB-017): an event's or a relationship's participants as of the date, grouped by side (each side
+     * words or an entity; those with no side last, `side` null), each with its role.
+     */
+    readonly participants: readonly ParticipantSide[];
     /** Its remaining facts as of the date (so nothing is hidden), for a stub its whole content. */
     readonly facts: readonly ReaderFact[];
   };
+}
+
+/** W4g.2: how strongly a name holds at the date, strongest first (a copy of it keeps the strongest). */
+const TRUTH_RANK: Record<string, number> = { true: 0, contested: 1, unresolved: 2, possibly: 3 };
+
+/**
+ * W4g.2 (the owner, 17 December 2026): the names beside the heading, “Also, at this date”: each distinct name once
+ * (case ignored), never the heading's own name nor the present name already shown. A name several facts hold (the
+ * person's, a life's, an alias) keeps its strongest truth, with that one's reason.
+ */
+export function otherNamesOf(
+  names: readonly { name: string; truth: string; reason?: string }[],
+  shown: readonly string[],
+): { name: string; truth: string; reason?: string }[] {
+  const key = (s: string) => s.normalize('NFC').trim().toLocaleLowerCase();
+  const skip = new Set(shown.map(key));
+  const out = new Map<string, { name: string; truth: string; reason?: string }>();
+  for (const n of names) {
+    const k = key(n.name);
+    if (!k || skip.has(k)) continue;
+    const had = out.get(k);
+    if (had && (TRUTH_RANK[had.truth] ?? 9) <= (TRUTH_RANK[n.truth] ?? 9)) continue;
+    out.set(k, { name: n.name, truth: n.truth, ...(n.reason ? { reason: n.reason } : {}) });
+  }
+  return [...out.values()];
 }
 
 /** W4f (ADR 0135): an entity's name as of the reader's date, as its page heads it (the browser tab names it so). */
@@ -465,7 +495,7 @@ export function entityPage(svc: WikiService, slug: string, ref: string, date: Re
     name: { name: name.name, truth: name.truth, ...(name.reason ? { reason: name.reason } : {}) },
     // W4d.1 (ADR 0128, item 6): the name it lived under at the date heads the page; its present name stands beside it.
     presentName: name.name !== e.display_name ? e.display_name : null,
-    otherNames: names.filter((n) => n !== name),
+    otherNames: otherNamesOf(names, [name.name, e.display_name]),
     names: view.names.map((n) => ({
       ...n,
       start: shownDate(n.start),
@@ -514,9 +544,74 @@ export function entityPage(svc: WikiService, slug: string, ref: string, date: Re
       ],
       tags: svc.tags(slug, view.uid),
       workstreams: workstreamsOn(svc, e.id),
+      participants: participantsBySide(svc, w.id, e.id, q),
       facts: rest,
     },
   };
+}
+
+export interface ParticipantSide {
+  readonly side: { readonly name: string; readonly href?: string } | null;
+  readonly participants: readonly {
+    fact: string;
+    uid: string;
+    name: string;
+    href: string;
+    role: string | null;
+    truth: string;
+    reason?: string;
+  }[];
+}
+
+/** W4g.2 (ADR 0138): an entity's participant facts at the date, grouped by side in the order sides first appear. */
+export function participantsBySide(
+  svc: WikiService,
+  wikiId: number,
+  entityId: number,
+  q: { lo: number; hi: number },
+): ParticipantSide[] {
+  const rows = svc.db
+    .prepare<[number], { id: number }>(
+      "SELECT id FROM facts WHERE subject_id = ? AND property = 'participant' AND deleted = 0 AND value_entity IS NOT NULL ORDER BY id",
+    )
+    .all(entityId);
+  if (!rows.length) return [];
+  const say = describer(svc.store, wikiId);
+  const ctx = svc.undatedContext(wikiId);
+  const groups = new Map<
+    string,
+    { side: ParticipantSide['side']; participants: ParticipantSide['participants'][number][] }
+  >();
+  for (const { id } of rows) {
+    const f = svc.store.fact(id);
+    const j = svc.asOfFact(f, q, say, ctx);
+    if (j.truth === 'false') continue;
+    const s = svc.store.factState(f).side;
+    let key = '';
+    let side: ParticipantSide['side'] = null;
+    if (s && 'entity' in s) {
+      const e = svc.store.follow(svc.store.entity(s.entity));
+      key = `e:${e.uid}`;
+      side = { name: e.display_name, href: readerHref(e.slug) };
+    } else if (s) {
+      key = `t:${s.text.toLowerCase()}`;
+      side = { name: s.text };
+    }
+    const p = svc.store.follow(svc.store.entity(f.value_entity!));
+    const g = groups.get(key) ?? { side, participants: [] };
+    g.participants.push({
+      fact: f.uid,
+      uid: p.uid,
+      name: p.display_name,
+      href: readerHref(p.slug),
+      role: f.role,
+      truth: j.truth,
+      ...(j.reason ? { reason: j.reason } : {}),
+    });
+    groups.set(key, g);
+  }
+  const all = [...groups.entries()];
+  return [...all.filter(([k]) => k !== ''), ...all.filter(([k]) => k === '')].map(([, g]) => g);
 }
 
 function linkWords(
@@ -568,6 +663,7 @@ function containedIn(
   q: { lo: number; hi: number },
 ): EntityPage['sidebar']['containedIn'] {
   const say = describer(svc.store, wikiId);
+  const ctx = svc.undatedContext(wikiId);
   const stmt = svc.db.prepare<[number, number, number], { id: number }>(
     "SELECT id FROM facts WHERE subject_id = ? AND property = 'contained_in' AND deleted = 0 AND start_lo < ? AND end_hi > ? ORDER BY id",
   );
@@ -579,7 +675,7 @@ function containedIn(
     for (const id of level)
       for (const { id: fid } of stmt.all(id, q.hi, q.lo)) {
         const row = svc.store.fact(fid);
-        const at = svc.asOfFact(row, q, say);
+        const at = svc.asOfFact(row, q, say, ctx);
         if (at.truth === 'false' || row.value_entity === null) continue;
         const p = svc.store.follow(svc.store.entity(row.value_entity));
         if (seen.has(p.id)) continue;
@@ -648,6 +744,7 @@ export function relationshipsTab(svc: WikiService, slug: string, ref: string, da
   const { uid } = resolve(svc, slug, ref);
   const at = svc.asOf(slug, uid, date.spec);
   const say = describer(svc.store, w.id);
+  const ctx = svc.undatedContext(w.id);
   const q = { lo: at.date.lo, hi: at.date.hi };
   const parts = svc.db.prepare<[number], { id: number }>(
     "SELECT id FROM facts WHERE subject_id = ? AND property = 'participant' AND deleted = 0 ORDER BY id",
@@ -667,7 +764,7 @@ export function relationshipsTab(svc: WikiService, slug: string, ref: string, da
           .map(({ id }) => svc.store.fact(id))
           .filter((f) => f.value_entity !== null)
           .map((f) => {
-            const j = svc.asOfFact(f, q, say);
+            const j = svc.asOfFact(f, q, say, ctx);
             const p = svc.store.follow(svc.store.entity(f.value_entity!));
             return {
               fact: f.uid,
