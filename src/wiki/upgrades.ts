@@ -14,7 +14,7 @@ import { mentionSyntaxFound } from './checks/live.js';
 import { overlapFindings, singleFieldFacts, undatedOverlapText } from './checks/overlaps.js';
 import { yearDate } from './import/dates.js';
 import { anchorTextIn, withoutAnchorText } from './content.js';
-import { VESSEL } from './import/mapping.js';
+import { MAP, VESSEL } from './import/mapping.js';
 import { PRONOUNS_FIELD } from './pronouns.js';
 import { carryLkOutfits, convertTextOutfits, type LkOutfitSource } from './outfits.js';
 import type { WikiService } from './service.js';
@@ -736,6 +736,26 @@ export const STORED_SAME_EVENTS: Upgrade = {
   },
 };
 
+/**
+ * W5c.1 (ADR 0142): the `map` type defined (approved), so a map is an entity whose name is a fact, found by search. The
+ * maps themselves arrive with the once-only map import (src/wiki/maps/lk-import.ts), which needs the snapshot store and
+ * runs in the background after the start.
+ */
+export const MAP_TYPE_DEFINED: Upgrade = {
+  name: 'w5c1-map-type',
+  words: 'the map type defined',
+  run(svc) {
+    const wikis = svc.db.prepare<[], { id: number }>('SELECT id FROM wikis ORDER BY id').all();
+    let defined = 0;
+    for (const w of wikis) {
+      if (svc.store.typeDef(w.id, 'map')) continue;
+      svc.store.defineType(w.id, 'map', MAP, true);
+      defined++;
+    }
+    return { wikis: wikis.length, defined };
+  },
+};
+
 /** W5b.3 (ADR 0144): the reason a participant-only pair finding is closed with, regrouped into its occasion. */
 export const REGROUPED_REASON = (occasion: string) => `regrouped into ${occasion}`;
 
@@ -858,6 +878,7 @@ export const UPGRADES: Upgrade[] = [
   IMAGE_TITLES_UNDATED,
   CALENDAR_SECONDS,
   STORED_SAME_EVENTS,
+  MAP_TYPE_DEFINED,
   SAME_EVENT_OCCASIONS,
   ANSWERS_CARRIED_OUT,
 ];

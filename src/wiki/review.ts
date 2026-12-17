@@ -23,6 +23,7 @@ import {
 } from './store.js';
 import { collapseChanges, describeChange, type Sayer } from './wording.js';
 import { collectionChangeWords } from './collection-store.js';
+import { mapChangeWords } from './maps/model.js';
 import { timelineChangeWords } from './timeline-store.js';
 import { typeChangeWords } from './type-changes.js';
 import type { DateSpec } from './dates.js';
@@ -526,6 +527,14 @@ export function reviewDetail(svc: WikiService, slug: string, revision: string): 
     }),
     // W4f (ADR 0135): type changes keep their own records too.
     ...typeChangeWords(svc.store, rev.id),
+    // W5c.1 (ADR 0142): maps and features keep their own records.
+    ...mapChangeWords(svc.store, rev.id, (uid) => {
+      try {
+        return svc.store.follow(svc.store.entity(uid)).display_name;
+      } catch {
+        return uid;
+      }
+    }),
     // W5b.1 (ADR 0140): and saved timelines.
     ...timelineChangeWords(svc.store, rev.id),
   );

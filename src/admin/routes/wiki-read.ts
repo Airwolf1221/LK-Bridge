@@ -17,6 +17,9 @@
  * - W4c.3 (ADR 0124): `browse` also takes `text=` (words in any name an entity has had). `collections`: the wiki's
  *   collections. `collection?uid=&offset=`: one, with a page of its entities and their headers as of the date.
  *   `collections-of?entity=`: the lists an entity is in, or could be added to.
+ * - W5c.1 (ADR 0142): `maps`: every map, nested by the places they depict. `map?ref=`: a map (or a place's first map)
+ *   as of the date: its images, features and their truth, the slider's ticks. `maps-of?ref=`: the maps an entity is on.
+ *   `map-dates?pos=a,b,…&detail=`: positions in the world's calendar, in words (the slider's labels, from the engine).
  * - W5b.1 (ADR 0140): `timeline-scale`: the calendar's definition, the Ages and the present, so the reader draws with
  *   the same scale and calendar engine. `timeline-view?lane=…&lane=…&from=&to=&lo=&hi=&width=`: the lanes' rows and marks in
  *   a range (as written, or as positions) (bins where a row has too many). `timeline-mark?ref=`: one mark's panel (an event's participants
@@ -36,6 +39,9 @@ import {
   search,
   timelineTab,
 } from '../../wiki/reader.js';
+import { mapsList, mapsOf, mapView } from '../../wiki/maps/read.js';
+import { DateProblem, POS_MAX, POS_MIN } from '../../wiki/dates.js';
+import { CalendarError } from '../../calendar/errors.js';
 import { collectionsOf, listCollections, readCollection } from '../../wiki/collections.js';
 import {
   laneFromParam,
@@ -340,5 +346,39 @@ export const registerWikiRead: Register = (api, ctx) => {
     read(({ svc, slug, q }) =>
       svc.chronologyView(slug, { offset: int(q.offset, 0), limit: Math.min(200, int(q.limit, 100) || 100) }),
     ),
+  );
+
+  api.get(
+    '/wiki/read/maps',
+    read(({ svc, slug, q }) => mapsList(svc, slug, dateOf(svc, slug, q))),
+  );
+
+  api.get(
+    '/wiki/read/map',
+    read(({ svc, slug, q }) => mapView(svc, slug, needRef(q), dateOf(svc, slug, q))),
+  );
+
+  api.get(
+    '/wiki/read/maps-of',
+    read(({ svc, slug, q }) => mapsOf(svc, slug, needRef(q), dateOf(svc, slug, q))),
+  );
+
+  api.get(
+    '/wiki/read/map-dates',
+    read(({ svc, slug, q }) => {
+      const list = (q.pos ?? '').split(',').filter(Boolean).slice(0, 100).map(Number);
+      if (!list.length || list.some((n) => !Number.isSafeInteger(n) || n <= POS_MIN || n >= POS_MAX))
+        throw new AdminHttpError(400, 'INVALID', 'Give positions (pos=a,b,…) in the calendar.');
+      const detail = Math.min(5, Math.max(1, int(q.detail, 3))) as 1 | 2 | 3 | 4 | 5;
+      const cal = svc.calendar(slug);
+      try {
+        return { dates: list.map((pos) => ({ pos, text: cal.format(pos, detail) })) };
+      } catch (e) {
+        // A position past either end of the calendar (the engine says which minutes it has).
+        if (e instanceof CalendarError || e instanceof DateProblem)
+          throw new AdminHttpError(400, 'INVALID', e.message);
+        throw e;
+      }
+    }),
   );
 };

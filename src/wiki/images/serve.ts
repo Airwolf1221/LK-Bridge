@@ -21,12 +21,17 @@
  * the same terms: the owner only, the same refusals, the same cache header, in both modes. The bridge makes the
  * thumbnail first if it is not on disk yet (so in `caddy` mode Caddy always finds the file it is granted); the existing
  * Caddy lines cover it unchanged, as its path is below `/wiki-images/`. Its ETag is the image's fingerprint and the size.
+ *
+ * W5c.1 (ADR 0142): `GET /wiki-images/tiles/<aa>/<bb>/<sha256>/<z>/<y>/<x>.webp`, a tile of a map's base image
+ * (src/wiki/maps/tiles.ts), on the same terms. Tiles are cut in the background, never on a request: a tile not cut yet
+ * is a 404, and the map page waits for its tiles (it shows their progress). The existing Caddy lines cover it unchanged.
  */
 import { createReadStream, statSync } from 'node:fs';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { OwnerAuth } from '../../auth/owner.js';
 import { relativePathOf } from './store.js';
 import { isThumbSize, ThumbnailBusyError, type Thumbnails } from './thumbs.js';
+import { tilePath } from '../maps/tiles.js';
 import { join } from 'node:path';
 
 export const WIKI_IMAGE_PREFIX = '/wiki-images';
@@ -131,6 +136,18 @@ export function registerWikiImages(app: FastifyInstance, o: WikiImageServing): v
         return refuse(reply, 500, 'THUMBNAIL_FAILED', 'The thumbnail could not be made from the image.');
       }
       return send(req, reply, thumbs.pathOf(sha, n), `${sha}-${n}`);
+    },
+  );
+
+  app.get<{ Params: { a: string; b: string; sha: string; z: string; y: string; x: string } }>(
+    `${WIKI_IMAGE_PREFIX}/tiles/:a/:b/:sha/:z/:y/:x`,
+    async (req, reply) => {
+      if (!admitted(req, reply)) return reply;
+      const { a, b, sha, z, y, x } = req.params;
+      const rel = tilePath(a, b, sha, z, y, x);
+      const dir = o.imageDir();
+      if (!rel || !dir) return refuse(reply, 404, 'NOT_FOUND', 'No such tile.');
+      return send(req, reply, join(dir, rel), `${sha}-${z}-${y}-${x}`);
     },
   );
 }

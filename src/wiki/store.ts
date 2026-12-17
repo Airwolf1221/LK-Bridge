@@ -79,7 +79,9 @@ export type WikiErrorCode =
   /** W4g (ADR 0136, FB-047): Markdown that would store a mention inside a mention's words, or two that overlap. */
   | 'MENTION_NESTED'
   /** W4g.2 (ADR 0138, FB-053): a write asked of a connection that may only read. */
-  | 'READ_ONLY';
+  | 'READ_ONLY'
+  /** W5c (ADR 0142): a change to a map's geometry, style or existence asked by an agent (the owner draws). */
+  | 'OWNER_ONLY';
 
 export class WikiError extends Error {
   constructor(

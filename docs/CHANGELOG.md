@@ -24,6 +24,37 @@ A big day told as many events is one finding, and your answers are worked from a
   their sizes (Arkona: about 192 occasions in place of 517 pairs); and the answers a later revision already cites,
   marked carried out, with the number still to do. No new setting; no re-import.
 
+## Unreleased — W5c.1 Maps
+
+LegendKeeper's maps come into the wiki, and the reader shows them with a date slider
+([ADR 0142](adr/0142-w5c1-maps.md)).
+
+- **Maps are wiki entities** (type `map`): a base image, the place it depicts, a scale, and features (pins, labels,
+  regions, paths) with geometry in the image's pixels, a style, a group, an entity, what a region means (geography,
+  control, sovereignty, claim), a period and a hidden flag. Six operations, each one revision on Review, reverted
+  exactly; a change made on an old version is refused. Maps and features are found by search.
+- **Your decision 1:** a political tab's regions are certain at its moment and "possibly" until the next tab's; a
+  polity's own dated control or sovereignty facts decide where they exist. **Decision 2:** you draw; agents link, date,
+  set meaning and fix names, and are refused anything else.
+- **Tiles:** every map image is cut once into WebP tiles in the background (never holding a request), served from
+  disk to you only, renewed when an image changes and taken away when nothing uses them; left out of the off-site copy.
+- **The import, once, from the kept snapshot:** one wiki map per LegendKeeper map page, of its place. The geography tab
+  is undated (containment); political tabs are dated by their moment, and a name the calendar cannot read is a
+  question for you naming the map and the tab. **A political tab with its own picture of the same area is a painted
+  political image on its map**, shown in its period; a tab of another area is a map of its own. Geometry converted
+  exactly; names, styles, folders (as groups), labels and hidden features come across; links by LegendKeeper's link,
+  else an exact name whose type fits, else listed, never guessed. Its report is logged and kept.
+- **The viewer** (Maps in the reader's navigation): pan and zoom by mouse, wheel, keyboard and touch, on a phone too;
+  layers; control filled, sovereignty outlined where it differs, claims hatched, "possibly" faded; the date slider is
+  the as-of date in the address, the political moments its ticks; hover and the panel with the entity's facts as of
+  the date; "Open the map of Ranalore"; maps nested by place; a Maps section in each entity's sidebar.
+- **Scale and travel:** set a map's scale by two points and a known distance, or as a value (kilometres by default),
+  and name speeds; Measure then gives distances and travel times in Arkona's days and hours.
+- **Budgets:** a tile under 20 ms, a map's features as of a date under 100 ms with 4,500 features, the slider under
+  16 ms a frame, a request answered while a 16,000-pixel image is tiled.
+- **Deploy:** migration 0030 (new tables only); once-only passes `w5c1-map-type` and `w5c1-lk-maps`; tiles cut in the
+  background after start. No re-import; no new setting.
+
 ## Unreleased — W5b.2 The timeline block, and likely duplicate events
 
 A timeline drawn in a document, and events told twice found for you and the agents to settle

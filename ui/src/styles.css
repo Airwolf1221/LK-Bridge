@@ -2961,3 +2961,208 @@ img.ProseMirror-separator {
 .tl-block .tl {
   margin-top: 0.25rem;
 }
+
+/* W5c.1 (ADR 0142): maps. The viewer moves one stage (tiles under an SVG, in the base image's pixels) by a transform. */
+.map-list {
+  list-style: none;
+  padding-left: 0;
+}
+.map-list-nested {
+  padding-left: 1.25rem;
+  border-left: 1px solid var(--line);
+  margin: 0.25rem 0 0.4rem 0.25rem;
+}
+.map-list li {
+  margin: 0.2rem 0;
+}
+.map-head h1 {
+  margin-bottom: 0.1rem;
+}
+.map-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: center;
+  margin: 0.5rem 0;
+}
+.map-layers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.9rem;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.map-zoom {
+  display: inline-flex;
+  gap: 0.25rem;
+}
+.map-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 18rem;
+  gap: 1rem;
+}
+.map-frame {
+  position: relative;
+  overflow: hidden;
+  height: min(70vh, 44rem);
+  min-height: 18rem;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
+.map-frame:active {
+  cursor: grabbing;
+}
+.map-frame-measuring,
+.map-frame-measuring:active {
+  cursor: crosshair;
+}
+.map-frame:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+.map-stage {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+.map-images {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+.map-image,
+.map-tile {
+  position: absolute;
+  left: 0;
+  top: 0;
+  max-width: none;
+  pointer-events: none;
+}
+.map-svg {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+}
+.map-f {
+  cursor: pointer;
+}
+.map-f[data-truth='false'] {
+  display: none;
+}
+.map-f[data-truth='possibly'] {
+  opacity: 0.45;
+}
+.map-f-label,
+.map-pin-label {
+  fill: #1d1c19;
+  paint-order: stroke;
+  stroke: rgb(255 255 255 / 0.85);
+  stroke-width: 3px;
+  font-weight: 600;
+}
+.map-f-chosen {
+  filter: drop-shadow(0 0 3px #ffcc33) drop-shadow(0 0 1px #000);
+}
+.map-measure {
+  stroke: #d0312d;
+  stroke-width: 2.5;
+  stroke-dasharray: 6 3;
+}
+.map-tip {
+  position: absolute;
+  z-index: 2;
+  max-width: 22rem;
+  padding: 0.25rem 0.5rem;
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-size: 0.85rem;
+  pointer-events: none;
+}
+.map-note {
+  position: absolute;
+  left: 0.5rem;
+  bottom: 0.5rem;
+  margin: 0;
+  padding: 0.2rem 0.5rem;
+  background: var(--panel);
+  border-radius: 4px;
+}
+.map-side {
+  min-width: 0;
+}
+.map-panel h2 {
+  margin-top: 0;
+}
+.map-slider {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 0.25rem 0.75rem;
+  align-items: center;
+  margin: 0.75rem 0 2.25rem;
+}
+.map-slider input[type='range'] {
+  width: 100%;
+}
+.map-slider-said {
+  font-weight: 600;
+  min-width: 8rem;
+}
+.map-ticks {
+  grid-column: 2;
+  position: relative;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  height: 1.4rem;
+}
+.map-ticks li {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.map-ticks li::before {
+  content: '';
+  display: block;
+  width: 1px;
+  height: 0.4rem;
+  margin: 0 auto;
+  background: var(--muted);
+}
+.map-measure-said {
+  margin: 0.5rem 0;
+}
+.map-scale-form fieldset {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  margin: 0.5rem 0;
+}
+.map-scale-form label {
+  display: inline-block;
+  margin-right: 0.75rem;
+}
+@media (max-width: 820px) {
+  .map-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .map-frame {
+    height: 60vh;
+  }
+  .map-slider {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .map-ticks {
+    grid-column: 1;
+  }
+}

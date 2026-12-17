@@ -19,6 +19,7 @@ import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { relativePathOf, WikiImageFiles } from '../../src/wiki/images/store.js';
 import { thumbPathOf } from '../../src/wiki/images/thumbs.js';
+import { tileDirOf } from '../../src/wiki/maps/tiles.js';
 import { WikiService } from '../../src/wiki/service.js';
 import { ARKONA_CALENDAR } from '../wiki/helpers.js';
 import { makeWorld, type World } from './world.js';
@@ -60,6 +61,10 @@ describe('the off-site copy of the wiki', () => {
     const thumb = join(imageDir, thumbPathOf(shas[0]!, 320));
     mkdirSync(dirname(thumb), { recursive: true });
     writeFileSync(thumb, 'thumbnail');
+    // W5c.1 (ADR 0142): a map's tiles are derived too, and never sent.
+    const tile = join(imageDir, tileDirOf(shas[0]!), '0', '0', '0.webp');
+    mkdirSync(dirname(tile), { recursive: true });
+    writeFileSync(tile, 'tile');
     writeFileSync(join(imageDir, 'upload.part'), 'half written');
     const id = await w.runner({ wikiImageDir: imageDir }).copy('request');
     expect(w.store.run(id)!.state).toBe('succeeded');
@@ -72,12 +77,12 @@ describe('the off-site copy of the wiki', () => {
     // W5a.2 (ADR 0134): ordered --filter rules (the first that matches decides), never --include or --exclude beside
     // them: rclone takes every --include before any --exclude, whatever their order, so *.webp would take thumbs/ too.
     const rules = step.argv.flatMap((a, i) => (a === '--filter' ? [step.argv[i + 1]] : []));
-    expect(rules).toEqual(['- thumbs/**', '+ *.webp', '- **']);
+    expect(rules).toEqual(['- thumbs/**', '- tiles/**', '+ *.webp', '- **']);
     expect(step.argv).not.toContain('--include');
     expect(step.argv).not.toContain('--exclude');
     // What reached Drive: the images, never the thumbnail nor the unfinished file.
     expect(readdirSync(join(w.remote, 'wiki-images'), { recursive: true }).map(String).sort()).toEqual(
-      expect.not.arrayContaining([expect.stringMatching(/thumbs|upload\.part/)]),
+      expect.not.arrayContaining([expect.stringMatching(/thumbs|tiles|upload\.part/)]),
     );
     expect(existsSync(join(w.remote, 'wiki-images', thumbPathOf(shas[0]!, 320)))).toBe(false);
 

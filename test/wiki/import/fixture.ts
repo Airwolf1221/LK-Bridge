@@ -169,7 +169,15 @@ export interface PageSpec {
     events?: unknown[];
     rank?: string;
     /** W2b: a map tab's base image (settings.mapImage). */
-    mapImage?: { url: string; assetId: string; width: number; height: number };
+    mapImage?: {
+      url: string;
+      assetId: string;
+      width: number;
+      height: number;
+      bounds?: [[number, number], [number, number]];
+    };
+    /** W5c.1: a map tab's features (LegendKeeper's shape: pins, labels, regions, paths and folders). */
+    features?: unknown[];
   }[];
   /** Images the page names (W2b: with the bytes the snapshot holds, when given). */
   images?: { url: string; assetId: string | null; bytes?: Uint8Array }[];
@@ -196,6 +204,7 @@ export function entryOf(w: FixtureWorld, s: PageSpec): PageEntry {
                 ...(d.mapImage ? { mapImage: d.mapImage } : {}),
               },
               pins: [],
+              ...(d.features ? { features: d.features } : {}),
             }
           : {
               settings: { name: d.name, type: d.type ?? 'page', rank: d.rank ?? 'a' },

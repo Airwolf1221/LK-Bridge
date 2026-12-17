@@ -1,0 +1,125 @@
+/**
+ * W5c.1 (ADR 0142): maps in the reader, outside the viewer itself (which is its own chunk, `map-viewer.tsx`):
+ *
+ * - `/w/maps`: every map, nested by the places they depict (a map of a place within another mapped place sits under it).
+ * - The entity sidebar's Maps section: its own maps ("Open the map of Ranalore") and the maps it is shown on.
+ */
+import { lazy, Suspense } from 'react';
+import { Loading } from '../components';
+import { useReadApi, useTabTitle, WLink, type ReaderDate } from './common';
+
+/** The viewer and its drawing, in their own chunk: no other page loads them. */
+export const MapViewer = lazy(() => import('./map-viewer').then((m) => ({ default: m.MapViewer })));
+
+export function MapPage({ uid }: { uid: string }) {
+  return (
+    <Suspense fallback={<Loading />}>
+      <MapViewer key={uid} uid={uid} />
+    </Suspense>
+  );
+}
+
+export interface MapListItem {
+  uid: string;
+  name: string;
+  href: string;
+  place: { uid: string; name: string; href: string } | null;
+  features: number;
+  maps: MapListItem[];
+}
+
+function MapList({ items, depth }: { items: MapListItem[]; depth: number }) {
+  return (
+    <ul className={depth ? 'map-list map-list-nested' : 'map-list'}>
+      {items.map((m) => (
+        <li key={m.uid}>
+          <WLink href={m.href}>{m.name}</WLink>
+          <span className="muted small-text">
+            {m.place ? (
+              <>
+                {' '}
+                · of <WLink href={m.place.href}>{m.place.name}</WLink>
+              </>
+            ) : null}{' '}
+            · {m.features} feature{m.features === 1 ? '' : 's'}
+          </span>
+          {m.maps.length > 0 && <MapList items={m.maps} depth={depth + 1} />}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** `/w/maps`: every map, nested by place. */
+export function MapsView() {
+  const r = useReadApi<{ date: ReaderDate; maps: MapListItem[]; total: number }>('maps');
+  useTabTitle(r.data ? 'Maps' : undefined);
+  if (r.error)
+    return (
+      <p className="note note-bad" role="alert">
+        {r.error.message}
+      </p>
+    );
+  if (!r.data) return <Loading />;
+  return (
+    <section aria-labelledby="maps-h">
+      <h1 id="maps-h">Maps</h1>
+      {r.data.total === 0 ? (
+        <p className="muted">The wiki has no maps yet.</p>
+      ) : (
+        <>
+          <p className="muted small-text">
+            {r.data.total} map{r.data.total === 1 ? '' : 's'}, nested by the places they show.
+          </p>
+          <MapList items={r.data.maps} depth={0} />
+        </>
+      )}
+    </section>
+  );
+}
+
+interface MapsOf {
+  own: { uid: string; name: string; href: string }[];
+  shownOn: {
+    uid: string;
+    name: string;
+    href: string;
+    features: { uid: string; name: string; type: string; truth: string; hidden: boolean }[];
+  }[];
+}
+
+/** The entity sidebar's Maps section (nothing when it is on no map). */
+export function MapsSection({ entity, name }: { entity: string; name: string }) {
+  const r = useReadApi<MapsOf>('maps-of', { ref: entity });
+  const d = r.data;
+  if (!d || (d.own.length === 0 && d.shownOn.length === 0)) return null;
+  return (
+    <section data-testid="sidebar-maps">
+      <h2>Maps</h2>
+      <ul className="plain-list">
+        {d.own.map((m) => (
+          <li key={m.uid}>
+            <WLink href={m.href}>{d.own.length === 1 ? `Open the map of ${name}` : m.name}</WLink>
+          </li>
+        ))}
+        {d.shownOn
+          .filter((m) => !d.own.some((o) => o.uid === m.uid))
+          .map((m) => {
+            const shown = m.features.filter((f) => !f.hidden);
+            const first = shown.find((f) => f.truth !== 'false') ?? shown[0];
+            return (
+              <li key={m.uid}>
+                <span className="muted small-text">Shown on </span>
+                <WLink href={m.href} {...(first ? { extra: { feature: first.uid } } : {})}>
+                  {m.name}
+                </WLink>
+                {shown.length > 0 && shown.every((f) => f.truth === 'false') && (
+                  <span className="muted small-text"> (not at this date)</span>
+                )}
+              </li>
+            );
+          })}
+      </ul>
+    </section>
+  );
+}

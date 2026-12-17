@@ -298,6 +298,22 @@ first; an agent's suggestions land as facts, revertible; authority stays Unrevie
   world; the W5a budgets below pass on the perf world with images at three times Arkona's count (406 page images and
   384 library assets).
 
+Exit criteria for maps, W5c (set when it began, 17 December 2026; the owner's decisions of that day: a political tab's
+regions certain at its moment and "possibly" until the next, a polity's own dated facts taking precedence; the owner
+draws, agents link, date, set meaning and fix names; all the extras):
+
+- **W5c.1** ([ADR 0142](adr/0142-w5c1-maps.md)): maps as wiki data (the base image, the place, the scale, features
+  with geometry in the image's pixels, style, group, entity, meaning, period, hidden), six revision operations kept
+  whole and reverted exactly, an old version refused; WebP tiles cut once in the background, served from disk
+  owner-only, renewed and collected; the once-only import of LegendKeeper's maps from the kept snapshot (geography
+  undated, political tabs dated by their moment or asked of the owner, a political tab of the same area a painted
+  political image, of another area a map of its own; links by `uri`, then an exact name whose type fits, never
+  guessed); the reader's viewer (tiles and features by type and style, pan and zoom by mouse, wheel, keyboard and
+  touch, the date slider as the as-of date, layers, the panel, nested maps, the Maps page and sidebar section);
+  scale, distances and travel times in the world's days and hours; the W5c budgets below.
+- **W5c.2** (ADR 0143, to come): the owner's map editor, `wiki_map`,
+  the `map` block in documents and the `map` finding.
+
 (The completeness report, once this stage's, is W2b's since the changes of 12 December 2026: images arrive in W2.)
 
 ### W6: the LegendKeeper tie
@@ -356,6 +372,10 @@ Acceptance criteria for every stage, measured at the 95th percentile on a seeded
 | W5a: a bulk change to 200 images                                 | under 5 s    |
 | W5a: a 4K image's first thumbnail (then from disk)               | under 500 ms |
 | W5a: an import batch's revision, 200 images, conversion excluded | under 10 s   |
+| W5c: a map tile from disk                                        | under 20 ms  |
+| W5c: a map's features as of a date, 4,500 features               | under 100 ms |
+| W5c: the map's date slider, a frame (in the browser)             | under 16 ms  |
+| W5c: a request while a 16,000-pixel image is tiled               | under 100 ms |
 | W5b: one lane's data (a character)                               | under 100 ms |
 | W5b: a ten-lane timeline                                         | under 300 ms |
 | W5b: the whole wiki's lane at overview                           | under 500 ms |

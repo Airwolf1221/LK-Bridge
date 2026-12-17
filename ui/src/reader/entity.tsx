@@ -36,6 +36,7 @@ import {
   type ReaderFact,
 } from './common';
 import { AddToCollection } from './collections';
+import { MapsSection } from './maps';
 import { draftsOf } from '../editor/drafts';
 import { passagesInPage, sectionOf, type SectionInfo } from '../editor/sections';
 import { Link, useRoute } from '../router';
@@ -1056,6 +1057,7 @@ function EntityArticle({
             </ul>
           </section>
         )}
+        <MapsSection entity={page.uid} name={page.name.name} />
         {page.sidebar.facts.length > 0 && (
           <section>
             <h2>Facts</h2>

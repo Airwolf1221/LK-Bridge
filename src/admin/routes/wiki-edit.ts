@@ -52,8 +52,15 @@
  * - `GET edit/retire?document=&redirect=&factsTo=`: what retiring it would do (what moves, what is re-pointed and where,
  *   what is kept, for an index what is not otherwise reached); changes nothing.
  * - `POST edit/retire` `{document, redirect?, factsTo?, summary?}`: retired, as one owner revision (Revert restores it).
+ *
+ * W5c.1 (ADR 0142): a map's scale.
+ *
+ * - `POST edit/map/scale` `{map, version, scale?: {a, b, distance, unit?} | {perPixel, unit?} | null, speeds?}`: the
+ *   scale (by two points and their distance, or as a value) and the named speeds, as one owner revision; 409
+ *   `CONFLICT` when the map changed since `version`.
  */
 import * as z from 'zod';
+import { setMapScale, setScaleSchema } from '../../wiki/maps/owner.js';
 import {
   changesSince,
   EditConflictError,
@@ -448,5 +455,12 @@ export const registerWikiEdit: Register = (api, ctx) => {
     writable();
     const b = body(deleteTimelineSchema, req.body, 'The deletion');
     return run(() => deleteTimeline(t.svc, t.slug, b));
+  });
+
+  api.post('/wiki/edit/map/scale', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable();
+    const b = body(setScaleSchema, req.body, 'The scale');
+    return run(() => setMapScale(t.svc, t.slug, b));
   });
 };

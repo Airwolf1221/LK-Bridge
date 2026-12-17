@@ -9,8 +9,8 @@
  *   understood and gives a clear message for a date it cannot read. The date (`asOf`) is part of the address, carried
  *   from page to page, so a shared link keeps it.
  * - Addresses: `/w/<entity address>` (its uid, a former name or address too), `/w/<address>/<document or view>`,
- *   `/w/doc/<document>`, `/w/story/<story>` (W4b.1), `/w/search`, `/w/browse`, `/w/geography`, `/w/documents`, `/w/chronology`, `/w/gallery` (W5a.2), `/w/types` (W4f), `/w/timelines`, `/w/timelines/<slug>` and `/w/timeline` (W5b.1); `#b_…` reaches a
- *   block. W4c.2: `/w/new` (`?name=&type=`) makes an entity, where the wiki is writable.
+ *   `/w/doc/<document>`, `/w/story/<story>` (W4b.1), `/w/search`, `/w/browse`, `/w/geography`, `/w/documents`, `/w/chronology`, `/w/gallery` (W5a.2), `/w/types` (W4f), `/w/timelines`, `/w/timelines/<slug>` and `/w/timeline` (W5b.1), `/w/maps` and
+ *   `/w/map/<map>` (W5c.1, ADR 0142: the viewer in its own chunk); `#b_…` reaches a block. W4c.2: `/w/new` (`?name=&type=`) makes an entity, where the wiki is writable.
  */
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError } from '../api';
@@ -21,6 +21,7 @@ import { ReaderInfo, useGo, useReadApi, useReaderParams, WLink, type InfoData } 
 import { EntityView, WikiDocumentView } from '../reader/entity';
 import { CollectionsView, CollectionView } from '../reader/collections';
 import { StoryView } from '../reader/story';
+import { MapPage, MapsView } from '../reader/maps';
 import {
   BrowseView,
   ChronologyView,
@@ -186,6 +187,8 @@ function Body() {
         <TypesPage />
       </Suspense>
     );
+  if (first === 'maps') return <MapsView />;
+  if (first === 'map' && second) return <MapPage uid={second} />;
   if (first === 'collection' && second) return <CollectionView key={second} uid={second} />;
   if (first === 'new')
     return (
@@ -265,6 +268,9 @@ export function ReaderPage() {
             </WLink>
             <WLink href="/w/gallery" className={path.startsWith('/w/gallery') ? 'on' : ''}>
               Gallery
+            </WLink>
+            <WLink href="/w/maps" className={path.startsWith('/w/map') ? 'on' : ''}>
+              Maps
             </WLink>
             <WLink href="/w/types" className={path.startsWith('/w/types') ? 'on' : ''}>
               Types
