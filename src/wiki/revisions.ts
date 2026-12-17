@@ -948,6 +948,9 @@ export interface RevertReport {
 export class Revisions {
   constructor(private readonly store: WikiStore) {}
 
+  /** Whether the database has W5c.1's map tables (only once seen: a migration can add them, never take them away). */
+  private mapTables = false;
+
   private get db() {
     return this.store.db;
   }
@@ -1554,10 +1557,16 @@ export class Revisions {
 
   /**
    * W5c.2 (ADR 0143): the map features a revision concerns: the features it changed (every feature of a map it made,
-   * deleted or brought back), and those linked to an entity whose facts it changed.
+   * deleted or brought back), and those linked to an entity whose facts it changed. None on a database migrated only
+   * part-way, before W5c.1's map tables (migration 0030), as older migrations' tests leave it: it holds no maps.
    */
   private mapFeaturesConcerned(revId: number, changed: readonly Changed[]): number[] {
     const db = this.db;
+    if (!this.mapTables)
+      this.mapTables =
+        db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'map_changes'").get() !==
+        undefined;
+    if (!this.mapTables) return [];
     const rows = db
       .prepare<[number], { kind: 'map' | 'feature'; item_id: number }>(
         'SELECT kind, item_id FROM map_changes WHERE revision_id = ?',
