@@ -326,6 +326,8 @@ export function blockBody(c: BlockContent, ctx: MarkdownContext, html = false): 
     }
     case 'timeline':
       return timelineLine(c, ctx);
+    case 'map':
+      return mapLine(c);
   }
 }
 
@@ -352,6 +354,20 @@ function timelineLine(c: Extract<BlockContent, { type: 'timeline' }>, ctx: Markd
   if (c.to !== undefined) o.to = date(c.to);
   if (c.caption !== undefined) o.caption = c.caption;
   return `::timeline ${JSON.stringify(o)}`;
+}
+
+/**
+ * W5c.2 (ADR 0143): a map block, on a line of its own, as the timeline block is written: `::map` and its JSON (`map`, the
+ * map's uid; optionally `caption`, `date` in words, `centre` [x, y], `zoom` and `layers`). Read back by `mdparse.ts`.
+ */
+export function mapLine(c: Extract<BlockContent, { type: 'map' }>): string {
+  const o: Record<string, unknown> = { map: c.map };
+  if (c.caption !== undefined) o.caption = c.caption;
+  if (c.date !== undefined) o.date = c.date;
+  if (c.centre !== undefined) o.centre = c.centre;
+  if (c.zoom !== undefined) o.zoom = c.zoom;
+  if (c.layers !== undefined) o.layers = c.layers;
+  return `::map ${JSON.stringify(o)}`;
 }
 
 const frameOpen = (f: Frame): string | null => {

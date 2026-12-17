@@ -25,6 +25,7 @@ import {
   createWikiEditor,
   deleteBlock,
   insertFact,
+  insertMap,
   insertMention,
   insertTable,
   insertTimeline,
@@ -221,6 +222,7 @@ export function DocumentEditor({
   const [offered, setOffered] = useState<OfferedName[]>([]);
   const [nameChoices, setNameChoices] = useState<Record<string, NameChoice>>({});
   const [mentionAt, setMentionAt] = useState<number | null>(null);
+  const [mapPicker, setMapPicker] = useState(false);
   const [factPicker, setFactPicker] = useState(false);
   const [timelinePicker, setTimelinePicker] = useState(false);
   const [linkAsk, setLinkAsk] = useState<string | null>(null);
@@ -997,6 +999,9 @@ export function DocumentEditor({
           <Tool label="Insert a timeline" onClick={() => setTimelinePicker(true)}>
             Timeline
           </Tool>
+          <Tool label="Insert a map" onClick={() => setMapPicker(true)}>
+            Map
+          </Tool>
           {inTable && (
             <>
               <Tool label="Add a row" onClick={() => run(tableCommands.addRow)}>
@@ -1235,6 +1240,21 @@ export function DocumentEditor({
         </Floating>
       )}
 
+      {mapPicker && (
+        <Floating anchor={() => caretAt()} follow={caretTick} testId="map-picker">
+          <MapPicker
+            onPick={(m) => {
+              run(insertMap(m));
+              setMapPicker(false);
+            }}
+            onClose={() => {
+              setMapPicker(false);
+              editorRef.current?.view.focus();
+            }}
+          />
+        </Floating>
+      )}
+
       <div ref={mount} className="editor-surface" />
 
       {offered.length > 0 && namesOpen && (
@@ -1352,6 +1372,89 @@ interface PickedFact {
   value: string;
   status: string;
   title: string;
+}
+
+interface MapChoice {
+  readonly uid: string;
+  readonly name: string;
+  readonly maps: MapChoice[];
+}
+
+/** W5c.2 (ADR 0143): the owner chooses a map to show in the document, with its caption and, if wanted, its date. */
+function MapPicker({
+  onPick,
+  onClose,
+}: {
+  onPick: (m: { map: string; caption: string | null; date: string | null }) => void;
+  onClose: () => void;
+}) {
+  const api = useProjectApi();
+  const [maps, setMaps] = useState<{ uid: string; name: string; depth: number }[] | null>(null);
+  const [map, setMap] = useState('');
+  const [caption, setCaption] = useState('');
+  const [date, setDate] = useState('');
+  useEffect(() => {
+    api
+      .get<{ maps: MapChoice[] }>('/wiki/read/maps')
+      .then((r) => {
+        const out: { uid: string; name: string; depth: number }[] = [];
+        const walk = (xs: readonly MapChoice[], depth: number) => {
+          for (const m of xs) {
+            out.push({ uid: m.uid, name: m.name, depth });
+            walk(m.maps, depth + 1);
+          }
+        };
+        walk(r.maps, 0);
+        setMaps(out);
+        if (out[0]) setMap(out[0].uid);
+      })
+      .catch(() => setMaps([]));
+  }, [api]);
+  return (
+    <form
+      className="editor-panel"
+      role="dialog"
+      aria-label="Insert a map"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (map) onPick({ map, caption: caption.trim() || null, date: date.trim() || null });
+      }}
+    >
+      {maps === null ? (
+        <p className="muted">Loading the maps…</p>
+      ) : maps.length === 0 ? (
+        <p className="muted">The wiki has no maps yet.</p>
+      ) : (
+        <>
+          <label>
+            Map{' '}
+            <select value={map} onChange={(e) => setMap(e.target.value)} autoFocus>
+              {maps.map((m) => (
+                <option key={m.uid} value={m.uid}>
+                  {`${'\u2003'.repeat(m.depth)}${m.name}`}
+                </option>
+              ))}
+            </select>
+          </label>{' '}
+          <label>
+            Caption <input value={caption} onChange={(e) => setCaption(e.target.value)} />
+          </label>{' '}
+          <label>
+            As of{' '}
+            <input
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              placeholder="A date (empty: the reader’s)"
+            />
+          </label>{' '}
+          <button type="submit">Insert</button>{' '}
+        </>
+      )}
+      <button type="button" className="link-button" onClick={onClose}>
+        Cancel
+      </button>
+    </form>
+  );
 }
 
 function FactPicker({

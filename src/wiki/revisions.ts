@@ -116,6 +116,7 @@ import { narrativeSchema, supersededSchema } from './narrative.js';
 import { isHousekeeping } from './wording.js';
 import { wikiChanged } from './events.js';
 import { stillCompeting } from './contests.js';
+import { checkMapFeatures, featuresConcerned } from './maps/findings.js';
 import { overlapFindings, overlapsOf, type Overlap } from './checks/overlaps.js';
 import { eventsChanged, reconcileSameEvents } from './checks/same-event.js';
 import { between, spread } from './order.js';
@@ -947,6 +948,9 @@ export interface RevertReport {
 export class Revisions {
   constructor(private readonly store: WikiStore) {}
 
+  /** Whether the database has W5c.1's map tables (only once seen: a migration can add them, never take them away). */
+  private mapTables = false;
+
   private get db() {
     return this.store.db;
   }
@@ -1501,6 +1505,8 @@ export class Revisions {
       rev.wiki_id,
       changed.filter((c) => c.kind === 'fact').map((c) => c.id),
     );
+    // W5c.2 (ADR 0143): the map features this revision concerns, against the facts at each one's own moment.
+    const maps = checkMapFeatures(this.store, rev.wiki_id, this.mapFeaturesConcerned(rev.id, changed));
     const items = new Set([
       ...lives.examined,
       ...deductions.examined,
@@ -1508,6 +1514,7 @@ export class Revisions {
       ...unlinked.examined,
       ...mentions.examined,
       ...overlaps.examined,
+      ...maps.examined,
     ]);
     for (const c of [...changed, ...restored])
       if (c.kind === 'block' || c.kind === 'fact') items.add(`${c.kind}:${c.id}`);
@@ -1515,7 +1522,7 @@ export class Revisions {
     const rec = new Findings(this.store).reconcile(
       rev.wiki_id,
       rev.id,
-      { kinds: [...REVISION_KINDS, 'unlinked_name', 'mention', 'overlap'], items },
+      { kinds: [...REVISION_KINDS, 'unlinked_name', 'mention', 'overlap', 'map'], items },
       [
         ...lives.found,
         ...deductions.found,
@@ -1523,6 +1530,7 @@ export class Revisions {
         ...unlinked.found,
         ...mentions.found,
         ...overlaps.found,
+        ...maps.found,
       ],
     );
     // W5b.2 (ADR 0141): likely duplicate events, among the events whose date, name or participants changed and those
@@ -1540,6 +1548,39 @@ export class Revisions {
       };
     }
     return { ...rec, names, alsoUnlinked };
+  }
+
+  /**
+   * W5c.2 (ADR 0143): the map features a revision concerns: the features it changed (every feature of a map it made,
+   * deleted or brought back), and those linked to an entity whose facts it changed. None on a database migrated only
+   * part-way, before W5c.1's map tables (migration 0030), as older migrations' tests leave it: it holds no maps.
+   */
+  private mapFeaturesConcerned(revId: number, changed: readonly Changed[]): number[] {
+    const db = this.db;
+    if (!this.mapTables)
+      this.mapTables =
+        db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'map_changes'").get() !==
+        undefined;
+    if (!this.mapTables) return [];
+    const rows = db
+      .prepare<[number], { kind: 'map' | 'feature'; item_id: number }>(
+        'SELECT kind, item_id FROM map_changes WHERE revision_id = ?',
+      )
+      .all(revId);
+    const features = rows.filter((r) => r.kind === 'feature').map((r) => r.item_id);
+    const ofMap = db.prepare<[number], { id: number }>('SELECT id FROM map_features WHERE map_id = ?');
+    for (const r of rows) if (r.kind === 'map') for (const f of ofMap.all(r.item_id)) features.push(f.id);
+    const fact = db.prepare<[number], { subject_id: number; value_entity: number | null }>(
+      'SELECT subject_id, value_entity FROM facts WHERE id = ?',
+    );
+    const entities: number[] = [];
+    for (const c of changed) {
+      if (c.kind === 'entity') entities.push(c.id);
+      if (c.kind !== 'fact') continue;
+      const f = fact.get(c.id);
+      if (f) entities.push(f.subject_id, ...(f.value_entity !== null ? [f.value_entity] : []));
+    }
+    return featuresConcerned(this.store, features, entities);
   }
 
   /** W4e (ADR 0132): the standing blocks of documents this revision brought back, each as a block brought back. */
@@ -3681,7 +3722,7 @@ class Applier {
   private content(c: BlockContent): BlockContent {
     const out = normalContent(
       mapReferences(
-        this.placedTimeline(this.placedImage(c)),
+        this.placedMap(this.placedTimeline(this.placedImage(c))),
         (x) => this.u(x),
         (x) => this.u(x),
       ),
@@ -3809,6 +3850,35 @@ class Applier {
     void _st;
     void _a;
     return { ...rest, type: 'image', state: 'local', file: image.sha, image: image.uid };
+  }
+
+  /**
+   * W5c.2 (ADR 0143): a map placed in a document names a map of this wiki (made earlier in the revision or before), and
+   * its date reads in the world's calendar. Anything else is refused: a uid that is not a map is INVALID.
+   */
+  private placedMap(c: BlockContent): BlockContent {
+    if (c.type !== 'map') return c;
+    const e = this.store.follow(this.store.entity(this.u(c.map)));
+    if (e.wiki_id !== this.wiki || e.deleted) throw new WikiError('NOT_FOUND', `No entity ${c.map}.`);
+    const live = this.db
+      .prepare<[number], { n: number }>('SELECT COUNT(*) AS n FROM maps WHERE entity_id = ? AND deleted = 0')
+      .get(e.id)!.n;
+    if (e.type_key !== 'map' || !live)
+      throw new WikiError(
+        'INVALID',
+        `::map {"map":"${c.map}"} shows a map, and ${e.display_name} is ${e.type_key === 'map' ? 'a map with no drawing (its map was deleted)' : `a ${e.type_key}`}: name a map (wiki_map where finds the maps showing an entity).`,
+      );
+    if (c.date !== undefined) {
+      const r = writtenDateSpec(this.store.calendar(this.wiki), c.date, null, {
+        world: this.store.wikiById(this.wiki).name,
+      });
+      if ('why' in r)
+        throw new WikiError(
+          'INVALID',
+          `A map block’s date “${c.date}” is not a date this calendar reads: ${r.why}.`,
+        );
+    }
+    return { ...c, map: e.uid };
   }
 
   private createEntity(o: Extract<Op, { op: 'create_entity' }>) {

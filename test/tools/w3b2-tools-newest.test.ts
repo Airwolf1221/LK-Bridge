@@ -34,10 +34,12 @@ const tool = (name: string) =>
   }) as unknown as McpToolProvider;
 
 /** Every tool the bridge can make: its own, the per-operation tools, the wiki's, the proposal tools and a pack's. */
-/** Every tool but W4f's own (the stages before it). */
-const beforeW4f = () => everyTool().filter((t) => t.name !== 'wiki_type' && t.name !== 'wiki_timeline');
-/** Every tool but W5b.1's own. */
-const beforeW5b = () => everyTool().filter((t) => t.name !== 'wiki_timeline');
+/** Every tool but W5c.2's own (the stages before it). */
+const beforeW5c2 = () => everyTool().filter((t) => t.name !== 'wiki_map');
+/** Every tool but W5b.1's and later. */
+const beforeW5b = () => beforeW5c2().filter((t) => t.name !== 'wiki_timeline');
+/** Every tool but W4f's and later (the stages before it). */
+const beforeW4f = () => beforeW5b().filter((t) => t.name !== 'wiki_type');
 
 function everyTool(): McpToolProvider[] {
   const deps = { settings: DEFAULT_TOOLS_SETTINGS } as unknown as ToolDeps;
@@ -69,7 +71,7 @@ describe('the stage each tool arrived in', () => {
     }
   });
 
-  it('the newest are those of the latest stage: W5b.3’s; before them W5b.2’s, W5b.1’s timelines, W5a.3’s, W4f’s, W5a’s, W4e’s, W4d’s, W4c’s and W4b’s', () => {
+  it('the newest are those of the latest stage: W5b.3’s; before them W5c.2’s maps, W5b.2’s, W5b.1’s timelines, W5a.3’s, W4f’s, W5a’s, W4e’s, W4d’s, W4c’s and W4b’s', () => {
     // W5b.3 (ADR 0144): occasions listed apart, and the queue of answers to carry out with its mark.
     expect(newestOfAll(everyTool())).toEqual({
       stage: 'W5b.3',
@@ -78,11 +80,26 @@ describe('the stage each tool arrived in', () => {
         'wiki_open_questions’ to_carry_out queue (answeredBefore) and mark',
       ],
     });
-    // W5b.2 (ADR 0141): the timeline block, resolving a likely duplicate pair as different events, and its topic.
+    // W5c.2 (ADR 0143): maps for agents, maps in documents, the map finding and the guide's topic maps.
     expect(
       newestOfAll(
         everyTool(),
         LATER_OPTIONS.filter((o) => o.stage !== 'W5b.3'),
+      ),
+    ).toEqual({
+      stage: 'W5c.2',
+      words: [
+        'wiki_map',
+        'wiki_edit’s map block (::map {…})',
+        'wiki_findings’s kind map',
+        'wiki_guide’s topic maps',
+      ],
+    });
+    // W5b.2 (ADR 0141): the timeline block, resolving a likely duplicate pair as different events, and its topic.
+    expect(
+      newestOfAll(
+        beforeW5c2(),
+        LATER_OPTIONS.filter((o) => o.stage !== 'W5c.2' && o.stage !== 'W5b.3'),
       ),
     ).toEqual({
       stage: 'W5b.2',
@@ -95,8 +112,8 @@ describe('the stage each tool arrived in', () => {
     // W5b.1 (ADR 0140): the timeline tool and the guide's topic timelines.
     expect(
       newestOfAll(
-        everyTool(),
-        LATER_OPTIONS.filter((o) => o.stage !== 'W5b.2' && o.stage !== 'W5b.3'),
+        beforeW5c2(),
+        LATER_OPTIONS.filter((o) => o.stage !== 'W5b.2' && o.stage !== 'W5c.2' && o.stage !== 'W5b.3'),
       ),
     ).toEqual({
       stage: 'W5b.1',
@@ -106,7 +123,9 @@ describe('the stage each tool arrived in', () => {
     expect(
       newestOfAll(
         beforeW5b(),
-        LATER_OPTIONS.filter((o) => o.stage !== 'W5b.1' && o.stage !== 'W5b.2' && o.stage !== 'W5b.3'),
+        LATER_OPTIONS.filter(
+          (o) => o.stage !== 'W5b.1' && o.stage !== 'W5b.2' && o.stage !== 'W5c.2' && o.stage !== 'W5b.3',
+        ),
       ),
     ).toEqual({
       stage: 'W5a.3',
@@ -122,7 +141,12 @@ describe('the stage each tool arrived in', () => {
       newestOfAll(
         beforeW5b(),
         LATER_OPTIONS.filter(
-          (o) => o.stage !== 'W5a.3' && o.stage !== 'W5b.1' && o.stage !== 'W5b.2' && o.stage !== 'W5b.3',
+          (o) =>
+            o.stage !== 'W5a.3' &&
+            o.stage !== 'W5b.1' &&
+            o.stage !== 'W5b.2' &&
+            o.stage !== 'W5c.2' &&
+            o.stage !== 'W5b.3',
         ),
       ),
     ).toEqual({
@@ -143,6 +167,7 @@ describe('the stage each tool arrived in', () => {
             o.stage !== 'W5a.3' &&
             o.stage !== 'W5b.1' &&
             o.stage !== 'W5b.2' &&
+            o.stage !== 'W5c.2' &&
             o.stage !== 'W5b.3',
         ),
       ),
@@ -168,6 +193,7 @@ describe('the stage each tool arrived in', () => {
             o.stage !== 'W5a.3' &&
             o.stage !== 'W5b.1' &&
             o.stage !== 'W5b.2' &&
+            o.stage !== 'W5c.2' &&
             o.stage !== 'W5b.3',
         ),
       ),
@@ -186,6 +212,7 @@ describe('the stage each tool arrived in', () => {
             o.stage !== 'W5a.3' &&
             o.stage !== 'W5b.1' &&
             o.stage !== 'W5b.2' &&
+            o.stage !== 'W5c.2' &&
             o.stage !== 'W5b.3',
         ),
       );
@@ -245,7 +272,12 @@ describe('the stage each tool arrived in', () => {
 
 describe('what bridge_info can know about the tool list', () => {
   it('names the newest tools and options the connection is shown, with their stage', () => {
-    // wiki_delete left out: its document option (W4e) would be the newest; wiki_findings too (its W5b.2 resolve).
+    // wiki_delete left out: its document option (W4e) would be the newest; wiki_findings too, for its group and an
+    // occasion's resolve (W5b.3, after its kind map of W5c.2 and its W5b.2 resolve).
+    expect(toolsVersionOf(['wiki_findings', 'search'].map(tool), '1.0.0')).toMatchObject({
+      newest: ['wiki_findings’ group (same_event pairs or occasions) and an occasion’s resolve'],
+      newestStage: 'W5b.3',
+    });
     const v = toolsVersionOf(['wiki_merge', 'wiki_revert', 'search'].map(tool), '1.0.0');
     expect(v.newest).toEqual(['wiki_merge’s as: "documents" (fold-in)', 'wiki_revert’s together']);
     expect(v.newestStage).toBe('W3b');

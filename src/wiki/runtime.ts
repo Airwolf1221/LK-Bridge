@@ -19,7 +19,8 @@ import { startupPasses } from './startup.js';
 import { Thumbnails } from './images/thumbs.js';
 import { ArtImports, DEFAULT_ART_LIMITS, type ArtImportLimits } from './images/art-import.js';
 import { MapTiler, type TilingProgress } from './maps/tiles.js';
-import { runMapImport } from './maps/lk-import.js';
+import { runMapFindingsPass } from './maps/findings.js';
+import { MAP_IMPORT, runMapImport } from './maps/lk-import.js';
 import { onWikiChange } from './events.js';
 import { dirname, join } from 'node:path';
 
@@ -202,7 +203,11 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
       // W5c.1 (ADR 0142): the once-only map import, from the kept full snapshot (reading it is async: in the
       // background, each map one revision); then the tiles of every map's images, and again whenever the wiki changes.
       mapImport = runMapImport(svc, o.source, o.log)
-        .then(() => undefined)
+        .then(() => {
+          // W5c.2 (ADR 0143): the once-only map findings pass, once the import is recorded.
+          const r = runMapFindingsPass(svc, MAP_IMPORT);
+          if (r) o.log?.info({ ...r }, 'wiki: map findings raised (W5c.2)');
+        })
         .catch((e: unknown) => {
           o.log?.warn(
             { err: e instanceof Error ? e.message : String(e) },

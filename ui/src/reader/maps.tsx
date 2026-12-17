@@ -3,13 +3,15 @@
  *
  * - `/w/maps`: every map, nested by the places they depict (a map of a place within another mapped place sits under it).
  * - The entity sidebar's Maps section: its own maps ("Open the map of Ranalore") and the maps it is shown on.
+ * - W5c.2 (ADR 0143): the owner's "New map" (its form is in the editor's chunk).
  */
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { Loading } from '../components';
-import { useReadApi, useTabTitle, WLink, type ReaderDate } from './common';
+import { useReadApi, useReaderInfo, useTabTitle, WLink, type ReaderDate } from './common';
 
 /** The viewer and its drawing, in their own chunk: no other page loads them. */
 export const MapViewer = lazy(() => import('./map-viewer').then((m) => ({ default: m.MapViewer })));
+const NewMapForm = lazy(() => import('./map-editor').then((m) => ({ default: m.NewMapForm })));
 
 export function MapPage({ uid }: { uid: string }) {
   return (
@@ -53,6 +55,8 @@ function MapList({ items, depth }: { items: MapListItem[]; depth: number }) {
 /** `/w/maps`: every map, nested by place. */
 export function MapsView() {
   const r = useReadApi<{ date: ReaderDate; maps: MapListItem[]; total: number }>('maps');
+  const info = useReaderInfo();
+  const [making, setMaking] = useState(false);
   useTabTitle(r.data ? 'Maps' : undefined);
   if (r.error)
     return (
@@ -64,6 +68,18 @@ export function MapsView() {
   return (
     <section aria-labelledby="maps-h">
       <h1 id="maps-h">Maps</h1>
+      {info?.writable &&
+        (making ? (
+          <Suspense fallback={<Loading />}>
+            <NewMapForm onCancel={() => setMaking(false)} />
+          </Suspense>
+        ) : (
+          <p>
+            <button type="button" className="small" onClick={() => setMaking(true)}>
+              New map…
+            </button>
+          </p>
+        ))}
       {r.data.total === 0 ? (
         <p className="muted">The wiki has no maps yet.</p>
       ) : (

@@ -18,14 +18,16 @@
  *   collections. `collection?uid=&offset=`: one, with a page of its entities and their headers as of the date.
  *   `collections-of?entity=`: the lists an entity is in, or could be added to.
  * - W5c.1 (ADR 0142): `maps`: every map, nested by the places they depict. `map?ref=`: a map (or a place's first map)
- *   as of the date: its images, features and their truth, the slider's ticks. `maps-of?ref=`: the maps an entity is on.
+ *   as of the date: its images, features and their truth, the slider's ticks (W5c.2: `hidden=1`, hidden ones too). `maps-of?ref=`: the maps an entity is on.
  *   `map-dates?pos=a,b,…&detail=`: positions in the world's calendar, in words (the slider's labels, from the engine).
  * - W5b.1 (ADR 0140): `timeline-scale`: the calendar's definition, the Ages and the present, so the reader draws with
  *   the same scale and calendar engine. `timeline-view?lane=…&lane=…&from=&to=&lo=&hi=&width=`: the lanes' rows and marks in
  *   a range (as written, or as positions) (bins where a row has too many). `timeline-mark?ref=`: one mark's panel (an event's participants
  *   by side and where it is told; a fact). `timelines`: the saved timelines. `saved-timeline?ref=&lo=&hi=&width=`: one,
  *   with its lanes drawn (`view=0`: without). `timelines-of?entity=`: those an entity has a lane in, or could be added to.
+ * - W5c.2 (ADR 0143): `map-tiles?ref=`: how far the cutting of a map's images has gone (the editor's progress).
  */
+import { tilingOf } from '../../wiki/maps/editor.js';
 import {
   Ambiguous,
   browse,
@@ -355,12 +357,20 @@ export const registerWikiRead: Register = (api, ctx) => {
 
   api.get(
     '/wiki/read/map',
-    read(({ svc, slug, q }) => mapView(svc, slug, needRef(q), dateOf(svc, slug, q))),
+    read(({ svc, slug, q }) =>
+      mapView(svc, slug, needRef(q), dateOf(svc, slug, q), { hidden: q.hidden === '1' }),
+    ),
   );
 
   api.get(
     '/wiki/read/maps-of',
     read(({ svc, slug, q }) => mapsOf(svc, slug, needRef(q), dateOf(svc, slug, q))),
+  );
+
+  // W5c.2 (ADR 0143): how far the cutting of a map's images has gone (the editor's progress).
+  api.get(
+    '/wiki/read/map-tiles',
+    read(({ svc, slug, q }) => tilingOf(svc, slug, needRef(q), rt.wiki?.imageDir ?? null)),
   );
 
   api.get(

@@ -243,7 +243,8 @@ export function DocumentView({ uid, showWritten = true }: { uid: string; showWri
       if (!href || !href.startsWith('/ui/w/')) return;
       if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       e.preventDefault();
-      go(href);
+      // W5c.2 (ADR 0143): a map block's "Open map" carries its view (asOf, at, zoom, layers) in its query.
+      go(href, Object.fromEntries(new URLSearchParams(href.split('#')[0]!.split('?')[1] ?? '')));
       return;
     }
     if (!writable || e.button !== 0 || editing) return;

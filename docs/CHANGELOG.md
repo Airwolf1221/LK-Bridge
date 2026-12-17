@@ -24,6 +24,36 @@ A big day told as many events is one finding, and your answers are worked from a
   their sizes (Arkona: about 192 occasions in place of 517 pairs); and the answers a later revision already cites,
   marked carried out, with the number still to do. No new setting; no re-import.
 
+## Unreleased — W5c.2 Drawing maps, maps for agents, maps in documents, and where maps disagree with the facts
+
+You draw on your maps; agents read them and put right what they say; documents show them; a finding says where a map
+and the dated facts disagree ([ADR 0143](adr/0143-w5c2-the-map-editor-wiki-map-the-map-block-and-the-map-finding.md)).
+
+- **The map editor** ("Edit the map"): draw pins, labels, paths and regions; choose a feature to change its name, link,
+  meaning, period, group, colour or hiding, or delete it; drag a chosen feature to move it. Hidden features show faded
+  there. Changes wait in the page until **Save**, one revision on Review with Revert. If an agent changed a feature
+  meanwhile, the save is refused, the map read again and your changes kept over the agent's: save again to keep both.
+- **New moment** copies a political layer to a new date (certain then, possibly until the next; the one before now ends
+  there). **Add a painted image**: another picture of the same area, shown during its period (by default until the
+  next moment). **New map** on the Maps page: from a Gallery image or one uploaded there, with its place; the map page
+  shows its tiles being cut.
+- **`wiki_map`** for agents: read a map as of a date, where an entity is shown, what lies at a point, a polity's regions
+  and the places inside, distances and travel times; link, date and rename features. Drawing stays yours: anything else
+  is refused. `wiki_guide` topic `maps`.
+- **Maps in documents:** `::map {"map":"e_…"}` on its own line, written as the timeline block is, optionally with a
+  caption, the date, centre, zoom and layers; shown with "Open map" at that view, or "This map is no longer in the wiki." The document editor's Map button inserts one.
+- **The `map` finding:** a political region of a polity that did not exist then; a place's pin in a polity's control
+  region when the place's own dated facts name another; a control region when the polity's own dated facts put it under
+  another's control. Raised as things change and once for the maps already held. Agents fix a plainly wrong link,
+  period or meaning, else ask you; never the facts, never the drawing.
+- **Dated thematic tabs:** the map import (which first runs at this deploy) now reads a date in a thematic tab's name,
+  `<theme> - <date>` or a date at the end (`Civilisation Band 4A 350`), as your Source Formatting guide names them: its
+  features are certain then and possibly until the next tab of the same theme, or until the present. A theme with no
+  readable date stays undated and asks nothing. The import's report counts and lists them.
+- **Deploy:** migration 0031 (the findings table admits the kind); once-only pass `w5c2-map-findings`, logged as
+  `wiki: map findings raised (W5c.2)`. No re-import; no new setting (very large images: `UPLOAD_MAX_BYTES`,
+  `IMAGE_MAX_PIXELS`).
+
 ## Unreleased — W5c.1 Maps
 
 LegendKeeper's maps come into the wiki, and the reader shows them with a date slider

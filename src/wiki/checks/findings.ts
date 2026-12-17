@@ -27,12 +27,16 @@ export const FINDING_KINDS = [
   'overlap',
   // W5b.2 (ADR 0141, migration 0026): two events that are likely one, never merged automatically.
   'same_event',
+  // W5c.2 (ADR 0143, migration 0031): a map feature that disagrees with the facts (src/wiki/maps/findings.ts).
+  'map',
 ] as const;
 /** W4e (ADR 0132): the reason an open finding on a retired document's block is resolved with. */
 export const RETIRED_FINDING_REASON = 'document retired';
 
 export type FindingKind = (typeof FINDING_KINDS)[number];
-export type FindingItemKind = 'entity' | 'fact' | 'block';
+/** What a finding can be on (migration 0031's CHECK must admit each); W5c.2: `feature`, a map feature (`map_features`). */
+export const FINDING_ITEM_KINDS = ['entity', 'fact', 'block', 'feature'] as const;
+export type FindingItemKind = (typeof FINDING_ITEM_KINDS)[number];
 
 /** What a check found, before it is stored. */
 export interface Found {

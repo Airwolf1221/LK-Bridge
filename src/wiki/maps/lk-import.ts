@@ -10,7 +10,11 @@
  *   engine: its features are certain at that moment and "possibly" until the next political tab's moment (after the
  *   last, until the present: the owner's decision 1). A political name with no readable date is a question for the
  *   owner, naming the map and the tab; its features keep an unknown start (they read "possibly"), never a guessed one.
- *   Any other tab is thematic: undated, its regions with no meaning. Every feature's group starts with its tab's name.
+ *   Any other tab is thematic, its regions with no meaning. W5c.2 (ADR 0143): a thematic tab "named for its theme,
+ *   with a date when it depicts one moment" (the owner's Source Formatting guide), as `<theme> - <date>` or with a date
+ *   at the end, is dated as a political tab is, but each theme is its own chain: certain at its moment, "possibly"
+ *   until the next tab of the same theme (after the last, until the present). A thematic name with no readable date
+ *   stays undated and asks nothing. Every feature's group starts with its tab's name.
  * - **Tabs with an image of their own** (the owner's correction of 17 December 2026). A political tab whose image is
  *   another picture of the same area (the same proportions as the base image, within 1%) is a painted political image
  *   on the same map, valid for the tab's period; its features are scaled to the base image. A tab showing a different
@@ -74,7 +78,17 @@ export interface MapImportReport {
   snapshot: string | null;
   pages: number;
   maps: number;
-  tabs: { total: number; geography: number; political: number; thematic: number; empty: number };
+  /** `thematicDated`: thematic tabs dated by their name (W5c.2), each listed in `datedThemes`. */
+  tabs: {
+    total: number;
+    geography: number;
+    political: number;
+    thematic: number;
+    thematicDated: number;
+    empty: number;
+  };
+  /** Thematic tabs dated by their name: "map › tab: theme “…”, from <date> until <date | the present>". */
+  datedThemes: string[];
   /** Political tabs with an image of their own of the same area: painted images on their map. */
   painted: string[];
   /** Tabs showing a different area: maps of their own. */
@@ -114,7 +128,8 @@ export function emptyMapImportReport(): MapImportReport {
     snapshot: null,
     pages: 0,
     maps: 0,
-    tabs: { total: 0, geography: 0, political: 0, thematic: 0, empty: 0 },
+    tabs: { total: 0, geography: 0, political: 0, thematic: 0, thematicDated: 0, empty: 0 },
+    datedThemes: [],
     painted: [],
     separate: [],
     imagesNotShown: [],
@@ -138,6 +153,7 @@ export function listedReport(r: MapImportReport): MapImportReport {
     l.length > LIST_MAX ? [...l.slice(0, LIST_MAX), `…and ${l.length - LIST_MAX} more`] : l;
   return {
     ...r,
+    datedThemes: cut(r.datedThemes),
     painted: cut(r.painted),
     separate: cut(r.separate),
     imagesNotShown: cut(r.imagesNotShown),
@@ -208,19 +224,49 @@ export async function readLkMaps(
 
 // ------------------------------------------------------------------------------------------------ the pieces
 
-/** What a tab is, from its name: geography, political (with the date text, when it names one) or thematic. */
+/**
+ * What a tab is, from its name: geography, political (with the date text, when it names one) or thematic. A thematic
+ * tab is "named for its theme, with a date when it depicts one moment" (the owner's Source Formatting guide): W5c.2
+ * (ADR 0143) reads that date as a political tab's is read, from `<theme> - <date>` (any dash, or a colon) or else from
+ * a date at the end of the name (`Civilisation Band 4A 300`; a bare number there is part of the theme, as in
+ * `Trade Routes 2`). Its `theme` is the rest of the name, which chains its dated tabs. With no date read it stays
+ * undated (`dateText` null): a theme is not a question.
+ */
 export function tabKindOf(
   name: string,
   readsWhole: (text: string) => boolean,
-): { kind: TabKind; dateText: string | null } {
+): { kind: TabKind; dateText: string | null; theme?: string } {
   const n = name.replace(/\s+/g, ' ').trim();
   if (/^(geograph|physical|terrain|topograph|regions?\b)/iu.test(n))
     return { kind: 'geography', dateText: null };
   const p = /^political\b\s*(?:[-–—:]\s*)?(.*)$/iu.exec(n);
   if (p) return { kind: 'political', dateText: p[1]!.trim() || null };
   if (n && readsWhole(n)) return { kind: 'political', dateText: n };
-  return { kind: 'thematic', dateText: null };
+  const themed = (theme: string, dateText: string) => {
+    const th = theme.replace(/[\s,;:–—-]+$/u, '').trim();
+    return th ? { kind: 'thematic' as const, dateText, theme: th } : null;
+  };
+  // `<theme> - <date>`: the longest text after a separator (a spaced hyphen, a dash or a colon) that reads whole.
+  for (const sep of n.matchAll(/\s+-\s+|\s*[–—:]\s*/gu)) {
+    const tail = n.slice(sep.index + sep[0].length);
+    if (!tail || !readsWhole(tail)) continue;
+    const r = themed(n.slice(0, sep.index), tail);
+    if (r) return r;
+  }
+  // A date at the end: the longest run of the name's last words that reads, leaving a theme before it.
+  const words = n.split(' ');
+  for (let i = 1; i < words.length; i++) {
+    const tail = words.slice(i).join(' ');
+    if (/^\d+$/u.test(tail) || !readsWhole(tail)) continue;
+    const r = themed(words.slice(0, i).join(' '), tail);
+    if (r) return r;
+  }
+  return { kind: 'thematic', dateText: null, theme: n };
 }
+
+/** The key that chains a theme's dated tabs: its words, case and spacing aside. */
+export const themeKey = (theme: string): string =>
+  theme.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
 
 /** A political region's meaning: control, unless its tab's or its own name says claim or sovereignty. */
 export function politicalMeaning(tabName: string, featureName: string): Meaning {
@@ -428,7 +474,7 @@ interface Plan {
   readonly name: string;
   readonly place: string | null;
   readonly image: { uid: string; width: number; height: number };
-  readonly tabs: { tab: LkTab; kind: TabKind; dateText: string | null }[];
+  readonly tabs: { tab: LkTab; kind: TabKind; dateText: string | null; theme?: string }[];
   readonly paintedTabs: Set<string>;
 }
 
@@ -545,22 +591,42 @@ function writePlan(ctx: Ctx, plan: Plan): void {
     return;
   }
   if (!plan.place) report.noPlace.push(plan.name);
-  // The moments of its political tabs, in the calendar's order; each lasts until the next one's.
+  // The moments of its dated tabs, in the calendar's order. Its political tabs are one chain and each theme's dated
+  // tabs another (W5c.2): a tab's moment lasts until the next one's in its chain, the last until the present.
   const moments = new Map<string, DateSpec | null>();
+  const chainOf = new Map<string, string>();
   const questions: { tab: LkTab; uid: string; features: number }[] = [];
+  const themed: (typeof plan.tabs)[number][] = [];
   for (const k of plan.tabs) {
-    if (k.kind !== 'political') continue;
-    const d = k.dateText ? ctx.read(k.dateText) : null;
-    moments.set(k.tab.id, d);
-    if (d) report.moments.read++;
+    if (k.kind === 'political') {
+      const d = k.dateText ? ctx.read(k.dateText) : null;
+      moments.set(k.tab.id, d);
+      chainOf.set(k.tab.id, 'political');
+      if (d) report.moments.read++;
+    } else if (k.kind === 'thematic' && k.dateText && k.theme) {
+      // A theme's date must be a moment the calendar places; else the tab stays undated (never a question).
+      const d = ctx.read(k.dateText);
+      if (!d || d.kind === 'unknown' || ctx.order(d) === null) continue;
+      moments.set(k.tab.id, d);
+      chainOf.set(k.tab.id, `theme:${themeKey(k.theme)}`);
+      themed.push(k);
+    }
   }
   const dated = [...moments.entries()]
     .filter((e): e is [string, DateSpec] => e[1] !== null && ctx.order(e[1]) !== null)
     .sort((a, b) => ctx.order(a[1])! - ctx.order(b[1])!);
   const endOf = (tabId: string): DateSpec | null => {
-    const i = dated.findIndex(([id]) => id === tabId);
-    return i >= 0 && i + 1 < dated.length ? dated[i + 1]![1] : null;
+    const chain = dated.filter(([id]) => chainOf.get(id) === chainOf.get(tabId));
+    const i = chain.findIndex(([id]) => id === tabId);
+    return i >= 0 && i + 1 < chain.length ? chain[i + 1]![1] : null;
   };
+  for (const k of themed) {
+    const end = endOf(k.tab.id);
+    report.tabs.thematicDated++;
+    report.datedThemes.push(
+      `${plan.name} › ${k.tab.name}: theme “${k.theme}”, from ${k.dateText} until ${end ? (plan.tabs.find((x) => moments.get(x.tab.id) === end)?.dateText ?? 'its next tab') : 'the present'}`,
+    );
+  }
   const period = (tabId: string): { start: DateSpec | null; end: DateSpec | null } => {
     if (!moments.has(tabId)) return { start: null, end: null };
     const d = moments.get(tabId)!;
@@ -680,7 +746,7 @@ function writePlan(ctx: Ctx, plan: Plan): void {
         group: [t.name, ...path].join(' / '),
         entity,
         meaning,
-        ...(k.kind === 'political' ? { ...p, certainty: 'at_start' } : {}),
+        ...(chainOf.has(t.id) ? { ...p, certainty: 'at_start' } : {}),
         hidden,
       });
     }

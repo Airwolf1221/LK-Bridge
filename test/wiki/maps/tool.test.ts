@@ -1,0 +1,159 @@
+/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-argument -- tool JSON */
+/**
+ * W5c.2 (ADR 0143): `wiki_map` on the imported fixture map world. Agents read a map as of a date without its geometry
+ * (read), find the maps showing an entity (where), what lies at a pin (at), a polity's regions with the places inside
+ * them (held), and distances with travel times in the world's days and hours (distance). They link, date and rename
+ * features, each a revision by the agent; a change made on an older version is refused, and drawing (geometry, style,
+ * hiding) is refused as the owner's. Fixtures only.
+ */
+import { rmSync } from 'node:fs';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { McpToolProvider } from '../../../src/mcp/server.js';
+import type { ToolDeps } from '../../../src/mcp/tools/shape.js';
+import { wikiWriteTools } from '../../../src/mcp/tools/wiki-write.js';
+import { importLkMaps } from '../../../src/wiki/maps/lk-import.js';
+import { travelText } from '../../../src/wiki/maps/agent.js';
+import { PROJECT } from '../import/fixture.js';
+import { importedMapWorld, WIKI, type MapWorld } from './map-world.js';
+
+const deps = {
+  selector: { select: () => ({ ok: true, project: { id: PROJECT, name: 'arkona', isDefault: true } }) },
+  projects: { anyClient: () => undefined, agentDefault: () => ({ id: PROJECT, name: 'arkona' }) },
+} as unknown as ToolDeps;
+const CTX = { principal: { principalId: 'grant_1', profile: 'writer', label: 'Claude desktop' } } as never;
+
+let w: MapWorld;
+let tool: McpToolProvider;
+const MAP = 'Ranalore - Map';
+
+beforeAll(async () => {
+  w = await importedMapWorld();
+  await importLkMaps(w.svc, WIKI, w.f.world, PROJECT);
+  tool = wikiWriteTools(deps, () => w.svc, { mode: 'primary' }).find((t) => t.name === 'wiki_map')!;
+});
+afterAll(() => {
+  w.svc.close();
+  rmSync(w.dir, { recursive: true, force: true });
+});
+
+async function call(args: Record<string, unknown>): Promise<{ body: any; isError: boolean }> {
+  const r = await tool.handler(tool.inputSchema.parse(args), CTX);
+  const text = (r.content[0] as { text: string }).text;
+  return { body: JSON.parse(text.split('\n')[0]!), isError: r.isError === true };
+}
+const feature = (name: string) =>
+  w.svc.db
+    .prepare<[string], { uid: string; version: number }>(
+      'SELECT uid, version FROM map_features WHERE name = ? AND deleted = 0',
+    )
+    .get(name)!;
+
+describe('wiki_map', () => {
+  it('is a write tool with a short description that keeps drawing the owner’s and facts canon', () => {
+    expect(tool.access).toBe('write');
+    expect(tool.description.length).toBeLessThan(900);
+    expect(tool.description).toMatch(/Never draw/);
+    expect(tool.description).toMatch(/never change facts to match a map/);
+    expect(tool.description).toMatch(/Cost: none/);
+  });
+
+  it('reads a map as of a date, with no geometry', async () => {
+    const r = (await call({ action: 'read', map: MAP, asOf: '4A 300' })).body;
+    expect(r).toMatchObject({ name: MAP, size: { width: 1000, height: 500 }, scale: null });
+    expect(r.moments).toEqual(expect.arrayContaining(['4A 300', '4A 400']));
+    const names = r.features.map((f: any) => f.name);
+    expect(names).toEqual(
+      expect.arrayContaining(['Port', 'Tidegate', 'Mount Hollow', 'River Ash', 'Kingdom of Ashar']),
+    );
+    expect(r.features.some((f: any) => 'geometry' in f)).toBe(false);
+    const pins = (await call({ action: 'read', map: MAP, type: 'pin' })).body.features;
+    expect(new Set(pins.map((f: any) => f.type))).toEqual(new Set(['pin']));
+  });
+
+  it('finds where an entity is shown, what lies at its pin and what a polity holds', async () => {
+    const where = (await call({ action: 'where', entity: 'Tidegate' })).body;
+    expect(JSON.stringify(where)).toContain(MAP);
+    // Tidegate's first pin (“Port”, linked by its uri) is at (500, 250); its second at (200, 400), in the basin.
+    const at = (await call({ action: 'at', map: MAP, at: 'Tidegate', asOf: '4A 300' })).body;
+    expect(at.point).toEqual([500, 250]);
+    expect(at.regions.map((f: any) => f.name)).toContain('Kingdom of Ashar');
+    expect(at.nearest[0]).toMatchObject({ name: 'Port', entity: { name: 'Tidegate' }, away: '0 pixels' });
+    const basin = (await call({ action: 'at', map: MAP, at: [200, 400], asOf: '4A 300' })).body;
+    expect(basin.regions.map((f: any) => f.name).sort()).toEqual(['Kingdom of Ashar', 'Ranalore Basin']);
+    const off = await call({ action: 'at', map: MAP, at: [5000, 1] });
+    expect(off.isError).toBe(true);
+    const held = (await call({ action: 'held', map: MAP, entity: 'Kingdom of Ashar', asOf: '4A 300' })).body;
+    expect(held.regions).toHaveLength(1);
+    expect(held.regions[0]).toMatchObject({ meaning: 'control', truth: 'true' });
+    expect(held.regions[0].places.map((p: any) => p.name)).toEqual(['Tidegate']);
+  });
+
+  it('measures, in pixels without a scale, and with travel times in the world’s days once the owner sets one', async () => {
+    const bare = (await call({ action: 'distance', map: MAP, path: 'River Ash' })).body;
+    expect(bare).toMatchObject({ pixels: 1118, how: 'along the path “River Ash”' });
+    expect(bare.note).toMatch(/no scale/);
+    const m = w.svc.db
+      .prepare<[], { uid: string }>(
+        "SELECT e.uid FROM maps m JOIN entities e ON e.id = m.entity_id WHERE e.display_name = 'Ranalore - Map'",
+      )
+      .get()!.uid;
+    w.svc.edit(WIKI, { author: 'owner' }, [
+      {
+        op: 'change_map',
+        map: m,
+        scale: { perPixel: 0.5, unit: 'kilometres' },
+        speeds: [{ name: 'On foot', perDay: 30 }],
+      },
+    ]);
+    const d = (await call({ action: 'distance', map: MAP, from: [500, 250], to: [200, 400] })).body;
+    // Port (500, 250) to Tidegate (200, 400): 335.4 pixels, 167.7 km; 5.59 days on foot in a 30-hour day.
+    expect(d).toMatchObject({
+      distance: '168 kilometres',
+      how: 'in a straight line',
+      travel: [{ speed: 'On foot', time: '5 days and 18 hours' }],
+    });
+    expect(travelText(1, 30)).toBe('1 day');
+    expect(travelText(0.999, 30)).toBe('1 day');
+    expect(travelText(0.5, 30)).toBe('15 hours');
+  });
+
+  it('links, dates and renames features as the agent; an older version is refused', async () => {
+    const mount = feature('Mount Hollow');
+    const linked = await call({ action: 'link', feature: mount.uid, entity: 'Ranalore' });
+    expect(linked.isError).toBe(false);
+    expect(linked.body.revision).toMatch(/^r_/);
+    const author = w.svc.db
+      .prepare<[string], { author: string }>('SELECT author FROM revisions WHERE uid = ?')
+      .get(linked.body.revision)!.author;
+    expect(author).not.toBe('owner');
+    const stale = await call({
+      action: 'rename',
+      feature: mount.uid,
+      version: mount.version,
+      name: 'Mt Hollow',
+    });
+    expect(stale.isError).toBe(true);
+    expect(stale.body.code ?? stale.body.error?.code ?? JSON.stringify(stale.body)).toMatch(/CONFLICT/);
+    expect(
+      (await call({ action: 'rename', feature: mount.uid, name: 'Mount Hollow (the peak)' })).isError,
+    ).toBe(false);
+    const claim = feature('Ashari claims');
+    const dated = await call({ action: 'date', feature: claim.uid, start: '4A 310', meaning: 'claim' });
+    expect(dated.isError).toBe(false);
+    const after = (await call({ action: 'read', map: MAP, asOf: '4A 320' })).body.features.find(
+      (f: any) => f.uid === claim.uid,
+    );
+    expect(after).toMatchObject({ meaning: 'claim', period: { start: '4A 310' } });
+  });
+
+  it('refuses drawing: geometry, style and hiding are not its to change', () => {
+    const f = feature('Port').uid;
+    for (const extra of [
+      { geometry: { point: [1, 1] } },
+      { style: { iconColor: '#000000' } },
+      { hidden: true },
+    ])
+      expect(() => tool.inputSchema.parse({ action: 'rename', feature: f, name: 'X', ...extra })).toThrow();
+    expect(() => tool.inputSchema.parse({ action: 'move', feature: f })).toThrow();
+  });
+});
