@@ -657,6 +657,9 @@ async function main(): Promise<void> {
   // shadow over a wiki that has been primary is refused, saying why.
   try {
     runtime.wiki.attach(wiki);
+    // OPS5 (ADR 0148): the feedback log's export for Google Drive: checked now (written if missing or stale) and on
+    // every change of the log.
+    if (wiki) runtime.feedbackExport.start();
   } catch (err) {
     if (!(err instanceof WikiError) || err.code !== 'SHADOW_AFTER_PRIMARY') throw err;
     process.stderr.write(`${err.message}\n`);

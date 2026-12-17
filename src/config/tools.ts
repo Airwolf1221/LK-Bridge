@@ -163,6 +163,21 @@ export const TOOLS_ENV_SCHEMA = z.object({
   WIKI_ART_IMPORT_MAX_IMAGES: intFrom(20, 1, 100),
   /** W5a.3 (ADR 0139): the most bytes (decoded) one call of wiki_image's import brings in, all its images together. */
   WIKI_ART_IMPORT_MAX_BYTES: intFrom(64 * 1024 * 1024, 1024 * 1024, 1024 * 1024 * 1024),
+  // ---- OPS5 (ADR 0148): the feedback log's export on Google Drive, for build sessions
+  /** Whether the bridge writes the feedback log's export and the off-site runner uploads it. */
+  FEEDBACK_DRIVE_EXPORT: bool(true),
+  /** The top-level Drive folder the export goes into (one name; never the off-site copy's folder). */
+  FEEDBACK_DRIVE_FOLDER: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .refine(
+      (v) => !/[/\\:*?"<>|]/.test(v) && ![...v].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127),
+      'One folder name, without "/", "\\", ":" or control characters',
+    )
+    .refine((v) => v !== '.' && v !== '..', 'Not "." or ".."')
+    .default('LK-Bridge feedback'),
   // ---- v2 E1a (ADR 0042): the snapshot store
   /** The snapshot store's directory (objects, manifests). Default: `snapshots/` next to the database. */
   SNAPSHOT_DIR: z.string().min(1).optional(),
@@ -350,6 +365,9 @@ export interface ToolsSettings {
   readonly wikiSweepNightlyCap?: number;
   /** W5a.3 (ADR 0139): WIKI_ART_IMPORT_MAX_IMAGES and WIKI_ART_IMPORT_MAX_BYTES. Optional: the defaults apply. */
   readonly wikiArtImportMaxImages?: number;
+  /** OPS5 (ADR 0148): FEEDBACK_DRIVE_EXPORT and FEEDBACK_DRIVE_FOLDER. Optional: the defaults (on, "LK-Bridge feedback") apply. */
+  readonly feedbackDriveExport?: boolean;
+  readonly feedbackDriveFolder?: string;
   readonly wikiArtImportMaxBytes?: number;
 }
 
@@ -505,6 +523,8 @@ export const DEFAULT_TOOLS_SETTINGS: ToolsSettings = {
   wikiSweepNightlyCap: 50,
   wikiArtImportMaxImages: 20,
   wikiArtImportMaxBytes: 64 * 1024 * 1024,
+  feedbackDriveExport: true,
+  feedbackDriveFolder: 'LK-Bridge feedback',
 };
 
 /** Parses and validates the tool-layer environment variables. Never echoes values, only names. */
@@ -604,6 +624,8 @@ export function loadToolsConfig(env: NodeJS.ProcessEnv = process.env): ToolsSett
     wikiSweepNightlyCap: e.WIKI_SWEEP_NIGHTLY_CAP,
     wikiArtImportMaxImages: e.WIKI_ART_IMPORT_MAX_IMAGES,
     wikiArtImportMaxBytes: e.WIKI_ART_IMPORT_MAX_BYTES,
+    feedbackDriveExport: e.FEEDBACK_DRIVE_EXPORT,
+    feedbackDriveFolder: e.FEEDBACK_DRIVE_FOLDER,
   };
 }
 

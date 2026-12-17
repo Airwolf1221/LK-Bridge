@@ -13,6 +13,10 @@
  *   the owner's instruction (the values before it come back, recorded as an undo; refused when they changed again since).
  *   The note takes `of` for a duplicate.
  * - `POST /wiki/feedback/brief` `{entries}`: the entries as Markdown for a build brief ("Copy for a build brief").
+ * - OPS5 (ADR 0148): `GET /wiki/feedback/export`: the log's export on Google Drive (the settings, the file's link, when
+ *   it was last written and uploaded, the last error, and whether Drive is connected); `POST
+ *   /wiki/feedback/export/upload` `{confirm}`: "Upload now", a request to the off-site runner as the Off-site copy page's
+ *   buttons make.
  *
  * Every answer passes the dashboard's redaction. No LegendKeeper request.
  */
@@ -25,9 +29,10 @@ import {
   type FeedbackStatus,
 } from '../../wiki/feedback.js';
 import { WikiError } from '../../wiki/store.js';
+import { OffsiteError } from '../../offsite/service.js';
 import { AdminHttpError } from '../http.js';
 import { redactDeep } from '../redact.js';
-import type { Register } from './util.js';
+import { confirmBody, parseInput, type Register } from './util.js';
 import { liveWiki } from './wiki-target.js';
 
 const LARGE = { maxString: 20_000, maxItems: 2000, maxKeys: 400, maxDepth: 24 } as const;
@@ -76,6 +81,62 @@ export const registerWikiFeedback: Register = (api, ctx) => {
       );
     } catch (e) {
       return fail(e);
+    }
+  });
+
+  // OPS5 (ADR 0148): the export on Google Drive. Nothing here reads the wiki, so it answers with the wiki closed too.
+  api.get('/wiki/feedback/export', async () => {
+    const rt = ctx.deps.runtime;
+    if (!rt.feedbackExport || !rt.offsite)
+      throw new AdminHttpError(
+        503,
+        'FEEDBACK_EXPORT_UNAVAILABLE',
+        'The feedback export is not running in this bridge.',
+      );
+    const x = rt.feedbackExport.status();
+    const offsite = rt.offsite;
+    const c = offsite.configured();
+    const st = offsite.store.state();
+    const pending = (await offsite.pendingRequestsList()).some((r) => r.kind === 'feedback_upload');
+    return {
+      ...x,
+      link: x.state.driveLink,
+      drive: {
+        ready: c.ready && st.connection === 'connected',
+        connection: st.connection,
+        missing: c.missing,
+        brokenReason: st.brokenReason,
+      },
+      uploadRequested: pending,
+    };
+  });
+
+  api.post('/wiki/feedback/export/upload', async (req) => {
+    parseInput(confirmBody, req.body);
+    const rt = ctx.deps.runtime;
+    if (!rt.feedbackExport || !rt.offsite)
+      throw new AdminHttpError(
+        503,
+        'FEEDBACK_EXPORT_UNAVAILABLE',
+        'The feedback export is not running in this bridge.',
+      );
+    if (!rt.feedbackExport.status().enabled)
+      throw new AdminHttpError(
+        409,
+        'FEEDBACK_EXPORT_OFF',
+        'The feedback log’s export is off (FEEDBACK_DRIVE_EXPORT on the Settings page).',
+      );
+    try {
+      const name = await rt.offsite.request('feedback_upload');
+      rt.policy.store.audit('owner', 'feedback.export_upload_requested', name, undefined, undefined);
+      return {
+        ok: true,
+        requested: name,
+        message: 'Requested: the off-site runner uploads it within a minute or so.',
+      };
+    } catch (e) {
+      if (e instanceof OffsiteError) throw new AdminHttpError(e.status, e.code, e.message);
+      throw e;
     }
   });
 

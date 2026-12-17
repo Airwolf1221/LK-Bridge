@@ -32,6 +32,7 @@ import type { Registry } from '../registry/index.js';
 import type { SnapshotService } from '../snapshots/service.js';
 import type { Restores } from '../snapshots/restores.js';
 import type { Rehearsals } from '../snapshots/rehearsal.js';
+import type { FeedbackExport } from '../wiki/feedback-export.js';
 import type { OffsiteService } from '../offsite/service.js';
 import type { ToolCallLog } from '../toolcalls/index.js';
 import type { Evaluation } from '../evaluation/index.js';
@@ -101,6 +102,8 @@ export interface AdminRuntime {
   readonly evaluation?: Evaluation;
   /** v2 E1b: the off-site copy to Google Drive (the Off-site copy page, the Overview's warning); optional for tests. */
   readonly offsite?: OffsiteService;
+  /** OPS5 (ADR 0148): the feedback log's export for Google Drive (absent from narrow test runtimes). */
+  readonly feedbackExport?: FeedbackExport;
   /** v3 F3a (ADR 0050): the setting packs (the Packs page); optional for tests' runtimes. */
   readonly packs?: Packs;
   /** v3 F3c (ADR 0054): the appraisal tools and the full-text index (the Appraisal page); optional for tests. */

@@ -526,6 +526,11 @@ export class OffsiteService {
     });
   }
 
+  /** The requests waiting for the runner. */
+  pendingRequestsList(): Promise<OffsiteRequest[]> {
+    return pendingRequests(this.o.requestDir);
+  }
+
   /** After a nightly full snapshot: a copy, if the off-site copy is set up (quietly nothing otherwise). */
   async afterFullSnapshot(): Promise<void> {
     if (!this.configured().ready) return;
