@@ -4,10 +4,11 @@
 -- at apply by the live checks and, for the maps already held, by a once-only pass; a finding is on the feature
 -- (`item_kind` `feature`).
 --
--- Every finding the wiki holds is carried forward as it is; nothing else changes.
+-- Written from 0026's definition (W5b.2): every kind it admits, `same_event` among them, and `map`; the same columns
+-- and every index. Every finding the wiki holds is carried forward as it is, under its own id; nothing else changes.
 --
--- hint: findings is rebuilt to widen its kinds; finding_revisions and sweep_reviews refer to it, so the check waits
--- for the commit.
+-- hint: findings is rebuilt to widen its kinds; finding_revisions, sweep_reviews and same_event_distinct refer to it,
+-- so the check waits for the commit.
 PRAGMA defer_foreign_keys = ON;
 
 CREATE TABLE findings_copy AS SELECT * FROM findings;
@@ -22,7 +23,7 @@ CREATE TABLE findings (
   id          INTEGER PRIMARY KEY,
   uid         TEXT NOT NULL UNIQUE,
   wiki_id     INTEGER NOT NULL REFERENCES wikis (id),
-  kind        TEXT NOT NULL CHECK (kind IN ('lifespan', 'prose', 'deduction', 'identity_copy', 'sweep', 'unlinked_name', 'mention', 'overlap', 'map')),
+  kind        TEXT NOT NULL CHECK (kind IN ('lifespan', 'prose', 'deduction', 'identity_copy', 'sweep', 'unlinked_name', 'mention', 'overlap', 'same_event', 'map')),
   key         TEXT NOT NULL,
   entity_id   INTEGER REFERENCES entities (id),
   item_kind   TEXT CHECK (item_kind IN ('entity', 'fact', 'block', 'feature')),

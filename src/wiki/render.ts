@@ -7,8 +7,9 @@
  * block's uid, version and position. It lives in memory beside its service (a wiki opened again gets a new service, and
  * so a new cache), bounded by size, least recently used first out.
  *
- * Three things in a document depend on records elsewhere: a mention's target (renamed, merged, folded or deleted since),
- * a fact reference's value (changed since) and an image's name (its alt text). The cache never holds them as they were:
+ * Four things in a document depend on records elsewhere: a mention's target (renamed, merged, folded or deleted since),
+ * a fact reference's value (changed since), an image's name (its alt text) and a timeline block's saved timeline (W5b.2:
+ * its title, lanes and range, or that it was deleted) with its range in words. The cache never holds them as they were:
  * they are filled in on every serve (`fill`), from the records as they stand, in a handful of queries however many there
  * are. This is the brief's second way (fill when serving, not invalidate): no write path has to know which documents
  * show a fact, and a serve is still well under its 20 ms budget (the perf job measures it).
@@ -17,8 +18,12 @@ import { createHash } from 'node:crypto';
 import { blocksToDoc, docToHtml, escapeAttr, escapeHtml } from './schema.js';
 import type { BlockContent } from './content.js';
 import type { WikiService } from './service.js';
-import { WikiError } from './store.js';
 import { tileInfo } from './maps/tiles.js';
+import { WikiError } from './store.js';
+import { describer } from './asof.js';
+import type { DateSpec } from './dates.js';
+import { laneFromParam, laneParam, timelineSearch, type LaneSpec } from './timeline-lanes.js';
+import { timelineStateOf, type TimelineRow } from './timeline-store.js';
 
 /** The rendered cache's bound, in characters of HTML (the world's whole prose is about 12 million). */
 const CACHE_CHARS = 48_000_000;
@@ -144,6 +149,8 @@ export function renderBlocks(blocks: readonly { uid: string; content: BlockConte
 const MENTION =
   /<a class="wiki-mention" data-entity="(e_[0-9a-z]+)"( data-follow="1")? href="[^"]*">([^<]*)<\/a>/g;
 const FACT = /<span class="wiki-fact" data-fact="(f_[0-9a-z]+)">[^<]*<\/span>/g;
+const TIMELINE =
+  /<div class="wiki-timeline-view"(?: data-timeline="(tl_[0-9a-z]+)")?(?: data-lanes="([^"]*)")?(?: data-from="([^"]*)")?(?: data-to="([^"]*)")?>Timeline<\/div>/g;
 const IMAGE = /<img src="([^"]*)" alt="[^"]*"( loading="lazy" decoding="async") data-image="(e_[0-9a-z]+)">/g;
 const MAP =
   /<figure( id="[^"]*")? class="wiki-map" data-map="(e_[0-9a-z]+)"(?: data-view="([^"]*)")?><figcaption>([^<]*)<\/figcaption><\/figure>/g;
@@ -254,7 +261,77 @@ export function fill(svc: WikiService, wikiId: number, html: string): string {
       return `<figure${id ?? ''} class="wiki-map" data-map="${target.uid}"><a class="wiki-map-link" href="${escapeAttr(href)}">${picture}</a>${cap}<p class="wiki-map-open"><a href="${escapeAttr(href)}">Open map</a> · ${escapeHtml(target.display_name)}${when}</p></figure>`;
     },
   );
+  out = out.replace(
+    TIMELINE,
+    (
+      _all,
+      uid: string | undefined,
+      lanes: string | undefined,
+      from: string | undefined,
+      to: string | undefined,
+    ) => timelineHtml(svc, wikiId, { uid, lanes, from, to }),
+  );
   return out;
+}
+
+/**
+ * W5b.2 (ADR 0141): a timeline block as it stands: a saved timeline's title, lanes and range (or that it is no longer
+ * in the wiki), or the block's own lanes; the range in words, from the calendar; and where Timelines opens it.
+ */
+function timelineHtml(
+  svc: WikiService,
+  wikiId: number,
+  b: {
+    uid?: string | undefined;
+    lanes?: string | undefined;
+    from?: string | undefined;
+    to?: string | undefined;
+  },
+): string {
+  const say = describer(svc.store, wikiId);
+  const words = (json: string | undefined): string | undefined => {
+    if (!json) return undefined;
+    try {
+      return say.date(JSON.parse(unescape(json)) as DateSpec);
+    } catch {
+      return undefined;
+    }
+  };
+  const attrs = (o: Record<string, string | undefined>) =>
+    Object.entries(o)
+      .filter((e): e is [string, string] => e[1] !== undefined)
+      .map(([k, v]) => ` ${k}="${escapeAttr(v)}"`)
+      .join('');
+  if (b.uid) {
+    const r = svc.db.prepare<[string], TimelineRow>('SELECT * FROM timelines WHERE uid = ?').get(b.uid);
+    if (!r || r.wiki_id !== wikiId || r.deleted)
+      return `<div class="wiki-timeline-view wiki-timeline-gone"${attrs({ 'data-timeline': b.uid })}>This timeline is no longer in the wiki</div>`;
+    const s = timelineStateOf(r);
+    return `<div class="wiki-timeline-view"${attrs({
+      'data-timeline': r.uid,
+      'data-title': r.title,
+      'data-href': `/ui/w/timelines/${encodeURIComponent(r.slug)}`,
+      'data-lanes': JSON.stringify(s.lanes.map(laneParam)),
+      'data-from-text': s.from ? say.date(s.from) : undefined,
+      'data-to-text': s.to ? say.date(s.to) : undefined,
+    })}>${escapeHtml(r.title)}</div>`;
+  }
+  let lanes: LaneSpec[];
+  try {
+    lanes = (JSON.parse(unescape(b.lanes ?? '[]')) as string[])
+      .map(laneFromParam)
+      .filter((l): l is LaneSpec => l !== null);
+  } catch {
+    lanes = [];
+  }
+  const fromText = words(b.from);
+  const toText = words(b.to);
+  return `<div class="wiki-timeline-view"${attrs({
+    'data-lanes': JSON.stringify(lanes.map(laneParam)),
+    'data-href': `/ui/w/timeline?${timelineSearch({ lanes, from: fromText, to: toText })}`,
+    'data-from-text': fromText,
+    'data-to-text': toText,
+  })}>Timeline</div>`;
 }
 
 const foldedOrMerged = (svc: WikiService, wiki: number, uid: string): string => {

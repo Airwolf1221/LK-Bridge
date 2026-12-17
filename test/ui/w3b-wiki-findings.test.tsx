@@ -147,3 +147,53 @@ describe('the Wiki review page’s findings (W3b)', () => {
     );
   });
 });
+
+// W5b.2 (ADR 0141): the pairs of events agents resolved as different, each with Reopen.
+describe('Review’s different events (W5b.2)', () => {
+  const pair = finding({
+    finding: 'fi_9',
+    kind: 'same_event',
+    state: 'resolved',
+    text: '“Kumiko loses the ability to create new divinities” (1A 25) and “Kumiko loses the ability to create divinities” (Highsun 4th, 1A 25) may be one event.',
+    item: null,
+    reason: 'different events: the curse, then the treaty that confirmed it',
+    different: { by: 'mcp:Claude desktop/writer', at: NOW - 3_600_000 },
+  });
+  const withPair = () => ({
+    ...routes(),
+    'GET /wiki/findings': (c: { query: string }) =>
+      c.query.includes('different=1')
+        ? { total: 1, findings: [pair] }
+        : { total: 1, findings: [finding({})] },
+    'POST /wiki/findings/fi_9/reopen': {
+      message: 'Reopened fi_9: the two events are listed again as likely one.',
+    },
+  });
+
+  it('lists each with its reason and who said so, and reopens it', async () => {
+    const api = installApi(withPair());
+    const user = userEvent.setup();
+    renderApp('/ui/review');
+    const list = within(await screen.findByTestId('different-events'));
+    expect(screen.getByRole('heading', { name: 'Different events' })).toBeInTheDocument();
+    expect(list.getByText(/may be one event/)).toBeInTheDocument();
+    expect(
+      list.getByText(/“different events: the curse, then the treaty that confirmed it”/),
+    ).toBeInTheDocument();
+    expect(list.getByText(/mcp:Claude desktop\/writer/)).toBeInTheDocument();
+    // Only the pairs: the open finding is not listed here.
+    expect(list.queryByText(/came to court/)).not.toBeInTheDocument();
+    await user.click(list.getByRole('button', { name: 'Reopen fi_9' }));
+    await waitFor(() => expect(api.find('POST', '/wiki/findings/fi_9/reopen')).toHaveLength(1));
+    await waitFor(() =>
+      expect(screen.getByTestId('wiki-status')).toHaveTextContent('listed again as likely one'),
+    );
+  });
+
+  it('shows no such list when there is none', async () => {
+    installApi(routes());
+    renderApp('/ui/review');
+    await screen.findByTestId('open-findings');
+    expect(screen.queryByTestId('different-events')).not.toBeInTheDocument();
+  });
+});

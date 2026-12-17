@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-argument -- tool JSON */
 /**
- * W5c.2 (ADR 0143): a map in a document. Annotated Markdown writes it `::map[caption](e_…)` on a line of its own, with
- * its view as JSON (date, centre, zoom, layers); wiki_read gives it back the same, and the stored block reads back
+ * W5c.2 (ADR 0143): a map in a document. Annotated Markdown writes it as W5b.2 writes a timeline block: `::map` and its
+ * JSON (map, caption, date, centre, zoom, layers) on a line of its own, through the same parser; wiki_read gives it back the same, and the stored block reads back
  * unchanged (lossless). The reader shows it read-only with its caption and "Open map" at that view; a uid that is not a
  * map is INVALID, as is a date the calendar does not read; once the map is deleted the document says it is no longer in
  * the wiki. Words that only begin like a map block stay words. No stored document changes.
@@ -89,7 +89,7 @@ describe('a map in a document', () => {
     for (const b of blocks) {
       const c = blockContentSchema.parse(b);
       const line = blockBody(c, {} as never);
-      expect(line).toMatch(/^::map\[/);
+      expect(line).toMatch(/^::map \{"map":"e_/);
       const nodes = parseBlocks([line]);
       expect(nodes).toHaveLength(1);
       expect(nodeContent(nodes[0]!)).toEqual(c);
@@ -106,7 +106,7 @@ describe('a map in a document', () => {
 
   it('is placed with wiki_edit, read back the same, and shown read-only with “Open map” at its view', async () => {
     const read = await call('wiki_read', { document: doc });
-    const line = `::map[Tidegate’s harbour in 4A 300](${map}) {"date":"4A 300","centre":[500,250],"zoom":2,"layers":["Political"]}`;
+    const line = `::map {"map":"${map}","caption":"Tidegate’s harbour in 4A 300","date":"4A 300","centre":[500,250],"zoom":2,"layers":["Political"]}`;
     const placed = await call('wiki_edit', {
       document: doc,
       after: lastAnchor(read.body.markdown),
@@ -143,10 +143,11 @@ describe('a map in a document', () => {
       .prepare<[], { uid: string }>("SELECT uid FROM entities WHERE display_name = 'Tidegate'")
       .get()!.uid;
     for (const markdown of [
-      `::map[Not a map](${tidegate})`,
-      '::map[By name](Ranalore - Map)',
-      `::map[Bad date](${map}) {"date":"the Long Night"}`,
-      `::map[Bad view](${map}) {"scale":3}`,
+      `::map {"map":"${tidegate}","caption":"Not a map"}`,
+      '::map {"map":"Ranalore - Map","caption":"By name"}',
+      `::map {"map":"${map}","date":"the Long Night"}`,
+      `::map {"map":"${map}","scale":3}`,
+      '::map',
     ]) {
       const r = await call('wiki_edit', { document: doc, after, markdown });
       expect(r, markdown).toMatchObject({ isError: true, body: { error: { code: 'INVALID' } } });

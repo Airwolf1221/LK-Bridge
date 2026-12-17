@@ -315,7 +315,7 @@ draws, agents link, date, set meaning and fix names; all the extras):
   editor (draw, move, style, group, link, date, mean, hide, delete; new moment; a painted political image with its
   period; a new map with its tiles' progress; one owner revision a save, an old version refused); `wiki_map` (read,
   where, at, held, distance; link, date, rename; drawing refused; cost none; topic maps); the `map` block in documents
-  (`::map[caption](e_…)`, lossless, checked, "Open map", a deleted map said); the `map` finding (a, b, c against dated
+  (`::map {…}`, the timeline block's form and parser, lossless, checked, "Open map", a deleted map said); the `map` finding (a, b, c against dated
   facts, live and once for the maps held, calibrated on the fixture).
 
 (The completeness report, once this stage's, is W2b's since the changes of 12 December 2026: images arrive in W2.)
@@ -384,6 +384,8 @@ Acceptance criteria for every stage, measured at the 95th percentile on a seeded
 | W5b: a ten-lane timeline                                         | under 300 ms |
 | W5b: the whole wiki's lane at overview                           | under 500 ms |
 | W5b: a frame of pan or zoom, the whole wiki's lane (browser)     | under 16 ms  |
+| W5b.2: the likely-duplicate check for one changed event          | under 25 ms  |
+| W5b.2: the once-only pass over every stored event                | under 5 s    |
 | Cold start                                                       | under 10 s   |
 | Steady memory use                                                | under 1 GB   |
 

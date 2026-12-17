@@ -21,6 +21,7 @@
 import type { BlockContent, Frame, Inline, ListContent, ListItem, Mark } from './content.js';
 import { MARKS } from './content.js';
 import { WikiError } from './store.js';
+import { laneFromParam } from './timeline-lanes.js';
 
 // ---------------------------------------------------------------------------------------------- anchors
 
@@ -92,12 +93,7 @@ export type Node =
   | { readonly k: 'list'; readonly list: RawList }
   | { readonly k: 'quote'; readonly children: Node[] }
   | { readonly k: 'image'; readonly alt: string; readonly url: string; readonly title: string | undefined }
-  | {
-      readonly k: 'map';
-      readonly map: string;
-      readonly caption: string;
-      readonly view: Record<string, unknown>;
-    }
+  | { readonly k: 'json'; readonly block: Extract<BlockContent, { type: 'timeline' | 'map' }> }
   | { readonly k: 'attrs'; readonly anchor: Anchor };
 
 export interface RawList {
@@ -120,45 +116,125 @@ const TABLE_SEP_RE = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/
 const IMAGE_RE =
   /^!\[((?:[^\]\\]|\\.)*)\]\([ \t]*(<(?:[^>\\]|\\.)*>|[^ \t)]+)(?:[ \t]+"((?:[^"\\]|\\.)*)")?[ \t]*\)$/;
 
-/** W5c.2 (ADR 0143): a map block, `::map[caption](e_…)` and its view as JSON, on a line of its own. */
-const MAP_RE = /^::map\[((?:[^\]\\]|\\.)*)\]\([ \t]*([^ \t)]*)[ \t]*\)(?:[ \t]+(\{.*\}))?$/;
-const MAP_START_RE = /^::map\b/;
-const MAP_VIEW_KEYS = new Set(['date', 'centre', 'zoom', 'layers']);
+/**
+ * W5b.2 (ADR 0141): a block written as a line of its own, `::<kind> {…}`, its JSON after the kind: `::timeline` (W5b.2)
+ * and `::map` (W5c.2, ADR 0143). A paragraph that begins with `::` is escaped (`\::`) when written.
+ */
+const JSON_BLOCK_RE = /^[ \t]*::(timeline|map)(?:[ \t]+(.*?))?[ \t]*$/;
 
-function mapNode(line: string): Node {
-  const m = MAP_RE.exec(line);
-  if (!m)
+/** The block a `::<kind> {…}` line writes. */
+function jsonBlock(
+  kind: string,
+  json: string | undefined,
+): Extract<BlockContent, { type: 'timeline' | 'map' }> {
+  return kind === 'map' ? mapBlock(json) : timelineBlock(json);
+}
+
+const MAP_KEYS = ['map', 'caption', 'date', 'centre', 'zoom', 'layers'];
+
+/**
+ * W5c.2 (ADR 0143): a map block's JSON, checked: the map (`map`, its entity's uid), and optionally a `caption`, the
+ * `date` it is shown as of (words, read by the calendar when the document is written), its `centre` ([x, y] in pixels of
+ * the base image), its `zoom` (1 shows the whole map) and the `layers` shown. Anything else is refused with the reason.
+ */
+function mapBlock(json: string | undefined): Extract<BlockContent, { type: 'map' }> {
+  const bad = (why: string): never => {
     throw new WikiError(
       'INVALID',
-      `Not a map block: “${line.slice(0, 120)}”. Write a map on a line of its own as ::map[caption](e_…), then its view as JSON if it has one: {"date": "4A 300", "centre": [x, y], "zoom": 2, "layers": ["Political"]}.`,
+      `A map block is “::map” and its JSON on a line of its own: {"map":"e_…", "caption":"…", "date":"<date>", "centre":[x, y], "zoom":2, "layers":["Political"]}, all but map optional. ${why}`,
     );
-  if (!/^e_[0-9a-z]{16}$/.test(m[2]!))
-    throw new WikiError(
-      'INVALID',
-      `A map block names its map by uid (e_…), not “${m[2]}”: wiki_map where or read gives it.`,
-    );
-  let view: Record<string, unknown> = {};
-  if (m[3] !== undefined) {
-    let v: unknown;
-    try {
-      v = JSON.parse(m[3]);
-    } catch {
-      v = null;
-    }
-    if (!v || typeof v !== 'object' || Array.isArray(v))
-      throw new WikiError(
-        'INVALID',
-        `A map block’s view is JSON, an object: “${m[3].slice(0, 120)}” is not.`,
-      );
-    const extra = Object.keys(v).filter((k) => !MAP_VIEW_KEYS.has(k));
-    if (extra.length)
-      throw new WikiError(
-        'INVALID',
-        `A map block’s view takes date, centre, zoom and layers, not ${extra.map((k) => `“${k}”`).join(', ')}.`,
-      );
-    view = v as Record<string, unknown>;
+  };
+  let o: unknown;
+  try {
+    o = JSON.parse(json ?? '');
+  } catch {
+    return bad('Its JSON could not be read.');
   }
-  return { k: 'map', map: m[2]!, caption: decodeEntities(unescapeAll(m[1]!)), view };
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return bad('Its JSON is not an object.');
+  const r = o as Record<string, unknown>;
+  const extra = Object.keys(r).filter((k) => !MAP_KEYS.includes(k));
+  if (extra.length) bad(`It has ${extra.map((k) => `“${k}”`).join(', ')}, which a map block does not.`);
+  if (typeof r.map !== 'string' || !/^e_[0-9a-z]{16}$/.test(r.map.trim()))
+    bad('“map” is the map’s uid (e_…): wiki_map where or read gives it.');
+  const out: Record<string, unknown> = { type: 'map', map: (r.map as string).trim() };
+  if (r.caption !== undefined) {
+    if (typeof r.caption !== 'string') bad('“caption” is words.');
+    if ((r.caption as string) !== '') out.caption = r.caption;
+  }
+  if (r.date !== undefined) {
+    if (typeof r.date !== 'string' || !r.date.trim()) bad('“date” is a date in words.');
+    out.date = (r.date as string).trim();
+  }
+  if (r.centre !== undefined) {
+    const c = r.centre;
+    if (!Array.isArray(c) || c.length !== 2 || !c.every((v) => typeof v === 'number' && Number.isFinite(v)))
+      bad('“centre” is [x, y], in pixels of the base image.');
+    out.centre = c;
+  }
+  if (r.zoom !== undefined) {
+    if (typeof r.zoom !== 'number' || !Number.isFinite(r.zoom))
+      bad('“zoom” is a number (1 shows the whole map).');
+    out.zoom = r.zoom;
+  }
+  if (r.layers !== undefined) {
+    if (!Array.isArray(r.layers) || !r.layers.every((l) => typeof l === 'string'))
+      bad('“layers” is a list of layer names.');
+    out.layers = r.layers;
+  }
+  return out as Extract<BlockContent, { type: 'map' }>;
+}
+
+/**
+ * A timeline block's JSON, checked: a saved timeline (`timeline`) or its own `lanes` (each as a page address writes it)
+ * with `from` and `to` (dates in words, or as stored), and a `caption`. Anything else is refused with the reason.
+ */
+function timelineBlock(json: string | undefined): Extract<BlockContent, { type: 'timeline' }> {
+  const bad = (why: string): never => {
+    throw new WikiError(
+      'INVALID',
+      `A timeline block is “::timeline” and its JSON on a line of its own: {"timeline":"tl_…"} for a saved timeline, or {"lanes":["e:Name", "all:type=person"], "from":"<date>", "to":"<date>"}, each with an optional "caption". ${why}`,
+    );
+  };
+  let o: unknown;
+  try {
+    o = JSON.parse(json ?? '');
+  } catch {
+    return bad('Its JSON could not be read.');
+  }
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return bad('Its JSON is not an object.');
+  const r = o as Record<string, unknown>;
+  const extra = Object.keys(r).filter((k) => !['timeline', 'lanes', 'from', 'to', 'caption'].includes(k));
+  if (extra.length) bad(`It has ${extra.map((k) => `“${k}”`).join(', ')}, which a timeline block does not.`);
+  if ((r.timeline === undefined) === (r.lanes === undefined))
+    bad('It names a saved timeline or gives its own lanes: one of the two.');
+  const out: Record<string, unknown> = { type: 'timeline' };
+  if (r.timeline !== undefined) {
+    if (typeof r.timeline !== 'string' || !r.timeline.trim()) bad('“timeline” is a saved timeline’s uid.');
+    out.timeline = (r.timeline as string).trim();
+  }
+  if (r.lanes !== undefined) {
+    if (!Array.isArray(r.lanes) || r.lanes.length === 0) bad('“lanes” is a list of lanes.');
+    out.lanes = (r.lanes as unknown[]).map((l) => {
+      const lane = typeof l === 'string' ? laneFromParam(l) : null;
+      if (!lane)
+        return bad(
+          `${JSON.stringify(l)} is not a lane: write e:<entity>, c:<collection>, q:<filters> or all (all:type=person).`,
+        );
+      return lane;
+    });
+  }
+  for (const k of ['from', 'to'] as const) {
+    const v = r[k];
+    if (v === undefined) continue;
+    if ((typeof v !== 'string' || !v.trim()) && (!v || typeof v !== 'object'))
+      bad(`“${k}” is a date in words.`);
+    out[k] = typeof v === 'string' ? v.trim() : v;
+  }
+  if (r.caption !== undefined) {
+    if (typeof r.caption !== 'string') bad('“caption” is words.');
+    if ((r.caption as string) !== '') out.caption = r.caption;
+  }
+  return out as Extract<BlockContent, { type: 'timeline' }>;
 }
 
 const indentOf = (s: string) => {
@@ -206,8 +282,8 @@ function startsBlock(lines: readonly string[], i: number): boolean {
     RULE_RE.test(t) ||
     listMarker(lines[i]!) !== null ||
     isTableStart(lines, i) ||
-    MAP_START_RE.test(t) ||
-    readAnchor(lines[i]!) !== null
+    readAnchor(lines[i]!) !== null ||
+    JSON_BLOCK_RE.test(t)
   );
 }
 
@@ -337,6 +413,12 @@ export function parseBlocks(lines: readonly string[]): Node[] {
       out.push({ k: 'table', rows, blankHead: head.every((c) => c === '') });
       continue;
     }
+    const jb = JSON_BLOCK_RE.exec(line);
+    if (jb) {
+      out.push({ k: 'json', block: jsonBlock(jb[1]!, jb[2]) });
+      i++;
+      continue;
+    }
     // A paragraph: its lines, up to a blank line or a line that begins another block.
     const para: string[] = [line];
     i++;
@@ -345,10 +427,6 @@ export function parseBlocks(lines: readonly string[]): Node[] {
     if (!OPENER_LINE_RE.test(line))
       while (i < lines.length && !isBlank(lines[i]!) && !startsBlock(lines, i)) para.push(lines[i++]!);
     const text = para.map((l) => l.replace(/^[ \t]+/, '')).join('\n');
-    if (para.length === 1 && MAP_START_RE.test(text)) {
-      out.push(mapNode(text.replace(WS_EDGES, '')));
-      continue;
-    }
     const img = para.length === 1 ? IMAGE_RE.exec(text.replace(WS_EDGES, '')) : null;
     if (img) {
       const url = img[2]!.startsWith('<') ? unescapeAll(img[2]!.slice(1, -1)) : unescapeAll(img[2]!);
@@ -1025,13 +1103,8 @@ export function nodeContent(n: Node): RawBlock | null {
         ...(n.alt !== '' ? { alt: n.alt } : {}),
         ...(n.title !== undefined ? { title: n.title } : {}),
       };
-    case 'map':
-      return {
-        type: 'map',
-        map: n.map,
-        ...(n.caption !== '' ? { caption: n.caption } : {}),
-        ...(n.view as object),
-      };
+    case 'json':
+      return n.block;
     case 'quote':
     case 'attrs':
       return null;

@@ -6,7 +6,13 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { anchoredContent, quoteDepth, segmentLeaves, segments } from '../../src/wiki/annotated.js';
-import { mapReferences, normalContent, type BlockContent, type Frame } from '../../src/wiki/content.js';
+import {
+  mapReferences,
+  mapTimeline,
+  normalContent,
+  type BlockContent,
+  type Frame,
+} from '../../src/wiki/content.js';
 import { blockMarkdown, blocksToMarkdown } from '../../src/wiki/markdown.js';
 import { canonical } from '../../src/wiki/store.js';
 import { block, CTX, ENTITIES } from './roundtrip-gen.js';
@@ -27,7 +33,12 @@ function readBack(md: string): BlockContent {
     if (m.length !== 1) throw new Error(`ambiguous target ${t}`);
     return m[0]![0];
   };
-  return mapReferences(c, byName, (f) => f);
+  // W5b.2: a timeline block's lanes name entities as mentions do, and its range is dates in words.
+  return mapTimeline(
+    mapReferences(c, byName, (f) => f),
+    byName,
+    (t) => CTX.readDate!(t),
+  );
 }
 
 describe('the annotated Markdown round trip', () => {

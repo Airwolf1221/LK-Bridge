@@ -95,10 +95,13 @@ A document block `{type: 'map', map, caption?, date?, centre?, zoom?, layers?}` 
 entity uid; a caption; the date it is shown at, as written (at most 100 characters); the centre in the base image's
 pixels; the zoom (1 shows the whole map); the layers shown, by name.
 
-- **Markdown:** on a line of its own, `::map[caption](e_…)`, then optionally a space and a JSON object of the view
-  (`{"date": "4A 400", "centre": [1200, 800], "zoom": 2, "layers": ["Political"]}`), documented in `wiki_guide` topic
-  markdown. Round trips are lossless; a line that only looks like one in prose is escaped (`\::map`). An HTML comment was
-  not used: the parser already reads a lone comment as a reader's note.
+- **Markdown:** the form W5b.2 settled for the timeline block ([ADR 0141](0141-w5b2-the-timeline-block-and-likely-duplicate-events.md)), not a
+  second syntax: on a line of its own, `::map` and a JSON object,
+  `::map {"map": "e_…", "caption": "…", "date": "4A 400", "centre": [1200, 800], "zoom": 2, "layers": ["Political"]}`,
+  all but `map` optional, documented in `wiki_guide` topics markdown and maps. It goes through the same line parser as
+  `::timeline` (`src/wiki/mdparse.ts`, one pattern for both kinds), and a paragraph that begins with `::` is escaped
+  (`\::`) when written, as it already was for timelines. Round trips are lossless; the JSON's keys are written in a
+  fixed order.
 - **Checked when written:** the uid must be a live map of this wiki (else `INVALID`, "… is not a map of this wiki"),
   the date must read in the calendar (else `INVALID`, with the calendar's reason), and the view's keys are those above.
 - **Shown read-only:** the map's smallest tile once the tiles are cut (its name until then), the caption, and **"Open
@@ -149,7 +152,14 @@ The finding is on the feature (`item_kind` `feature`) and shown on its linked en
 ### 5. Stored data
 
 - **Migration 0031** rebuilds `findings` to admit the kind `map` and the item kind `feature`, carrying every finding
-  forward as it is (W5c's reserved range; W5b's 0025–0029 and its findings kinds are kept as main has them).
+  forward as it is (W5c's reserved range). It is written from W5b.2's migration 0026, the table's latest definition:
+  every kind 0026 lists (`same_event` included) plus `map`, the same columns, every index (`findings_state_id`
+  included), and `PRAGMA defer_foreign_keys = ON` as 0026 has it, so `same_event_distinct`'s references to
+  `findings (id)` survive the rebuild. A first draft, written against the table before 0026, lacked `same_event`: on a
+  wiki holding such a finding its copy would have failed the check and stopped the bridge at start-up.
+- **A guard against that:** `test/wiki/findings-every-kind.test.ts` stores, on a fully migrated database, one finding
+  of every kind and item kind the code knows (`FINDING_KINDS`, `FINDING_ITEM_KINDS`), with their revisions and a
+  `same_event_distinct` row, so a later rebuild that drops a kind fails CI.
 - **Pass `w5c2-map-findings`** as above. Nothing else is written at start: no re-import, no change to `IMPORT_VERSION`,
   no new setting.
 

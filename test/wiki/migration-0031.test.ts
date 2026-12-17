@@ -1,8 +1,9 @@
 /**
  * W5c.2 (ADR 0143): migration 0031 on an imported wiki. The fixture world is imported at schema 0030 (as a deployed
- * bridge holds it after W5c.1), with findings of every kind there was and in every state, linked to revisions and to a
- * sweep's review; then 0031 runs. Every finding comes through as it was (row for row), the rows that refer to them still
- * do, the indexes are back, and the new kind `map` on a `feature` can be stored. Nothing needs a re-import.
+ * bridge holds it after W5b.2 and W5c.1), with findings of every kind there was (W5b.2's `same_event` among them) and in
+ * every state, linked to revisions, to a sweep's review and to a pair found different (`same_event_distinct`); then
+ * 0031 runs. Every finding comes through as it was (row for row, under its own id), the rows that refer to them still
+ * do, every index is back, and the new kind `map` on a `feature` can be stored. Nothing needs a re-import.
  */
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -44,6 +45,7 @@ it('carries every finding of an imported wiki forward, and then takes the new ki
     'unlinked_name',
     'mention',
     'overlap',
+    'same_event',
   ] as const;
   const states = ['open', 'resolved', 'dismissed'] as const;
   let n = 0;
@@ -80,11 +82,22 @@ it('carries every finding of an imported wiki forward, and then takes the new ki
   db.prepare(
     "INSERT INTO sweep_reviews (wiki_id, entity_id, revision_id, outcome, finding_id, reviewed_at) VALUES (?, ?, ?, 'left', ?, 1)",
   ).run(w.id, ent, rev, sweepFinding);
+  // A pair an agent found to be different events refers to its finding (W5b.2's table): it must survive the rebuild.
+  const sameEvent = db
+    .prepare<[], { id: number }>(
+      "SELECT id FROM findings WHERE kind = 'same_event' AND state = 'resolved' LIMIT 1",
+    )
+    .get()!.id;
+  db.prepare(
+    "INSERT INTO same_event_distinct (wiki_id, key, finding_id, reason, author, decided_at) VALUES (?, 'same_event:x', ?, 'different events: two battles', 'mcp:test', 1)",
+  ).run(w.id, sameEvent);
   const all = (table: string) => db.prepare(`SELECT * FROM ${table} ORDER BY 1, 2`).all();
   const findings = all('findings');
   const links = all('finding_revisions');
   const reviews = all('sweep_reviews');
-  expect(findings.length).toBeGreaterThanOrEqual(24);
+  const distinct = all('same_event_distinct');
+  expect(distinct).toHaveLength(1);
+  expect(findings.length).toBeGreaterThanOrEqual(27);
   expect(() =>
     db.prepare(`UPDATE findings SET kind = 'map' WHERE id = (SELECT min(id) FROM findings)`).run(),
   ).toThrow(/CHECK/);
@@ -101,6 +114,7 @@ it('carries every finding of an imported wiki forward, and then takes the new ki
   expect(all('findings')).toEqual(findings);
   expect(all('finding_revisions')).toEqual(links);
   expect(all('sweep_reviews')).toEqual(reviews);
+  expect(all('same_event_distinct')).toEqual(distinct);
   expect(db.pragma('foreign_key_check')).toEqual([]);
   expect(db.pragma('integrity_check', { simple: true })).toBe('ok');
   const indexes = db

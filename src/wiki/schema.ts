@@ -3,7 +3,7 @@
  * edit with (design 5A: "Tiptap, on ProseMirror, with a schema we define ourselves"), so the two cannot drift apart.
  *
  * It holds exactly what `content.ts` allows, no more: paragraphs, headings, quotes, lists (nested, ordered with a start,
- * task lists, a converted collection's title), tables (with a header row), code, rules and images; the inlines text
+ * task lists, a converted collection's title), tables (with a header row), code, rules, images and timelines; the inlines text
  * (with the marks bold, italic, strike, code, underline, subscript, superscript and a link), mentions, fact references
  * and line breaks; and the containers a block sits in (its frames: a quote, a callout with its tone, an expand with its
  * title, a secret, and the columns of a layout). Every top-level block node carries its permanent uid, rendered as its
@@ -38,6 +38,7 @@ import {
   type ListItem,
   type Mark,
 } from './content.js';
+import { laneParam, type LaneSpec } from './timeline-lanes.js';
 
 // ------------------------------------------------------------------------------------------------------ links
 
@@ -200,6 +201,42 @@ const nodes: Record<string, NodeSpec> = {
       return a.title
         ? ['figure', idOf(n, { class: 'wiki-image' }), ['img', img], ['figcaption', String(a.title)]]
         : ['figure', idOf(n, { class: 'wiki-image' }), ['img', img]];
+    },
+  },
+  /**
+   * W5b.2 (ADR 0141): a timeline drawn in the document, read-only: a saved timeline or the block's own lanes and range.
+   * The server's HTML holds what to draw (`data-timeline`, or `data-lanes` as address parameters, and the range as
+   * calendar dates); `render.ts` fills in the saved timeline's title and lanes, or that it is gone, and the range in
+   * words, when serving; the reader draws it in place.
+   */
+  timeline: {
+    group: 'block top',
+    atom: true,
+    attrs: {
+      ...uidAttrs,
+      timeline: { default: null },
+      lanes: { default: null },
+      from: { default: null },
+      to: { default: null },
+      caption: { default: null },
+    },
+    toDOM: (n): DOMOutputSpec => {
+      const a = n.attrs as {
+        timeline: string | null;
+        lanes: LaneSpec[] | null;
+        from: unknown;
+        to: unknown;
+        caption: string | null;
+      };
+      const view: Record<string, string> = { class: 'wiki-timeline-view' };
+      if (a.timeline) view['data-timeline'] = a.timeline;
+      else view['data-lanes'] = JSON.stringify((a.lanes ?? []).map(laneParam));
+      if (a.from !== null) view['data-from'] = JSON.stringify(a.from);
+      if (a.to !== null) view['data-to'] = JSON.stringify(a.to);
+      const body: DOMOutputSpec = ['div', view, 'Timeline'];
+      return a.caption
+        ? ['figure', idOf(n, { class: 'wiki-timeline' }), body, ['figcaption', a.caption]]
+        : ['figure', idOf(n, { class: 'wiki-timeline' }), body];
     },
   },
   /**
@@ -425,6 +462,15 @@ export function blockNode(uid: string | null, c: BlockContent): PMNode {
         title: c.title ?? null,
         width: c.width ?? null,
       });
+    case 'timeline':
+      return S.nodes.timeline!.create({
+        uid,
+        timeline: c.timeline ?? null,
+        lanes: c.lanes ?? null,
+        from: c.from ?? null,
+        to: c.to ?? null,
+        caption: c.caption ?? null,
+      });
     case 'map':
       return S.nodes.map!.create({
         uid,
@@ -590,6 +636,14 @@ export function nodeContent(node: PMNode): BlockContent {
       c = {
         type: 'image',
         state: a.state,
+        ...Object.fromEntries(keep.filter((k) => a[k] !== null).map((k) => [k, a[k]])),
+      };
+      break;
+    }
+    case 'timeline': {
+      const keep = ['timeline', 'lanes', 'from', 'to', 'caption'] as const;
+      c = {
+        type: 'timeline',
         ...Object.fromEntries(keep.filter((k) => a[k] !== null).map((k) => [k, a[k]])),
       };
       break;

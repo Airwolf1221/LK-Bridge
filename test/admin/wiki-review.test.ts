@@ -168,6 +168,44 @@ describe('the Wiki review routes', () => {
     expect(none.status).toBe(404);
   });
 
+  it('lists the pairs resolved as different events, and reopens one, checked again at once (W5b.2)', async () => {
+    const date = JSON.parse(
+      live.db
+        .prepare<[], { value_date: string }>(
+          `SELECT f.value_date FROM facts f JOIN entities e ON e.id = f.subject_id
+            WHERE e.display_name = 'Coronation of Ashar' AND f.property = 'date' AND f.deleted = 0`,
+        )
+        .get()!.value_date,
+    );
+    const agent = { author: 'mcp:Claude desktop/writer' };
+    for (const n of ['The Sack of Velm', 'Sack of Velm'])
+      w.edit(name, agent, [
+        { op: 'create_entity', ref: '$e', type: 'event', name: n, distinct: true },
+        { op: 'set_fact', subject: '$e', property: 'date', value: { date } },
+      ]);
+    const open = await stack.get('/api/admin/wiki/findings?kind=same_event');
+    expect(open.json.total).toBe(1);
+    const uid = String(open.json.findings[0].finding);
+    w.resolveFinding(name, uid, 'different events: two sacks of one town', [], agent.author);
+    const listed = await stack.get('/api/admin/wiki/findings?state=resolved&different=1');
+    expect(listed.status, listed.text).toBe(200);
+    expect(listed.json.findings).toEqual([
+      expect.objectContaining({
+        finding: uid,
+        reason: 'different events: two sacks of one town',
+        different: { by: agent.author, at: expect.any(Number) },
+      }),
+    ]);
+    const r = await stack.post(`/api/admin/wiki/findings/${uid}/reopen`, {});
+    expect(r.status, r.text).toBe(200);
+    expect(r.json.message).toBe(`Reopened ${uid}: the two events are listed again as likely one.`);
+    expect((await stack.get('/api/admin/wiki/findings?state=resolved&different=1')).json.total).toBe(0);
+    const again = await stack.post(`/api/admin/wiki/findings/${uid}/reopen`, {});
+    expect(again.status).toBe(400);
+    const none = await stack.post('/api/admin/wiki/findings/fi_0000000000000000/reopen', {});
+    expect(none.status).toBe(404);
+  });
+
   it('lists the wiki’s questions and answers one, made a ruling in the owner’s words (W3b part 9)', async () => {
     const slug = name;
     const tarek = w.entity(slug, 'Tarek Voss').uid;

@@ -16,7 +16,8 @@ and the dated facts disagree ([ADR 0143](adr/0143-w5c2-the-map-editor-wiki-map-t
 - **`wiki_map`** for agents: read a map as of a date, where an entity is shown, what lies at a point, a polity's regions
   and the places inside, distances and travel times; link, date and rename features. Drawing stays yours: anything else
   is refused. `wiki_guide` topic `maps`.
-- **Maps in documents:** `::map[caption](e_…)` on its own line, optionally with the date, centre, zoom and layers; shown
+- **Maps in documents:** `::map {"map":"e_…"}` on its own line, written as the timeline block is, optionally with a
+  caption, the date, centre, zoom and layers; shown
   with "Open map" at that view, or "This map is no longer in the wiki." The document editor's Map button inserts one.
 - **The `map` finding:** a political region of a polity that did not exist then; a place's pin in a polity's control
   region when the place's own dated facts name another; a control region when the polity's own dated facts put it under
@@ -56,6 +57,29 @@ LegendKeeper's maps come into the wiki, and the reader shows them with a date sl
   16 ms a frame, a request answered while a 16,000-pixel image is tiled.
 - **Deploy:** migration 0030 (new tables only); once-only passes `w5c1-map-type` and `w5c1-lk-maps`; tiles cut in the
   background after start. No re-import; no new setting.
+
+## Unreleased — W5b.2 The timeline block, and likely duplicate events
+
+A timeline drawn in a document, and events told twice found for you and the agents to settle
+([ADR 0141](adr/0141-w5b2-the-timeline-block-and-likely-duplicate-events.md)).
+
+- **A timeline in a document**: **Timeline** on the editor's toolbar places one of your saved timelines, or the
+  entity's own lanes, with a caption. The reader draws it read-only where it stands, with **Open in Timelines**. A
+  saved timeline later deleted leaves the block saying “This timeline is no longer in the wiki”; undoing the delete
+  draws it again. Agents write it in Markdown on a line of its own (`::timeline {…}`; `wiki_guide` topic `markdown`),
+  names and dates read back exactly.
+- **Likely duplicate events** become findings (`same_event`), never merged on their own: two events whose dates can
+  coincide and whose names are similar, or that share a participant on the same day; a point on a span's first or last
+  day with a similar name is named its likely start or end. Raised when an event's date, name or participants change,
+  and closed when one is merged into the other or they no longer match.
+- **Different events**: an agent that finds the two different resolves the finding with “different events: …”; the
+  pair is not raised again. Review's findings section lists these, each with **Reopen**, which checks the pair again at
+  once.
+- `wiki_findings` resolves a pair as different events; `wiki_guide` topic `same-event` for the nightly sweep;
+  `bridge_info`'s newest are W5b.2's.
+- **Deploy:** migration 0026 widens the findings' kinds (every finding carried forward) and adds the table of pairs
+  found different. A once-only pass at the first start finds the pairs already stored and logs its counts (the imported
+  fixture world: 2 dated events, no pair). No new setting; no re-import.
 
 ## Unreleased — W5b.1 Timelines
 

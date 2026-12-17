@@ -17,6 +17,7 @@ import {
   type MouseEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { laneFromParam, type LaneSpec } from '../../../src/wiki/timeline-lanes';
 import { Badge, Empty, ErrorNote, Loading } from '../components';
 import {
   FactValue,
@@ -84,6 +85,17 @@ type Editing =
     };
 
 /** The wiki's own HTML for one document, its links kept inside the reader and `#b_…` scrolled to and highlighted. */
+/** A timeline block in a document's HTML, and what to draw there. */
+interface TimelineSlot {
+  el: HTMLElement;
+  lanes: LaneSpec[];
+  from: string | null;
+  to: string | null;
+  title: string | null;
+  href: string;
+}
+const TimelineBlock = lazy(() => import('./timeline').then((m) => ({ default: m.TimelineBlock })));
+
 export function DocumentView({ uid, showWritten = true }: { uid: string; showWritten?: boolean }) {
   const doc = useReadApi<{ uid: string; name: string; scope: string[]; html: string; blocks: number }>(
     `document?uid=${encodeURIComponent(uid)}`,
@@ -166,6 +178,41 @@ export function DocumentView({ uid, showWritten = true }: { uid: string; showWri
     // Placed once for each section opened.
   }, [sectionKey, hide]);
 
+  // W5b.2 (ADR 0141): each timeline block is drawn where it stands (a saved one that is gone keeps the server's words).
+  const [slots, setSlots] = useState<TimelineSlot[]>([]);
+  const wholeOpen = editing?.mode === 'whole';
+  useLayoutEffect(() => {
+    const root = box.current;
+    if (!root || !html || wholeOpen) {
+      setSlots([]);
+      return;
+    }
+    const out: TimelineSlot[] = [];
+    for (const el of root.querySelectorAll<HTMLElement>('.wiki-timeline-view[data-lanes]')) {
+      let params: unknown;
+      try {
+        params = JSON.parse(el.dataset.lanes ?? '[]');
+      } catch {
+        params = [];
+      }
+      const lanes = (Array.isArray(params) ? params : [])
+        .map((p) => (typeof p === 'string' ? laneFromParam(p) : null))
+        .filter((l): l is LaneSpec => l !== null);
+      if (!lanes.length) continue;
+      el.textContent = '';
+      el.classList.add('wiki-timeline-drawn');
+      out.push({
+        el,
+        lanes,
+        from: el.dataset.fromText ?? null,
+        to: el.dataset.toText ?? null,
+        title: el.dataset.title ?? null,
+        href: el.dataset.href ?? '/ui/w/timelines',
+      });
+    }
+    setSlots(out);
+  }, [html, wholeOpen]);
+
   if (doc.error) return <ErrorNote error={doc.error} onRetry={doc.reload} />;
   if (!doc.data) return <Loading what="Loading the document…" />;
   const close = (saved: boolean) => {
@@ -201,6 +248,8 @@ export function DocumentView({ uid, showWritten = true }: { uid: string; showWri
       return;
     }
     if (!writable || e.button !== 0 || editing) return;
+    // A timeline block is moved and zoomed where it stands; its caption opens it for editing.
+    if ((e.target as HTMLElement).closest('.wiki-timeline-view')) return;
     // Selecting words to copy them is not a click to edit.
     const sel = window.getSelection();
     if (sel && !sel.isCollapsed && sel.toString().trim()) return;
@@ -266,6 +315,15 @@ export function DocumentView({ uid, showWritten = true }: { uid: string; showWri
         onClick={onClick}
         dangerouslySetInnerHTML={{ __html: html ?? '' }}
       />
+      {slots.map((t, i) =>
+        createPortal(
+          <Suspense fallback={<Loading what="Drawing the timeline…" />}>
+            <TimelineBlock lanes={t.lanes} from={t.from} to={t.to} title={t.title} href={t.href} />
+          </Suspense>,
+          t.el,
+          `timeline-${i}`,
+        ),
+      )}
       {editing?.mode === 'section' &&
         writable &&
         mountAt &&

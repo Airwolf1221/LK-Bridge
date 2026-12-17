@@ -28,6 +28,7 @@ import {
   insertMap,
   insertMention,
   insertTable,
+  insertTimeline,
   kindOf,
   linkName,
   marksCommands,
@@ -221,8 +222,9 @@ export function DocumentEditor({
   const [offered, setOffered] = useState<OfferedName[]>([]);
   const [nameChoices, setNameChoices] = useState<Record<string, NameChoice>>({});
   const [mentionAt, setMentionAt] = useState<number | null>(null);
-  const [factPicker, setFactPicker] = useState(false);
   const [mapPicker, setMapPicker] = useState(false);
+  const [factPicker, setFactPicker] = useState(false);
+  const [timelinePicker, setTimelinePicker] = useState(false);
   const [linkAsk, setLinkAsk] = useState<string | null>(null);
   // W4c.4: panels follow the caret; the new names open from the toolbar.
   const [caretTick, setCaretTick] = useState(0);
@@ -994,6 +996,9 @@ export function DocumentEditor({
           <Tool label="Insert a table" onClick={() => run(insertTable)}>
             Table
           </Tool>
+          <Tool label="Insert a timeline" onClick={() => setTimelinePicker(true)}>
+            Timeline
+          </Tool>
           <Tool label="Insert a map" onClick={() => setMapPicker(true)}>
             Map
           </Tool>
@@ -1213,6 +1218,22 @@ export function DocumentEditor({
             }}
             onClose={() => {
               setFactPicker(false);
+              editorRef.current?.view.focus();
+            }}
+          />
+        </Floating>
+      )}
+
+      {timelinePicker && opened && (
+        <Floating anchor={() => caretAt()} follow={caretTick} testId="timeline-picker">
+          <TimelinePicker
+            entity={opened.document.entity}
+            onPick={(t) => {
+              run(insertTimeline(t));
+              setTimelinePicker(false);
+            }}
+            onClose={() => {
+              setTimelinePicker(false);
               editorRef.current?.view.focus();
             }}
           />
@@ -1516,6 +1537,75 @@ function FactPicker({
                 <span className="muted small-text">{f.label}:</span> {f.value}
                 {f.status ? <span className="muted small-text"> ({f.status})</span> : null}
               </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/**
+ * W5b.2 (ADR 0141): the timeline to insert: one of the saved timelines, or the page's own entity as a lane; a caption
+ * either way. The block is drawn read-only where it stands; its lanes and range change in Timelines (or in Markdown).
+ */
+function TimelinePicker({
+  entity,
+  onPick,
+  onClose,
+}: {
+  entity: { uid: string; name: string } | null;
+  onPick: (t: { timeline?: string; lanes?: unknown[]; caption?: string }) => void;
+  onClose: () => void;
+}) {
+  const api = useProjectApi();
+  const [saved, setSaved] = useState<{ uid: string; title: string; words: string }[] | null>(null);
+  const [caption, setCaption] = useState('');
+  useEffect(() => {
+    api
+      .get<{ timelines: { uid: string; title: string; words: string }[] }>('/wiki/read/timelines')
+      .then((r) => setSaved(r.timelines))
+      .catch(() => setSaved([]));
+  }, [api]);
+  const withCaption = caption.trim() ? { caption: caption.trim() } : {};
+  return (
+    <div className="editor-panel" role="dialog" aria-label="Insert a timeline">
+      <p>
+        Insert a timeline{' '}
+        <button type="button" className="link-button" onClick={onClose}>
+          Close
+        </button>
+      </p>
+      <label>
+        Caption <input value={caption} onChange={(e) => setCaption(e.target.value)} placeholder="Optional" />
+      </label>
+      {entity && (
+        <p>
+          <button
+            type="button"
+            className="link-button"
+            onClick={() => onPick({ lanes: [{ kind: 'entity', entity: entity.uid }], ...withCaption })}
+          >
+            {entity.name}’s own timeline
+          </button>
+        </p>
+      )}
+      {saved === null ? (
+        <p className="muted">Loading the saved timelines…</p>
+      ) : saved.length === 0 ? (
+        <p className="muted">No saved timelines yet: build one on the Timelines page.</p>
+      ) : (
+        <ul className="plain-list">
+          {saved.map((t) => (
+            <li key={t.uid}>
+              <button
+                type="button"
+                className="link-button"
+                onClick={() => onPick({ timeline: t.uid, ...withCaption })}
+              >
+                {t.title}
+              </button>{' '}
+              <span className="muted small-text">{t.words}</span>
             </li>
           ))}
         </ul>

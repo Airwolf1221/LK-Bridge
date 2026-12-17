@@ -20,6 +20,7 @@ import { FINDING_KINDS } from '../../wiki/checks/findings.js';
 import type { McpToolProvider } from '../server.js';
 import { defineTool, READ_ANNOTATIONS } from './define.js';
 import { wikiImageTool } from './wiki-image.js';
+import { authorOf } from './wiki-write.js';
 import type { ArtImports } from '../../wiki/images/art-import.js';
 import type { Thumbnails } from '../../wiki/images/thumbs.js';
 import { errorResult, projectArg, render, withProject, type ProjectDeps, type ToolDeps } from './shape.js';
@@ -660,25 +661,25 @@ export function wikiTools(
     name: 'wiki_findings',
     title: 'The wiki’s findings (read-only)',
     access: 'read',
-    description: `What the live checks found and left open: a fact dated outside its subject's life (lifespan), prose that contradicts an identity fact or names someone by a name not held then (prose), a deduction whose sources changed (deduction), what a nightly sweep could not fix (sweep), a name the owner left unlinked (unlinked_name). List them (action list, the default) by entity, kind, revision or state, newest first, paged. A finding closes when a later revision puts it right, or when the owner dismisses it. A sweep finding is the agent's own: action resolve closes it, with finding, reason and the revisions that fixed it (never dismissed: that is the owner's).${SHADOW} Cost: none.`,
+    description: `What the live checks found and left open: a fact dated outside its subject's life (lifespan), prose that contradicts an identity fact (prose), a deduction whose sources changed (deduction), what a sweep could not fix (sweep), a name left unlinked (unlinked_name), two events that may be one (same_event). List them (action list, the default) by entity, kind, revision or state, newest first. A finding closes when a revision puts it right, or the owner dismisses it. Action resolve: a sweep finding, with finding, reason and the revisions that fixed it; a same_event pair you find to be two events, with the reason “different events: …” (no revisions), never raised again unless the owner reopens it. Same event: merge them (wiki_merge).${SHADOW} Cost: none.`,
     inputSchema: z.object({
       action: z
         .enum(['list', 'resolve'])
         .optional()
-        .describe('list (the default) or resolve (a sweep finding).'),
-      finding: z.string().min(1).max(100).optional().describe('resolve: the sweep finding (fi_…).'),
+        .describe('list (the default) or resolve (a sweep or same_event finding).'),
+      finding: z.string().min(1).max(100).optional().describe('resolve: the finding (fi_…).'),
       reason: z.string().min(1).max(1000).optional().describe('resolve: why it is resolved, in a sentence.'),
       revisions: z
         .array(z.string().min(1).max(100))
         .min(1)
         .max(20)
         .optional()
-        .describe('resolve: the applied revisions (r_…) that put it right.'),
+        .describe('resolve, a sweep finding: the applied revisions (r_…) that put it right.'),
       entity: ref('Entity uid (e_…), address or any name.').optional(),
       kind: z
         .enum(FINDING_KINDS)
         .optional()
-        .describe('lifespan, prose, deduction, sweep or unlinked_name (identity_copy: retired, W4g).'),
+        .describe('lifespan, prose, deduction, sweep, unlinked_name or same_event (identity_copy: retired).'),
       revision: z.string().min(1).max(100).optional().describe('The revision (r_…) whose checks found them.'),
       state: z
         .enum(['open', 'resolved', 'dismissed', 'all'])
@@ -702,11 +703,17 @@ export function wikiTools(
                 'READ_ONLY',
                 'Resolving a finding writes to the wiki: this connection may only read.',
               );
-            if (!a.finding || !a.reason || !a.revisions)
-              throw new WikiError('INVALID', 'resolve takes finding (fi_…), reason and revisions (r_…).');
+            if (!a.finding || !a.reason)
+              throw new WikiError(
+                'INVALID',
+                'resolve takes finding (fi_…) and reason; a sweep finding also takes revisions (r_…).',
+              );
+            const f = svc.resolveFinding(slug, a.finding, a.reason, a.revisions ?? [], authorOf(ctx));
             return {
-              finding: svc.resolveFinding(slug, a.finding, a.reason, a.revisions),
-              note: 'Resolved: it stays in the list with state resolved, the revisions and the reason.',
+              finding: f,
+              note: f.different
+                ? 'Resolved as different events: the pair is remembered and never raised again, unless the owner reopens it on Review.'
+                : 'Resolved: it stays in the list with state resolved, the revisions and the reason.',
             };
           },
           { access: 'write' },

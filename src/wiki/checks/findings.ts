@@ -25,6 +25,8 @@ export const FINDING_KINDS = [
   // two values, or one value twice, over the same time (FB-048).
   'mention',
   'overlap',
+  // W5b.2 (ADR 0141, migration 0026): two events that are likely one, never merged automatically.
+  'same_event',
   // W5c.2 (ADR 0143, migration 0031): a map feature that disagrees with the facts (src/wiki/maps/findings.ts).
   'map',
 ] as const;
@@ -32,8 +34,9 @@ export const FINDING_KINDS = [
 export const RETIRED_FINDING_REASON = 'document retired';
 
 export type FindingKind = (typeof FINDING_KINDS)[number];
-/** W5c.2: `feature`, a map feature (`map_features`). */
-export type FindingItemKind = 'entity' | 'fact' | 'block' | 'feature';
+/** What a finding can be on (migration 0031's CHECK must admit each); W5c.2: `feature`, a map feature (`map_features`). */
+export const FINDING_ITEM_KINDS = ['entity', 'fact', 'block', 'feature'] as const;
+export type FindingItemKind = (typeof FINDING_ITEM_KINDS)[number];
 
 /** What a check found, before it is stored. */
 export interface Found {
@@ -107,6 +110,12 @@ export class Findings {
     const dismissed = this.db.prepare<[number, string], { key: string }>(
       'SELECT key FROM finding_dismissals WHERE wiki_id = ? AND key = ?',
     );
+    // W5b.2 (ADR 0141): a pair an agent found to be different events is never raised again, until the owner reopens it.
+    let distinct: { get(w: number, k: string): unknown } | null = null;
+    const isDistinct = (k: string) =>
+      (distinct ??= this.db.prepare<[number, string], { key: string }>(
+        'SELECT key FROM same_event_distinct WHERE wiki_id = ? AND key = ?',
+      )).get(wikiId, k) !== undefined;
     const link = this.db.prepare(
       'INSERT OR IGNORE INTO finding_revisions (finding_id, revision_id) VALUES (?, ?)',
     );
@@ -127,6 +136,7 @@ export class Findings {
         continue;
       }
       if (dismissed.get(wikiId, f.key)) continue;
+      if (f.kind === 'same_event' && isDistinct(f.key)) continue;
       const id = Number(
         this.db
           .prepare(
@@ -270,6 +280,67 @@ export class Findings {
     return this.finding(uid);
   }
 
+  /**
+   * W5b.2 (ADR 0141): an agent resolves a `same_event` finding whose two events it found to be different, with the
+   * reason (“different events: …”). The pair is remembered, so it is never raised again until the owner reopens it.
+   */
+  resolveDifferent(wikiId: number, uid: string, reason: string, author: string): FindingRow {
+    const f = this.finding(uid);
+    if (f.wiki_id !== wikiId) throw new WikiError('NOT_FOUND', `No finding ${uid} in this wiki.`);
+    if (f.kind !== 'same_event')
+      throw new WikiError('INVALID', `Finding ${uid} is a ${f.kind} finding, not a same_event one.`);
+    if (f.state !== 'open') throw new WikiError('INVALID', `Finding ${uid} is already ${f.state}.`);
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          `INSERT OR REPLACE INTO same_event_distinct (wiki_id, key, finding_id, reason, author, decided_at)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+        )
+        .run(wikiId, f.key, f.id, reason.trim(), author, this.store.now());
+      this.close(f, 'resolved', null, reason.trim());
+    })();
+    return this.finding(uid);
+  }
+
+  /**
+   * W5b.2 (ADR 0141): the owner reopens a pair an agent resolved as different events. The pair is forgotten and the
+   * finding is open again; the caller checks the two events again, which resolves it if they are no longer alike.
+   */
+  reopenDifferent(wikiId: number, uid: string): FindingRow {
+    const f = this.finding(uid);
+    if (f.wiki_id !== wikiId) throw new WikiError('NOT_FOUND', `No finding ${uid} in this wiki.`);
+    const d = this.db
+      .prepare<[number, string, number], { key: string }>(
+        'SELECT key FROM same_event_distinct WHERE wiki_id = ? AND key = ? AND finding_id = ?',
+      )
+      .get(wikiId, f.key, f.id);
+    if (f.kind !== 'same_event' || f.state !== 'resolved' || !d)
+      throw new WikiError(
+        'INVALID',
+        `Finding ${uid} is not a pair resolved as different events: only such a pair can be reopened.`,
+      );
+    this.db.transaction(() => {
+      this.db.prepare('DELETE FROM same_event_distinct WHERE wiki_id = ? AND key = ?').run(wikiId, f.key);
+      this.db
+        .prepare(
+          "UPDATE findings SET state = 'open', closed_rev = NULL, reason = NULL, closed_at = NULL WHERE id = ?",
+        )
+        .run(f.id);
+    })();
+    return this.finding(uid);
+  }
+
+  /** W5b.2 (ADR 0141): who resolved a `same_event` finding as different events, and when (null: not such a pair). */
+  different(f: FindingRow): { author: string; at: number } | null {
+    if (f.kind !== 'same_event') return null;
+    const d = this.db
+      .prepare<[number, string, number], { author: string; decided_at: number }>(
+        'SELECT author, decided_at FROM same_event_distinct WHERE wiki_id = ? AND key = ? AND finding_id = ?',
+      )
+      .get(f.wiki_id, f.key, f.id);
+    return d ? { author: d.author, at: d.decided_at } : null;
+  }
+
   /** The owner dismisses a finding: closed, and its key remembered so it is never raised again in this wiki. */
   dismiss(wikiId: number, uid: string, reason = ''): FindingRow {
     const f = this.finding(uid);
@@ -294,6 +365,8 @@ export class Findings {
       kind?: FindingKind;
       revision?: number;
       state?: 'open' | 'resolved' | 'dismissed' | 'all';
+      /** W5b.2 (ADR 0141): only the pairs resolved as different events (and still remembered). */
+      different?: boolean;
       offset?: number;
       limit?: number;
     } = {},
@@ -312,6 +385,10 @@ export class Findings {
     if (o.kind !== undefined) {
       where.push('f.kind = ?');
       params.push(o.kind);
+    }
+    if (o.different) {
+      where.push('f.id IN (SELECT finding_id FROM same_event_distinct WHERE wiki_id = ?)');
+      params.push(wikiId);
     }
     let from = 'findings f';
     if (o.revision !== undefined) {
