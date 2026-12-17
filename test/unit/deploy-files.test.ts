@@ -35,17 +35,17 @@ describe('deploy scripts', () => {
       'lib.sh',
       'lk-run.sh',
       'sandbox-test.sh',
-      'soak-sandbox.sh', // chunk 8
-      'spike-v2.sh', // v2 phase 0
       'restore.sh', // chunk 8
       'migrate-to-build-user.sh', // v1.0.1
       'env-sync.sh', // OPS1
       'offsite.sh', // v2 E1b
       'offsite-restore.sh', // v2 E1b
-      'rehearse-write-scope.sh', // v3 F3.4
     ]) {
       expect(scripts, s).toContain(s);
     }
+    // W7a.2 (ADR 0145): the soak, spike, write-scope rehearsal and round-trip wrappers went with the LK-era tools.
+    for (const s of ['soak-sandbox.sh', 'spike-v2.sh', 'rehearse-write-scope.sh', 'markdown-roundtrip.sh'])
+      expect(scripts, s).not.toContain(s);
   });
 
   it.each(scripts)('%s is bash, strict, and executable', (name) => {

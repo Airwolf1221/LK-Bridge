@@ -32,6 +32,11 @@ import { pathToFileURL } from 'node:url';
  * @property {string[]} comment    the explanatory comment lines above it (not the marker, not a section rule)
  */
 /**
+ * @typedef {object} Retired
+ * @property {string} name   a setting a release retired (W7a.2, ADR 0145): the bridge ignores it and warns
+ * @property {string} stage  the release stage that retired it, e.g. W7a.2
+ */
+/**
  * @typedef {object} Need
  * @property {string} name
  * @property {boolean} required    the bridge will not start until it is set
@@ -46,6 +51,8 @@ import { pathToFileURL } from 'node:url';
  * @property {string[]} addOptional optional-marked variables to add, commented out
  * @property {string[]} placeholders secret-marked placeholders to add, commented out
  * @property {string[]} commentOut  variables no longer in the template, to comment out
+ * @property {string[]} retired     retired settings still set (W7a.2): a warning, not a difference; commented out
+ *                                  only when the file is written
  * @property {string[]} migrate     the migration's steps, by name
  * @property {string[]} retire      env lines retired because the bridge's encrypted store holds them (OPS2), by name
  * @property {string[]} rotate      the master-key rotation's steps, by name (OPS2)
@@ -61,6 +68,8 @@ const NAME = '[A-Z][A-Z0-9_]*';
 const ACTIVE = new RegExp(`^\\s*(${NAME})=(.*)$`);
 const COMMENTED = new RegExp(`^\\s*#\\s*(${NAME})=(.*)$`);
 const MARKER = /^#\s*@(\S*)\s*$/;
+/** W7a.2 (ADR 0145): `# @retired <stage> NAME NAME …`: settings a release retired. Not variables; no marker above. */
+const RETIRED = new RegExp(`^#\\s*@retired\\s+([A-Za-z0-9.]+)((?:\\s+${NAME})+)\\s*$`);
 const RULE = /^#\s*-{3,}/;
 /** The project variables (v2 A1) follow the project rules below, not the template's markers. */
 const PROJECT_FIXED = new Set([
@@ -113,11 +122,13 @@ export function unquote(v) {
  * Reads the template and its markers. Every variable line, set or commented out, needs exactly one marker directly
  * above it; a marker belongs to the next line only.
  * @param {string} text
- * @returns {{ vars: TemplateVar[], errors: string[] }}
+ * @returns {{ vars: TemplateVar[], retired: Retired[], errors: string[] }}
  */
 export function parseTemplate(text) {
   /** @type {TemplateVar[]} */
   const vars = [];
+  /** @type {Retired[]} */
+  const retired = [];
   /** @type {string[]} */
   const errors = [];
   /** @type {Marker | undefined} */
@@ -129,6 +140,19 @@ export function parseTemplate(text) {
   const lines = text.split('\n');
   lines.forEach((line, i) => {
     const n = i + 1;
+    const r = RETIRED.exec(line);
+    if (r) {
+      if (pending) errors.push(`line ${pendingLine}: a marker must be followed directly by its variable`);
+      pending = undefined;
+      pendingLine = 0;
+      comment = [];
+      const stage = r[1] ?? '';
+      for (const name of (r[2] ?? '').trim().split(/\s+/)) {
+        if (retired.some((x) => x.name === name)) errors.push(`line ${n}: ${name} is retired twice`);
+        retired.push({ name, stage });
+      }
+      return;
+    }
     const marker = MARKER.exec(line);
     if (marker) {
       if (pending) errors.push(`line ${pendingLine}: a marker must be followed directly by its variable`);
@@ -183,7 +207,10 @@ export function parseTemplate(text) {
     }
   });
   if (pending) errors.push(`line ${pendingLine}: a marker must be followed directly by its variable`);
-  return { vars, errors };
+  for (const r of retired) {
+    if (seen.has(r.name)) errors.push(`${r.name} is both retired and a variable`);
+  }
+  return { vars, retired, errors };
 }
 
 /**
@@ -564,6 +591,7 @@ export function planSync(o) {
     addOptional: [],
     placeholders: [],
     commentOut: [],
+    retired: [],
     migrate: [],
     retire: [],
     rotate: [],
@@ -742,7 +770,7 @@ export function planSync(o) {
 
   // Variables the template no longer lists: commented out in place, never deleted.
   if (all) {
-    plan.commentOut = [
+    const gone = [
       ...new Set(
         live.lines
           .filter(
@@ -751,6 +779,20 @@ export function planSync(o) {
           .map((l) => l.name ?? ''),
       ),
     ];
+    // W7a.2 (ADR 0145): a retired setting is a warning, never a difference; it is commented out only when the
+    // file is written anyway or with --out (main), with a note that names the stage that retired it.
+    const retiredStage = new Map(t.retired.map((r) => [r.name, r.stage]));
+    plan.retired = gone.filter((n) => retiredStage.has(n));
+    plan.commentOut = gone.filter((n) => !retiredStage.has(n));
+    for (const name of plan.retired) {
+      for (const at of live.activeAt(name).reverse()) {
+        const old = live.lines[at]?.text ?? '';
+        live.replace(at, [
+          `# retired in ${retiredStage.get(name) ?? release} (noted ${date}): the bridge ignores ${name} and warns about it. Kept here, commented out.`,
+          `# ${old.trimStart()}`,
+        ]);
+      }
+    }
     for (const name of plan.commentOut) {
       for (const at of live.activeAt(name).reverse()) {
         const old = live.lines[at]?.text ?? '';
@@ -788,7 +830,7 @@ export function planSync(o) {
     plan.placeholders.length +
     plan.commentOut.length +
     plan.migrate.length;
-  plan.text = plan.changes > 0 ? live.toText() : o.live;
+  plan.text = plan.changes + plan.retired.length > 0 ? live.toText() : o.live;
   return plan;
 }
 
@@ -811,6 +853,11 @@ export function summarise(p, o = {}) {
   list(`${will}add, commented out (optional)`, p.addOptional);
   list(`${will}add a commented-out placeholder`, p.placeholders);
   list(`${will}comment out (no longer in the template)`, p.commentOut);
+  if (p.retired.length > 0) {
+    out.push(
+      `  warning: retired, so the bridge ignores them: ${p.retired.join(', ')} (not a difference; commented out when the file is written)`,
+    );
+  }
   list('needs you', [...new Set(p.needs.map((n) => n.name))]);
   for (const n of p.notes) out.push(`  note: ${n}`);
   if (p.changes === 0 && p.needs.length === 0) out.push('  in step: nothing to change.');
@@ -913,13 +960,17 @@ function main(argv) {
   const label = String(a['--label'] ?? livePath);
   process.stdout.write(`${summarise(plan).join('\n')}\n`);
   const out = a['--out'];
-  if (typeof out === 'string' && out !== '' && plan.changes > 0) {
+  const writing = typeof out === 'string' && out !== '';
+  // W7a.2: retired settings count as changes only when the file is being written, so a check (and the deploy's
+  // gate) sees a warning, never a difference.
+  const changes = plan.changes + (writing ? plan.retired.length : 0);
+  if (writing && changes > 0) {
     // 'wx': the temporary file must be new (never follow or reuse a file someone else made); 0600 until it is renamed.
     writeFileSync(out, plan.text, { flag: 'wx', mode: 0o600 });
   }
   for (const line of actionNeeded(plan.needs, label)) process.stdout.write(`${line}\n`);
-  process.stdout.write(`status: changes=${plan.changes} action_needed=${plan.needs.length}\n`);
-  return plan.changes > 0 || plan.needs.length > 0 ? 1 : 0;
+  process.stdout.write(`status: changes=${changes} action_needed=${plan.needs.length}\n`);
+  return changes > 0 || plan.needs.length > 0 ? 1 : 0;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

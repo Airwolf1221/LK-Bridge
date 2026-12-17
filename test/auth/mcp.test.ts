@@ -93,13 +93,7 @@ describe('the tool seam (requirement 14)', () => {
     const client = await connect(created.token);
     try {
       const { tools } = await client.listTools();
-      expect(tools.map((t) => t.name).sort()).toEqual([
-        'bridge_info',
-        'bridge_proposal_status',
-        'echo',
-        'explode',
-        'needs_admin',
-      ]);
+      expect(tools.map((t) => t.name).sort()).toEqual(['bridge_info', 'echo', 'explode', 'needs_admin']);
       const echoDef = tools.find((t) => t.name === 'echo');
       // Title and every annotation reach tools/list (follow-up item E).
       expect(echoDef?.title).toBe('Echo');

@@ -10,7 +10,6 @@ import * as z from 'zod';
 import { DEFAULT_TOOLS_SETTINGS } from '../../src/config/index.js';
 import type { McpToolProvider } from '../../src/mcp/server.js';
 import { createBridgeTools, type ToolDeps } from '../../src/mcp/tools/index.js';
-import { genericPackTool } from '../../src/mcp/tools/packs.js';
 import { wikiTools } from '../../src/mcp/tools/wiki.js';
 import { wikiWriteTools } from '../../src/mcp/tools/wiki-write.js';
 import {
@@ -22,8 +21,6 @@ import {
   stageOf,
 } from '../../src/mcp/tool-stages.js';
 import { toolsVersionOf, versionReport } from '../../src/mcp/tools-version.js';
-import { proposalTools } from '../../src/policy/mcp.js';
-import type { ProposalService } from '../../src/policy/proposals.js';
 
 const tool = (name: string) =>
   ({
@@ -33,7 +30,6 @@ const tool = (name: string) =>
     handler: () => ({ content: [] }),
   }) as unknown as McpToolProvider;
 
-/** Every tool the bridge can make: its own, the per-operation tools, the wiki's, the proposal tools and a pack's. */
 /** Every tool but W5c.2's own (the stages before it). */
 const beforeW5c2 = () => everyTool().filter((t) => t.name !== 'wiki_map');
 /** Every tool but W5b.1's and later. */
@@ -41,21 +37,20 @@ const beforeW5b = () => beforeW5c2().filter((t) => t.name !== 'wiki_timeline');
 /** Every tool but W4f's and later (the stages before it). */
 const beforeW4f = () => beforeW5b().filter((t) => t.name !== 'wiki_type');
 
+/** Every tool the bridge can make: its own and the wiki's (W7a.2, ADR 0145: the rest are withdrawn). */
 function everyTool(): McpToolProvider[] {
   const deps = { settings: DEFAULT_TOOLS_SETTINGS } as unknown as ToolDeps;
   return [
-    ...createBridgeTools(deps, { exposePerOpTools: true }),
+    ...createBridgeTools(deps, { wiki: () => null }),
     ...wikiTools(deps, () => null),
     ...wikiWriteTools(deps, () => null),
-    ...proposalTools({} as ProposalService),
-    genericPackTool(deps, 'arkona', 'arkona_', 'create_something'),
   ];
 }
 
 describe('the stage each tool arrived in', () => {
   it('every tool the bridge can list has one, of the known stages', () => {
     const tools = everyTool();
-    expect(tools.length).toBeGreaterThan(200); // the 89 per-operation tools among them
+    expect(tools).toHaveLength(42); // W7a.2 (ADR 0145): the wiki's 37 tools and five of the bridge's
     const missing = tools.filter((t) => stageOf(t) === undefined).map((t) => t.name);
     expect(missing, 'add these to TOOL_STAGES in src/mcp/tool-stages.ts').toEqual([]);
     for (const t of tools) expect(STAGES, t.name).toContain(stageOf(t));
@@ -270,7 +265,7 @@ describe('the stage each tool arrived in', () => {
     });
     // A connection shown no wiki tools is told of the newest it has.
     const noWiki = beforeW4f().filter((t) => !t.name.startsWith('wiki_'));
-    expect(newestOf(noWiki)?.stage).toBe('I1.2');
+    expect(newestOf(noWiki)?.stage).toBe('v2 D1'); // calendar_date (W7a.2: the later bridge tools are withdrawn)
     // Retired names are never listed, so they never count.
     expect(newestOf([{ name: 'wiki_delete', retired: true }])).toBeNull();
   });
@@ -301,9 +296,9 @@ describe('what bridge_info can know about the tool list', () => {
   });
 
   it('a connection shown only older tools is told of the newest it has; one shown no known tool, of none', () => {
-    expect(toolsVersionOf([tool('search')], '1.0.0')).toMatchObject({
-      newest: ['search'],
-      newestStage: 'v2 B2',
+    expect(toolsVersionOf([tool('list_projects')], '1.0.0')).toMatchObject({
+      newest: ['list_projects'],
+      newestStage: 'v2 A1',
     });
     const v = toolsVersionOf([tool('not_a_tool')], '1.0.0');
     expect(v.newest).toBeUndefined();

@@ -11,6 +11,8 @@
  * - a job waiting for a pack version keeps waiting across the restart and runs once the owner approves the version
  *   (in rename-world.test below: `arkona_rename` of a culture).
  *
+ * W7a.2 (ADR 0145): the 18 November case itself, a SIGTERM during the block-id sweep, went with that job.
+ *
  * Every test runs against the mock LegendKeeper; nothing touches a live system.
  */
 import { afterEach, describe, expect, it } from 'vitest';
@@ -302,64 +304,4 @@ describe('CR-2026-11-R3 fix A: a restart (SIGTERM) stops quickly and every job c
     expect((await settle(stack, b)).status).toBe('succeeded');
     expect(w.model.resources.get(pageId(1))!.name).toBe('Then B');
   }, 60_000);
-});
-
-describe('CR-2026-11-R3 fix A: the 18 November case, a maintenance run in flight', () => {
-  it('a SIGTERM while the block-id sweep runs (each assignBlockIds slow) ends in seconds; the sweep carries on at its next run', async () => {
-    const { blockIdsWorld } = await import('../../blockids/world.js');
-    let slow = true;
-    let posting: () => void = () => {};
-    const inFlight = new Promise<void>((r) => (posting = r));
-    const w = await blockIdsWorld({
-      lkTransport: async (input, init) => {
-        const url = input instanceof Request ? input.url : String(input);
-        if (slow && (init?.method ?? 'GET') === 'POST' && /\/block-ids\/?$/.test(url)) {
-          posting();
-          await sleep(4_000);
-        }
-        return fetch(input, init);
-      },
-    });
-    try {
-      await w.snapshot();
-      const sweep = w.stack.runtime.maintenance.blockIds!;
-      sweep.store.recordSandboxCheck({
-        bridgeVersion: sweep.prerequisite().version,
-        project: 'test',
-        verdict: 'PASS',
-      });
-      const ID = 'assign-block-ids-sweep';
-      const { done } = w.stack.runtime.maintenance.commands.runNow('owner', ID, {
-        id: PROJECT,
-        name: 'test',
-      });
-      void done.catch(() => undefined);
-      // The first document's assignBlockIds is in flight (4 s each; five documents: about 20 s of work at least).
-      await inFlight;
-      const report = await w.stack.restart();
-      console.info(`[R3 fix A] stop with the block-id sweep running: ${report.ms} ms`);
-      expect(report.ms).toBeGreaterThan(3_000); // the request in flight was let finish ...
-      expect(report.ms).toBeLessThan(10_000); // ... and nothing more: not the rest of the run
-      expect(report.stillRunning).toEqual([]);
-      // Exactly one assignBlockIds was sent before the stop; nothing was cut part-way (its job ended or is parked).
-      const assignsBefore = [...w.assigns.values()].reduce((a, b) => a + b, 0);
-      expect(assignsBefore).toBe(1);
-      const jobs = w.stack.runtime.engine.queries
-        .listJobs(PROJECT, { originKind: 'maintenance', limit: 50 })
-        .filter((j) => j.kind === 'batch_ops');
-      for (const j of jobs) expect(['succeeded', 'queued', 'running']).toContain(j.status);
-      // After the restart the sweep's next run does the rest, each document once.
-      slow = false;
-      for (const j of jobs) {
-        const end = await settle(w.stack, j.id);
-        expect(end.status, JSON.stringify(end.lastError)).toBe('succeeded');
-      }
-      const again = w.stack.runtime.maintenance.commands.runNow('owner', ID, { id: PROJECT, name: 'test' });
-      const run = (await again.done)!;
-      expect(run.outcome, run.detail ?? '').toBe('succeeded');
-      for (const n of w.assigns.values()) expect(n).toBe(1);
-    } finally {
-      await w.close();
-    }
-  }, 90_000);
 });

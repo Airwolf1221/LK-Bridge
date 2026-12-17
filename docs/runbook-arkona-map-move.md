@@ -1,5 +1,9 @@
 # Runbook: moving the Arkona map to “Arkona - Map” (M1)
 
+> **Withdrawn in W7a.2 ([ADR 0145](adr/0145-w7a-retiring-the-legendkeeper-era-code.md)), never run.** `add_map_tab`
+> and its setting `MAP_TAB_COPY_MAX_FEATURES` are withdrawn: LegendKeeper is frozen, and the wiki's maps are
+> `wiki_map`'s. The steps below are kept as history.
+
 [ADR 0093](adr/0093-m1-map-pages.md). **Not run yet.** The owner's steps, in order; an agent makes a call only when
 the owner asks for it in that conversation.
 

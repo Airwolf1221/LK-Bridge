@@ -1,163 +1,151 @@
-/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-call -- parsed JSON tool results; the test world's `call` */
 /**
- * v3 F7c (ADR 0075, Z2): safe unpacking, against the mock world (nothing live): a mixed zip gives the right status for
- * every row; ratio bombs (one entry, and the whole archive); the entry and size caps; traversal names never written
- * anywhere; a ZIP64 archive; an unreadable zip; a slot prepared for a zip takes only a zip.
+ * v3 F7c (ADR 0075, Z2): safe unpacking, against the mock world (nothing live). FB-072 (ADR 0149): a ZIP comes in through
+ * `wiki_image`'s `file` (ChatGPT's attachment) and is read with the same reader, src/images/archive-zip.ts. A mixed zip
+ * gives the right outcome for every entry; ratio bombs (one entry, and the whole archive); the entry and size caps;
+ * traversal names never written anywhere; a ZIP64 archive; an unreadable zip; an entry whose declared size lies; a slot
+ * prepared for a zip takes only a zip.
  */
-import { existsSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { imagesWorld, type ImagesWorld } from '../images/world.js';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
 import { listArchive } from '../../src/images/archive-zip.js';
-import { row, uploadZip } from './helpers.js';
+import { auth, codeOf, wikiUploadWorld, type WikiUploadWorld } from '../images/wiki-world.js';
 import { tinyImage, zip } from './zip.js';
 
-let w: ImagesWorld;
-let client: Awaited<ReturnType<ImagesWorld['stack']['connect']>>;
-const call = (name: string, args: Record<string, unknown>) => w.stack.call(client, name, args);
-
-beforeAll(async () => {
-  w = await imagesWorld();
-  client = await w.stack.connect();
-});
-afterAll(async () => {
+let w: WikiUploadWorld | undefined;
+afterEach(async () => {
   await w?.close();
+  w = undefined;
 });
 
-describe('Z2: one row per entry, with its status', () => {
+interface Skipped {
+  file: string;
+  reason: string;
+  code?: string;
+}
+interface Imported {
+  name: string;
+  folder?: string | null;
+  new: boolean;
+}
+
+/** Imports `bytes` as a ChatGPT file named art.zip. */
+async function importZip(bytes: Buffer, o: Parameters<typeof wikiUploadWorld>[0] = {}) {
+  w ??= await wikiUploadWorld(o);
+  const name = randomUUID();
+  w.files.set(name, { status: 200, type: 'application/zip', body: bytes });
+  return w.call({ file: { download_url: w.fileUrl(name), file_id: `file-${name}`, file_name: 'art.zip' } });
+}
+const skippedOf = (r: { body: Record<string, unknown> }, entry: string): Skipped | undefined =>
+  (r.body.skipped as Skipped[] | undefined)?.find((s) => s.file === `art.zip › ${entry}`);
+const imported = (r: { body: Record<string, unknown> }) =>
+  ((r.body.images as Imported[] | undefined) ?? []).map((i) => [i.name, i.folder ?? null]);
+
+describe('Z2: one outcome per entry', () => {
   it('a mixed zip: images, a text file, __MACOSX, a nested zip, an encrypted entry and a duplicate', async () => {
     const a = await tinyImage('png');
     const b = await tinyImage('jpeg');
     const nested = zip([{ name: 'inner.png', data: await tinyImage('png') }]);
-    const bytes = zip([
-      { name: 'Outfit/' },
-      { name: 'a.png', data: a, method: 'deflate' },
-      { name: 'Outfit/b.jpg', data: b },
-      { name: 'notes.txt', data: Buffer.from('not an image at all, whatever the name says') },
-      { name: 'looks-like.png', data: Buffer.from('plain text with a .png name') },
-      { name: '__MACOSX/._a.png', data: Buffer.from('resource fork') },
-      { name: '.DS_Store', data: Buffer.from('finder') },
-      { name: 'inner.zip', data: nested },
-      { name: 'secret.png', data: a, encrypted: true },
-      { name: 'Outfit/a copy.png', data: a },
-    ]);
-    const r = await uploadZip(w, call, bytes);
+    const r = await importZip(
+      zip([
+        { name: 'Outfit/' },
+        { name: 'a.png', data: a, method: 'deflate' },
+        { name: 'Outfit/b.jpg', data: b },
+        { name: 'notes.txt', data: Buffer.from('not an image at all, whatever the name says') },
+        { name: 'looks-like.png', data: Buffer.from('plain text with a .png name') },
+        { name: '__MACOSX/._a.png', data: Buffer.from('resource fork') },
+        { name: '.DS_Store', data: Buffer.from('finder') },
+        { name: 'inner.zip', data: nested },
+        { name: 'secret.png', data: a, encrypted: true },
+        { name: 'Outfit/a copy.png', data: a },
+      ]),
+    );
     expect(r.isError, r.text).toBe(false);
-    expect(r.body.archive_id).toMatch(/^arc_/);
-    expect(r.body.entries).toBe(7);
-    expect(r.body.skipped).toBe(2);
-    expect(row(r.body, 'a.png')).toMatchObject({
-      status: 'listed',
-      format: 'png',
-      width: 8,
-      height: 8,
-      folder: null,
-    });
-    expect(row(r.body, 'b.jpg')).toMatchObject({
-      status: 'listed',
-      format: 'jpeg',
-      folder: 'Outfit',
-      suggestedOutfit: 'Outfit',
-    });
-    expect(row(r.body, 'notes.txt')).toMatchObject({ status: 'refused' });
-    expect(row(r.body, 'notes.txt').reason).toMatch(/^NOT_AN_IMAGE/);
-    expect(row(r.body, 'looks-like.png').reason).toMatch(/^NOT_AN_IMAGE/);
-    expect(row(r.body, 'inner.zip').reason).toMatch(/^NESTED_ARCHIVE/);
-    expect(row(r.body, 'secret.png').reason).toMatch(/^ENCRYPTED/);
-    expect(row(r.body, 'a copy.png')).toMatchObject({ status: 'duplicate', duplicateOf: 'a.png' });
-    expect(r.body.rows.map((x: { path: string }) => x.path)).not.toContain('__MACOSX/._a.png');
+    expect(imported(r).sort()).toEqual([
+      ['A', null],
+      ['B', 'Outfit'],
+    ]);
+    expect(skippedOf(r, 'notes.txt')?.code).toBe('NOT_AN_IMAGE');
+    expect(skippedOf(r, 'looks-like.png')?.code).toBe('NOT_AN_IMAGE');
+    expect(skippedOf(r, 'inner.zip')?.code).toBe('NESTED_ARCHIVE');
+    expect(skippedOf(r, 'secret.png')?.code).toBe('ENCRYPTED');
+    // The copy is the same picture: imported once.
+    expect(r.body.duplicates).toEqual([{ file: 'art.zip › Outfit/a copy.png', sameAs: 'art.zip › a.png' }]);
+    // Mac and Finder clutter is passed over in silence.
+    expect(JSON.stringify(r.body)).not.toContain('__MACOSX');
+    expect(JSON.stringify(r.body)).not.toContain('.DS_Store');
   });
 
   it('a ratio bomb: an entry over 100:1 is refused; a whole archive over 100:1 is refused whole', async () => {
-    const img = await tinyImage('png');
-    const zeros = Buffer.alloc(300_000);
-    const one = await uploadZip(
-      w,
-      call,
+    const one = await importZip(
       zip([
-        { name: 'fine.png', data: img },
-        { name: 'bomb.png', data: zeros, method: 'deflate' },
+        { name: 'fine.png', data: await tinyImage('png') },
+        { name: 'bomb.png', data: Buffer.alloc(300_000), method: 'deflate' },
         // padding, stored, so the whole archive stays under 100:1
-        { name: 'pad.png', data: Buffer.concat([await tinyImage('png'), Buffer.alloc(0)]) },
+        { name: 'pad.png', data: await tinyImage('png') },
         ...Array.from({ length: 40 }, (_, i) => ({ name: `big${i}.bin`, data: Buffer.alloc(200, i) })),
       ]),
     );
     expect(one.isError, one.text).toBe(false);
-    expect(row(one.body, 'bomb.png').reason).toMatch(/^ARCHIVE_BOMB/);
-    expect(row(one.body, 'fine.png').status).toBe('listed');
-    const whole = await uploadZip(
-      w,
-      call,
+    expect(skippedOf(one, 'bomb.png')?.code).toBe('ARCHIVE_BOMB');
+    expect(imported(one).map(([n]) => n)).toContain('Fine');
+    const before = w!.images();
+    const whole = await importZip(
       zip([{ name: 'zeros.png', data: Buffer.alloc(5_000_000), method: 'deflate' }]),
     );
-    expect(whole.isError).toBe(true);
-    expect(whole.body.error.code).toBe('ARCHIVE_BOMB');
-    expect(whole.body.error.message).toMatch(/Nothing was staged/);
+    expect(codeOf(whole)).toBe('ARCHIVE_BOMB');
+    expect(w!.images()).toBe(before);
   });
 
-  it('the entry and size caps refuse the archive whole, before anything is decompressed', async () => {
-    const svc = w.stack.runtime.images;
-    const images = svc.settings.images as { archiveMaxEntries: number; archiveMaxUncompressedBytes: number };
-    const before = { ...images };
-    try {
-      images.archiveMaxEntries = 3;
-      const many = await uploadZip(
-        w,
-        call,
-        zip(
-          await Promise.all(
-            [1, 2, 3, 4].map(async (i) => ({ name: `${i}.png`, data: await tinyImage('png') })),
-          ),
+  it('the entry cap refuses the archive whole', async () => {
+    const r = await importZip(
+      zip(
+        await Promise.all(
+          [1, 2, 3, 4].map(async (i) => ({ name: `${i}.png`, data: await tinyImage('png') })),
         ),
-      );
-      expect(many.body.error.code).toBe('ARCHIVE_TOO_MANY_ENTRIES');
-      images.archiveMaxEntries = before.archiveMaxEntries;
-      images.archiveMaxUncompressedBytes = 1_048_576;
-      const big = await uploadZip(w, call, zip([{ name: 'x.png', data: Buffer.alloc(1_100_000, 7) }]));
-      expect(big.body.error.code).toBe('ARCHIVE_TOO_LARGE');
-    } finally {
-      images.archiveMaxEntries = before.archiveMaxEntries;
-      images.archiveMaxUncompressedBytes = before.archiveMaxUncompressedBytes;
-    }
+      ),
+      { images: { archiveMaxEntries: 3 } },
+    );
+    expect(codeOf(r)).toBe('ARCHIVE_TOO_MANY_ENTRIES');
+  });
+
+  it('the size cap refuses the archive whole', async () => {
+    // The file itself stays under the cap (it compresses); what it would unpack to does not.
+    const r = await importZip(zip([{ name: 'x.png', data: Buffer.alloc(1_100_000, 7), method: 'deflate' }]), {
+      images: { archiveMaxUncompressedBytes: 1_048_576 },
+    });
+    expect(codeOf(r)).toMatch(/^ARCHIVE_TOO_LARGE$|^ARCHIVE_BOMB$/);
   });
 
   it('traversal and absolute names are refused, and nothing is ever written under a name from the zip', async () => {
-    const img = await tinyImage('png');
-    const r = await uploadZip(
-      w,
-      call,
+    const r = await importZip(
       zip([
-        { name: '../x.png', data: img },
+        { name: '../x.png', data: await tinyImage('png') },
         { name: 'a/../../y.png', data: await tinyImage('png') },
         { name: '/etc/z.png', data: await tinyImage('png') },
         { name: 'ok.png', data: await tinyImage('png') },
       ]),
-      { stageAll: true },
     );
     expect(r.isError, r.text).toBe(false);
     for (const p of ['../x.png', 'a/../../y.png', '/etc/z.png'])
-      expect(row(r.body, p).reason).toMatch(/^UNSAFE_PATH/);
-    const svc = w.stack.runtime.images;
-    await svc.archives.work();
-    expect(
-      row(svc.archives.archiveView(svc.archives.store.archive(r.body.archive_id)!) as never, 'ok.png').status,
-    ).toBe('staged');
-    // Nothing named from the zip exists anywhere: not beside the image directory, not inside it.
-    expect(existsSync(join(svc.dir, '..', 'x.png'))).toBe(false);
-    expect(existsSync(join(svc.dir, 'x.png'))).toBe(false);
+      expect(skippedOf(r, p)?.code, p).toBe('UNSAFE_PATH');
+    expect(imported(r)).toEqual([['Ok', null]]);
+    // Nothing named from the zip exists anywhere: not beside the wiki's image directory, not inside it, nor in the
+    // image pipeline's directory.
     const names = (d: string): string[] =>
       existsSync(d)
         ? readdirSync(d, { withFileTypes: true }).flatMap((e) =>
             e.isDirectory() ? names(join(d, e.name)) : [e.name],
           )
         : [];
-    expect(names(svc.dir).filter((n) => /x\.png|y\.png|z\.png|ok\.png/.test(n))).toEqual([]);
+    const all = [...names(dirname(w!.x.dir)), ...names(w!.dataDir)];
+    expect(all.filter((n) => /x\.png|y\.png|z\.png|ok\.png/.test(n))).toEqual([]);
   });
 
   it('a ZIP64 archive is read', async () => {
-    const r = await uploadZip(
-      w,
-      call,
+    const r = await importZip(
       zip(
         [
           { name: 'z64/one.png', data: await tinyImage('png') },
@@ -167,52 +155,67 @@ describe('Z2: one row per entry, with its status', () => {
       ),
     );
     expect(r.isError, r.text).toBe(false);
-    expect(row(r.body, 'one.png')).toMatchObject({ status: 'listed', format: 'png', folder: 'z64' });
-    expect(row(r.body, 'two.webp')).toMatchObject({ status: 'listed', format: 'webp' });
+    expect(imported(r).sort()).toEqual([
+      ['One', 'z64'],
+      ['Two', 'z64'],
+    ]);
   });
 
   it('an unreadable zip is one clear error, and nothing is kept', async () => {
-    const r = await uploadZip(
-      w,
-      call,
-      Buffer.from('PK\u0003\u0004 this is no zip at all, only its first bytes'),
-    );
+    const r = await importZip(Buffer.from('PK\u0003\u0004 this is no zip at all, only its first bytes'));
     expect(r.isError).toBe(true);
-    expect(r.body.error.code).toBe('ARCHIVE_UNREADABLE');
-    const svc = w.stack.runtime.images;
-    expect(existsSync(svc.archives.tmpDir) ? readdirSync(svc.archives.tmpDir) : []).toEqual([]);
+    expect(codeOf(r)).toBe('ARCHIVE_UNREADABLE');
+    // The downloaded file is removed as its batch ends, a moment after the answer.
+    const uploads = join(dirname(w!.x.dir), 'wiki-art-uploads');
+    const left = () => (existsSync(uploads) ? readdirSync(uploads) : []);
+    for (let i = 0; i < 100 && left().length; i++) await new Promise((res) => setTimeout(res, 20));
+    expect(left()).toEqual([]);
   });
 
-  it('an entry whose declared size lies is refused on its own (the rest are listed)', async () => {
+  it('an entry whose declared size lies is refused on its own (the rest are imported)', async () => {
     const img = await tinyImage('png');
-    const r = await uploadZip(
-      w,
-      call,
+    const r = await importZip(
       zip([
         { name: 'liar.png', data: img, declaredSize: img.length + 5 },
         { name: 'honest.png', data: await tinyImage('png') },
       ]),
     );
     expect(r.isError, r.text).toBe(false);
-    expect(row(r.body, 'liar.png').reason).toMatch(/^ENTRY_UNREADABLE/);
-    expect(row(r.body, 'honest.png').status).toBe('listed');
+    expect(skippedOf(r, 'liar.png')?.code).toBe('ENTRY_UNREADABLE');
+    expect(imported(r)).toEqual([['Honest', null]]);
   });
+});
 
-  it('listArchive streams one entry at a time from disk (a direct check of the reader)', async () => {
-    const { writeFileSync, mkdtempSync } = await import('node:fs');
-    const { tmpdir } = await import('node:os');
+describe('the reader itself', () => {
+  it('listArchive streams one entry at a time from disk', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'lkb-zip-'));
-    const file = join(dir, 'a.zip');
-    const bytes = zip([{ name: 'a.png', data: await tinyImage('png') }]);
-    writeFileSync(file, bytes);
-    const l = await listArchive(file, bytes.length, {
-      maxEntries: 10,
-      maxUncompressedBytes: 10_000_000,
-      maxEntryBytes: 10_000_000,
-      maxPixels: 1_000_000,
-      maxFrames: 10,
-    });
-    expect(l.entries).toHaveLength(1);
-    expect(l.entries[0]!.sha256).toMatch(/^[0-9a-f]{64}$/);
+    try {
+      const file = join(dir, 'a.zip');
+      const bytes = zip([{ name: 'a.png', data: await tinyImage('png') }]);
+      writeFileSync(file, bytes);
+      const l = await listArchive(file, bytes.length, {
+        maxEntries: 10,
+        maxUncompressedBytes: 10_000_000,
+        maxEntryBytes: 10_000_000,
+        maxPixels: 1_000_000,
+        maxFrames: 10,
+      });
+      expect(l.entries).toHaveLength(1);
+      expect(l.entries[0]!.sha256).toMatch(/^[0-9a-f]{64}$/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('a slot prepared for a zip', () => {
+  it('takes only a zip (the endpoint checks the first bytes against the type prepared)', async () => {
+    w = await wikiUploadWorld();
+    const png = await tinyImage('png');
+    const p = await w.prepare(png, { type: 'application/zip', name: 'art.zip' });
+    expect(p.r.isError, p.r.text).toBe(false);
+    const r = await w.post(`/uploads/${p.upload}`, { body: png, headers: auth(p.capability) });
+    expect(r.status).toBe(422);
+    expect(r.body.error).toBe('type_mismatch');
   });
 });

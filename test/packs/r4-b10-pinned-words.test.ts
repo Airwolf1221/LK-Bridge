@@ -11,7 +11,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { PackError } from '../../src/packs/types.js';
-import { SUPPLEMENTARY_SENTENCE } from '../sandbox/governance-blocks.js';
+import { SUPPLEMENTARY_SENTENCE } from './governance-blocks.js';
 import { seedFictionGovernance } from './fiction-governance.js';
 import { ownersWorld, type OwnersWorld } from './owners-world.js';
 

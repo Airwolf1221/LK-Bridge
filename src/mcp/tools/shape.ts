@@ -19,6 +19,7 @@ import type { Consistency } from '../../consistency/service.js';
 import type { Appraisal } from '../../appraisal/service.js';
 import type { BlockwiseUndo } from '../../pages/undo.js';
 import * as z from 'zod';
+import type { ToolCallLog } from '../../toolcalls/index.js';
 import type { ImageService } from '../../images/service.js';
 import type { Audits } from '../../audits/service.js';
 import type { SnapshotService } from '../../snapshots/service.js';
@@ -223,6 +224,11 @@ export interface ToolDeps {
    * Absent without the wiki.
    */
   readonly wikiArt?: WikiArtRuntime | undefined;
+  /**
+   * W7a.2 (ADR 0145): the tool-call log, which records every call (the wiki's included), for bridge_errors_recent.
+   * Late-bound: the log is made after the tools. Absent in tests of the tool layer alone.
+   */
+  readonly toolCalls?: (() => Pick<ToolCallLog, 'list'> | null) | undefined;
 }
 
 /** A tool call's deps, bound to the project the call resolved to (every result names it). */
@@ -339,7 +345,7 @@ const NEXT_STEP: Readonly<Record<string, string>> = {
   CANONICAL_APPROVAL_REQUIRED:
     'Nothing was written. This change is protected canon: only the owner can accept it, with “Approve and accept as canon”. Tell the person it is waiting for them; never retry it or look for another route.',
   JOB_NOT_FOUND:
-    'Only your own jobs in this project are visible. Call bridge_job_status without a jobId to list them, and pass the project the work ran in.',
+    'Only your own work in this project is visible. Pass the batch (ib_…) a result gave you, and the project it ran in.',
   UNKNOWN_PROJECT: 'Pass one of the registered project names (list_projects), or leave `project` out.',
 };
 

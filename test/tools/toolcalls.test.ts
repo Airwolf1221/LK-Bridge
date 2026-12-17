@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-member-access -- parsed JSON rows in tests */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { outcomeOf, summariseArgs } from '../../src/toolcalls/index.js';
 import { startStack, type Stack } from './helpers.js';
@@ -88,7 +87,8 @@ describe('outcomeOf', () => {
 
 let stack: Stack;
 beforeAll(async () => {
-  stack = await startStack();
+  // W7a.2 (ADR 0145): the wiki is on, so a read connection has write tools to be refused.
+  stack = await startStack({ env: { WIKI_ENABLED: 'true', WIKI_MODE: 'primary' } });
 });
 afterAll(() => stack.close());
 
@@ -120,13 +120,13 @@ describe('the log of real calls', () => {
     const t = stack.newToken('inventor', 'write');
     const c = await stack.connect(t.token);
     const res = await c.callTool({
-      name: 'search',
-      arguments: { query: 'foxian', madeUpArgument: 'x'.repeat(10), limit: 'many' },
+      name: 'bridge_errors_recent',
+      arguments: { grouped: 'yes', madeUpArgument: 'x'.repeat(10), limit: 'many' },
     });
     expect(res.isError).toBe(true);
     const row = log().list({ profile: 'inventor' }).rows[0]!;
-    expect(row).toMatchObject({ tool: 'search', outcome: 'error', code: 'INVALID_ARGUMENTS' });
-    expect(row.args.map((a) => a.name).sort()).toEqual(['limit', 'madeUpArgument', 'query']);
+    expect(row).toMatchObject({ tool: 'bridge_errors_recent', outcome: 'error', code: 'INVALID_ARGUMENTS' });
+    expect(row.args.map((a) => a.name).sort()).toEqual(['grouped', 'limit', 'madeUpArgument']);
   });
 
   it('records a call to a tool that does not exist', async () => {
@@ -137,32 +137,24 @@ describe('the log of real calls', () => {
     expect(row).toMatchObject({ tool: 'append_to_page', outcome: 'error', code: 'TOOL_NOT_FOUND' });
   });
 
-  it('records a write refused for a read-only connection, and a proposal captured at propose scope', async () => {
+  // W7a.2 (ADR 0145): no tool captures a proposal now (the wiki's writes are revisions, with Revert).
+  it('records a write refused for a read-only connection, its body never in the log', async () => {
     const reader = await stack.connect(stack.newToken('reader-x', 'read').token);
-    await reader.callTool({ name: 'set_facts', arguments: { page: 'Nobody', facts: { A: 'b' } } });
-    expect(log().list({ profile: 'reader-x' }).rows[0]).toMatchObject({
-      tool: 'set_facts',
-      outcome: 'error',
-      code: 'READ_ONLY_CONNECTION',
+    await reader.callTool({
+      name: 'wiki_set_facts',
+      arguments: { entity: 'Nobody', facts: [{ property: 'species', value: 'a secret value' }] },
     });
-    const proposer = await stack.connect(stack.newToken('proposer-x', 'propose').token);
-    const res = await stack.call(proposer, 'lk_api_write', {
-      operationId: 'updateResource',
-      params: { path: { resourceId: 'r1' }, body: { name: 'x' } },
-    });
-    expect(res.body.status).toBe('proposal_captured');
-    const row = log().list({ profile: 'proposer-x' }).rows[0]!;
-    expect(row).toMatchObject({ outcome: 'proposal', code: 'proposal_captured' });
-    expect(row.proposalId).toBe(res.body.proposalId);
-    // The body of the write never reaches the log: only the names of the arguments and their sizes.
-    expect(JSON.stringify(row.args)).not.toContain('"x"');
+    const row = log().list({ profile: 'reader-x' }).rows[0]!;
+    expect(row).toMatchObject({ tool: 'wiki_set_facts', outcome: 'error', code: 'READ_ONLY_CONNECTION' });
+    // Only the names of the arguments and their sizes reach the log.
+    expect(JSON.stringify(row.args)).not.toContain('a secret value');
   });
 
   it('filters by tool, outcome, connection and time, and pages', async () => {
     const t = stack.newToken('filter-me', 'write');
     const c = await stack.connect(t.token);
     for (let i = 0; i < 3; i++) await stack.call(c, 'list_projects', {});
-    await stack.call(c, 'bridge_budget', {});
+    await stack.call(c, 'bridge_info', {});
     expect(log().list({ principalId: t.patId, tool: 'list_projects' }).rows).toHaveLength(3);
     expect(log().list({ principalId: t.patId, outcome: 'success' }).rows).toHaveLength(4);
     expect(log().list({ principalId: t.patId, outcome: 'not_success' }).rows).toHaveLength(0);
@@ -172,17 +164,9 @@ describe('the log of real calls', () => {
     expect(first.hasMore).toBe(true);
     const next = log().list({ principalId: t.patId, limit: 3, before: first.rows.at(-1)!.id });
     expect(next.rows).toHaveLength(1);
-    expect(log().facets().tools).toContain('bridge_budget');
+    expect(log().facets().tools).toContain('bridge_info');
   });
-
-  it('measures the request budget a call used (a live read counts)', async () => {
-    const c = await stack.connect(stack.newToken('budgeted', 'write').token);
-    const res = await stack.call(c, 'lk_api_read', { operationId: 'listTags', params: { path: {} } });
-    expect(res.body.status ?? res.body.error?.code).toBeDefined();
-    const row = log().list({ profile: 'budgeted' }).rows[0]!;
-    expect(row.budgetRequests).not.toBeNull();
-    expect(row.budgetRequests!).toBeGreaterThanOrEqual(0);
-  });
+  // W7a.2 (ADR 0145): no agent tool reads LegendKeeper now, so no call spends the request budget.
 });
 
 describe('retention', () => {

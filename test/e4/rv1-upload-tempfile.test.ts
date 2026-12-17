@@ -4,15 +4,15 @@
  * (no uncaughtException handler in src/server.ts) kills the bridge mid-job. The request itself leaves its slot
  * 'receiving' and its `.part` file behind (the minute sweep skips `.part` files), and answers with the raw errno text.
  *
+ * FB-072 (ADR 0149): the upload is prepared with `wiki_image`; the endpoint is the same.
+ *
  * The fault is injected with a mocked `createWriteStream` whose writes fail with ENOSPC, only for upload-tmp files.
  */
-import { createHash } from 'node:crypto';
 import type * as fs from 'node:fs';
 import { readdirSync } from 'node:fs';
-import { request } from 'node:http';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fixture, imagesWorld, type ImagesWorld } from '../images/world.js';
+import { auth, fixture, wikiUploadWorld, type WikiUploadWorld } from '../images/wiki-world.js';
 
 const fault = vi.hoisted(() => ({ on: false }));
 
@@ -31,55 +31,20 @@ vi.mock('node:fs', async (importOriginal) => {
   };
 });
 
-let w: ImagesWorld | undefined;
+let w: WikiUploadWorld | undefined;
 afterEach(async () => {
   fault.on = false;
   await w?.close();
   w = undefined;
 });
 
-const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
-
-function post(world: ImagesWorld, path: string, body: Buffer, headers: Record<string, string>) {
-  const url = new URL(path, world.stack.base);
-  return new Promise<{ status: number; text: string }>((resolve) => {
-    const req = request(
-      url,
-      {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/octet-stream',
-          'content-length': String(body.length),
-          ...headers,
-        },
-      },
-      (res) => {
-        const chunks: Buffer[] = [];
-        res.on('data', (c: Buffer) => chunks.push(c));
-        res.on('end', () =>
-          resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8') }),
-        );
-      },
-    );
-    req.on('error', (e) => resolve({ status: 0, text: e.message }));
-    req.end(body);
-  });
-}
-
 describe('RV1-1: a write error on the upload temporary file', () => {
   it('is handled: no uncaught exception, the slot is spent, no .part file is left, a generic 5xx answer', async () => {
-    w = await imagesWorld({ images: { idleTimeoutMs: 1000, bodyTimeoutMs: 3000 } });
+    w = await wikiUploadWorld({ images: { idleTimeoutMs: 1000, bodyTimeoutMs: 3000 } });
     const file = fixture('alpha.png');
-    const c = await w.stack.connect();
-    const p = await w.stack.call(c, 'prepare_image_upload', {
-      project: 'test',
-      sha256: sha(file),
-      byte_length: file.length,
-      content_type: 'image/png',
-      name: 'portrait.png',
-    });
-    expect(p.isError, JSON.stringify(p.body)).toBe(false);
-    const id = String(p.body.upload_id);
+    const p = await w.prepare(file);
+    expect(p.r.isError, JSON.stringify(p.r.body)).toBe(false);
+    const id = p.upload;
 
     const uncaught: unknown[] = [];
     const onUncaught = (e: unknown) => uncaught.push(e);
@@ -87,7 +52,13 @@ describe('RV1-1: a write error on the upload temporary file', () => {
     fault.on = true;
     let r: { status: number; text: string };
     try {
-      r = await post(w, `/uploads/${id}`, file, { authorization: `Upload ${String(p.body.capability)}` });
+      const a = await w
+        .post(`/uploads/${id}`, { body: file, headers: auth(p.capability) })
+        .catch((e: Error) => ({
+          status: 0,
+          body: { text: e.message },
+        }));
+      r = { status: a.status, text: JSON.stringify(a.body) };
       await new Promise((res) => setTimeout(res, 200));
     } finally {
       fault.on = false;

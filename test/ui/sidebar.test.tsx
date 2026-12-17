@@ -16,37 +16,16 @@ import { baseRoutes, installApi, navLink, renderApp, useDom } from './helpers';
 
 useDom();
 
-/** The owner's layout, as specified. */
+/** The owner's layout, as specified. W7a.2 (ADR 0145): the LegendKeeper-era pages went with their areas. */
 const EXPECTED: [string, string[]][] = [
   ['Access & Account', ['Account', 'Clients & Access']],
-  ['Assets', ['Asset Tree', 'Staging']],
-  ['Backups & Recovery', ['Off-site copy', 'Snapshots']],
-  // W4c.5 (ADR 0126): the LegendKeeper-era Review, under the frozen LegendKeeper pages; W4f (ADR 0135): Proposals too.
-  ['LegendKeeper', ['LegendKeeper review', 'Proposals']],
+  ['Backups & Recovery', ['Off-site copy']],
+  // W4f (ADR 0135): Proposals, under the frozen LegendKeeper pages (until W7a.5).
+  ['LegendKeeper', ['Proposals']],
   ['Limits', ['Concurrent Writers', 'Request Budgets']],
   // W4f: Jobs are watched here.
-  ['Monitoring', ['Audit log', 'Errors', 'Jobs', 'Journal', 'Tool calls', 'Workstreams']],
-  ['Quality', ['Appraisal', 'Audits', 'Automation', 'Clean-up', 'Evaluation', 'Inconsistencies']],
-  [
-    'Repository',
-    // W4f (ADR 0135): the wiki's pages moved to the top; the shadow sync's Wiki page is gone.
-    ['Archive and lifecycle', 'Chronology', 'Repository Tree', 'Tagging'],
-  ],
-  [
-    'Setup',
-    // v3 F6b (ADR 0079): Index Classification; v3 F6c (ADR 0080): Nation Subindexes; v3 F6d (ADR 0082): Templated Names.
-    [
-      'Index Classification',
-      'Maintenance Jobs',
-      'Nation Subindexes',
-      'Packs',
-      'Projects',
-      'Reference Types',
-      'Repository Mappings',
-      'Settings',
-      'Templated Names',
-    ],
-  ],
+  ['Monitoring', ['Audit log', 'Errors', 'Jobs', 'Journal', 'Tool calls']],
+  ['Setup', ['Maintenance Jobs', 'Projects', 'Settings']],
 ];
 
 const main = () => screen.getByRole('navigation', { name: 'Main' });
@@ -80,7 +59,6 @@ describe('the sidebar', () => {
   it('shows Overview, Read the wiki, Review, Wiki Questions and Feedback, then the groups and their pages in alphabetical order', async () => {
     const api = installApi({
       ...baseRoutes(),
-      'GET /review/counts': { unreviewed: 3, byProject: { test: 3 } },
       // W4f (ADR 0135): the wiki's counts, live like Review's.
       'GET /wiki/review': { counts: { unreviewed: 4 } },
       'GET /wiki/questions': { total: 3, questions: [] },
@@ -99,10 +77,11 @@ describe('the sidebar', () => {
     expect(within(main()).getByRole('link', { name: /^Wiki Questions/ })).toHaveTextContent('3');
     await waitFor(() => expect(within(main()).getByLabelText('2 open')).toBeInTheDocument());
     expect(within(main()).getByRole('link', { name: /^Feedback/ })).toHaveTextContent('2');
-    // Proposals keeps its pending count, in the LegendKeeper group (closed here: the group shows the sum, with the
-    // LegendKeeper review's 3).
+    // Proposals keeps its pending count, in the LegendKeeper group (closed here: the group shows the sum).
     await waitFor(() =>
-      expect(within(group('LegendKeeper')).getByLabelText('5 pending in LegendKeeper')).toBeInTheDocument(),
+      expect(
+        within(group('LegendKeeper')).getByLabelText(/^\d+ pending in LegendKeeper$/),
+      ).toBeInTheDocument(),
     );
     expect(api.find('GET', '/wiki/questions')[0]!.query).toContain('state=open');
   });
@@ -118,27 +97,18 @@ describe('the sidebar', () => {
     const { groups } = rendered();
     expect(groups.map(([g]) => g)).toEqual([
       'Access & Account',
-      'Assets',
       'Automation',
       'Backups & Recovery',
       'LegendKeeper',
       'Limits',
       'Monitoring',
-      'Quality',
-      'Repository',
       'Setup',
     ]);
     expect(groups.find(([g]) => g === 'Setup')![1]).toEqual([
       'backlog',
-      'Index Classification',
       'Maintenance Jobs',
-      'Nation Subindexes',
-      'Packs',
       'Projects',
-      'Reference Types',
-      'Repository Mappings',
       'Settings',
-      'Templated Names',
     ]);
     expect(groups.find(([g]) => g === 'Monitoring')![1]).toEqual([
       'Audit log',
@@ -146,7 +116,6 @@ describe('the sidebar', () => {
       'Jobs',
       'Journal',
       'Tool calls',
-      'Workstreams',
       'Zebra',
     ]);
     // The table itself is in any order: shuffling it changes nothing.
@@ -154,21 +123,24 @@ describe('the sidebar', () => {
   });
 
   it('on a first visit, every group is closed except the current page’s', () => {
-    renderSidebar('/snapshots');
+    renderSidebar('/offsite');
     for (const [name] of EXPECTED)
       expect(group(name)).toHaveAttribute('aria-expanded', name === 'Backups & Recovery' ? 'true' : 'false');
-    expect(within(main()).getByRole('link', { name: 'Snapshots' })).toHaveAttribute('aria-current', 'page');
+    expect(within(main()).getByRole('link', { name: 'Off-site copy' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
     expect(within(main()).queryByRole('link', { name: 'Errors' })).toBeNull(); // closed groups hide their links
   });
 
-  it.each([
-    ['/chronology/2026-ties', 'Repository', 'Chronology'],
-    ['/mappings/set_1', 'Setup', 'Repository Mappings'],
-  ])('opens the current page’s group for a sub-path (%s)', (path, name, label) => {
-    renderSidebar(path);
-    expect(group(name)).toHaveAttribute('aria-expanded', 'true');
-    expect(within(main()).getByRole('link', { name: label })).toHaveAttribute('aria-current', 'page');
-  });
+  it.each([['/jobs/abc/steps', 'Monitoring', 'Jobs']])(
+    'opens the current page’s group for a sub-path (%s)',
+    (path, name, label) => {
+      renderSidebar(path);
+      expect(group(name)).toHaveAttribute('aria-expanded', 'true');
+      expect(within(main()).getByRole('link', { name: label })).toHaveAttribute('aria-current', 'page');
+    },
+  );
 
   it('marks a page as current on a sub-path (/jobs/abc), with its group open', async () => {
     installApi({ ...baseRoutes(), 'GET /jobs/abc': { status: 404, body: { error: { code: 'NOT_FOUND' } } } });
@@ -191,7 +163,7 @@ describe('the sidebar', () => {
 
   it('remembers the owner’s open and closed choices in this browser', async () => {
     const user = userEvent.setup();
-    const first = renderSidebar('/snapshots');
+    const first = renderSidebar('/offsite');
     await user.click(group('Limits'));
     await user.click(group('Backups & Recovery')); // the current page's group can be closed too
     expect(JSON.parse(window.localStorage.getItem(NAV_STORAGE_KEY) ?? '{}')).toMatchObject({
@@ -213,11 +185,11 @@ describe('the sidebar', () => {
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(boom);
     try {
       const user = userEvent.setup();
-      renderSidebar('/audits');
-      expect(group('Quality')).toHaveAttribute('aria-expanded', 'true');
+      renderSidebar('/errors');
+      expect(group('Monitoring')).toHaveAttribute('aria-expanded', 'true');
       await user.click(group('Setup'));
       expect(group('Setup')).toHaveAttribute('aria-expanded', 'true');
-      expect(within(main()).getByRole('link', { name: 'Packs' })).toBeInTheDocument();
+      expect(within(main()).getByRole('link', { name: 'Projects' })).toBeInTheDocument();
     } finally {
       vi.restoreAllMocks();
     }
@@ -269,7 +241,7 @@ describe('the sidebar', () => {
     expect(within(main()).getByRole('link', { name: 'Account' })).toHaveFocus();
     await user.tab();
     await user.tab();
-    expect(group('Assets')).toHaveFocus();
+    expect(group('Backups & Recovery')).toHaveFocus();
 
     access.focus();
     await user.keyboard(' ');
@@ -304,17 +276,5 @@ describe('every page has a way in', () => {
       expect(navPaths).toContain(s.parent);
     }
   });
-
-  it('the Evaluation page has its own entry, under Quality, with the helper open', async () => {
-    installApi({
-      ...baseRoutes(),
-      'GET /evaluation/scenarios': { preamble: '', sets: {}, scenarios: [] },
-      'GET /evaluation/runs': { runs: [], recording: true, retentionDays: 7 },
-    });
-    renderApp('/ui/evaluation');
-    expect(await screen.findByRole('heading', { level: 1, name: 'Evaluation' })).toBeInTheDocument();
-    expect(group('Quality')).toHaveAttribute('aria-expanded', 'true');
-    expect(within(main()).getByRole('link', { name: 'Evaluation' })).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByRole('button', { name: 'Close the evaluation helper' })).toBeInTheDocument();
-  });
+  // W7a.2 (ADR 0145): the Evaluation page went with the packs' tools.
 });

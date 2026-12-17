@@ -224,14 +224,25 @@ as they are):
    `CLEANUP_HEADING_PATTERNS` and `CLEANUP_PHRASE_PATTERNS` (kept). The write-time lint (`CANON_ONLY_LINT`) is not
    ported: the check finds the same on the next save, and refusing a write is a change of behaviour the owner decides.
 
-**Questions for the owner** (listed in W7a.4's pull request; nothing is lost by waiting, since the old engines are
-stopped):
+The owner confirmed all four (17 December 2026). Gaps 3 and 4 match many passages on the live wiki (searches for
+"superseded" and for "3E" each return more than 50), so each raises **one finding per document**, listing its blocks,
+not one per block; each finding's text names the heading, phrase or date it found.
 
-5. Undated events and "date unknown" wording: a finding or a queue, or the timeline's undated list as it is?
-6. Retired-term candidates (words the authority pages stopped using): wanted in the wiki?
-7. Prose dates against facts and events beyond births and deaths (the four `chronology_prose_*` codes).
-8. Minor: a species outside the vocabulary; political map regions linked to no polity (reported at import only);
-   chapters dated before the previous one or outside their story's span; governance documents naming withdrawn tools.
+**The owner's decisions on the rest** (17 December 2026):
+
+5. Undated events: the timeline's undated list as it is. No finding and no queue; the old undated-event check and its
+   tools (`undated_events`, `undated_event_report`, `undated_event_resolve`) go.
+6. Retired-term candidates (words the authority pages stopped using): dropped.
+7. Prose dates against facts and events beyond births and deaths (the four `chronology_prose_*` codes): not ported. They
+   are left to the nightly sweeps' reading, as the design record decided (fewer, surer live checks).
+8. The minor ones:
+   - a species outside the vocabulary: dropped (species points at entities now);
+   - political map regions linked to no polity: dropped (linking regions is the agents' map work, and the `map` finding
+     covers disagreement);
+   - chapters dated before the previous one, or outside their story's span: ported into the chapter save check in
+     W7a.4 if it is cheap, otherwise dropped and said so there;
+   - governance documents naming withdrawn tools: dropped; the guide and the docs are brought up to date in W7a.2 as
+     the tools go.
 
 ### 6. Retired settings never stop the bridge starting
 
@@ -279,7 +290,8 @@ A tool stays only if a wiki workflow or the guide uses it. Of the sixteen non-wi
 | `bridge_job_wait` (alias), `bridge_job_cancel`, `bridge_job_resume`, `bridge_journal_lookup`, `bridge_budget`, `bridge_estimate`, `bridge_proposal_status`, `bridge_proposals_mine` (alias), `list_snapshots` | remove             | the job engine, its journal, LK budgets, proposals and snapshots; named by no wiki workflow or guide                                                                                                                                                           |
 
 Removed with them: the 110 tools already withdrawn in primary (ADR 0121's table, which W7a.2 replaces with the kept
-list), the 89 `lk_op_*` tools and the generic pack tools. W7a.2's pull request lists every name.
+list), the 89 `lk_op_*` tools and the generic pack tools. W7a.2's pull request lists every name, and so does "W7a.2, as
+built" below.
 
 Among them, `prepare_image_upload`, `upload_image`, `upload_image_archive` and `bridge_archive_status` still go, but
 the ways in they used do not: since FB-072 ([ADR 0149](0149-fb072-art-from-a-chatgpt-file-or-a-prepared-upload.md))
@@ -306,6 +318,157 @@ E1 (ADR 0146) is independent; it lands after W7a.2, since it touches only the Ty
 
 Each pull request puts this inventory's verdict and evidence beside each deletion, and amends this record with its
 figures.
+
+## W7a.2, as built (amended 17 December 2026)
+
+The surface: what an agent, the owner and the deploy see. Nothing in `src/wiki` changed but the three files the split
+names (`primary-tools.ts` deleted, `mode.ts` and `freeze.ts` reading the new kept list) and one field: an art import's
+skipped ZIP entry now carries the refusal's code beside its message, which the tests moved onto `wiki_image` read. The
+wiki's tests, tools, routes and pages are unchanged; `IMPORT_VERSION` stays.
+
+**The tools.** An agent sees **42 tools**: the bridge's five (`bridge_info`, `list_projects`, `calendar_date`,
+`bridge_job_status`, `bridge_errors_recent`) and the wiki's 37, 17 of them read tools. Removed: **120 tools**, the 110
+ADR 0121 withdrew in primary and ten of decision 8's eleven (the eleventh, the alias `bridge_proposals_mine`, was no
+longer registered), and the 89 optional `lk_op_<operationId>` tools. `MCP_EXPOSE_PER_OP_TOOLS` has no effect now; it
+retires with the engine (decision 6). The rebuilt tools:
+
+- `calendar_date` reads the wiki's calendar and date engine (`src/mcp/tools/calendar-date.ts`), never LegendKeeper:
+  the same answers for the same dates (`test/tools/w7a2-bridge-tools.test.ts` checks six forms against the engine).
+- `bridge_errors_recent` reads the tool-call log, the caller's own failed calls only, grouped or one row each.
+- `bridge_job_status` follows an art import batch (`ib_…`); the engine's path went.
+- `bridge_info` keeps LegendKeeper's frozen state, the archive note and the wiki's state; it lost the automation codes,
+  the stopped jobs, the engine's writes and writers, and the read-only block.
+
+The instructions name `list_projects`, `wiki_guide` and `bridge_info` and no withdrawn tool. The guide's `finding` topic
+says that pages imported from LegendKeeper naming its withdrawn tools are history (decision 5, question 8).
+`docs/tools.md` documents the 42 and keeps the old reference under "Withdrawn" as history, anchors intact.
+
+The removed tools: `add_map_tab`, `archive_page`, `arkona_add_character_art`, `arkona_appraisal_fix`,
+`arkona_appraise_owner`, `arkona_as_of`, `arkona_as_of_coverage`, `arkona_brief`, `arkona_change_impact`,
+`arkona_chapter_check`, `arkona_chapter_context`, `arkona_chapter_insert`, `arkona_chapter_move`, `arkona_chapter_plan`,
+`arkona_chapter_save`, `arkona_character_brief`, `arkona_consistency`, `arkona_consistency_suggest`,
+`arkona_create_character`, `arkona_create_owner`, `arkona_create_relationship`, `arkona_create_territory`,
+`arkona_get_art`, `arkona_identity_reconcile`, `arkona_index_classify`, `arkona_name_check`,
+`arkona_promote_from_chapter`, `arkona_reference_types`, `arkona_rename`, `arkona_retag_apply`, `arkona_retag_audit`,
+`arkona_split_appraisal`, `arkona_split_owner`, `arkona_story_create`, `arkona_visual_hygiene`, `arkona_working_digest`,
+`audit_findings`, `bridge_archive_status`, `bridge_budget`, `bridge_estimate`, `bridge_job_cancel`, `bridge_job_resume`,
+`bridge_job_wait`, `bridge_journal_lookup`, `bridge_proposal_status`, `bridge_result_page`, `bridge_workstream`,
+`bridge_workstream_report`, `browse_asset_tree`, `browse_repository_tree`, `chronology_prose_fix`, `cleanup_apply`,
+`cleanup_context`, `cleanup_propose`, `cleanup_queue`, `create_bare_resource`, `create_character`, `create_document`,
+`create_index`, `create_many_resources`, `create_map_feature`, `create_resource`, `create_timeline_event`,
+`create_timeline_lane`, `delete_document`, `delete_map_feature`, `delete_resource`, `delete_timeline_event`,
+`get_bridge_guide`, `get_markdown_guide`, `get_resource`, `get_resources`, `inconsistency_decisions`,
+`inconsistency_declare_retired`, `inconsistency_mark_checked`, `inconsistency_prioritise`, `inconsistency_report`,
+`inconsistency_retired_candidates`, `inconsistency_subject_context`, `inconsistency_sweep_queue`,
+`legacy_date_set_kind`, `legacy_dates`, `list_assets`, `list_calendars`, `list_snapshots`, `list_tags`,
+`list_templates`, `lk_api_batch`, `lk_api_describe_operation`, `lk_api_list_operations`, `lk_api_paginate_all`,
+`lk_api_read`, `lk_api_write`, `lk_upload_image`, `move_resource`, `move_to_working`, `prepare_image_upload`,
+`promote_page`, `query_facts`, `read_document`, `read_infobox`, `restore_resource`, `restore_snapshot`, `search`,
+`set_facts`, `set_infobox_row`, `set_meter`, `snapshot_diff`, `sync_timeline_event`, `unarchive_page`,
+`undated_event_report`, `undated_event_resolve`, `undated_events`, `update_document`, `update_map_feature`,
+`update_resource`, `update_timeline_event`, `upload_image`, `upload_image_archive`, `write_page`.
+
+The proposal tools (`bridge_proposal_status`, `bridge_proposals_mine`) went with the rest; the Proposals page stays
+until W7a.5, with the engine.
+
+**The routes and pages.** 25 route files deleted and three trimmed (`maintenance.ts`, `projects.ts`, `overview.ts`):
+**139 routes** gone, the routes inventory (`test/review/r4-sessions/routes-inventory.test.ts`) following. 32 pages
+(and `evaluation-shared.ts`) and **21 navigation entries** removed: Asset Tree, Staging, LegendKeeper review, Snapshots,
+Workstreams, Appraisal, Audits, Automation, Evaluation, Inconsistencies, Clean-up, Archive and lifecycle, Chronology,
+Repository Tree, Tagging, Packs, Repository Mappings, Reference Types, Index Classification, Nation Subindexes and
+Templated Names; the sub-pages (chronology's prose and ties, consistency's pick, Edit and apply, territories, outfits,
+registry, undated events, the evaluation's run and compare) with them. Jobs, Errors, Journal and Proposals stay until
+W7a.5. The Snapshots page's **Database copies** card (the nightly copies `deploy/backup.sh` keeps, and the warning
+when the newest is over 36 hours old) is a backup, so it moved to the Off-site copy page
+(`GET /api/admin/offsite/backups`, `src/offsite/local-copies.ts`) rather than go. The removed routes, by area:
+
+- `appraisal` (3): `POST /appraisal/findings/:id/propose-fix`, `POST /appraisal/index/rebuild`, `POST /appraisal/run`.
+- `archives` (1): `POST /archives/:id/discard`.
+- `art` (5): `POST /art/outfits/:id/aliases`, `POST /art/outfits/:id/aliases/remove`, `POST /art/outfits/seed`, `POST
+/art/outfits/seed/:id/discard`, `POST /art/outfits/seed/:id/save`.
+- `asset-tree` (5): `POST /asset-tree/build`, `POST /asset-tree/build/cancel`, `POST /asset-tree/build/confirm`, `POST
+/asset-tree/plan`, `POST /asset-tree/refresh`.
+- `audits` (9): `POST /audits/acknowledge-shown`, `PUT /audits/config`, `POST /audits/findings/:id/acknowledge`, `POST
+/audits/findings/:id/allow-name`, `POST /audits/findings/:id/consistency-pick`, `POST /audits/findings/:id/keep-home`,
+  `POST /audits/findings/:id/keep-identity`, `POST /audits/findings/:id/unacknowledge`, `POST /audits/run`.
+- `automation` (3): `POST /automation/codes/:code/resume`, `POST /automation/pause`, `POST /automation/run`.
+- `chronology` (10): `POST /chronology/check`, `POST /chronology/event-row`, `POST /chronology/migration-map`, `POST
+/chronology/migration-map/discard`, `POST /chronology/propose-fix`, `POST /chronology/prose/run`, `POST
+/chronology/split`, `POST /chronology/splits/:id/cancel`, `POST /chronology/splits/:id/resume`, `POST
+/chronology/undated/run`.
+- `cleanup` (8): `POST /cleanup/bulk-accept`, `POST /cleanup/exclusions/:id/remove`, `POST
+/cleanup/findings/:key/not-design-history`, `POST /cleanup/proposals/:id/accept`, `POST /cleanup/proposals/:id/draft`,
+  `POST /cleanup/proposals/:id/edit-apply`, `POST /cleanup/proposals/:id/reject`, `POST /cleanup/scan`.
+- `evaluation` (7): `POST /evaluation/runs`, `POST /evaluation/runs/:id/delete`, `POST /evaluation/runs/:id/finish`,
+  `POST /evaluation/runs/:id/scenarios/:scenario/done`, `PUT /evaluation/runs/:id/scenarios/:scenario/grade`, `POST
+/evaluation/runs/:id/scenarios/:scenario/reset`, `POST /evaluation/runs/:id/scenarios/:scenario/start`.
+- `inconsistencies` (13): `POST /inconsistencies/answer`, `POST /inconsistencies/decide`, `POST
+/inconsistencies/declarations`, `POST /inconsistencies/declarations/:id`, `POST
+/inconsistencies/declarations/:id/active`, `POST /inconsistencies/declarations/:id/delete`, `POST
+/inconsistencies/draft`, `POST /inconsistencies/edit-apply`, `POST /inconsistencies/fix`, `POST
+/inconsistencies/flip`, `POST /inconsistencies/prioritise`, `POST /inconsistencies/reopen`, `POST
+/inconsistencies/unprioritise`.
+- `index-classification` (2): `POST /index-classification/bulk-approve`, `PUT /index-classification/structural`.
+- `jobs` (2): `POST /jobs/:id/revert`, `POST /jobs/:id/revert/follow-ups`.
+- `legacy-dates` (7): `POST /legacy-dates/accept`, `POST /legacy-dates/bulk-accept`, `POST /legacy-dates/draft`, `POST
+/legacy-dates/edit-apply`, `POST /legacy-dates/reject`, `POST /legacy-dates/reopen`, `POST /legacy-dates/scan`.
+- `maintenance` (3): `POST /maintenance/assign-block-ids-sweep/dry-run`, `PUT
+/maintenance/assign-block-ids-sweep/limit`, `PUT /maintenance/assign-block-ids-sweep/override`.
+- `mappings` (12): `PUT /mappings/fields/:id`, `POST /mappings/fields/:id/delete`, `POST /mappings/import`, `PUT
+/mappings/rules/:id`, `POST /mappings/rules/:id/delete`, `POST /mappings/sets`, `PUT /mappings/sets/:id`, `POST
+/mappings/sets/:id/activate`, `POST /mappings/sets/:id/deactivate`, `POST /mappings/sets/:id/delete`, `POST
+/mappings/sets/:id/fields`, `POST /mappings/sets/:id/rules`.
+- `nation-subindexes` (4): `POST /nation-subindexes/accept-all`, `POST /nation-subindexes/decide`, `POST
+/nation-subindexes/map-all`, `POST /nation-subindexes/undo`.
+- `packs` (3): `POST /packs/:id/approve`, `POST /packs/:id/sections`, `PUT /packs/:id/tokens`.
+- `projects` (4): `PUT /projects/:name/canon`, `PUT /projects/:name/chronology`, `POST
+/projects/:name/chronology/lookup`, `PUT /projects/:name/lifecycle`.
+- `reference-types` (4): `POST /reference-types/bulk-accept`, `POST /reference-types/decide`, `POST
+/reference-types/publish`, `POST /reference-types/undo`.
+- `registry` (11): `POST /registry/drift/run`, `POST /registry/seed-character`, `POST
+/registry/structural/:kind/add-missing`, `POST /registry/structural/:kind/seed`, `PUT /registry/taxonomy/:id`, `POST
+/registry/taxonomy/:id/delete`, `POST /registry/templates/refresh`, `POST /registry/types`, `PUT /registry/types/:id`,
+  `POST /registry/types/:id/delete`, `POST /registry/types/:id/taxonomy/add-missing`.
+- `review` (2): `POST /review/mark`, `POST /review/mark-all`.
+- `snapshots` (5): `POST /snapshots/full`, `POST /snapshots/rehearsals`, `POST /snapshots/rehearsals/:id/delete-root`,
+  `POST /snapshots/restores/:id/finish`, `POST /snapshots/runs/:id/abandon`.
+- `staging` (4): `POST /staging/:id/discard`, `POST /staging/:id/place`, `POST /staging/preview`, `POST
+/staging/upload`.
+- `tagging` (7): `POST /tagging/audit`, `POST /tagging/batches`, `POST /tagging/classify`, `POST /tagging/keep-here`,
+  `POST /tagging/reconciliations`, `POST /tagging/unclassify`, `POST /tagging/unkeep`.
+- `templated-names` (2): `POST /templated-names/keep`, `POST /templated-names/undo`.
+- `tree` (3): `POST /tree/build/cancel`, `POST /tree/build/confirm`, `POST /tree/suggest-root`.
+
+**The maintenance jobs.** Nine stay: `budget-sampler`, `journal-prune`, `proposal-expiry`, `proposal-prune`,
+`connection-removal`, `sqlite-optimise`, `snapshot-prune`, `snapshot-verify` and `database-prune`. Eleven stopped jobs
+are removed (`assign-block-ids-sweep`, `audit-run`, `automation-run`, `chronology-check`, `link-sweep`,
+`snapshot-full`, `templates-refresh`, `tree-check`, `tree-sweep`, `asset-refresh`, `asset-check`); their saved
+settings and run history stay in the database (decision 7), and asking the scheduler for one says there is no such job.
+
+**The retired settings** (decision 6), listed in `src/config/retired.ts`: `MAP_TAB_COPY_MAX_FEATURES` (`add_map_tab`
+went) and `PACK_CREATE_OWNER_BATCH_MAX` (`arkona_create_owner` went). The boot, `config:check` and a saved Settings
+value warn and never fail; `deploy/env.template` lists them on a `# @retired W7a.2 …` line, and env-sync comments such a
+line out with a dated note and counts it as a warning, never a difference that stops a deploy
+(`test/unit/config-retired.test.ts` boots with both set in the environment and saved, and runs `config:check` and
+env-sync on them).
+
+**The scripts and the sandbox suite.** The LegendKeeper sandbox suite (`test/sandbox`, 83 files) and its mocked twins
+(`test/sandbox-mock`) are retired with the tools they tested. `npm run test:sandbox`, its config and
+`deploy/sandbox-test.sh` stay for W6's sync tests and find no tests until then. Removed with their wrappers: the soak
+test, the write-scope rehearsal, the v2 spike and the Markdown round trip (`npm run soak:sandbox`,
+`rehearse:write-scope`, `spike:v2`, `roundtrip`); the runbook keeps their sections as history.
+
+**Tests.** 544 test files deleted with what they tested, 64 adapted (the FB-072 conversions among them: the upload
+endpoint, the file fetch and the archive reader are tested through `wiki_image`), and two added
+(`test/tools/w7a2-bridge-tools.test.ts`, `test/unit/config-retired.test.ts`).
+
+**Left for W7a.4 and W7a.5** (not reachable from any tool or route now, kept because their engines are): the tool
+modules `lifecycle.ts`, `resources.ts`, `set-facts.ts`, `timelines.ts`, `read-document.ts`, `write-job.ts` and
+`discovery.ts` in `src/mcp/tools`, `operationsGuideSection`, and the snapshot service's writer.
+
+**Figures** (lines of TypeScript; `main` with FB-072, b01b548, against this pull request): `src/` 355,274 → 328,015 (the
+wiki 55,374 → 55,063, almost all of it `primary-tools.ts`); `ui/src` 55,482 → 34,808; `test/` 291,327 → 171,283; test
+files 1,100 → 633. The engines themselves go in W7a.4, which is where most of `src/` is.
 
 ## CI before W7a
 

@@ -8,7 +8,7 @@ import { useApi, useNow, useReloadOn } from './hooks';
 import { ProjectProvider, useProject, useScopedApi } from './project';
 import { ReauthProvider } from './reauth';
 import { frozenSince } from './frozen';
-import type { LkHistory, ProposalCounts, ReviewCounts, SessionInfo } from './types';
+import type { LkHistory, ProposalCounts, SessionInfo } from './types';
 import { AccountPage } from './pages/account';
 import { BudgetsPage } from './pages/budgets';
 import { ClientsPage } from './pages/clients';
@@ -17,37 +17,16 @@ import { JobsPage } from './pages/jobs';
 import { JournalPage } from './pages/journal';
 import { ToolCallsPage } from './pages/toolcalls';
 import { MaintenancePage } from './pages/maintenance';
-import { MappingsPage } from './pages/mappings';
 import { OverviewPage } from './pages/overview';
 import { ProjectsPage } from './pages/projects';
 import { ProposalsPage } from './pages/proposals';
-import { ReviewPage } from './pages/review';
 import { SettingsPage } from './pages/settings';
-import { StagingPage } from './pages/staging';
 import { AuditLogPage } from './pages/audit';
-import { AuditsPage } from './pages/audits';
-import { AppraisalPage } from './pages/appraisal';
-import { SnapshotsPage } from './pages/snapshots';
 import { OffsitePage } from './pages/offsite';
-import { AssetsPage } from './pages/assets';
-import { TreePage } from './pages/tree';
-import { LifecyclePage } from './pages/lifecycle';
-import { ChronologyPage } from './pages/chronology';
 import { WritersPage } from './pages/writers';
-import { PacksPage } from './pages/packs';
-import { TaggingPage } from './pages/tagging';
-import { ReferenceTypesPage } from './pages/reference-types';
-import { IndexClassificationPage } from './pages/index-classification';
-import { NationSubindexesPage } from './pages/nation-subindexes';
-import { TemplatedNamesPage } from './pages/templated-names';
-import { AutomationPage } from './pages/automation';
-import { WorkstreamsPage } from './pages/workstreams';
-import { EvaluationPanel } from './pages/evaluation';
-import { InconsistenciesPage } from './pages/inconsistencies';
 import { WikiReviewPage } from './pages/wiki-review';
 import { WikiQuestionsPage } from './pages/wiki-questions';
 import { WikiFeedbackPage } from './pages/wiki-feedback';
-import { CleanupPage } from './pages/cleanup';
 import { ReaderPage } from './pages/reader';
 
 type Theme = 'system' | 'light' | 'dark';
@@ -92,45 +71,18 @@ export const TOP_NAV: NavItem[] = [
 export const NAV: NavItem[] = [
   { to: '/account', label: 'Account', group: 'Access & Account' },
   { to: '/clients', label: 'Clients & Access', group: 'Access & Account' },
-  { to: '/assets', label: 'Asset Tree', group: 'Assets' },
-  { to: '/staging', label: 'Staging', group: 'Assets' },
   { to: '/offsite', label: 'Off-site copy', group: 'Backups & Recovery' },
-  // W4c.5 (ADR 0126): the LegendKeeper-era Review (agents' direct writes), under the frozen LegendKeeper pages; the
-  // wiki's Review (W3a's Wiki review rebuilt) has the Review place at the top.
-  { to: '/lk-review', label: 'LegendKeeper review', group: 'LegendKeeper' },
   // W4f (ADR 0135): Proposals are LegendKeeper's; Jobs are watched, under Monitoring.
   { to: '/proposals', label: 'Proposals', group: 'LegendKeeper' },
   { to: '/jobs', label: 'Jobs', group: 'Monitoring' },
-  { to: '/snapshots', label: 'Snapshots', group: 'Backups & Recovery' },
   { to: '/writers', label: 'Concurrent Writers', group: 'Limits' },
   { to: '/budgets', label: 'Request Budgets', group: 'Limits' },
   { to: '/audit', label: 'Audit log', group: 'Monitoring' },
   { to: '/errors', label: 'Errors', group: 'Monitoring' },
   { to: '/journal', label: 'Journal', group: 'Monitoring' },
   { to: '/tool-calls', label: 'Tool calls', group: 'Monitoring' },
-  { to: '/workstreams', label: 'Workstreams', group: 'Monitoring' },
-  { to: '/appraisal', label: 'Appraisal', group: 'Quality' },
-  { to: '/audits', label: 'Audits', group: 'Quality' },
-  { to: '/automation', label: 'Automation', group: 'Quality' },
-  { to: '/evaluation', label: 'Evaluation', group: 'Quality' },
-  // I1 (ADR 0094): the Inconsistencies page.
-  { to: '/inconsistencies', label: 'Inconsistencies', group: 'Quality' },
-  // I1.2 (ADR 0097): the current-canon clean-up.
-  { to: '/cleanup', label: 'Clean-up', group: 'Quality' },
-  { to: '/lifecycle', label: 'Archive and lifecycle', group: 'Repository' },
-  { to: '/chronology', label: 'Chronology', group: 'Repository' },
-  { to: '/tree', label: 'Repository Tree', group: 'Repository' },
-  { to: '/tagging', label: 'Tagging', group: 'Repository' },
   { to: '/maintenance', label: 'Maintenance Jobs', group: 'Setup' },
-  { to: '/packs', label: 'Packs', group: 'Setup' },
   { to: '/projects', label: 'Projects', group: 'Setup' },
-  { to: '/mappings', label: 'Repository Mappings', group: 'Setup' },
-  // v3 F6a (ADR 0076): the Reference Type vocabulary, next to Repository Mappings.
-  { to: '/reference-types', label: 'Reference Types', group: 'Setup' },
-  { to: '/index-classification', label: 'Index Classification', group: 'Setup' },
-  // v3 F6c (ADR 0080): a nation's subindexes, beside Reference Types and Index Classification.
-  { to: '/nation-subindexes', label: 'Nation Subindexes', group: 'Setup' },
-  { to: '/templated-names', label: 'Templated Names', group: 'Setup' },
   { to: '/settings', label: 'Settings', group: 'Setup' },
 ];
 
@@ -138,26 +90,7 @@ export const NAV: NavItem[] = [
  * Page modules with no sidebar entry of their own, on purpose: each is reached from its parent page. A test fails when a
  * page module is neither routed from here nor listed below.
  */
-export const SUB_PAGES: { module: string; parent: string }[] = [
-  { module: 'evaluation-run', parent: '/evaluation' },
-  { module: 'evaluation-compare', parent: '/evaluation' },
-  { module: 'evaluation-shared', parent: '/evaluation' },
-  { module: 'chronology-ties', parent: '/chronology' },
-  // v3 F14 (ADR 0084): the Chronology page's migration map and prose cards.
-  { module: 'chronology-prose', parent: '/chronology' },
-  { module: 'undated-events', parent: '/chronology' },
-  // v3 F4b (ADR 0064): "Pick the right value" on a consistency finding of the Audits page.
-  { module: 'consistency-pick', parent: '/audits' },
-  // C1.1 (ADR 0099): Edit and apply, on the Clean-up and Inconsistencies pages.
-  { module: 'edit-apply', parent: '/cleanup' },
-  { module: 'registry', parent: '/mappings' },
-  // v3 F6c (ADR 0080): the Territories and nations card of Repository Mappings.
-  { module: 'territories', parent: '/mappings' },
-  // v3 F7 (ADR 0070, G3): the Outfits panel of the Asset Tree page.
-  { module: 'outfits', parent: '/assets' },
-  // v3 F7c (ADR 0075, Z6): the Image archives card of the Asset Tree page.
-  { module: 'archives', parent: '/assets' },
-];
+export const SUB_PAGES: { module: string; parent: string }[] = [];
 
 /** The router's table: a path, whether its sub-paths (`/jobs/abc`) are served too, and the page. */
 export const ROUTES: {
@@ -176,39 +109,17 @@ export const ROUTES: {
   { path: '/budgets', render: () => <BudgetsPage /> },
   { path: '/writers', render: () => <WritersPage /> },
   { path: '/proposals', lkEra: true, render: () => <ProposalsPage /> },
-  // W4c.5 (ADR 0126): Review is the wiki's; the LegendKeeper-era Review is read at /lk-review.
   { path: '/review', render: () => <WikiReviewPage /> },
-  { path: '/lk-review', lkEra: true, render: () => <ReviewPage /> },
   { path: '/clients', render: (session) => <ClientsPage session={session} /> },
   { path: '/journal', render: () => <JournalPage /> },
-  { path: '/packs', render: () => <PacksPage /> },
   { path: '/tool-calls', render: () => <ToolCallsPage /> },
-  { path: '/evaluation', render: () => <EvaluationPage /> },
   { path: '/projects', render: () => <ProjectsPage /> },
-  { path: '/tree', render: () => <TreePage /> },
-  { path: '/lifecycle', render: () => <LifecyclePage /> },
-  { path: '/chronology', lkEra: true, render: () => <ChronologyPage /> },
-  { path: '/assets', render: () => <AssetsPage /> },
-  { path: '/staging', lkEra: true, render: () => <StagingPage /> },
-  { path: '/snapshots', render: () => <SnapshotsPage /> },
-  { path: '/audits', lkEra: true, render: () => <AuditsPage /> },
-  { path: '/appraisal', lkEra: true, render: () => <AppraisalPage /> },
-  { path: '/tagging', lkEra: true, render: () => <TaggingPage /> },
-  { path: '/automation', lkEra: true, render: () => <AutomationPage /> },
-  { path: '/workstreams', render: () => <WorkstreamsPage /> },
   { path: '/offsite', render: () => <OffsitePage /> },
   { path: '/settings', render: () => <SettingsPage /> },
   { path: '/account', render: () => <AccountPage /> },
   { path: '/maintenance', render: () => <MaintenancePage /> },
-  { path: '/mappings', prefix: true, render: () => <MappingsPage /> },
-  { path: '/reference-types', lkEra: true, render: () => <ReferenceTypesPage /> },
-  { path: '/index-classification', lkEra: true, render: () => <IndexClassificationPage /> },
-  { path: '/nation-subindexes', lkEra: true, render: () => <NationSubindexesPage /> },
-  { path: '/templated-names', lkEra: true, render: () => <TemplatedNamesPage /> },
-  { path: '/inconsistencies', lkEra: true, render: () => <InconsistenciesPage /> },
   { path: '/wiki-questions', render: () => <WikiQuestionsPage /> },
   { path: '/wiki-feedback', render: () => <WikiFeedbackPage /> },
-  { path: '/cleanup', lkEra: true, render: () => <CleanupPage /> },
   { path: '/w', prefix: true, bare: true, render: () => <ReaderPage /> },
 ];
 
@@ -255,26 +166,11 @@ function LkHistoryNotes({ history }: { history: LkHistory }) {
       <p className="note" data-testid="lk-snapshot-stopped">
         {history.snapshotNote}
       </p>
-      {history.stoppedJobs ? (
-        <p className="note" data-testid="lk-jobs-stopped">
-          {history.stoppedJobs.note}
-        </p>
-      ) : null}
       {history.lkArchive ? (
         <p className="note" data-testid="lk-archived">
           {history.lkArchive.note}
         </p>
       ) : null}
-    </>
-  );
-}
-
-/** The Evaluation helper on a page of its own (it is also a panel on Tool calls), open from the start. */
-function EvaluationPage() {
-  return (
-    <>
-      <h1>Evaluation</h1>
-      <EvaluationPanel defaultOpen />
     </>
   );
 }
@@ -416,10 +312,6 @@ function Shell({ session }: { session: SessionInfo }) {
   const counts = useScopedApi<ProposalCounts>('/proposals/counts');
   useReloadOn(['proposal', 'project'], counts.reload, 500);
   const pending = counts.data?.counts.pending ?? 0;
-  // v3 F3.4 (ADR 0055): direct writes waiting for the owner's review; a job's end or a review changes it.
-  const review = useScopedApi<ReviewCounts>('/review/counts');
-  useReloadOn(['job', 'policy', 'project'], review.reload, 800);
-  const unreviewed = review.data?.unreviewed ?? 0;
   // W4c.5 (ADR 0126): the wiki's revisions not reviewed yet.
   const wikiReview = useScopedApi<{ counts: { unreviewed: number } }>('/wiki/review?limit=1');
   useReloadOn(['wiki', 'project'], wikiReview.reload, 1000);
@@ -463,14 +355,12 @@ function Shell({ session }: { session: SessionInfo }) {
           badges={{
             '/proposals': pending,
             '/review': wikiUnreviewed,
-            '/lk-review': unreviewed,
             '/settings': settingsNews,
             '/wiki-questions': questionsWaiting,
             '/wiki-feedback': feedbackOpen,
           }}
           badgeWords={{
             '/review': 'unreviewed',
-            '/lk-review': 'unreviewed',
             '/settings': 'with changed defaults',
             '/wiki-questions': 'waiting',
             '/wiki-feedback': 'open',

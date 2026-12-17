@@ -33,9 +33,9 @@ export const MCP_PATH = '/mcp';
 export const MCP_DEFAULT_MAX_BODY_BYTES = 4 * 1024 * 1024;
 
 /**
- * Chunk 8 (F-05): the request body limit at `/mcp`, sized so that `lk_upload_image` can receive an image of
- * `uploadMaxBytes` as base64 (4 characters per 3 bytes) inside its JSON-RPC envelope (256 KiB of headroom). Never below
- * the SDK's 4 MiB. Fastify's own `bodyLimit` does not apply here: the body is left unread for the SDK, which enforces
+ * Chunk 8 (F-05): the request body limit at `/mcp`, sized so that a tool call (`wiki_image import` since W7a.2) can
+ * carry an image of `uploadMaxBytes` as base64 (4 characters per 3 bytes) inside its JSON-RPC envelope (256 KiB of
+ * headroom). Never below the SDK's 4 MiB. Fastify's own `bodyLimit` does not apply here: the body is left unread for the SDK, which enforces
  * this limit (413) only after the bearer token has been checked.
  */
 export function mcpMaxBodyBytes(uploadMaxBytes: number): number {

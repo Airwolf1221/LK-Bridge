@@ -3,10 +3,8 @@
  * the entity it touches, from the pre-image captured anyway, the tree and (for a sidebar row) one cheap read; a name
  * that cannot be found falls back to the ids and never blocks the proposal.
  */
-import type { Client } from '@modelcontextprotocol/client';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { describeNamed, nameOperation, type NameLookups } from '../../src/policy/op-names.js';
-import { C, chronologyWorld, type ChronologyWorld } from '../chronology/world.js';
 
 const lookups: NameLookups = {
   page: (rid) => (rid === 'chrono01' ? '[BSRC] Universal Chronology' : null),
@@ -112,55 +110,5 @@ describe('naming an operation from its pre-image', () => {
   });
 });
 
-describe('a proposal made by lk_api_write names what it touches (the real capture)', () => {
-  let w: ChronologyWorld;
-  let proposer: Client;
-  const FOURTH = 'Fourth Arkonan Age';
-  beforeAll(async () => {
-    w = await chronologyWorld();
-    proposer = await w.stack.connect(w.stack.newToken('low-level-proposer', 'propose').token);
-  });
-  afterAll(() => w?.close());
-  const propose = async (operationId: string, params: Record<string, unknown>) => {
-    const r = await w.stack.call(proposer, 'lk_api_write', { project: 'test', operationId, params });
-    expect(r.body.status, r.text).toBe('proposal_captured');
-    return w.stack.runtime.policy.proposals.detail(String(r.body.proposalId))!;
-  };
-
-  it('deleteEvent: the summary, the page summary and the operation’s label name the event, its date, the timeline and the page', async () => {
-    const tl = w.ages[FOURTH]!.timeline;
-    const p = await propose('deleteEvent', {
-      path: { resourceId: C.resource, documentId: tl, eventId: 'efour001' },
-    });
-    expect(p.summary).toBe(
-      `Proposed deleteEvent: event “The Long Winter” (Kumikas 19th, 4A 100 - Meshaph 10th, 4A 102) in “${FOURTH} - Timeline” on “Universal Chronology” (${C.resource} › efour001)`,
-    );
-    expect(p.pageSummary.map((e) => e.label)).toEqual([
-      `Universal Chronology: event “The Long Winter” (Kumikas 19th, 4A 100 - Meshaph 10th, 4A 102) deleted in “${FOURTH} - Timeline”`,
-    ]);
-    expect(p.ops[0]!.label).toBe(p.summary.replace(/^Proposed /, ''));
-    // Nothing was written.
-    expect(w.events(tl).some((e) => e.id === 'efour001')).toBe(true);
-  });
-
-  it('updateBlock: the block’s first words in the table document', async () => {
-    const p = await propose('updateBlock', {
-      path: { resourceId: C.resource, documentId: w.ages[FOURTH]!.table, blockId: 'ifour' },
-      body: { content: [{ text: 'Every event of the age.' }] },
-    });
-    expect(p.summary).toMatch(/^Proposed updateBlock: paragraph “Every dated event of the age/);
-    expect(p.summary).toContain(`in “${FOURTH} - Table” on “Universal Chronology”`);
-  });
-
-  it('updatePropertyRow: the row’s key and the property’s title (one more read)', async () => {
-    const done = w.mark();
-    const p = await propose('updatePropertyRow', {
-      path: { resourceId: C.resource, propertyId: 'kvchron1', rowId: 'kvchron1r1' },
-      body: { content: [{ text: 'General Source' }] },
-    });
-    expect(p.summary).toBe(
-      `Proposed updatePropertyRow: row “Reference Type” (“General Source”) of “PROPERTIES” on “Universal Chronology” (${C.resource} › kvchron1r1)`,
-    );
-    expect(done().lines.filter((l) => /\/properties\/kvchron1$/.test(l.split('?')[0]!))).toHaveLength(1);
-  });
-});
+// W7a.2 (ADR 0145): lk_api_write is withdrawn, so no agent captures a proposal of an operation; the naming above stays
+// for the proposals already stored (shown until W7a.5).

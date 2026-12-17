@@ -447,7 +447,7 @@ function fileSource(f: FileArg, a: ImportArg, call: CallSources, deps: ToolDeps)
         if (e.reason === 'bad_status' && [401, 403, 404, 410].includes(e.status ?? 0))
           throw new LoadRefusal(
             'FILE_URL_EXPIRED',
-            `The file's link no longer works (HTTP ${String(e.status)}): ChatGPT's file links are temporary. ${FILE_URL_EXPIRED_HINT.replace('upload_image', 'wiki_image')}`,
+            `The file's link no longer works (HTTP ${String(e.status)}): ChatGPT's file links are temporary. ${FILE_URL_EXPIRED_HINT}`,
           );
         if (e.reason === 'too_large')
           throw new LoadRefusal(

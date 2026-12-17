@@ -123,11 +123,6 @@ export interface MaintenanceJobView {
   readonly nextRunAt: number | null;
   /** Why a not-implemented job cannot be switched on. */
   readonly note: string | null;
-  /**
-   * W5a.3 (ADR 0139): why the job does not run on its schedule at all (in primary, LegendKeeper's jobs: "stopped:
-   * LegendKeeper is frozen (primary)"), whether it is enabled or paused; absent when it runs.
-   */
-  readonly stopped?: string;
 }
 
 /** v2 E5.1: one project's line of a per-project job on the Maintenance page. */

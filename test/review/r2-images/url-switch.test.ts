@@ -8,37 +8,37 @@
  * The owner's switch is the claim checked here: with it off, an agent cannot make the bridge fetch a URL it chose.
  * ADR 0057 decision 7 (the owner's, 17 November 2026): `file` gets a switch of its own, the project setting
  * `fileSourceEnabled` (on by default; switching it on needs re-authentication, test/admin/r2-scope-reauth.test.ts).
+ * FB-072 (ADR 0149): both through `wiki_image` (its `import` url and its `file`) since W7a.2.
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { DEFAULT_TOOLS_SETTINGS } from '../../../src/config/index.js';
-import { fixture, imagesWorld, type ImagesWorld } from '../../images/world.js';
+import { codeOf as code, fixture, wikiUploadWorld, type WikiUploadWorld } from '../../images/wiki-world.js';
 import { PROJECT } from '../../tools/helpers.js';
 
-let w: ImagesWorld | undefined;
+let w: WikiUploadWorld | undefined;
 afterEach(async () => {
   await w?.close();
   w = undefined;
 });
 
-async function call(world: ImagesWorld, args: Record<string, unknown>, token?: string) {
-  const c = await world.stack.connect(token);
-  return world.stack.call(c, 'upload_image', { project: 'test', ...args });
-}
-const code = (r: { body: Record<string, unknown> }) => (r.body.error as { code?: string } | undefined)?.code;
+const call = (world: WikiUploadWorld, args: Record<string, unknown>, token?: string) =>
+  world.call(args, token);
+/** `wiki_image import` of one image from `url`. */
+const fromUrl = (url: string) => ({ import: { images: [{ url, name: 'Pic' }] } });
 
 describe('A8: UPLOAD_ALLOW_URL_SOURCE=false', () => {
   it('url is refused before anything is fetched (HELD)', async () => {
-    w = await imagesWorld({
+    w = await wikiUploadWorld({
       tools: { upload: { ...DEFAULT_TOOLS_SETTINGS.upload, allowUrlSource: false } },
     });
     w.web.set('pic.png', { type: 'image/png', body: fixture('alpha.png') });
-    const r = await call(w, { url: `https://assets.test:${w.port}/img/pic.png`, name: 'Pic', stage: true });
+    const r = await call(w, fromUrl(`https://assets.test:${w.port}/img/pic.png`));
     expect(code(r)).toBe('UPLOAD_URL_SOURCE_DISABLED');
   });
 
   // ADR 0057 decision 7 (R2-45): ChatGPT's file source has its own switch, the project's `fileSourceEnabled` (on by
   // default), separate from UPLOAD_ALLOW_URL_SOURCE (which covers `url` only).
-  const fileCall = async (world: ImagesWorld) => {
+  const fileCall = async (world: WikiUploadWorld) => {
     world.files.set('anything', { status: 200, type: 'text/html', body: fixture('alpha.png') });
     const { token } = world.stack.newToken('claude-code', 'write');
     return call(
@@ -48,15 +48,13 @@ describe('A8: UPLOAD_ALLOW_URL_SOURCE=false', () => {
           download_url: `https://storage.test:${world.port}/f/anything?any=thing`,
           file_id: 'not-a-chatgpt-file',
         },
-        name: 'Fetched anyway',
-        stage: true,
       },
       token,
     );
   };
 
   it('file.download_url with the file source switched off: nothing is fetched (UPLOAD_FILE_SOURCE_DISABLED)', async () => {
-    w = await imagesWorld({
+    w = await wikiUploadWorld({
       tools: { upload: { ...DEFAULT_TOOLS_SETTINGS.upload, allowUrlSource: false } },
     });
     w.stack.runtime.projects.setSetting(PROJECT, 'fileSourceEnabled', false);
@@ -68,7 +66,7 @@ describe('A8: UPLOAD_ALLOW_URL_SOURCE=false', () => {
   });
 
   it('the switches are separate: URL sources off, the file source on (the default), the file is fetched', async () => {
-    w = await imagesWorld({
+    w = await wikiUploadWorld({
       tools: { upload: { ...DEFAULT_TOOLS_SETTINGS.upload, allowUrlSource: false } },
     });
     const r = await fileCall(w);
@@ -77,12 +75,12 @@ describe('A8: UPLOAD_ALLOW_URL_SOURCE=false', () => {
   });
 
   it('URL sources on, the file source off: url is fetched, file is not', async () => {
-    w = await imagesWorld();
+    w = await wikiUploadWorld();
     w.stack.runtime.projects.setSetting(PROJECT, 'fileSourceEnabled', false);
     const r = await fileCall(w);
     expect(code(r), r.text).toBe('UPLOAD_FILE_SOURCE_DISABLED');
     w.web.set('pic.png', { type: 'image/png', body: fixture('alpha.png') });
-    const u = await call(w, { url: `https://assets.test:${w.port}/img/pic.png`, name: 'Pic', stage: true });
+    const u = await call(w, fromUrl(`https://assets.test:${w.port}/img/pic.png`));
     expect(code(u), u.text).toBeUndefined();
     expect(w.fileStats.requests.length).toBe(0);
   });

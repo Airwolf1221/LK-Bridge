@@ -59,7 +59,7 @@ export interface ImageSourceInput {
 
 /** v3 F2: the hint of FILE_URL_EXPIRED. */
 export const FILE_URL_EXPIRED_HINT =
-  'Call upload_image again with the same attachment so ChatGPT issues a fresh link; if that fails, ask the user to attach the image again.';
+  'Call wiki_image import again with the same attachment so ChatGPT issues a fresh link; if that fails, ask the user to attach the image again.';
 
 const DATA_URI = /^data:([a-z]+\/[a-z0-9.+-]+)?(?:;[a-z0-9=.+-]+)*;base64,/i;
 

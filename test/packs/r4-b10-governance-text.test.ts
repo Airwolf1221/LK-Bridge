@@ -29,7 +29,7 @@ import {
   sectionBlocksOf,
 } from '../../src/packs/sections.js';
 import { samePin } from '../../src/packs/service.js';
-import { SUPPLEMENTARY_SENTENCE } from '../sandbox/governance-blocks.js';
+import { SUPPLEMENTARY_SENTENCE } from './governance-blocks.js';
 
 type Obj = Record<string, unknown>;
 const RULES = ARKONA_PACK.rules;

@@ -4,7 +4,6 @@ import { Badge, Button, Empty, ErrorNote, Loading, PageHeader, useAction } from 
 import { fmtInt, fmtTime, principalText } from '../format';
 import { useApi } from '../hooks';
 import type { ToolCallArg, ToolCallOutcome, ToolCallRow, ToolCallsResponse } from '../types';
-import { EvaluationPanel } from './evaluation';
 
 const SINCE: [string, string][] = [
   ['', 'Any time'],
@@ -95,13 +94,11 @@ export function ToolCallsPage() {
       <p className="muted">
         Every tool call an assistant makes through the bridge: the connection and profile, the tool, a short
         summary of the arguments (names and sizes, never page content or secrets), the outcome, how long it
-        took and the request budget it used. Use it to see what ChatGPT and Claude really called while you
-        evaluate them. This page is view only and only you can see it; agents cannot read it. “Budget” is how
-        far the projects’ hourly request and write counters moved during the call, so it also counts any other
-        call made in the same moment.
+        took and the request budget it used. This page is view only and only you can see it; agents cannot
+        read it. “Budget” is how far the projects’ hourly request and write counters moved during the call, so
+        it also counts any other call made in the same moment.
       </p>
       <RetentionCard data={d} onSaved={list.reload} />
-      <EvaluationPanel />
       <div className="filters">
         <div>
           <label htmlFor="tc-conn">Connection</label>

@@ -41,27 +41,16 @@ describe('a key LegendKeeper refuses stops that project only', () => {
       expect(t.stack.runtime.projects.find('alpha')!.status).toBe('active');
 
       const { client } = await t.connect('startup', 'write');
-      const ok = await t.call(client, 'lk_api_write', {
-        operationId: 'createResource',
-        params: { body: { name: 'still works' } },
-        project: 'alpha',
-      });
-      expect(ok.body.status, ok.text).toBe('succeeded');
-      const refused = await t.call(client, 'lk_api_write', {
-        operationId: 'createResource',
-        params: { body: { name: 'nope' } },
-        project: 'beta',
-      });
-      expect(refused.body.error, refused.text).toMatchObject({
-        code: 'PROJECT_UNAVAILABLE',
-        project: 'beta',
-      });
+      // W7a.2 (ADR 0145): no agent tool writes to LegendKeeper now; list_projects says which project is served.
       expect(t.models.beta.resources.size).toBe(2); // only the seeded ones
 
       const list = await t.call(client, 'list_projects');
       expect(list.body.projects.find((p: { name: string }) => p.name === 'beta')).toMatchObject({
         available: false,
         id: null,
+      });
+      expect(list.body.projects.find((p: { name: string }) => p.name === 'alpha')).toMatchObject({
+        available: true,
       });
 
       // The Overview lists every project's status, and shows the stopped one with its reason.
@@ -117,10 +106,13 @@ describe('a key that now belongs to another project stops that project only', ()
         { id: IDS.beta },
       ]);
       const { client } = await t.connect('mismatch', 'write');
-      const r = await t.call(client, 'lk_api_read', { operationId: 'listResources', project: 'beta' });
-      expect(r.body.error, r.text).toMatchObject({ code: 'PROJECT_UNAVAILABLE' });
-      const a = await t.call(client, 'lk_api_read', { operationId: 'listResources', project: 'alpha' });
-      expect(a.isError, a.text).toBe(false);
+      const list = await t.call(client, 'list_projects');
+      expect(list.body.projects.find((p: { name: string }) => p.name === 'beta')).toMatchObject({
+        available: false,
+      });
+      expect(list.body.projects.find((p: { name: string }) => p.name === 'alpha')).toMatchObject({
+        available: true,
+      });
       // Nothing but the start-up check reached beta's key.
       expect(
         t.mocks.beta.calls.every((c) => c.method === 'GET' && /^\/api\/v3\/projects\/?$/.test(c.path)),
@@ -144,7 +136,7 @@ describe('the single-project env form (backwards compatible)', () => {
     ...extra,
   });
 
-  it('boots as one project named "test" with a start-up warning, and works without `project`', async () => {
+  it('boots as one project named "test" with a start-up warning, and serves it without `project`', async () => {
     const t = await startTwoProjects({ env: single(), stack: { captureLogs: true } });
     try {
       const config = t.stack.runtime.config;
@@ -158,16 +150,7 @@ describe('the single-project env form (backwards compatible)', () => {
       const list = await t.call(client, 'list_projects');
       expect(list.body).toMatchObject({ count: 1, default: 'test', writesNeedProject: false });
       expect(list.body.projects[0]).toMatchObject({ name: 'test', id: IDS.alpha, available: true });
-      const w = await t.call(client, 'lk_api_write', {
-        operationId: 'createResource',
-        params: { body: { name: 'compat write' } },
-      });
-      expect(w.body.status, w.text).toBe('succeeded');
-      expect(w.body.project).toBe('test');
-      expect(w.footer).toMatch(/^budget \(test\): /);
-      expect([...t.models.alpha.resources.values()].map((r) => r.name)).toContain('compat write');
-      const r = await t.call(client, 'lk_api_read', { operationId: 'listResources' });
-      expect(r.isError, r.text).toBe(false);
+      expect(list.footer).toMatch(/^budget \(test\): /);
       expect((await t.admin.get('/projects')).json).toMatchObject({
         singleProjectForm: true,
         default: 'test',

@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased — W7a.2 The LegendKeeper-era tools, pages and jobs removed
+
+The second step of retiring the LegendKeeper-era code ([ADR 0145](adr/0145-w7a-retiring-the-legendkeeper-era-code.md),
+"W7a.2, as built"). LegendKeeper is frozen and the wiki is primary, so what only served LegendKeeper goes. The wiki
+itself is unchanged: the same tools, pages and answers.
+
+- **Agents see 42 tools**: the wiki's 37 and the bridge's five (`bridge_info`, `list_projects`, `calendar_date`,
+  `bridge_job_status`, `bridge_errors_recent`). The 120 withdrawn tools and the 89 optional `lk_op_*` tools are removed
+  from the code; [docs/tools.md](tools.md) documents the 42 and lists the rest as withdrawn.
+- **`calendar_date` reads the wiki's calendar**, never LegendKeeper: the same answers for the same dates.
+  **`bridge_errors_recent`** lists your agent's own failed calls from the tool-call log. **`bridge_info`** is shorter:
+  LegendKeeper's frozen state, the archive note and the wiki's state, without the automation codes, stopped jobs and the
+  read-only block.
+- **The dashboard**: 21 LegendKeeper-era pages leave the sidebar (Asset Tree, Staging, LegendKeeper review, Snapshots,
+  Workstreams, the Quality and Repository pages, Packs, Mappings and the other set-up pages), with their 139 admin
+  routes. Jobs, Errors, Journal and Proposals stay until W7a.5. The **Database copies** card, with its warning when the
+  newest nightly copy is over 36 hours old, moves from Snapshots to the **Off-site copy** page.
+- **Maintenance Jobs**: the 11 stopped LegendKeeper jobs are removed (the block-id, link, tree, asset, audit, automation,
+  chronology, templates and full-snapshot jobs); nine remain. Their saved settings and history stay in the database.
+- **Two settings retired**, `MAP_TAB_COPY_MAX_FEATURES` and `PACK_CREATE_OWNER_BATCH_MAX`. If your env file or the
+  Settings page still has them, the bridge **warns and starts as normal**; `config:check` warns too, and the deploy's
+  env-sync comments the lines out with a dated note instead of stopping.
+- **The guide** says that pages imported from LegendKeeper naming its old tools (the tagging standards, tool guides) are
+  history, never tools to look for.
+- **The sandbox suite** against a LegendKeeper test project is retired with the tools it tested, and the soak, spike,
+  write-scope rehearsal and Markdown round-trip scripts with it. `npm run test:sandbox` stays for W6's sync tests.
+- **Deploy:** nothing to do. No migration, nothing dropped from either database, no re-import. You may comment out the
+  two retired settings; the deploy does it for you.
+
 ## Unreleased — FB-072 Art from attached files and uploads, ZIPs included
 
 Agents can import the art you attach, ZIPs of a wardrobe included

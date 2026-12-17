@@ -516,7 +516,11 @@ export class ArtImports {
       for (const x of listing.entries) {
         const name = `${shown} › ${x.path}`;
         if (x.refused || !x.sha256) {
-          skipped.push({ file: name, reason: x.refused?.message ?? 'Not an image.' });
+          skipped.push({
+            file: name,
+            reason: x.refused?.message ?? 'Not an image.',
+            ...(x.refused ? { code: x.refused.code } : {}),
+          });
           continue;
         }
         const want = { seq: x.seq, path: x.path, sha256: x.sha256 };

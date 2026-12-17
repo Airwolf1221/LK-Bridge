@@ -11,10 +11,8 @@ import {
   type JobEngineEvents,
 } from '../../src/jobs/index.js';
 import { issueApprovalToken } from '../../src/policy/approval.js';
-import { hashJson, proposalTools, type PolicyError } from '../../src/policy/index.js';
-import type { McpToolContext } from '../../src/mcp/server.js';
+import { hashJson, type PolicyError } from '../../src/policy/index.js';
 import type { Block } from '../jobs/lk-model.js';
-import { ProjectSelector } from '../../src/projects/index.js';
 import { PROJECT, settle } from '../jobs/helpers.js';
 import { makePat, mcpOriginFor, policyRig, type PolicyRig } from './helpers.js';
 
@@ -437,7 +435,7 @@ describe('approval', () => {
   });
 
   it('rejects with a reason the agent can read; bulk commands report each result', async () => {
-    const { r, agent, origin } = await setup();
+    const { r, origin } = await setup();
     const ids: string[] = [];
     for (const name of ['a', 'b', 'c']) {
       ids.push(
@@ -474,12 +472,8 @@ describe('approval', () => {
         error: expect.objectContaining({ code: 'PROPOSAL_NOT_FOUND' }) as unknown,
       },
     ]);
-    const [status] = proposalTools(r.policy.proposals, {
-      selector: new ProjectSelector(r.e.projects, true),
-    });
-    const ctx = { principal: agent.principal } as unknown as McpToolContext;
-    const out = await status!.handler({ proposalId: ids[0] }, ctx);
-    expect(JSON.parse((out.content[0] as { text: string }).text)).toMatchObject({
+    // W7a.2: bridge_proposal_status is withdrawn; the agent's view is the service's.
+    expect(r.policy.proposals.agentView(r.policy.proposals.get(ids[0]!)!)).toMatchObject({
       state: 'rejected',
       rejectReason: 'Wrong page, try the other one',
     });
@@ -521,7 +515,7 @@ describe('rejecting conflicted proposals (ADR 0033 addendum)', () => {
     r.policy.commands.listAudit('owner', { action: 'proposal.reject' }).filter((a) => a.target === id);
 
   it('rejects one conflicted at approval: keeps the conflict, stamps the reason, the owner and the finish time', async () => {
-    const { r, doc, agent, origin } = await setup();
+    const { r, doc, origin } = await setup();
     const id = await conflicted(r, doc, origin);
     const before = r.policy.proposals.get(id)!;
     await r.h.clock.advance(5000);
@@ -539,11 +533,7 @@ describe('rejecting conflicted proposals (ADR 0033 addendum)', () => {
       after: { state: 'rejected', reason: 'Page changed; propose again' },
     });
     // The proposer sees rejected, with the reason.
-    const [status] = proposalTools(r.policy.proposals, { selector: new ProjectSelector(r.e.projects, true) });
-    const out = await status!.handler({ proposalId: id }, {
-      principal: agent.principal,
-    } as unknown as McpToolContext);
-    expect(JSON.parse((out.content[0] as { text: string }).text)).toMatchObject({
+    expect(r.policy.proposals.agentView(r.policy.proposals.get(id)!)).toMatchObject({
       state: 'rejected',
       rejectReason: 'Page changed; propose again',
     });

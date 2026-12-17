@@ -6,7 +6,7 @@
  *   maintenance job), after a full snapshot's big writes, and at shutdown, just before the database closes (the stop
  *   report says how it went).
  * - The five hottest queries use an index. "Hottest" is measured, not guessed: every statement is counted while the
- *   bridge takes a full snapshot, runs an audit and answers an agent's usual reads (search, a page, a tree browse); the
+ *   bridge takes a full snapshot, runs an audit and answers an agent's usual reads (the bridge's own tools since W7a.2); the
  *   five SELECTs run most often are explained (`EXPLAIN QUERY PLAN`), and none may scan a table whole.
  */
 import Database from 'better-sqlite3';
@@ -73,11 +73,12 @@ describe('R4 B13: SQLite statistics and the hottest queries’ indexes', () => {
   it('the five SELECTs run most often (a full snapshot, an audit, an agent’s reads) each use an index', async () => {
     // The workload: the full snapshot above, the audit it starts (waited for here), and an agent's reads.
     await w.stack.runtime.audits.settled();
+    // W7a.2 (ADR 0145): LegendKeeper's read tools are withdrawn; an agent's reads here are the bridge's own.
     for (const [name, args] of [
-      ['search', { query: 'Ashgate' }],
-      ['get_resource', { resource: 'Ashgate' }],
-      ['browse_repository_tree', { depth: 2 }],
-      ['read_document', { resource: 'Ashgate' }],
+      ['bridge_info', {}],
+      ['list_projects', {}],
+      ['bridge_errors_recent', {}],
+      ['bridge_job_status', { jobId: 'j_none' }],
     ] as const)
       await w.stack.call(c, name, args);
 

@@ -8,11 +8,13 @@
  */
 import type { Client } from '@modelcontextprotocol/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { SYSTEM_PRINCIPAL } from '../../src/jobs/index.js';
+import { callOp } from '../../src/jobs/lk-call.js';
+import { getOperation } from '../../src/lk/registry.js';
 import { addProject, startManaged, type Managed } from './helpers.js';
 
 let m: Managed;
 let writer: Client;
-let proposer: Client;
 
 beforeAll(async () => {
   // alpha is in the env file (as on the live server today); gamma and delta exist in LegendKeeper only.
@@ -21,9 +23,20 @@ beforeAll(async () => {
     envProjects: ['alpha'],
   });
   writer = await m.connect('ops2-writer', 'write');
-  proposer = await m.connect('ops2-proposer', 'propose');
 });
 afterAll(() => m?.close());
+
+/**
+ * W7a.2 (ADR 0145): no agent tool reads LegendKeeper now, so a project's calls are made on its own governed client (the
+ * reduced client the sync keeps), as the bridge's own work would.
+ */
+const readAt = (lkProjectId: string, resourceId: string) =>
+  callOp(
+    m.stack.runtime.projects.client(lkProjectId)!,
+    getOperation('getResource')!,
+    { path: { resourceId } },
+    { priority: 'P1', requestIdPrefix: 'test' },
+  );
 
 const project = async (name: string) =>
   ((await m.admin.get('/projects')).json.projects as any[]).find((p) => p.name === name);
@@ -79,23 +92,14 @@ describe('adding a project', () => {
     expect(JSON.stringify(m.stack.audit())).not.toContain(key);
   });
 
-  it('the new project is usable by agents at once, and its calls reach only its own LegendKeeper project', async () => {
+  it('the new project is listed for agents at once, and its calls reach only its own LegendKeeper project', async () => {
     const usedA = m.projects.alpha!.used.length;
     const list = await m.call(writer, 'list_projects');
     expect(list.text).toMatch(/gamma/);
-    const read = await m.call(writer, 'lk_api_read', {
-      operationId: 'getResource',
-      params: { path: { resourceId: 'gamma_root' } },
-      project: 'gamma',
-    });
-    expect(read.isError, read.text).toBe(false);
-    expect(read.text).toMatch(/gamma root/);
-    const cross = await m.call(writer, 'lk_api_read', {
-      operationId: 'getResource',
-      params: { path: { resourceId: 'gamma_root' } },
-      project: 'alpha',
-    });
-    expect(cross.isError).toBe(true); // alpha's LegendKeeper project has no such resource
+    expect(m.stack.runtime.selector.select('gamma', 'read')).toMatchObject({ ok: true });
+    expect(JSON.stringify(await readAt('lkp_gamma', 'gamma_root'))).toMatch(/gamma root/);
+    // alpha's LegendKeeper project has no such resource.
+    await expect(readAt('lkp_alpha', 'gamma_root')).rejects.toBeDefined();
     expect(m.projects.alpha!.used.length).toBe(usedA + 1);
     expect(m.projects.delta!.used).toEqual([]);
     // gamma's governor counted gamma's calls only.
@@ -189,12 +193,7 @@ describe('replacing a key', () => {
     const client = m.stack.runtime.projects.client('lkp_gamma')!;
     expect(client.governor).toBe(governor);
     const used = m.projects.gamma!.used.length;
-    const read = await m.call(writer, 'lk_api_read', {
-      operationId: 'getResource',
-      params: { path: { resourceId: 'gamma_root' } },
-      project: 'gamma',
-    });
-    expect(read.isError, read.text).toBe(false);
+    await readAt('lkp_gamma', 'gamma_root');
     expect(m.projects.gamma!.used.slice(used)).toEqual([newKey]);
     expect((await project('gamma')).keyHint).toBe(newKey.slice(-4));
     const audit = m.stack.audit('project.replace_key')[0]!;
@@ -205,12 +204,16 @@ describe('replacing a key', () => {
 
 describe('removing a project', () => {
   it('is refused while a proposal is open; pause and drain stops new work; then it is archived, key deleted', async () => {
-    const p = await m.call(proposer, 'lk_api_write', {
-      operationId: 'updateResource',
-      params: { path: { resourceId: 'gamma_root' }, body: { name: 'renamed' } },
-      project: 'gamma',
-    });
-    expect(p.body.status, p.text).toBe('proposal_captured');
+    // W7a.2 (ADR 0145): no agent tool proposes a LegendKeeper change now; an open proposal is put in its table.
+    const now = Date.now();
+    m.stack.db
+      .prepare(
+        `INSERT INTO proposals (id, project_id, principal_id, principal_label, profile, origin, job_kind, title,
+           priority, summary, state, created_at, updated_at, expires_at)
+         VALUES ('prop_gamma', 'lkp_gamma', 'pat_x', 'X', 'proposer', '{"kind":"mcp"}', 'single_op', 't', 'P1',
+           'Rename', 'pending', ?, ?, ?)`,
+      )
+      .run(now, now, now + 86_400_000);
     expect((await project('gamma')).pending).toEqual({ jobs: 0, proposals: 1 });
 
     expect((await m.reauth()).status).toBe(200);
@@ -223,22 +226,10 @@ describe('removing a project', () => {
     const drain = await m.admin.put('/projects/gamma/draining', { value: true });
     expect(drain.status, drain.text).toBe(200);
     expect(drain.json.project.draining).toBe(true);
-    const refused = await m.call(writer, 'lk_api_read', {
-      operationId: 'getResource',
-      params: { path: { resourceId: 'gamma_root' } },
-      project: 'gamma',
-    });
-    expect(refused.isError).toBe(true);
-    expect(refused.text).toMatch(/draining before its removal/);
-    const alphaOk = await m.call(writer, 'lk_api_read', {
-      operationId: 'getResource',
-      params: { path: { resourceId: 'alpha_root' } },
-      project: 'alpha',
-    });
-    expect(alphaOk.isError, alphaOk.text).toBe(false);
+    expect(m.stack.runtime.projects.find('alpha')!.status).toBe('active');
 
     // The owner decides the open proposal, then removal goes through.
-    const rej = await m.admin.post(`/proposals/${p.body.proposalId}/reject?project=gamma`, {
+    const rej = await m.admin.post(`/proposals/prop_gamma/reject?project=gamma`, {
       reason: 'removing',
     });
     expect(rej.status, rej.text).toBe(200);
@@ -253,12 +244,7 @@ describe('removing a project', () => {
     expect(m.stack.runtime.projects.clients().some((c) => c.name === 'gamma')).toBe(false);
     expect(() => governor.snapshot()).not.toThrow(); // closed, its counts saved
     // Agents can no longer use it; its history stays readable on the dashboard.
-    const gone = await m.call(writer, 'lk_api_read', {
-      operationId: 'getResource',
-      params: { path: { resourceId: 'gamma_root' } },
-      project: 'gamma',
-    });
-    expect(gone.isError).toBe(true);
+    expect(m.stack.runtime.selector.select('gamma', 'read')).toMatchObject({ ok: false });
     const history = await m.admin.get('/jobs?project=gamma&view=history');
     expect(history.status, history.text).toBe(200);
     const ro = await m.admin.put('/projects/gamma/read-only', { value: false, confirm: true });
@@ -294,11 +280,12 @@ describe('removing a project with a job in flight', () => {
     const added = await addProject(m, 'delta', m.projects.delta!.keys[0]!);
     expect(added.confirm.status, added.confirm.text).toBe(200);
     const release = m.stack.hold((method, url) => method === 'POST' && url.includes('/resources'));
-    const pending = m.call(writer, 'lk_api_write', {
-      operationId: 'createResource',
-      params: { body: { name: 'Made in delta' } },
-      project: 'delta',
-    });
+    // W7a.2 (ADR 0145): the bridge's own work, as no agent tool writes to LegendKeeper now.
+    const pending = m.stack.runtime.engine.run(
+      'createResource',
+      { body: { name: 'Made in delta' } },
+      { project: 'lkp_delta', origin: { kind: 'ui', principal: SYSTEM_PRINCIPAL } },
+    );
     const deadline = Date.now() + 4000;
     while (((await project('delta')).pending as { jobs: number }).jobs === 0 && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 20));
@@ -311,8 +298,7 @@ describe('removing a project with a job in flight', () => {
     // Draining lets the running job finish.
     expect((await m.admin.put('/projects/delta/draining', { value: true })).status).toBe(200);
     release();
-    const done = await pending;
-    expect(done.isError, done.text).toBe(false);
+    await pending;
     const removed = await m.admin.post('/projects/delta/remove', { confirm: true });
     expect(removed.status, removed.text).toBe(200);
     expect(m.projects.delta!.model).toBeDefined();

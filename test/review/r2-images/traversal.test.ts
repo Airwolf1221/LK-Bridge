@@ -2,21 +2,23 @@
  * CR2 images, attacks C1 to C6 (path traversal in server staging): ids, names, hashes, `../`, absolute paths, NUL, very
  * long names, encoded separators and SQL in every place an outside value meets the image directory: the content store
  * (`ByteStore`, src/images/kept.ts), the binary endpoint's slots (src/images/slots.ts, src/images/http.ts), the MCP
- * tool's `upload_id` and `staged_id`, the dashboard's Staging routes (src/admin/routes/staging.ts), and asset names.
+ * tool's upload id, and image names.
+ *
+ * FB-072 (ADR 0149), W7a.2 (ADR 0145): the tool is `wiki_image` (its `import`'s `upload`, and names in the wiki's image
+ * store); the LegendKeeper staging's `staged_id` and the dashboard's Staging routes went with upload_image.
  *
  * The safe behaviour: refused or not found; nothing read, written or removed outside the bridge's image directory.
  */
 import { mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ADMIN_CSRF_PURPOSE } from '../../../src/admin/guard.js';
 import { ByteStore } from '../../../src/images/kept.js';
-import { PROJECT, PUBLIC_URL } from '../../tools/helpers.js';
-import { fixture, imagesWorld, type ImagesWorld } from '../../images/world.js';
+import { codeOf as code, fixture, wikiUploadWorld, type WikiUploadWorld } from '../../images/wiki-world.js';
 
-let w: ImagesWorld;
+let w: WikiUploadWorld;
 beforeAll(async () => {
-  w = await imagesWorld();
+  w = await wikiUploadWorld();
 });
 afterAll(async () => w.close());
 
@@ -32,30 +34,7 @@ const EVIL = [
   '..\\..\\windows\\win.ini',
 ];
 
-async function call(args: Record<string, unknown>) {
-  const c = await w.stack.connect();
-  return w.stack.call(c, 'upload_image', { project: 'test', ...args });
-}
-const code = (r: { body: Record<string, unknown> }) => (r.body.error as { code?: string } | undefined)?.code;
-
-function owner() {
-  const s = w.stack.services;
-  const session = s.owner.createSession('127.0.0.1', 'vitest');
-  const cookie = `${s.owner.sessionCookie}=${session}`;
-  const csrf = s.owner.csrfToken(session, ADMIN_CSRF_PURPOSE);
-  return async (method: string, path: string, body?: unknown) => {
-    const res = await fetch(`${w.stack.base}/api/admin${path}`, {
-      method,
-      headers: {
-        cookie,
-        origin: PUBLIC_URL,
-        ...(method !== 'GET' ? { 'x-csrf-token': csrf, 'content-type': 'application/json' } : {}),
-      },
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-    });
-    return { status: res.status, type: res.headers.get('content-type') ?? '', text: await res.text() };
-  };
-}
+const call = (args: Record<string, unknown>) => w.call(args);
 
 /** Every file under the image directory, relative to it. */
 function filesUnder(dir: string): string[] {
@@ -98,14 +77,11 @@ describe('C1: the content store takes nothing but a SHA-256', () => {
   });
 });
 
-describe('C2: the MCP tool’s upload_id and staged_id', () => {
+describe('C2: the MCP tool’s upload id', () => {
   it.each(EVIL)('%s is unknown, never a path', async (bad) => {
-    const u = await call({ upload_id: bad.slice(0, 64), destination: { folder: 'Characters / Humans' } });
-    expect(code(u), u.text).toMatch(/^UPLOAD_ID_UNKNOWN$|^INVALID_ARGUMENTS$/);
-    const s = await call({ staged_id: bad.slice(0, 64), destination: { folder: 'Characters / Humans' } });
-    expect(code(s) ?? (s.isError ? 'INVALID_ARGUMENTS' : 'ok'), s.text).toMatch(
-      /^STAGED_NOT_FOUND$|^INVALID_ARGUMENTS$/,
-    );
+    const u = await call({ import: { images: [{ upload: bad.slice(0, 64) }] } });
+    expect(u.isError, u.text).toBe(true);
+    expect(code(u) ?? 'INVALID_ARGUMENTS', u.text).toMatch(/^UPLOAD_ID_UNKNOWN$|^INVALID_ARGUMENTS$/);
   });
 });
 
@@ -121,62 +97,31 @@ describe('C3: the binary endpoint', () => {
   });
 });
 
-describe('C4: the dashboard’s Staging routes', () => {
-  it('a traversal id never serves a file, places or discards anything', async () => {
-    const req = owner();
-    for (const bad of EVIL) {
-      const g = await req('GET', `/staging/${encodeURIComponent(bad)}/image?project=test`);
-      expect([400, 404, 414], `${bad.slice(0, 40)}: ${g.status}`).toContain(g.status);
-      expect(g.type).not.toContain('image');
-      const p = await req('POST', `/staging/${encodeURIComponent(bad)}/place?project=test`, {
-        destination: { folder: 'Characters / Humans' },
-      });
-      expect([400, 404, 414], `${bad.slice(0, 40)}: ${p.status}`).toContain(p.status);
-      const d = await req('POST', `/staging/${encodeURIComponent(bad)}/discard?project=test`, {
-        confirm: true,
-      });
-      expect([400, 404, 414], `${bad.slice(0, 40)}: ${d.status}`).toContain(d.status);
-    }
-  });
-
-  it('a record whose stored hash were a path still serves nothing (defence in depth)', async () => {
-    const r = await call({
-      data_base64: fixture('already.webp').toString('base64'),
-      name: 'Tamper',
-      stage: true,
-    });
-    const id = String(r.body.staged_id);
-    w.stack.db
-      .prepare('UPDATE image_uploads SET server_sha256 = ? WHERE id = ?')
-      .run('../../../../../../etc/passwd', id);
-    expect(await w.stack.runtime.images.stagedImage(PROJECT, id)).toBeNull();
-    const g = await owner()('GET', `/staging/${id}/image?project=test`);
-    expect(g.status).toBe(404);
-    expect(g.text).not.toContain('root:');
-  });
-});
-
 describe('C5: names never become paths', () => {
   it('an image named with ../, an absolute path, NUL and 200 characters is stored under its hash only', async () => {
-    const before = new Set(filesUnder(w.dataDir));
-    for (const [i, name] of [
+    const before = new Set([...filesUnder(w.dataDir), ...filesUnder(w.x.dir).map((f) => `wiki/${f}`)]);
+    const names = [
       '../../../../tmp/pwned.png',
       '/etc/cron.d/pwned',
       'nul\u0000byte',
       `${'n'.repeat(199)}`,
       '..',
-    ].entries()) {
-      const img = i % 2 === 0 ? fixture('alpha.png') : fixture('already.webp');
-      const r = await call({
-        data_base64: img.toString('base64'),
-        name,
-        stage: true,
-        deduplicate: false,
-        operation_id: `c5-${i}`,
-      });
+    ];
+    for (const [i, name] of names.entries()) {
+      // A new picture each time, so each is stored (the wiki keeps one file per picture).
+      const img = await sharp({
+        create: { width: 4, height: 4, channels: 3, background: { r: 10 * i, g: 200, b: 30 } },
+      })
+        .png()
+        .toBuffer();
+      const r = await call({ import: { images: [{ base64: img.toString('base64'), name }] } });
       expect(r.isError, r.text).toBe(false);
     }
-    const added = filesUnder(w.dataDir).filter((f) => !before.has(f));
-    for (const f of added) expect(f, f).toMatch(/^staged\/[0-9a-f]{2}\/[0-9a-f]{64}$/);
+    const added = [...filesUnder(w.dataDir), ...filesUnder(w.x.dir).map((f) => `wiki/${f}`)].filter(
+      (f) => !before.has(f),
+    );
+    expect(added.length).toBeGreaterThanOrEqual(names.length);
+    for (const f of added)
+      expect(f, f).toMatch(/^wiki\/(thumbs\/\d+\/)?[0-9a-f]{2}\/[0-9a-f]{2}\/[0-9a-f]{64}\.webp$/);
   });
 });

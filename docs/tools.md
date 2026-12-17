@@ -1,12 +1,284 @@
-# MCP tools (chunk 3)
+# MCP tools
 
-LK-Bridge exposes LegendKeeper to Claude, Claude Code and ChatGPT as a small set of MCP tools. The 89 LegendKeeper operations sit behind a few **meta-tools**, so the tool list stays short; per-operation tools are optional. Every call goes through the job engine and the rate governor, and every result ends with a one-line budget footer.
+LK-Bridge gives Claude, Claude Code and ChatGPT the world's wiki as a set of MCP tools: **42 tools**, the wiki's 37 and
+five of the bridge's own (`bridge_info`, `list_projects`, `bridge_job_status`, `bridge_errors_recent` and
+`calendar_date`). The wiki holds the canon (primary since 14 December 2026, [ADR 0121](adr/0121-w4b2-primary-and-nightly-sweeps.md));
+LegendKeeper is frozen, and its tools were withdrawn in W7a.2 ([ADR 0145](adr/0145-w7a-retiring-the-legendkeeper-era-code.md)).
+Every result ends with a one-line budget footer.
 
-Since v2 A1 one bridge serves **several LegendKeeper projects** (each with its own key, so its own rate budget). Every tool takes an optional `project` argument (needed for a write only while more than one project is visible to agents; with Arkona alone, it is optional), and every result names the project it used: see [Projects](#projects) and [projects.md](projects.md).
+Without `WIKI_ENABLED` a connection is shown four tools: the bridge's own, less `calendar_date` (it reads the wiki's
+calendar). The withdrawn tools are listed at the end of this page, [Withdrawn](#withdrawn-the-legendkeeper-era-tools-w7a2),
+with their old reference kept below it as history.
 
-Source: `src/mcp/tools/`. Design notes: [ADR 0011](adr/0011-tool-layer.md). Authentication: [auth.md](auth.md).
+Source: `src/mcp/tools/` (the bridge's tools in `bridge.ts` and `calendar-date.ts`, the wiki's in `wiki*.ts`).
+Authentication: [auth.md](auth.md).
 
 ## Agent guidance (the MCP server `instructions`)
+
+With the wiki primary (`WIKI_MODE=primary`), the server's `instructions` are:
+
+> LK-Bridge holds the world’s canon in its wiki (list_projects shows the world). Every tool takes an optional project: leave it out unless list_projects shows more than one.
+> FIRST call wiki_guide: it is short, and it says how to find things, read before you write, edit by block or section, resolve names, and work through findings and questions.
+> The rules that matter most:
+>
+> 1. Find with wiki_search and wiki_entity (any name, as of a date); read with wiki_read; write with wiki_edit, wiki_set_facts and wiki_create, or a wiki_revision you preview first.
+> 2. Every proper name in new prose is linked, made a stub, or marked not an entity; the preview lists them.
+> 3. Ask the owner rather than guess (wiki_ask); record a ruling only when the owner made it in this conversation (wiki_ruling).
+> 4. Every change is a revision on the owner’s Wiki review page, with Revert.
+>    LegendKeeper is frozen: its tools are withdrawn, and the wiki is where the repository’s content and the fiction live now. The nightly review is wiki_sweep (wiki_guide topic nightly).
+
+The text is `WIKI_PRIMARY_INSTRUCTIONS` in `src/wiki/mode.ts`. Otherwise (the wiki a shadow, or off) it is the shorter
+`BRIDGE_INSTRUCTIONS` in `src/mcp/tools/index.ts`, which sends agents to `wiki_guide` and says the wiki takes no writes.
+Tests check both name no withdrawn tool.
+
+## How results look
+
+Every result is one text block: compact JSON naming the project, then that project's budget footer on the last line.
+Since R4 B3 the footer ends with the tools version, `· tools 3f9a2c1b`: a hash of the tools the connection is shown
+(each one's name, title, description, input schema, annotations and `_meta`; src/mcp/tools-version.ts), so it moves
+when a deploy changes a tool or the connection's scope changes. When the connection's last `tools/list` gave it an older
+version (kept in the `mcp_tool_lists` table, migration 5110, so a list from before a deploy counts), the footer goes on:
+`· YOUR TOOL LIST IS OLDER (<its version>): ask the person to refresh this connector’s tools in their app (…)`, on
+every result until the connection lists its tools again; a client listening for it is also sent
+`notifications/tools/list_changed` once. A deploy that changes no tool leaves the version as it was. W7a.2 changed the
+list, so every connection is told once.
+
+- **Typed errors.** A failure is `{ "error": { "code", "message", … } }` with `isError: true`. Codes include the
+  wiki's (below), `INVALID_ARGUMENTS`, `READ_ONLY`, `POLICY_DENIED`, `JOB_NOT_FOUND` and the project codes
+  `UNKNOWN_PROJECT`, `PROJECT_REQUIRED` and `PROJECT_UNAVAILABLE` (each with `registered`, the project names).
+- **Refusals name the next step.** A typed error with no hint of its own gets one from a single table (`NEXT_STEP`,
+  `src/mcp/tools/shape.ts`). `POLICY_DENIED` says to use the tool the message names, once, and not to try another route.
+- **A withdrawn tool** is not listed; a call to one by its old name is refused as an unknown tool (the tool-call log
+  records it as `TOOL_NOT_FOUND`).
+
+## Projects
+
+The bridge serves the projects listed in `LK_PROJECTS` (one key each, kept for W6's sync; [projects.md](projects.md));
+agents see one world, Arkona (the test world is a sandbox kept in the background). Every tool takes an optional
+**`project`**: a project name (any case) or its LegendKeeper id. A project's wiki is the one named after it.
+
+- **Unknown project:** refused with `UNKNOWN_PROJECT` and `registered`, the names you may use. **One world (P1,
+  [ADR 0095](adr/0095-p1-test-world-background-sandbox.md)):** the test world is not in `registered`, and asking for it
+  is refused exactly as a project that does not exist, unless the owner has made it visible to agents.
+- **Without `project`** a call uses the default project (`LK_DEFAULT_PROJECT`). A write without it is refused with
+  `PROJECT_REQUIRED` while more than one project is visible to agents (`list_projects` shows `writesNeedProject: true`;
+  `REQUIRE_PROJECT_FOR_WRITES=true`, the default).
+- **A project that is not served now** is refused with `PROJECT_UNAVAILABLE` and the reason. The other projects carry on.
+- **Records belong to a project.** A batch, a failed call or a stored result is that of the asked project only.
+
+**`list_projects`** `{}`: the projects an agent may use: `name` (pass it as `project`), LegendKeeper `id`,
+`displayName`, `default`, `readOnly`, `available` (with `reason` when not), and `writesNeedProject`. Never a key.
+
+```json
+{"project":"arkona","count":1,"default":"arkona","writesNeedProject":false,"projects":[{"name":"arkona","id":"lkp_…","displayName":"Arkona","default":true,"readOnly":false,"available":true}]}
+budget (arkona): writes 0/120·min …
+```
+
+## Tool reference
+
+`access` (`read` or `write`) is what the policy layer filters on: a connection whose profile has scope `read` sees only
+`read` tools, and a direct call to a hidden `write` tool is refused with the read-only message ([policy.md](policy.md)).
+Annotations are what Claude and ChatGPT use to decide what to auto-approve: read tools are `readOnlyHint: true`; write
+tools are `readOnlyHint: false`. None of them sends a request to LegendKeeper.
+
+| Tool                                                                                 | Access | Annotations (read-only / destructive / idempotent / open-world) |
+| ------------------------------------------------------------------------------------ | ------ | --------------------------------------------------------------- |
+| `bridge_info`, `list_projects`, `bridge_job_status`, `bridge_errors_recent`          | read   | true / false / true / false                                     |
+| `calendar_date`                                                                      | read   | true / false / true / false                                     |
+| `wiki_entity`, `wiki_read`, `wiki_search`, `wiki_as_of`, `wiki_impact`, `wiki_why`   | read   | true / false / true / false                                     |
+| `wiki_open_questions`, `wiki_findings`, `wiki_guide`, `wiki_story`                   | read   | true / false / true / false                                     |
+| `wiki_chapter_context`, `wiki_chapter_check`                                         | read   | true / false / true / false                                     |
+| `wiki_image`                                                                         | write  | false / false / false / **true**                                |
+| `wiki_merge`, `wiki_delete`                                                          | write  | false / **true** / false / false                                |
+| `wiki_revision`, `wiki_edit`, `wiki_set_facts`, `wiki_create`, `wiki_rename`         | write  | false / false / false / false                                   |
+| `wiki_rehome`, `wiki_revert`, `wiki_workstream`, `wiki_ask`, `wiki_ruling`           | write  | false / false / false / false                                   |
+| `wiki_story_create`, `wiki_chapter_plan`, `wiki_chapter_save`, `wiki_chapter_insert` | write  | false / false / false / false                                   |
+| `wiki_chapter_move`, `wiki_promote_from_chapter`, `wiki_sweep`, `wiki_collection`    | write  | false / false / false / false                                   |
+| `wiki_feedback`, `wiki_type`, `wiki_timeline`, `wiki_map`                            | write  | false / false / false / false                                   |
+
+`wiki_image` is open-world because an import may fetch an image from a public https address. A `read` profile sees the
+17 read tools.
+
+## The bridge's own tools
+
+**`bridge_info`** `{ project? }`: the bridge's version; `tools`, the tools version (`version`, the hash the budget line
+ends with; `build`; `tools`, how many this connection is shown; `lastFetched` and `lastFetchedIsCurrent`; `knows`: the
+bridge knows only the list this connection last fetched, shared by every chat on it; `newest`, the newest tools and
+options it is shown, with `newestStage`); the project; `legendKeeper` (`state: "frozen"`, `canWrite: false` and a note
+naming when the wiki became primary, the last full snapshot and, after OPS4, where its history went: `archive`) and
+`wiki` (`state`, `primary`, `canWrite` and a note); `uploads` (`maxBytes`, `urlSource`); the caller, profile, scope
+and `canWriteAs`. Since W7a.2 it no longer lists stopped jobs, automation codes or removed areas, and has no
+`readOnly`/`writes` block (`list_projects` says whether a project is read-only).
+
+**`list_projects`** `{}`: [above](#projects).
+
+**`bridge_job_status`** `{ jobId, wait_seconds?, project? }`: follows work that runs on after its call returned, now an
+image import's batch (`ib_…`, from `wiki_image import`): its status, progress and, once `done` is true, its result.
+`wait_seconds` (1 to 25) waits for it first; call again if `done` is false. Only your own work is visible; another
+connection's batch answers like one that does not exist (`JOB_NOT_FOUND`). A LegendKeeper-era job that went into the
+archive (OPS4) says where it went.
+
+**`bridge_errors_recent`** `{ grouped?, limit?, sinceMinutes?, project? }`: your own recent failed calls, from the
+tool-call log ([dashboard.md](dashboard.md#tool-calls-v2-e3)), newest first: grouped by tool and error code with a
+count and `lastAt` (the default), or one row each (`grouped: false`: `at`, `tool`, `code`, `durationMs`). `limit`
+defaults to 20 (at most 100). Only the calling connection's calls in the asked project are shown. For reporting a
+failure to the owner, never for retrying; a tool that misbehaves is reported with `wiki_feedback`.
+
+**`calendar_date`** `{ date? | minutes? (with endMinutes?, detail?) | kcy?, project? }` (W7a.2: on the wiki's calendar):
+reads, converts or orders a date with the world's calendar, the one the wiki holds and versions, through the same engine
+(`src/calendar`) as before, so the same dates give the same answers. It answers the form, shape and detail, the minutes
+(`start`, `end`), the Age (`era`: the calendar's abbreviation and name), KCY and its text, and the date's text
+(`formatted`, `tableFormatted`, `text`); a time after a day (“Azah 16th, 4A 640, 14:30”) adds `time`, `hour`,
+`minute` and `timeMinutes`. A date it cannot read is refused with exactly why. Agents order dates by their minutes, never
+by the months' names. Listed only with the wiki enabled; it reads nothing from LegendKeeper and costs nothing.
+
+## The wiki's read tools (W2a)
+
+Registered only while `WIKI_ENABLED` is on ([ADR 0105](adr/0105-w2a-structural-import-and-read-tools.md)); read scope,
+the same authentication as every other tool, and no LegendKeeper request (they read the wiki's own database). A project's
+wiki is the one named after it. During W2 the wiki is a shadow copy of LegendKeeper: read and compare, write nothing to
+it (W3a's write tools write only to the trial wiki, below). Every tool takes the optional `project`.
+
+| Tool                  | What it answers                                                                                                                                                                                                                                                                                                                                                                              |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `wiki_entity`         | An entity by uid, address or any name it has had (a former name labelled `foundBy`): type, names with dates, documents with scopes, facts as of a date (default the present), relationships, typed links, open questions.                                                                                                                                                                    |
+| `wiki_read`           | A document as annotated Markdown (anchors `<!-- b_… -->`, `[[Entity\|words]]`, `{{f_…\|value}}`, containers as quotes), paged at block boundaries (at most 40,000 characters; `nextBlock` to read on); a block larger than a page by ranges of rows (a table, `nextRow`) or characters (`nextChar`); one block, or a heading's section.                                                      |
+| `wiki_search`         | Full-text search: passages (block, document, entity) and facts, former names marked `formerly` (a retrospective one `retrospective`, with `inUseFrom`: W5a); stubs marked `stub` (W3b), and left out with `stubs: false`. W5a: `type` alone lists every entity of a type, paged (`after`).                                                                                                   |
+| `wiki_as_of`          | An entity at a date (default the present): each fact true, possibly (with the reason), unresolved or contested; names then; lives; relationships and phases.                                                                                                                                                                                                                                 |
+| `wiki_impact`         | What depends on an entity, fact or block, to a depth.                                                                                                                                                                                                                                                                                                                                        |
+| `wiki_why`            | Why a fact stands: rulings, sources, history (the import's revisions are by `importer`).                                                                                                                                                                                                                                                                                                     |
+| `wiki_open_questions` | The wiki's questions, paged: `state` open (the default, with the latest answers), answered or all; each answer with the ruling it became (W3b). W5b.3: each answer's `carryOut`; `state` to_carry_out, the answers not yet carried out, oldest first (`answeredBefore`); action `mark` (carried out with its revisions, or nothing to change with a reason).                                 |
+| `wiki_findings`       | W3b: the live checks' findings (lifespan, prose, deduction, identity_copy), open by default, by entity, kind or revision; paged. A finding closes when a later revision puts it right or the owner dismisses it. W5b.2: `same_event`, resolved as different events. W5b.3: an occasion (a day's events with a participant in common) is one finding; `group` lists pairs or occasions apart. |
+
+Errors: `WIKI_UNAVAILABLE` (the wiki is not open), `WIKI_NOT_IMPORTED` (no wiki for the project yet), `NOT_FOUND`,
+`INVALID` (a name that matches several entities lists them), `INVALID_DATE`.
+
+W3a gave every read tool a `wiki` argument (`live` or `trial`); W4f
+([ADR 0135](adr/0135-w4f-the-dashboard-and-reader-tidied-for-primary.md)) removed it from every tool: there is one wiki.
+
+## The wiki's write tools (W3a, W3b)
+
+Registered with the read tools ([ADR 0113](adr/0113-w3a-agents-write-the-wiki-through-revisions.md)); write scope, no
+LegendKeeper request. They write to the wiki, and are refused (`WIKI_SHADOW`) while it is a shadow of LegendKeeper
+(W4f: no `wiki` argument, no trial). W3b: with `WIKI_MODE=primary` the wiki takes writes
+([ADR 0114](adr/0114-w3b-live-checks-names-questions-and-the-switch-over.md)). The prose tools take `names`: each proper
+name in new prose linked (`entity`), made a stub (`stub`: a type) or marked `notEntity` with the reason. In a draft the
+tools return the local refs of what they create (`$archive-of-tides`), which later calls take by ref or by name. A change is a revision applied at once, or added to a draft with `revision`.
+Results are short (the revision, its changes in words, the uids it created) and end with the budget line. Authors are recorded as `mcp:<connection>/<profile>`.
+
+| Tool              | What it does                                                                                                                                                                                                                                                                                                            |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `wiki_revision`   | A draft revision: `open`, `add` (operations or annotated Markdown edits; each checked when added, its refs returned), `remove` and `replace` (by `index`), `preview` (in words, what depends on it, the uids apply makes, `housekeeping`; nothing kept), `apply`, `abandon`, `show` (a draft's operations in words).    |
+| `wiki_edit`       | A document edited as annotated Markdown: one block, a run, a section (`section`: its heading) or the whole document.                                                                                                                                                                                                    |
+| `wiki_set_facts`  | Facts of one entity set, changed or retracted (value, role, dates, canon).                                                                                                                                                                                                                                              |
+| `wiki_create`     | An entity of a type, with its name, facts and documents (Markdown without anchors).                                                                                                                                                                                                                                     |
+| `wiki_rename`     | An entity's new name from a date in the world (earlier names still find it), or a document's new name (`document`).                                                                                                                                                                                                     |
+| `wiki_rehome`     | A document moved to another entity (or a new one made in the same revision), keeping its uid; its facts move or stay.                                                                                                                                                                                                   |
+| `wiki_merge`      | One entity merged into another; the merged one redirects. Different types only with `allowTypeChange`. `as: "documents"` folds it in instead: its documents (under distinguishing titles) and their facts move, its names are not added.                                                                                |
+| `wiki_delete`     | W3b: an entity with no documents deleted; one still referred to needs `redirect` (references, links and questions go there).                                                                                                                                                                                            |
+| `wiki_revert`     | An applied revision reverted (a revert too); the result says what it restored. An overlap with a later edit becomes a question naming the later revision; `together` reverts both.                                                                                                                                      |
+| `wiki_workstream` | A workstream opened, a decision recorded, or shown; W5a: closed with a hand-off summary (it then takes no new revision) or reopened.                                                                                                                                                                                    |
+| `wiki_ask`        | A question for the owner (at most 200 characters; sides at most 80 each; context at most 300).                                                                                                                                                                                                                          |
+| `wiki_ruling`     | The owner's ruling in this conversation, in their words, with its scope.                                                                                                                                                                                                                                                |
+| `wiki_guide`      | The short wiki guide, by topic: finding, markdown, names, revisions, operations, structure, canon, findings, workstreams, enrichment (read scope; W4f: no `trial` topic).                                                                                                                                               |
+| `wiki_type`       | W4f: a type changed on the owner's ask only (`ownerWords`): `add_type`, `add_field`, `change_field`, `remove_field`, `change_type`; one revision, revertible exactly; `settles: "FB-…"` settles a schema request.                                                                                                       |
+| `wiki_map`        | W5c.2 (ADR 0143): maps as of a date, without geometry: `read`, `where`, `at`, `held`, `distance` (straight or along a path; travel in the world's days and hours at the owner's speeds); and a feature's `link`, `date` (period, certainty, meaning) and `rename`, each a revision. Drawing is the owner's and refused. |
+
+Errors: `WIKI_SHADOW`, `CONFLICT` (another change touched what the revision read;
+the message shows it now), `INVALID` (an unresolved or ambiguous mention lists the candidates), `NOT_FOUND`,
+`NOT_HOUSEKEEPING`, `REVISION_STATE`, `INVALID_DATE`. W3b: `NAMES_UNRESOLVED` (proper names the revision adds or
+changes still to resolve, with the candidates; W3b.2: names already in an edited block's words are not asked about, and
+are listed as `alsoUnlinked` on the result and the preview, never refused), `NEAR_DUPLICATE` (a new entity's name is nearly an existing one's, or one made earlier in the draft),
+`IN_USE` (an entity still referred to, or a ref a later operation uses), `NOT_A_FIELD` (a fold-in moving facts the
+target's type has no field for), `INTEGRITY` (a live check refused the revision). A revision applies with `findings`
+when the live checks found something; with none it is Verified. W3b.2: a rehome into a new entity (a split) returns
+`toLink`, the mentions of the entity it left whose words name the new one and the unlinked text naming it (the preview
+too); a preview's `dependsOnIt` counts typed links (`typedLinks`); `wiki_entity` resolves an exact name over names that
+only begin with it (those come back as `also`) and, on a folded, merged or deleted uid, says what became of it.
+
+W4f ([ADR 0135](adr/0135-w4f-the-dashboard-and-reader-tidied-for-primary.md)): `wiki_entity` returns a person's or
+life's `pronouns` as of the date (null: none recorded; the field `pronouns` is dated, on the life, recorded where the
+prose consistently uses them, never guessed), and its names in order, with `after` and `alsoKnownAs`. A revision's
+`order_names {entity, names: [earliest … latest]}` records names known in order without dates: the last not ended is
+current, earlier ones formerly, a name with neither a date nor a place "also known as"; an order the dates contradict is
+refused (`ORDER_CONTRADICTS`, naming both). `wiki_feedback`'s `status` may set the owner's statuses (fixed, not a
+defect, won't fix, `duplicate` with `of`) and `edit` changes an entry's title, kind, severity and items, both only with
+`ownerWords` (else `OWNER_WORDS_REQUIRED`), each recorded and undoable on the Feedback page. `wiki_guide`'s `types`
+topic takes `type` for one type in full.
+
+## The wiki's other tools (W4 to W5, FB-072)
+
+Registered with the write tools; each takes the optional `project`, sends nothing to LegendKeeper, and is described in
+full by its own description and by `wiki_guide` (the topic named).
+
+| Tool                        | What it does                                                                                                                                                                                           |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `wiki_story`                | Fiction (topic `fiction`): the stories and life maps by continuity, or one story as acts and chapter positions, each plan and chapter by document. Fiction is never canon evidence.                    |
+| `wiki_story_create`         | A story in a continuity: its Story Map and an Act Map per act, in one revision. A new continuity (an AU) only when the owner has said so.                                                              |
+| `wiki_chapter_plan`         | A chapter's plan (title, planned date, POV, Question Gate, status, questions for the owner); the chapter waits until the gate is closed.                                                               |
+| `wiki_chapter_save`         | A chapter saved as a revision of its document (a new number makes it; an existing chapter is revised in place); the tool writes the dateline.                                                          |
+| `wiki_chapter_insert`       | Room made for a chapter at a position: every later chapter and plan moves up by one, in one revision.                                                                                                  |
+| `wiki_chapter_move`         | A chapter (and its plan) moved to another position, renumbering those in between, in one revision.                                                                                                     |
+| `wiki_chapter_context`      | The smallest sufficient canon for drafting a chapter, as of its in-world date.                                                                                                                         |
+| `wiki_chapter_check`        | A saved chapter read against canon at its in-world date: people alive or not, ages, names, places.                                                                                                     |
+| `wiki_promote_from_chapter` | Only when the owner asked in the conversation: items of a chapter check made canon, as one revision of ordinary wiki writes.                                                                           |
+| `wiki_sweep`                | The nightly sweep (topic `nightly`): the next entities to review, a review recorded, the night's run.                                                                                                  |
+| `wiki_collection`           | The owner's curated lists and saved queries: read any time; made or changed only on the owner's ask.                                                                                                   |
+| `wiki_feedback`             | The feedback log of what the tools did wrong (topic `feedback`): report, list, read; statuses and edits only with `ownerWords`.                                                                        |
+| `wiki_timeline`             | Timelines: lanes for entities, a collection, a saved timeline or the whole wiki's dated events, over a span; saved timelines made and changed.                                                         |
+| `wiki_image`                | Images from the wiki's store, shown as image content (topic `art`); and `import`: images from `base64`, a public https `url`, a ChatGPT `file` or an `upload` after `prepare`, ZIPs included (FB-072). |
+
+## Settings
+
+| Variable                               | Default                                            | Meaning                                                                                                                                                                                                                                                                                                      |
+| -------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `REQUIRE_PROJECT_FOR_WRITES`           | `true`                                             | A write tool called without `project` is refused while the bridge serves more than one project (v2 A1)                                                                                                                                                                                                       |
+| `MCP_EXPOSE_PER_OP_TOOLS`              | `false`                                            | No effect since W7a.2 (the per-operation tools are withdrawn); retires with the engine (W7a.4, ADR 0145 decision 6)                                                                                                                                                                                          |
+| `MCP_RESULT_MAX_CHARS`                 | `40000`                                            | Results longer than this are stored and returned as a handle                                                                                                                                                                                                                                                 |
+| `UPLOAD_MAX_BYTES`                     | `10485760` (10 MB)                                 | Largest image a tool call accepts (`wiki_image import`'s `base64`, or the file at a `url`). The `/mcp` request body limit is sized from it (below)                                                                                                                                                           |
+| `UPLOAD_ALLOW_URL_SOURCE`              | `true`                                             | `false`: no `url` source; ChatGPT's `file` source has its own switch, the project setting `fileSourceEnabled` (CR-2026-11-R2, R2-45; ADR 0057 decision 7)                                                                                                                                                    |
+| `UPLOAD_FETCH_TIMEOUT_MS`              | `15000`                                            | Deadline for fetching an image from a URL                                                                                                                                                                                                                                                                    |
+| `UPLOAD_PUT_TIMEOUT_MS`                | `120000`                                           | Per-attempt deadline of the signed-URL PUT (5 s to 10 min), separate from the 30 s LegendKeeper request timeout                                                                                                                                                                                              |
+| `OUTBOUND_EXTRA_PORTS_ALLOWLIST`       | empty                                              | Exact `host:port` pairs, comma-separated, that the image fetch, its redirects, the PUT and the CIMD fetch may use besides 443 (v1.0.1). No wildcards; a malformed entry stops the bridge at start-up, naming the entry                                                                                       |
+| `IMAGE_MAX_PIXELS`                     | `100000000`                                        | v2 D3: most pixels an image may have, all frames together (sharp's `limitInputPixels`)                                                                                                                                                                                                                       |
+| `IMAGE_MAX_FRAMES`                     | `300`                                              | v2 D3: most frames of an animation                                                                                                                                                                                                                                                                           |
+| `IMAGE_CONVERT_TIMEOUT_MS`             | `60000`                                            | v2 D3: time limit of one conversion                                                                                                                                                                                                                                                                          |
+| `IMAGE_CONVERT_CONCURRENCY`            | `1`                                                | v2 D3: conversions at once (1 to 4)                                                                                                                                                                                                                                                                          |
+| `IMAGE_DATA_DIR`                       | `images/` next to `DB_PATH`                        | v2 D3: the private directory of the binary endpoint's temporary files (`upload-tmp/`) and the kept bytes (`kept-bytes/`)                                                                                                                                                                                     |
+| `IMAGE_UPLOAD_RATE_PER_PRINCIPAL`      | `1000`                                             | v2 D3: prepares, and accepted binary uploads, per connection per hour; since CR-2026-11-R2 (R2-41) also every image staged on the bridge's server, from any source (the owner's own are not counted). v3 F7c (ADR 0075): a runaway brake (was 30); an archive entry past it is held, a single upload refused |
+| `IMAGE_UPLOAD_RATE_PER_IP`             | `60`                                               | v2 D3: requests to `POST /uploads/*` per address per hour; since v3 F7c only those that fail authentication or are refused before it                                                                                                                                                                         |
+| `IMAGE_STAGED_MAX_BYTES`               | `5368709120`                                       | v3 F7c (ADR 0075): the staging capacity, the total size staged on the server; an archive entry past it is held, a single upload refused (`STAGING_FULL`)                                                                                                                                                     |
+| `IMAGE_ARCHIVE_MAX_ENTRIES`            | `300`                                              | v3 F7c: the most entries an image archive may hold; more refuses it whole                                                                                                                                                                                                                                    |
+| `IMAGE_ARCHIVE_MAX_UNCOMPRESSED_BYTES` | `2147483648`                                       | v3 F7c: the most an image archive may unpack to (and its largest file); more refuses it whole                                                                                                                                                                                                                |
+| `IMAGE_UPLOAD_BODY_TIMEOUT_MS`         | `120000`                                           | v2 D3: deadline for a whole binary upload body                                                                                                                                                                                                                                                               |
+| `IMAGE_UPLOAD_IDLE_TIMEOUT_MS`         | `15000`                                            | v2 D3: longest silence within a binary upload body                                                                                                                                                                                                                                                           |
+| `IMAGE_STAGING_REPORT_DAYS`            | `30`                                               | v2 D3: staged images older than this are reported on the dashboard (never removed)                                                                                                                                                                                                                           |
+| `ASSET_BYTES_RETENTION_DAYS`           | `90`                                               | v2 D3: how long the bytes kept before an asset delete are kept                                                                                                                                                                                                                                               |
+| `LK_ASSET_HOSTS`                       | `assets.legendkeeper.com,assets2.legendkeeper.com` | v2 D3: the hosts asset files are downloaded from (anonymous GET, no key): verification, kept bytes, snapshots. v2 E5.2: a download follows a redirect (at most 3, https only) only to a host on this list; a set list is used as it is, so add `assets2.legendkeeper.com` to it                              |
+
+**Request size (chunk 8).** A base64 image is a third larger than the image, inside a JSON-RPC envelope. The `/mcp`
+request body limit is therefore `max(4 MiB, ceil(UPLOAD_MAX_BYTES / 3) × 4 + 256 KiB)`: about 13.6 MiB for the default
+10 MiB. (Fastify's own 1 MiB `bodyLimit` does not apply to `/mcp`: the body is left for the MCP SDK, which enforces this
+limit, with a `413`, only after the bearer token has been checked.) An image over `UPLOAD_MAX_BYTES` that still fits the
+request is refused by the tool with `UPLOAD_TOO_LARGE`. URL sources are not limited by the request size.
+
+# Withdrawn: the LegendKeeper-era tools (W7a.2)
+
+W7a.2 ([ADR 0145](adr/0145-w7a-retiring-the-legendkeeper-era-code.md), decision 8 and its W7a.2 amendment) withdrew
+**120 tools** and the 89 optional `lk_op_<operationId>` tools. With the wiki primary (since W4b.2,
+[ADR 0121](adr/0121-w4b2-primary-and-nightly-sweeps.md)) agents were already shown none of them but sixteen; W7a.2
+removed their registrations, so no connection lists them in any mode. The wiki's own tools do their work now
+(`wiki_story` and the `wiki_chapter_*` tools for `arkona_chapter_*`, `wiki_image import` for the image uploads (FB-072,
+[ADR 0149](adr/0149-fb072-art-from-a-chatgpt-file-or-a-prepared-upload.md)), `wiki_as_of` for `arkona_as_of`,
+`wiki_search` and `wiki_read` for `search` and `read_document`, `wiki_findings` and `wiki_sweep` for the audits and
+the inconsistency sweeps). Their logic that the live checks have not carried over yet is ported in W7a.4.
+
+The withdrawn tools: `add_map_tab`, `archive_page`, `arkona_add_character_art`, `arkona_appraisal_fix`, `arkona_appraise_owner`, `arkona_as_of`, `arkona_as_of_coverage`, `arkona_brief`, `arkona_change_impact`, `arkona_chapter_check`, `arkona_chapter_context`, `arkona_chapter_insert`, `arkona_chapter_move`, `arkona_chapter_plan`, `arkona_chapter_save`, `arkona_character_brief`, `arkona_consistency`, `arkona_consistency_suggest`, `arkona_create_character`, `arkona_create_owner`, `arkona_create_relationship`, `arkona_create_territory`, `arkona_get_art`, `arkona_identity_reconcile`, `arkona_index_classify`, `arkona_name_check`, `arkona_promote_from_chapter`, `arkona_reference_types`, `arkona_rename`, `arkona_retag_apply`, `arkona_retag_audit`, `arkona_split_appraisal`, `arkona_split_owner`, `arkona_story_create`, `arkona_visual_hygiene`, `arkona_working_digest`, `audit_findings`, `bridge_archive_status`, `bridge_budget`, `bridge_estimate`, `bridge_job_cancel`, `bridge_job_resume`, `bridge_job_wait`, `bridge_journal_lookup`, `bridge_proposal_status`, `bridge_result_page`, `bridge_workstream`, `bridge_workstream_report`, `browse_asset_tree`, `browse_repository_tree`, `chronology_prose_fix`, `cleanup_apply`, `cleanup_context`, `cleanup_propose`, `cleanup_queue`, `create_bare_resource`, `create_character`, `create_document`, `create_index`, `create_many_resources`, `create_map_feature`, `create_resource`, `create_timeline_event`, `create_timeline_lane`, `delete_document`, `delete_map_feature`, `delete_resource`, `delete_timeline_event`, `get_bridge_guide`, `get_markdown_guide`, `get_resource`, `get_resources`, `inconsistency_decisions`, `inconsistency_declare_retired`, `inconsistency_mark_checked`, `inconsistency_prioritise`, `inconsistency_report`, `inconsistency_retired_candidates`, `inconsistency_subject_context`, `inconsistency_sweep_queue`, `legacy_date_set_kind`, `legacy_dates`, `list_assets`, `list_calendars`, `list_snapshots`, `list_tags`, `list_templates`, `lk_api_batch`, `lk_api_describe_operation`, `lk_api_list_operations`, `lk_api_paginate_all`, `lk_api_read`, `lk_api_write`, `lk_upload_image`, `move_resource`, `move_to_working`, `prepare_image_upload`, `promote_page`, `query_facts`, `read_document`, `read_infobox`, `restore_resource`, `restore_snapshot`, `search`, `set_facts`, `set_infobox_row`, `set_meter`, `snapshot_diff`, `sync_timeline_event`, `unarchive_page`, `undated_event_report`, `undated_event_resolve`, `undated_events`, `update_document`, `update_map_feature`, `update_resource`, `update_timeline_event`, `upload_image`, `upload_image_archive`, `write_page`.
+
+Everything below this heading is the reference as it stood before W7a.2, kept as history (and so that links to it
+still land). None of it describes the bridge as it is.
+
+## The agent guidance before W7a.2
 
 > LK-Bridge gives governed access to LegendKeeper projects (list_projects). Every tool takes an optional project; a write must name its project only when list_projects shows several.
 > FIRST call get_bridge_guide with section "How to decide", then read its section for your task before you do it; read get_markdown_guide before writing Markdown. Every result names its project and ends with that project’s budget line.
@@ -19,39 +291,6 @@ Source: `src/mcp/tools/`. Design notes: [ADR 0011](adr/0011-tool-layer.md). Auth
 >    Results are summaries (detail "full" opts in); oversized results come as handles for bridge_result_page.
 
 The text is `BRIDGE_INSTRUCTIONS` in `src/mcp/tools/index.ts`; a test checks it covers each point. Since v2 B2 it is short and points to the bridge guide ([bridge-guide.md](bridge-guide.md), served by `get_bridge_guide`); the detail that used to be here lives in the guide. Since v2 E3 ([ADR 0045](adr/0045-tool-review-and-the-tool-call-log.md)) it is the ten-line version of the guide: the guide first (its section "How to decide"), then the four rules that matter most. A test keeps it under 1,500 characters.
-
-## How results look
-
-Every result is one text block: compact JSON naming the project, then that project's budget footer on the last line.
-Since R4 B3 the footer ends with the tools version, `· tools 3f9a2c1b`: a hash of the tools the connection is shown
-(each one's name, title, description, input schema, annotations and `_meta`; src/mcp/tools-version.ts), so it moves
-when a deploy changes a tool, the connection's scope changes or a pack's tools are listed. When the connection's last
-`tools/list` gave it an older version (kept in the `mcp_tool_lists` table, migration 5110, so a list from before a
-deploy counts), the footer goes on: `· YOUR TOOL LIST IS OLDER (<its version>): ask the person to refresh this
-connector’s tools in their app (…)`, on every result until the connection lists its tools again; a client listening
-for it is also sent `notifications/tools/list_changed` once. A deploy that changes no tool leaves the version as it was.
-
-```
-{"project":"arkona","status":"succeeded","operationId":"getDocumentBlocks","result":{"id":"d1","version":"v3","blockCount":12,"outline":[…]},"requestIds":["lkb.r….1"]}
-budget (arkona): writes 87/120·min 2,410/3,000·h | all 241/300·min 5,102/6,000·h 48k/60k·d | project 9.8k/12k·h | queue P1:0 P2:14
-```
-
-A refused `project` argument (below) carries the default project's footer, since that is where a read would have gone.
-
-- **Summaries by default.** Lists become `{ count, hasMore, nextCursor, items }` with scalar fields only (ids, names, versions; nested values become counts). A block tree becomes `{ version, blockCount, outline[…], unsupportedBlockIds }`. Pass `detail: "full"` for whole payloads.
-- **Handles for big results.** A result over `MCP_RESULT_MAX_CHARS` (default 40,000 characters, far below Claude Code's 25,000-token cut-off) is stored as a job artefact (a succeeded one-step job) and comes back as `{ "status": "stored", "handle": "art_…", "preview": … }`. Page it with `bridge_result_page`.
-- **Typed errors.** A failure is `{ "error": { "code", "message", … } }` with `isError: true`. Codes include `WRONG_TOOL_FOR_OPERATION`, `UNKNOWN_OPERATION`, `INVALID_PARAMS`, `VERSION_CONFLICT` (with `currentVersion`), `UNSUPPORTED_BLOCK_LOSS` (with `blockIds`), `CASCADE_CONFIRM_REQUIRED`, `READ_ONLY`, `MEMBER_ADMIN_DISABLED`, `POLICY_DENIED`, `BUDGET_EXHAUSTED` (with `retryAt`), `LK_ERROR` (with `lkCode`, `status`, `requestId`), the project codes `UNKNOWN_PROJECT`, `PROJECT_REQUIRED` and `PROJECT_UNAVAILABLE` (each with `registered`, the project names), and the upload codes below.
-- **Not errors:** `queued`, `waiting_budget` and `proposal_captured` mean the write is accepted or waiting. Never retry it; follow it with `bridge_job_status`.
-- **At scope `write` (v3 F3.4, [ADR 0055](adr/0055-write-scope-review-revert-rails.md); v3 F12,
-  [ADR 0081](adr/0081-v3-f12-direct-writes-review-safety-net.md)).** Writes run at once and the owner reviews them
-  afterwards (the dashboard's Review page, with Revert), **canon and lifecycle changes included** (`promote_page`,
-  `archive_page`, `unarchive_page`, `move_to_working`, CANON and Continuity Type, deleting or renaming Authoritative
-  pages), as are deletes (a copy is kept first), `restore_snapshot`, `restore_resource` and every pack tool. The guards
-  allow or refuse; they never turn a write into a proposal. The per-profile safety rails (and their `proposedBecause`)
-  and the packs' per-tool "always propose" switches were removed in F12. A proposal comes only from a connection at
-  scope `propose` (every write: `proposal_captured`, never resubmit it, follow it with `bridge_proposal_status`) or from
-  the owner's automation for a code at Propose. A chronology change that only adds a link is direct at scope `write`
-  too (ADR 0081 amendment 1: on the Review page, whose Revert takes the link off).
 
 ## How the tools are described (v2 E3)
 
@@ -95,25 +334,7 @@ page ([dashboard.md](dashboard.md#tool-calls-v2-e3)).
 cascade delete (ask first), canonical approval (only the owner; never retry), an unknown job or project. `POLICY_DENIED` says
 to use the tool the message names, once, and not to try another route. Codes and which calls are refused are unchanged.
 
-## Projects
-
-The bridge serves the projects listed in `LK_PROJECTS` (one key each; [projects.md](projects.md)); agents see one world, Arkona (the test world is a sandbox kept in the background). Every tool takes an optional **`project`**: a project name (any case) or its LegendKeeper id.
-
-- **Unknown project:** refused with `UNKNOWN_PROJECT` and `registered`, the names you may use. Nothing is sent or recorded. **One world (P1, [ADR 0095](adr/0095-p1-test-world-background-sandbox.md)):** the owner's test world is a sandbox kept in the background, so it is not in `registered`, and asking for it (by name or id) is refused exactly as a project that does not exist. Only while the owner has temporarily made it visible to agents is it listed and usable.
-- **Reads without `project`** use the default project (`LK_DEFAULT_PROJECT`).
-- **Writes without `project`** are refused with `PROJECT_REQUIRED` while more than one project is visible to agents (`list_projects` shows `writesNeedProject: true`; `REQUIRE_PROJECT_FOR_WRITES=true`, the default), so a forgotten argument can never land in the wrong project. With one visible project (Arkona alone, the usual case), or with the setting off, they go to the default project, so `project` is optional. This covers every write tool (`lk_api_write`, `lk_api_batch`, `lk_upload_image`, `bridge_job_cancel` and the write `lk_op_*` tools), and writes at scope `propose` too.
-- **A project that is not served now** (its key was refused, it belongs to another project than the one stored, or LegendKeeper could not be reached at start-up) is refused with `PROJECT_UNAVAILABLE` and the reason. The other projects carry on.
-- **Each project has its own budget.** The footer names the project: `budget (arkona): …`. Exhausting one project's tier never slows another (the writer pool, `WRITERS_MAX`, is shared, with turns across projects).
-- **Records belong to a project.** Jobs, stored results, errors, journal entries and proposals are those of the asked project only: a job id of another project answers like one that does not exist.
-
-**`list_projects`** `{}`: the projects an agent may use: `name` (pass it as `project`), LegendKeeper `id`, `displayName`, `default`, `readOnly`, `available` (with `reason` when not), and `writesNeedProject`. Never a key. A sandbox project (the test world) is omitted unless the owner has made it visible to agents, and the list never says whether a project is a sandbox.
-
-```json
-{"project":"arkona","count":1,"default":"arkona","writesNeedProject":false,"projects":[{"name":"arkona","id":"lkp_…","displayName":"Arkona","default":true,"readOnly":false,"available":true}]}
-budget (arkona): writes 0/120·min …
-```
-
-## Tool reference
+## The tool reference before W7a.2
 
 `access` (`read` or `write`) is what the policy layer filters on: a connection whose profile has scope `read` sees only `read` tools, and a direct call to a hidden `write` tool is refused with the read-only message; the engine's policy gate refuses the write in any case ([policy.md](policy.md)). Annotations are what Claude and ChatGPT use to decide what to auto-approve: read tools are `readOnlyHint: true`; write tools are `readOnlyHint: false`.
 
@@ -3622,80 +3843,6 @@ Bailu's set a removal resting only on "rewrite" is refused (`IN_WORLD_CONTEXT`).
 `stale-page-names`): a page's text cites another page by a former title. "Apply fix" replaces it with the current title
 (the prose-fix job: live read, If-Match, read-back).
 
-## The wiki's read tools (W2a)
-
-Registered only while `WIKI_ENABLED` is on ([ADR 0105](adr/0105-w2a-structural-import-and-read-tools.md)); read scope,
-the same authentication as every other tool, and no LegendKeeper request (they read the wiki's own database). A project's
-wiki is the one named after it. During W2 the wiki is a shadow copy of LegendKeeper: read and compare, write nothing to
-it (W3a's write tools write only to the trial wiki, below). Every tool takes the optional `project`.
-
-| Tool                  | What it answers                                                                                                                                                                                                                                                                                                                                                                              |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `wiki_entity`         | An entity by uid, address or any name it has had (a former name labelled `foundBy`): type, names with dates, documents with scopes, facts as of a date (default the present), relationships, typed links, open questions.                                                                                                                                                                    |
-| `wiki_read`           | A document as annotated Markdown (anchors `<!-- b_… -->`, `[[Entity\|words]]`, `{{f_…\|value}}`, containers as quotes), paged at block boundaries (at most 40,000 characters; `nextBlock` to read on); a block larger than a page by ranges of rows (a table, `nextRow`) or characters (`nextChar`); one block, or a heading's section.                                                      |
-| `wiki_search`         | Full-text search: passages (block, document, entity) and facts, former names marked `formerly` (a retrospective one `retrospective`, with `inUseFrom`: W5a); stubs marked `stub` (W3b), and left out with `stubs: false`. W5a: `type` alone lists every entity of a type, paged (`after`).                                                                                                   |
-| `wiki_as_of`          | An entity at a date (default the present): each fact true, possibly (with the reason), unresolved or contested; names then; lives; relationships and phases.                                                                                                                                                                                                                                 |
-| `wiki_impact`         | What depends on an entity, fact or block, to a depth.                                                                                                                                                                                                                                                                                                                                        |
-| `wiki_why`            | Why a fact stands: rulings, sources, history (the import's revisions are by `importer`).                                                                                                                                                                                                                                                                                                     |
-| `wiki_open_questions` | The wiki's questions, paged: `state` open (the default, with the latest answers), answered or all; each answer with the ruling it became (W3b). W5b.3: each answer's `carryOut`; `state` to_carry_out, the answers not yet carried out, oldest first (`answeredBefore`); action `mark` (carried out with its revisions, or nothing to change with a reason).                                 |
-| `wiki_findings`       | W3b: the live checks' findings (lifespan, prose, deduction, identity_copy), open by default, by entity, kind or revision; paged. A finding closes when a later revision puts it right or the owner dismisses it. W5b.2: `same_event`, resolved as different events. W5b.3: an occasion (a day's events with a participant in common) is one finding; `group` lists pairs or occasions apart. |
-
-Errors: `WIKI_UNAVAILABLE` (the wiki is not open), `WIKI_NOT_IMPORTED` (no wiki for the project yet), `NOT_FOUND`,
-`INVALID` (a name that matches several entities lists them), `INVALID_DATE`.
-
-W3a gave every read tool a `wiki` argument (`live` or `trial`); W4f
-([ADR 0135](adr/0135-w4f-the-dashboard-and-reader-tidied-for-primary.md)) removed it from every tool: there is one wiki.
-
-## The wiki's write tools (W3a, W3b)
-
-Registered with the read tools ([ADR 0113](adr/0113-w3a-agents-write-the-wiki-through-revisions.md)); write scope, no
-LegendKeeper request. They write to the wiki, and are refused (`WIKI_SHADOW`) while it is a shadow of LegendKeeper
-(W4f: no `wiki` argument, no trial). W3b: with `WIKI_MODE=primary` the wiki takes writes
-([ADR 0114](adr/0114-w3b-live-checks-names-questions-and-the-switch-over.md)). The prose tools take `names`: each proper
-name in new prose linked (`entity`), made a stub (`stub`: a type) or marked `notEntity` with the reason. In a draft the
-tools return the local refs of what they create (`$archive-of-tides`), which later calls take by ref or by name. A change is a revision applied at once, or added to a draft with `revision`.
-Results are short (the revision, its changes in words, the uids it created) and end with the budget line. Authors are recorded as `mcp:<connection>/<profile>`.
-
-| Tool              | What it does                                                                                                                                                                                                                                                                                                            |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `wiki_revision`   | A draft revision: `open`, `add` (operations or annotated Markdown edits; each checked when added, its refs returned), `remove` and `replace` (by `index`), `preview` (in words, what depends on it, the uids apply makes, `housekeeping`; nothing kept), `apply`, `abandon`, `show` (a draft's operations in words).    |
-| `wiki_edit`       | A document edited as annotated Markdown: one block, a run, a section (`section`: its heading) or the whole document.                                                                                                                                                                                                    |
-| `wiki_set_facts`  | Facts of one entity set, changed or retracted (value, role, dates, canon).                                                                                                                                                                                                                                              |
-| `wiki_create`     | An entity of a type, with its name, facts and documents (Markdown without anchors).                                                                                                                                                                                                                                     |
-| `wiki_rename`     | An entity's new name from a date in the world (earlier names still find it), or a document's new name (`document`).                                                                                                                                                                                                     |
-| `wiki_rehome`     | A document moved to another entity (or a new one made in the same revision), keeping its uid; its facts move or stay.                                                                                                                                                                                                   |
-| `wiki_merge`      | One entity merged into another; the merged one redirects. Different types only with `allowTypeChange`. `as: "documents"` folds it in instead: its documents (under distinguishing titles) and their facts move, its names are not added.                                                                                |
-| `wiki_delete`     | W3b: an entity with no documents deleted; one still referred to needs `redirect` (references, links and questions go there).                                                                                                                                                                                            |
-| `wiki_revert`     | An applied revision reverted (a revert too); the result says what it restored. An overlap with a later edit becomes a question naming the later revision; `together` reverts both.                                                                                                                                      |
-| `wiki_workstream` | A workstream opened, a decision recorded, or shown; W5a: closed with a hand-off summary (it then takes no new revision) or reopened.                                                                                                                                                                                    |
-| `wiki_ask`        | A question for the owner (at most 200 characters; sides at most 80 each; context at most 300).                                                                                                                                                                                                                          |
-| `wiki_ruling`     | The owner's ruling in this conversation, in their words, with its scope.                                                                                                                                                                                                                                                |
-| `wiki_guide`      | The short wiki guide, by topic: finding, markdown, names, revisions, operations, structure, canon, findings, workstreams, enrichment (read scope; W4f: no `trial` topic).                                                                                                                                               |
-| `wiki_type`       | W4f: a type changed on the owner's ask only (`ownerWords`): `add_type`, `add_field`, `change_field`, `remove_field`, `change_type`; one revision, revertible exactly; `settles: "FB-…"` settles a schema request.                                                                                                       |
-| `wiki_map`        | W5c.2 (ADR 0143): maps as of a date, without geometry: `read`, `where`, `at`, `held`, `distance` (straight or along a path; travel in the world's days and hours at the owner's speeds); and a feature's `link`, `date` (period, certainty, meaning) and `rename`, each a revision. Drawing is the owner's and refused. |
-
-Errors: `WIKI_SHADOW`, `CONFLICT` (another change touched what the revision read;
-the message shows it now), `INVALID` (an unresolved or ambiguous mention lists the candidates), `NOT_FOUND`,
-`NOT_HOUSEKEEPING`, `REVISION_STATE`, `INVALID_DATE`. W3b: `NAMES_UNRESOLVED` (proper names the revision adds or
-changes still to resolve, with the candidates; W3b.2: names already in an edited block's words are not asked about, and
-are listed as `alsoUnlinked` on the result and the preview, never refused), `NEAR_DUPLICATE` (a new entity's name is nearly an existing one's, or one made earlier in the draft),
-`IN_USE` (an entity still referred to, or a ref a later operation uses), `NOT_A_FIELD` (a fold-in moving facts the
-target's type has no field for), `INTEGRITY` (a live check refused the revision). A revision applies with `findings`
-when the live checks found something; with none it is Verified. W3b.2: a rehome into a new entity (a split) returns
-`toLink`, the mentions of the entity it left whose words name the new one and the unlinked text naming it (the preview
-too); a preview's `dependsOnIt` counts typed links (`typedLinks`); `wiki_entity` resolves an exact name over names that
-only begin with it (those come back as `also`) and, on a folded, merged or deleted uid, says what became of it.
-
-W4f ([ADR 0135](adr/0135-w4f-the-dashboard-and-reader-tidied-for-primary.md)): `wiki_entity` returns a person's or
-life's `pronouns` as of the date (null: none recorded; the field `pronouns` is dated, on the life, recorded where the
-prose consistently uses them, never guessed), and its names in order, with `after` and `alsoKnownAs`. A revision's
-`order_names {entity, names: [earliest … latest]}` records names known in order without dates: the last not ended is
-current, earlier ones formerly, a name with neither a date nor a place "also known as"; an order the dates contradict is
-refused (`ORDER_CONTRADICTS`, naming both). `wiki_feedback`'s `status` may set the owner's statuses (fixed, not a
-defect, won't fix, `duplicate` with `of`) and `edit` changes an entry's title, kind, severity and items, both only with
-`ownerWords` (else `OWNER_WORDS_REQUIRED`), each recorded and undoable on the Feedback page. `wiki_guide`'s `types`
-topic takes `type` for one type in full.
-
 ## Image upload (v1: `lk_upload_image`)
 
 `lk_upload_image` runs one `upload_image` job of three steps (it needs scope `write`: uploads are not proposable in v1, so at `propose` it, and raw `createImageUpload` / `createImageAsset` calls, are refused before anything is sent; v2 D3's `upload_image` stages instead):
@@ -3722,43 +3869,7 @@ Network rules for both the URL fetch and the PUT (the address policy of chunk 4,
 
 Codes: `UPLOAD_SOURCE_INVALID`, `UPLOAD_TOO_LARGE`, `UPLOAD_NOT_AN_IMAGE`, `UPLOAD_URL_SOURCE_DISABLED`, `UPLOAD_URL_REFUSED`, `UPLOAD_URL_FAILED` (before any job), and in the job `UPLOAD_TARGET_REFUSED`, `UPLOAD_URL_EXPIRED`, `UPLOAD_BYTES_DISCARDED`.
 
-## Settings
-
-| Variable                               | Default                                            | Meaning                                                                                                                                                                                                                                                                                                      |
-| -------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `REQUIRE_PROJECT_FOR_WRITES`           | `true`                                             | A write tool called without `project` is refused while the bridge serves more than one project (v2 A1)                                                                                                                                                                                                       |
-| `MCP_EXPOSE_PER_OP_TOOLS`              | `false`                                            | Also register `lk_op_<operationId>` for all 89 operations                                                                                                                                                                                                                                                    |
-| `MCP_RESULT_MAX_CHARS`                 | `40000`                                            | Results longer than this are stored and returned as a handle                                                                                                                                                                                                                                                 |
-| `UPLOAD_MAX_BYTES`                     | `10485760` (10 MB)                                 | Largest image `lk_upload_image` accepts. The `/mcp` request body limit is sized from it (below)                                                                                                                                                                                                              |
-| `UPLOAD_ALLOW_URL_SOURCE`              | `true`                                             | `false`: no `url` source; ChatGPT's `file` source has its own switch, the project setting `fileSourceEnabled` (CR-2026-11-R2, R2-45; ADR 0057 decision 7)                                                                                                                                                    |
-| `UPLOAD_FETCH_TIMEOUT_MS`              | `15000`                                            | Deadline for fetching an image from a URL                                                                                                                                                                                                                                                                    |
-| `UPLOAD_PUT_TIMEOUT_MS`                | `120000`                                           | Per-attempt deadline of the signed-URL PUT (5 s to 10 min), separate from the 30 s LegendKeeper request timeout                                                                                                                                                                                              |
-| `OUTBOUND_EXTRA_PORTS_ALLOWLIST`       | empty                                              | Exact `host:port` pairs, comma-separated, that the image fetch, its redirects, the PUT and the CIMD fetch may use besides 443 (v1.0.1). No wildcards; a malformed entry stops the bridge at start-up, naming the entry                                                                                       |
-| `IMAGE_MAX_PIXELS`                     | `100000000`                                        | v2 D3: most pixels an image may have, all frames together (sharp's `limitInputPixels`)                                                                                                                                                                                                                       |
-| `IMAGE_MAX_FRAMES`                     | `300`                                              | v2 D3: most frames of an animation                                                                                                                                                                                                                                                                           |
-| `IMAGE_CONVERT_TIMEOUT_MS`             | `60000`                                            | v2 D3: time limit of one conversion                                                                                                                                                                                                                                                                          |
-| `IMAGE_CONVERT_CONCURRENCY`            | `1`                                                | v2 D3: conversions at once (1 to 4)                                                                                                                                                                                                                                                                          |
-| `IMAGE_DATA_DIR`                       | `images/` next to `DB_PATH`                        | v2 D3: the private directory of the binary endpoint's temporary files (`upload-tmp/`) and the kept bytes (`kept-bytes/`)                                                                                                                                                                                     |
-| `IMAGE_UPLOAD_RATE_PER_PRINCIPAL`      | `1000`                                             | v2 D3: prepares, and accepted binary uploads, per connection per hour; since CR-2026-11-R2 (R2-41) also every image staged on the bridge's server, from any source (the owner's own are not counted). v3 F7c (ADR 0075): a runaway brake (was 30); an archive entry past it is held, a single upload refused |
-| `IMAGE_UPLOAD_RATE_PER_IP`             | `60`                                               | v2 D3: requests to `POST /uploads/*` per address per hour; since v3 F7c only those that fail authentication or are refused before it                                                                                                                                                                         |
-| `IMAGE_STAGED_MAX_BYTES`               | `5368709120`                                       | v3 F7c (ADR 0075): the staging capacity, the total size staged on the server; an archive entry past it is held, a single upload refused (`STAGING_FULL`)                                                                                                                                                     |
-| `IMAGE_ARCHIVE_MAX_ENTRIES`            | `300`                                              | v3 F7c: the most entries an image archive may hold; more refuses it whole                                                                                                                                                                                                                                    |
-| `IMAGE_ARCHIVE_MAX_UNCOMPRESSED_BYTES` | `2147483648`                                       | v3 F7c: the most an image archive may unpack to (and its largest file); more refuses it whole                                                                                                                                                                                                                |
-| `IMAGE_UPLOAD_BODY_TIMEOUT_MS`         | `120000`                                           | v2 D3: deadline for a whole binary upload body                                                                                                                                                                                                                                                               |
-| `IMAGE_UPLOAD_IDLE_TIMEOUT_MS`         | `15000`                                            | v2 D3: longest silence within a binary upload body                                                                                                                                                                                                                                                           |
-| `IMAGE_STAGING_REPORT_DAYS`            | `30`                                               | v2 D3: staged images older than this are reported on the dashboard (never removed)                                                                                                                                                                                                                           |
-| `ASSET_BYTES_RETENTION_DAYS`           | `90`                                               | v2 D3: how long the bytes kept before an asset delete are kept                                                                                                                                                                                                                                               |
-| `LK_ASSET_HOSTS`                       | `assets.legendkeeper.com,assets2.legendkeeper.com` | v2 D3: the hosts asset files are downloaded from (anonymous GET, no key): verification, kept bytes, snapshots. v2 E5.2: a download follows a redirect (at most 3, https only) only to a host on this list; a set list is used as it is, so add `assets2.legendkeeper.com` to it                              |
-
-The governor's per-attempt timeout (30 s) also bounds the PUT.
-
-**Request size (chunk 8).** A base64 image is a third larger than the image, inside a JSON-RPC envelope. The `/mcp`
-request body limit is therefore `max(4 MiB, ceil(UPLOAD_MAX_BYTES / 3) × 4 + 256 KiB)`: about 13.6 MiB for the default
-10 MiB. (Fastify's own 1 MiB `bodyLimit` does not apply to `/mcp`: the body is left for the MCP SDK, which enforces this
-limit, with a `413`, only after the bearer token has been checked.) An image over `UPLOAD_MAX_BYTES` that still fits the
-request is refused by the tool with `UPLOAD_TOO_LARGE`. URL sources are not limited by the request size.
-
-### Undated events
+## Undated events
 
 `undated_events` reads the current snapshot queue. Filter by page id, kind or `decided`. Each item includes its key, exact sentence, location, nearby dated mentions, related chronology rows and decision. Use `nextOffset` for an unchanged list. Pass `nextAfterId` as `afterId` to continue after deciding items with `decided: false`.
 

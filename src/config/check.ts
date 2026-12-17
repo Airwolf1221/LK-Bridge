@@ -17,6 +17,7 @@ import { loadAuthConfig } from './auth.js';
 import { loadConfig, projectsFrom } from './index.js';
 import { loadMaintenanceConfig } from './maintenance.js';
 import { loadPolicyConfig } from './policy.js';
+import { retiredEnvWarnings } from './retired.js';
 import { loadToolsConfig } from './tools.js';
 
 /** Every loader `src/server.ts` runs before it builds anything. */
@@ -89,6 +90,8 @@ export function checkConfig(env: NodeJS.ProcessEnv): CheckResult {
   }
   const projects = projectsFrom(env);
   warnings.push(...projects.warnings);
+  // W7a.2 (ADR 0145): a retired setting still set is a warning, never an issue.
+  warnings.push(...retiredEnvWarnings(env));
   // OPS2: the bridge only warns about its master key (a bad one must never stop it from starting, ADR 0028); an edit
   // that would make it unusable is still caught here, before a deploy or env-sync keeps it.
   const master = (env.SECRETS_MASTER_KEY ?? '').trim();

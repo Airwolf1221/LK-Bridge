@@ -1,7 +1,7 @@
 /**
  * C1.1 (ADR 0099): the dashboard is never a dead end. No owner-facing string in the dashboard's pages, or in the
- * modules the owner's Fix, Accept and Edit and apply run through, tells the owner to do it "by hand"; the dashboard's
- * pages for these items name no agent tool. Comments are not checked (they speak to developers).
+ * modules the owner's Fix, Accept and Edit and apply run through, tells the owner to do it "by hand". (W7a.2 removed
+ * the pages that were checked to name no agent tool.) Comments are not checked (they speak to developers).
  */
 import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
@@ -57,12 +57,7 @@ const OWNER_PATHS = [
   'src/consistency/fix.ts',
   'src/chronology/prose-fix.ts',
   'src/chronology/prose-runner.ts',
-  'src/admin/routes/cleanup.ts',
-  'src/admin/routes/inconsistencies.ts',
 ];
-
-const TOOL_NAMES =
-  /\b(?:cleanup_(?:apply|propose|context|queue)|inconsistency_[a-z_]+|chronology_prose_fix|legacy_date_set_kind|write_page|update_document|read_document|set_facts|lk_api_[a-z]+)\b/u;
 
 describe('the dashboard is never a dead end', () => {
   it('no dashboard page tells the owner to do it “by hand”', () => {
@@ -73,17 +68,9 @@ describe('the dashboard is never a dead end', () => {
     expect(hits(OWNER_PATHS, /by hand/iu)).toEqual([]);
   });
 
-  it('the pages for clean-up, inconsistencies, legacy dates, prose dates and Edit and apply name no agent tool', () => {
-    const pages = [
-      'ui/src/pages/cleanup.tsx',
-      'ui/src/pages/inconsistencies.tsx',
-      'ui/src/pages/edit-apply.tsx',
-      'ui/src/pages/chronology-prose.tsx',
-      'ui/src/pages/chronology.tsx',
-      'ui/src/pages/consistency-pick.tsx',
-    ];
-    expect(hits(pages, TOOL_NAMES)).toEqual([]);
-  });
+  // W7a.2 (ADR 0145) removed the pages for clean-up, inconsistencies, legacy and prose dates and Edit and apply, and
+  // their routes, so the check that those pages named no agent tool went with them (Proposals and Tool calls still name
+  // write_page and set_facts: they show the history of calls made before).
 
   it('NOT_ONE_PIECE is gone: no planner refuses a span split by formatting', () => {
     const src = readdirSync(new URL('src/', root), { recursive: true })
