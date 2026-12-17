@@ -76,7 +76,9 @@ export type WikiErrorCode =
   /** W4g (ADR 0136, FB-044): a fact named for a change that is not the named entity's (nor its person's or lives'). */
   | 'FACT_NOT_OF_ENTITY'
   /** W4g (ADR 0136, FB-047): Markdown that would store a mention inside a mention's words, or two that overlap. */
-  | 'MENTION_NESTED';
+  | 'MENTION_NESTED'
+  /** W4g.2 (ADR 0137, FB-053): a write asked of a connection that may only read. */
+  | 'READ_ONLY';
 
 export class WikiError extends Error {
   constructor(

@@ -827,7 +827,12 @@ export function saveFacts(svc: WikiService, slug: string, input: SaveFactsInput)
 // ---------------------------------------------------------------------------------------------- renaming
 
 export const renameSchema = z
-  .object({ entity: z.string().min(1).max(300), name: z.string().min(1).max(300), from: dateInputSchema })
+  .object({
+    entity: z.string().min(1).max(300),
+    name: z.string().min(1).max(300),
+    /** W4g.2 (FB-055): not for an image (its name is an undated catalogue title). */
+    from: dateInputSchema.optional(),
+  })
   .strict();
 
 /** A new name from a date: the name in use ends there; nothing earlier is rewritten. */
@@ -839,6 +844,17 @@ export function renameEntity(
   const e = entityIn(svc, slug, input.entity);
   const name = input.name.trim();
   if (!name) throw new WikiError('INVALID', 'Give the new name.');
+  if (e.type_key === 'image') {
+    const r = applyOwner(
+      svc,
+      slug,
+      [{ op: 'rename_entity', entity: e.uid, name }],
+      {},
+      `Retitled ${e.display_name} “${name}” (an image’s title is undated)`,
+    );
+    return { revision: r.revision, made: [], findings: findingsOf(r), message: saidSaved(r) };
+  }
+  if (!input.from) throw new WikiError('INVALID', 'Give the date the new name begins.');
   const from = readDateInput(svc, slug, input.from);
   const r = applyOwner(
     svc,

@@ -356,7 +356,12 @@ function Names({ page }: { page: EntityPageData }) {
               </li>
             ))}
           </ul>
-          <AddName entity={page.uid} name={page.name.name} possessive={p.possessive} />
+          <AddName
+            entity={page.uid}
+            name={page.name.name}
+            possessive={p.possessive}
+            undated={page.type === 'image'}
+          />
         </>
       )}
     </div>

@@ -1602,6 +1602,8 @@ export interface NameChoice {
   readonly name: string;
   readonly entity?: string;
   readonly notEntity?: string;
+  /** W4g.2 (FB-052): the blocks (uids) this choice links the name in; absent, every block the revision changed. */
+  readonly blocks?: readonly string[];
 }
 
 /** W3b.2: an edited block's names that were there before and are still not linked: information, never refused. */
@@ -1639,7 +1641,7 @@ export function namesPhase(
   store: WikiStore,
   wikiId: number,
   changed: readonly Changed[],
-  choices: ReadonlyMap<string, NameChoice>,
+  choices: ReadonlyMap<string, readonly NameChoice[]>,
   stubs: ReadonlyMap<string, string>,
   rewrite: (blockId: number, content: BlockContent) => void,
   dict = new NameDictionary(store.db, wikiId),
@@ -1650,9 +1652,14 @@ export function namesPhase(
   // W4d.2: a name is the same written with its possessive or without (“Tarihm's Honour”, “Tarihm Honour”).
   const decided = (h: NameHit) =>
     !!decidedRow.get(wikiId, h.norm) || !!decidedRow.get(wikiId, bareName(h.name));
-  const bareChoices = new Map([...choices].map(([k, v]) => [bareName(v.name || k), v] as const));
+  const bareChoices = new Map([...choices].map(([k, v]) => [bareName(v[0]?.name || k), v] as const));
   const bareStubs = new Map([...stubs].map(([k, v]) => [bareName(k), v] as const));
-  const choiceOf = (h: NameHit) => choices.get(h.norm) ?? bareChoices.get(bareName(h.name));
+  // W4g.2 (FB-052): a choice given with blocks links the name in those blocks only (one name may mean two entities:
+  // Shenxia the place in one block, the polity in another); a choice without blocks, in every changed block.
+  const choiceOf = (h: NameHit, block: string) => {
+    const list = choices.get(h.norm) ?? bareChoices.get(bareName(h.name)) ?? [];
+    return list.find((c) => c.blocks?.includes(block)) ?? list.find((c) => !c.blocks);
+  };
   const stubOf = (h: NameHit) => stubs.get(h.norm) ?? bareStubs.get(bareName(h.name));
   const ctx = contextOf(
     store,
@@ -1680,7 +1687,7 @@ export function namesPhase(
     const links = new Map<string, { entity: string; hit: NameHit }>();
     const also: string[] = [];
     for (const h of hits) {
-      const choice = choiceOf(h);
+      const choice = choiceOf(h, b.uid);
       if (choice?.notEntity !== undefined || decided(h)) continue;
       const target = choice?.entity ?? stubOf(h);
       if (target) {

@@ -498,3 +498,46 @@ export function normalRun(run: readonly Inline[]): Inline[] {
 
 /** A block in its normal form (every run normalised). */
 export const normalContent = (c: BlockContent): BlockContent => mapRuns(c, normalRun);
+
+// ------------------------------------------------------------------------------------- anchor text (FB-051)
+
+/**
+ * W4g.2 (ADR 0137, FB-051): a block anchor (`<!-- b_… -->`, or `<!-- new … -->`) written into a block's words rather
+ * than on its own line. Anchor text is never canon: it is refused when written and removed where it was stored.
+ */
+const ANCHOR_TEXT_RE = /([ \t]*)<!--\s*(?:b_[0-9a-hjkmnp-tv-z]{16}|new\b)[^]*?-->([ \t]*)/g;
+
+/** The first anchor written into a block's words (code blocks aside: they show text as written), with its context. */
+export function anchorTextIn(c: BlockContent): string | null {
+  for (const run of runsOf(c)) {
+    if (c.type === 'code') break;
+    const s = runText(run);
+    ANCHOR_TEXT_RE.lastIndex = 0;
+    const m = ANCHOR_TEXT_RE.exec(s);
+    if (m) {
+      const from = Math.max(0, m.index - 30);
+      const to = Math.min(s.length, m.index + m[0].length + 30);
+      return `${from > 0 ? '…' : ''}${s.slice(from, to)}${to < s.length ? '…' : ''}`
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
+  }
+  return null;
+}
+
+/** A block with the anchors written into its words taken out (a space kept where one stood on each side). */
+export function withoutAnchorText(c: BlockContent): BlockContent {
+  return mapRuns(c, (run) =>
+    normalRun(
+      run.map((i) => {
+        if (i.type !== 'text') return i;
+        const text = i.text.replace(
+          ANCHOR_TEXT_RE,
+          (all: string, before: string, after: string, at: number, s: string) =>
+            before && after && at > 0 && at + all.length < s.length ? ' ' : '',
+        );
+        return text === i.text ? i : { ...i, text };
+      }),
+    ),
+  );
+}

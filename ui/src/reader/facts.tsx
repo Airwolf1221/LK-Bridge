@@ -1312,12 +1312,15 @@ export function RenameForm({
   entity,
   name,
   possessive = 'its',
+  undated = false,
   onDone,
 }: {
   entity: string;
   name: string;
   /** W4f (ADR 0135): the entity's possessive pronoun (her, his, their, its). */
   possessive?: string;
+  /** W4g.2 (FB-055): an image's catalogue title: no date, and the old title kept as an alias. */
+  undated?: boolean;
   onDone: (s: Saved | null) => void;
 }) {
   const api = useEditApi();
@@ -1332,10 +1335,16 @@ export function RenameForm({
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!next.trim()) return setProblem('Give the new name.');
-    if (!from.input) return setProblem('Say from when it is so called.');
+    if (!undated && !from.input) return setProblem('Say from when it is so called.');
     setBusy(true);
     try {
-      onDone(await api.post<Saved>('rename', { entity, name: next.trim(), from: from.input }));
+      onDone(
+        await api.post<Saved>('rename', {
+          entity,
+          name: next.trim(),
+          ...(undated ? {} : { from: from.input }),
+        }),
+      );
     } catch (err) {
       setProblem(said(err));
     } finally {
@@ -1353,9 +1362,11 @@ export function RenameForm({
         <strong>A new name for {name}</strong>
       </p>
       <p className="muted small-text">
-        “{name}” stays {possessive} name until then; passages written earlier keep their words.
+        {undated
+          ? `An image’s name is a catalogue title: the new one has no date, and “${name}” is kept as another name it is found by.`
+          : `“${name}” stays ${possessive} name until then; passages written earlier keep their words.`}
       </p>
-      <label htmlFor="rename-name">New name</label>
+      <label htmlFor="rename-name">{undated ? 'New title' : 'New name'}</label>
       <input
         id="rename-name"
         className="fact-text"
@@ -1363,7 +1374,9 @@ export function RenameForm({
         autoFocus
         onChange={(e) => setNext(e.target.value)}
       />
-      <DateField id="rename-from" label="From" optional={false} value={from} onChange={setFrom} />
+      {!undated && (
+        <DateField id="rename-from" label="From" optional={false} value={from} onChange={setFrom} />
+      )}
       {problem && (
         <p className="note note-bad" role="alert">
           {problem}

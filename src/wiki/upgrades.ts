@@ -11,6 +11,7 @@ import { recheckFindings, resolveDuplicateFindings } from './checks/recheck.js';
 import { mentionSyntaxFound } from './checks/live.js';
 import { overlapFindings, singleFieldFacts, undatedOverlapText } from './checks/overlaps.js';
 import { yearDate } from './import/dates.js';
+import { anchorTextIn, withoutAnchorText } from './content.js';
 import { VESSEL } from './import/mapping.js';
 import { PRONOUNS_FIELD } from './pronouns.js';
 import { carryLkOutfits, convertTextOutfits, type LkOutfitSource } from './outfits.js';
@@ -580,6 +581,120 @@ export const LIFELONG_FIELDS: Upgrade = {
   },
 };
 
+/**
+ * W4g.2 (ADR 0137, FB-051): anchor text stored in prose taken out. Before FB-051 an anchor written inside a line (at a
+ * heading's end, in a sentence) was stored as words; now it is refused. Each block whose words hold one is rewritten
+ * without it, in one housekeeping revision per wiki (revertible); nothing else in the block changes.
+ */
+export const ANCHOR_TEXT_REMOVED: Upgrade = {
+  name: 'w4g2-anchor-text-removed',
+  words: 'block anchors stored as words in prose taken out (one housekeeping revision)',
+  run(svc) {
+    const wikis = svc.db
+      .prepare<[], { id: number; slug: string }>('SELECT id, slug FROM wikis ORDER BY id')
+      .all();
+    let blocks = 0;
+    let revisions = 0;
+    for (const w of wikis) {
+      const rows = svc.db
+        .prepare<[number], { id: number; uid: string }>(
+          `SELECT b.id, b.uid FROM blocks b JOIN documents d ON d.id = b.document_id
+            WHERE d.wiki_id = ? AND b.deleted = 0 AND d.deleted = 0 AND b.text LIKE '%<!--%' ORDER BY b.id`,
+        )
+        .all(w.id);
+      const ops = [];
+      for (const r of rows) {
+        const content = svc.store.blockState(svc.store.block(r.id)).content;
+        if (anchorTextIn(content) === null) continue;
+        ops.push({ op: 'edit_block' as const, block: r.uid, content: withoutAnchorText(content) });
+      }
+      if (!ops.length) continue;
+      svc.edit(
+        w.slug,
+        {
+          author: IMPORTER,
+          tool: 'import',
+          summary: `Anchor text taken out of prose (W4g.2, ADR 0137, FB-051): ${ops.length} block${ops.length === 1 ? '' : 's'}`,
+        },
+        ops,
+      );
+      blocks += ops.length;
+      revisions++;
+    }
+    return { wikis: wikis.length, blocks, revisions };
+  },
+};
+
+/**
+ * W4g.2 (ADR 0137, FB-055): an image's name is a catalogue title, never dated. Revision r_s9kpzq1dr21bt7qa gave
+ * thirteen of Yue Bailu's images titles “from 5A 931”, ending the old ones. Each image with a dated name fact is
+ * retitled with its current title, undated: one name fact, the old titles kept as aliases. One revision per wiki, by the
+ * import, revertible.
+ */
+export const IMAGE_TITLES_UNDATED: Upgrade = {
+  name: 'w4g2-image-titles-undated',
+  words: 'image entities’ name facts made undated catalogue titles (old titles kept as aliases)',
+  run(svc) {
+    const wikis = svc.db
+      .prepare<[], { id: number; slug: string }>('SELECT id, slug FROM wikis ORDER BY id')
+      .all();
+    let images = 0;
+    let revisions = 0;
+    let aliasField = 0;
+    for (const w of wikis) {
+      const def = svc.store.typeDef(w.id, 'image');
+      if (!def) continue;
+      // The old titles are kept as aliases: the image type has them, as every other type does.
+      if (!def.fields.some((f) => f.key === 'alias')) {
+        svc.edit(
+          w.slug,
+          {
+            author: IMPORTER,
+            tool: 'import',
+            summary: 'Images have aliases (W4g.2, ADR 0137, FB-055): old titles',
+          },
+          [
+            {
+              op: 'add_field',
+              type: 'image',
+              field: {
+                key: 'alias',
+                label: 'Also known as',
+                value: 'text',
+                about:
+                  'Another title the image is found by: an old catalogue title, kept when it was retitled.',
+              },
+            },
+          ],
+        );
+        aliasField++;
+      }
+      const rows = svc.db
+        .prepare<[number], { uid: string; display_name: string }>(
+          `SELECT DISTINCT e.uid, e.display_name FROM entities e JOIN facts f ON f.subject_id = e.id
+            WHERE e.wiki_id = ? AND e.type_key = 'image' AND e.deleted = 0 AND f.property = 'name' AND f.deleted = 0
+              AND (f.start_date IS NOT NULL OR f.end_date IS NOT NULL OR
+                   (SELECT COUNT(*) FROM facts g WHERE g.subject_id = e.id AND g.property = 'name' AND g.deleted = 0) > 1)
+            ORDER BY e.id`,
+        )
+        .all(w.id);
+      if (!rows.length) continue;
+      svc.edit(
+        w.slug,
+        {
+          author: IMPORTER,
+          tool: 'import',
+          summary: `Image titles undated (W4g.2, ADR 0137, FB-055): ${rows.length} image${rows.length === 1 ? '' : 's'}`,
+        },
+        rows.map((r) => ({ op: 'rename_entity' as const, entity: r.uid, name: r.display_name })),
+      );
+      images += rows.length;
+      revisions++;
+    }
+    return { wikis: wikis.length, aliasField, images, revisions };
+  },
+};
+
 export const UPGRADES: Upgrade[] = [
   SPANS_FROM_TIMELINE_RANGES,
   CONTESTS_RECALCULATED,
@@ -598,6 +713,8 @@ export const UPGRADES: Upgrade[] = [
   STORED_OVERLAPS,
   LIFELONG_FIELDS,
   UNDATED_OVERLAPS,
+  ANCHOR_TEXT_REMOVED,
+  IMAGE_TITLES_UNDATED,
   CALENDAR_SECONDS,
 ];
 

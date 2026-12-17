@@ -9,7 +9,7 @@
  *   added, deleted, moved or put in another container, is not housekeeping.
  */
 import type { RecurringSpec } from './recurring.js';
-import { runsOf, type BlockContent, type Inline } from './content.js';
+import { runsOf, withoutAnchorText, type BlockContent, type Inline } from './content.js';
 import {
   canonical,
   type BlockState,
@@ -130,7 +130,10 @@ function editDistance(a: string, b: string): number {
 const correctable = (w: Word) => w.t === 'w' && /^[\p{Ll}'’\-.]+$/u.test(w.s);
 
 /** Whether `b` differs from `a` only as housekeeping allows (formatting, whitespace, link targets, spelling). */
-export function isHousekeepingEdit(a: BlockContent, b: BlockContent): boolean {
+export function isHousekeepingEdit(a0: BlockContent, b0: BlockContent): boolean {
+  // W4g.2 (FB-051): anchor text is never words, so taking it out is housekeeping.
+  const a = withoutAnchorText(a0);
+  const b = withoutAnchorText(b0);
   if (canonical(a.frames ?? null) !== canonical(b.frames ?? null)) return false;
   if (a.type === 'image' || b.type === 'image') {
     if (a.type !== 'image' || b.type !== 'image') return false;

@@ -208,6 +208,8 @@ export type Authority = (typeof AUTHORITIES)[number];
 export const IMAGE: TypeDefinition = {
   label: 'Image',
   fields: [
+    // W4g.2 (ADR 0137, FB-055): an image's old catalogue titles, kept undated when it is retitled.
+    alias,
     { key: 'depicts', label: 'Depicts', value: 'entity' },
     { key: 'authority', label: 'Authority', value: 'enum', values: [...AUTHORITIES], single: true },
     { key: 'outfit', label: 'Outfit', value: 'entity', entityTypes: ['outfit'] },

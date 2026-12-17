@@ -2056,6 +2056,63 @@ export class WikiService {
       .run(state, JSON.stringify(decisions), row.id);
   }
 
+  /**
+   * W4g.2 (ADR 0137, FB-054): a wiki's workstreams, open (the default), closed or all, most recently active first, paged:
+   * each with its id, name, state, revision count and last activity (its newest revision, decision or its opening).
+   */
+  workstreams(
+    wiki: string,
+    o: { state?: 'open' | 'closed' | 'all'; offset?: number; limit?: number } = {},
+  ): {
+    total: number;
+    workstreams: {
+      workstream: string;
+      name: string;
+      state: 'open' | 'closed';
+      revisions: number;
+      lastActivity: number;
+    }[];
+  } {
+    const w = this.wiki(wiki);
+    const state = o.state ?? 'open';
+    const rows = this.db
+      .prepare<
+        [number],
+        {
+          uid: string;
+          title: string;
+          state: string;
+          decisions: string;
+          created_at: number;
+          n: number;
+          last: number | null;
+        }
+      >(
+        `SELECT ws.uid, ws.title, ws.state, ws.decisions, ws.created_at,
+                COUNT(r.id) AS n, MAX(MAX(r.created_at, COALESCE(r.applied_at, 0))) AS last
+           FROM workstreams ws LEFT JOIN revisions r ON r.workstream_id = ws.id
+          WHERE ws.wiki_id = ? GROUP BY ws.id`,
+      )
+      .all(w.id)
+      .filter((r) => state === 'all' || (state === 'closed') === (r.state === 'closed'))
+      .map((r) => {
+        const decided = (JSON.parse(r.decisions) as { at?: number }[]).reduce(
+          (m, d) => Math.max(m, d.at ?? 0),
+          0,
+        );
+        return {
+          workstream: r.uid,
+          name: r.title,
+          state: r.state === 'closed' ? ('closed' as const) : ('open' as const),
+          revisions: r.n,
+          lastActivity: Math.max(r.created_at, r.last ?? 0, decided),
+        };
+      })
+      .sort((a, b) => b.lastActivity - a.lastActivity || (a.workstream < b.workstream ? -1 : 1));
+    const offset = o.offset ?? 0;
+    return { total: rows.length, workstreams: rows.slice(offset, offset + (o.limit ?? 50)) };
+  }
+
   /** W3a: a workstream as an agent reads it: its title, state, decisions and revisions (oldest first). */
   workstreamView(wiki: string, workstream: string) {
     const w = this.wiki(wiki);
@@ -2476,7 +2533,7 @@ export class WikiService {
           : null,
       raisedBy: revUid(f.revision_id),
       ...(resolvedBy ? { resolvedBy } : {}),
-      ...(f.state === 'dismissed' && f.reason ? { reason: f.reason } : {}),
+      ...(f.reason && (f.state === 'dismissed' || f.kind === 'sweep') ? { reason: f.reason } : {}),
       createdAt: f.created_at,
     };
   }
@@ -2519,6 +2576,37 @@ export class WikiService {
     const f = new Findings(this.store).finding(finding);
     if (f.wiki_id !== w.id) throw new WikiError('NOT_FOUND', `No finding ${finding} in this wiki.`);
     const out = this.findingView(new Findings(this.store).dismiss(w.id, finding, reason));
+    wikiChanged({ wiki, change: 'finding' });
+    return out;
+  }
+
+  /**
+   * W4g.2 (ADR 0137, FB-053): an agent resolves a sweep finding with a reason and the revisions (applied, of this wiki)
+   * that put it right. Only a sweep finding; dismissing stays the owner's.
+   */
+  resolveFinding(wiki: string, finding: string, reason: string, revisions: readonly string[]): FindingView {
+    const w = this.wiki(wiki);
+    const ids = revisions.map((uid) => {
+      const r = this.db
+        .prepare<[string], { id: number; wiki_id: number; state: string; reverts: number | null }>(
+          'SELECT id, wiki_id, state, reverts FROM revisions WHERE uid = ?',
+        )
+        .get(uid);
+      if (!r || r.wiki_id !== w.id) throw new WikiError('NOT_FOUND', `No revision ${uid} in this wiki.`);
+      if (r.state !== 'applied' && r.state !== 'verified')
+        throw new WikiError(
+          'INVALID',
+          `Revision ${uid} is ${r.state === 'draft' ? 'a draft' : r.state}: name an applied revision.`,
+        );
+      const undone = this.db
+        .prepare<[number], { n: number }>(
+          "SELECT 1 AS n FROM revisions WHERE reverts = ? AND state IN ('applied', 'verified')",
+        )
+        .get(r.id);
+      if (undone) throw new WikiError('INVALID', `Revision ${uid} has been reverted: it puts nothing right.`);
+      return r.id;
+    });
+    const out = this.findingView(new Findings(this.store).resolveSweep(w.id, finding, reason, ids));
     wikiChanged({ wiki, change: 'finding' });
     return out;
   }

@@ -770,7 +770,7 @@ export function wikiWriteTools(
     title: 'Rename a wiki entity from a date, or a document',
     access: 'write',
     description:
-      'Gives an entity a new name from a date in the world (entity, name, from): the name in use ends there and nothing earlier is rewritten (its old names still find it). retrospective: true for a name others gave later (a posthumous regnal number, “Mehrana I al-Khalid”): dated from when it came into use, never a name lived under, ending none. Or renames a document (document, name): a document’s name is a title, not dated. Applied at once unless revision is given. Cost: none (the wiki only).',
+      'Gives an entity a new name from a date in the world (entity, name, from): the name in use ends there and nothing earlier is rewritten (its old names still find it). retrospective: true for a name others gave later (a posthumous regnal number, “Mehrana I al-Khalid”): dated from when it came into use, never a name lived under, ending none. An image’s name is a catalogue title: no from, no name history; the old title becomes an alias. Or renames a document (document, name): a title, not dated. Applied at once unless revision is given. Cost: none (the wiki only).',
     inputSchema: z.object({
       entity: ref('The entity (uid, address or name).').optional(),
       document: ref('Or the document (d_…, or a $ref made earlier in the draft) to retitle.').optional(),
@@ -799,7 +799,10 @@ export function wikiWriteTools(
             [{ op: 'update_document', document: documentOf(c, a.document, a.revision), name: a.name }],
             a,
           );
-        if (!a.from)
+        const target = entityOf(c, a.entity!, a.revision);
+        // W4g.2 (FB-055): an image's name is a catalogue title: undated, no name history.
+        const image = /^e_/.test(target) && c.svc.store.entity(target).type_key === 'image';
+        if (!a.from && !image)
           throw new WikiError(
             'INVALID',
             'An entity’s new name needs from: when it begins, in the world’s calendar.',
@@ -810,9 +813,9 @@ export function wikiWriteTools(
           [
             {
               op: 'rename_entity',
-              entity: entityOf(c, a.entity!, a.revision),
+              entity: target,
               name: a.name,
-              start: dateOf(c.svc, c.slug, a.from),
+              ...(a.from && !image ? { start: dateOf(c.svc, c.slug, a.from) } : {}),
               ...(a.retrospective ? { retrospective: true as const } : {}),
             },
           ],
@@ -1054,9 +1057,15 @@ export function wikiWriteTools(
     title: 'A workstream: the hand-off of a piece of work',
     access: 'write',
     description:
-      'A workstream holds a piece of work across conversations: open one (title), record a creative decision agreed in conversation (decide), show it (its state, decisions and revisions), close it when its work is done (close, with a hand-off summary: what was done, what is left, its last verified revision), or reopen it on purpose (reopen). A closed workstream takes no new revision until reopened. Cost: none (the wiki only).',
+      'A workstream holds a piece of work across conversations: list them (state open, the default, closed or all; most recently active first, paged: each with its id, name, revision count and last activity), open one (title), record a creative decision agreed in conversation (decide), show it (its state, decisions and revisions), close it when its work is done (close, with a hand-off summary: what was done, what is left, its last verified revision), or reopen it on purpose (reopen). A closed workstream takes no new revision until reopened. Cost: none (the wiki only).',
     inputSchema: z.object({
-      action: z.enum(['open', 'decide', 'show', 'close', 'reopen']),
+      action: z.enum(['list', 'open', 'decide', 'show', 'close', 'reopen']),
+      state: z
+        .enum(['open', 'closed', 'all'])
+        .optional()
+        .describe('list: open (the default), closed or all.'),
+      limit: z.number().int().min(1).max(200).optional().describe('list: how many (default 50).'),
+      offset: z.number().int().min(0).max(100_000).optional().describe('list: from which (default 0).'),
       title: z.string().min(1).max(200).optional(),
       workstream: ref('The workstream (w_…).').optional(),
       decision: z.string().min(1).max(1000).optional(),
@@ -1071,6 +1080,25 @@ export function wikiWriteTools(
     annotations: WRITE_ANNOTATIONS,
     handler: (a) =>
       write(a, (c) => {
+        if (a.action === 'list') {
+          const r = c.svc.workstreams(c.slug, {
+            ...(a.state ? { state: a.state } : {}),
+            ...(a.offset !== undefined ? { offset: a.offset } : {}),
+            ...(a.limit !== undefined ? { limit: a.limit } : {}),
+          });
+          const offset = a.offset ?? 0;
+          return {
+            total: r.total,
+            offset,
+            workstreams: r.workstreams.map((x) => ({
+              ...x,
+              lastActivity: new Date(x.lastActivity).toISOString(),
+            })),
+            ...(offset + r.workstreams.length < r.total
+              ? { next: { offset: offset + r.workstreams.length } }
+              : {}),
+          };
+        }
         if (a.action === 'open') {
           if (!a.title) throw new WikiError('INVALID', 'open needs a title.');
           return { workstream: c.svc.workstream(c.slug, a.title) };
@@ -1280,7 +1308,7 @@ export const WIKI_GUIDE: Record<string, string> = {
   revisions:
     'wiki_revision open → add (operations or markdown edits; the other write tools take revision) → preview → apply. add checks each operation at once (field names, value kinds, refs) and adds nothing if one fails; remove or replace one by its number (index). show lists a draft’s operations in words. The high-level tools return the refs of what they create in the draft ($desert), and later calls may name it by that ref or by its name. preview says what would change in words, what depends on it, the uids apply will make, and whether it is housekeeping (formatting, whitespace, link targets or spelling only: decided by the wiki from what changed, never claimed). On a conflict (another change touched a block or fact the revision read) nothing is applied, in preview or apply: the error shows the block as it is now; re-read it and redo the edit. wiki_revert undoes a revision; reverting a revert is safe and brings entities back with their original uids. If a later revision is in the way, the result names it: revert it first, or both at once (together). If another writer made an entity your draft creates, remove what you no longer want (allowed while the draft fails; stillFails says what does) and replace the create_entity with use_entity {ref, entity}.',
   operations:
-    'Operations (wiki_revision add): create_entity {type, name, ref}, rename_entity {entity, name, start}, retype {entity, type, fields: {old: new}}, set_fact {fact|subject, property, value, start, end, status, sources, point}, retract_fact {fact}, create_document {entity, name, ref}, update_document {document, name, scope}, insert_block {document, after|before, content, ref} (neither: first if empty), edit_block {block, content}, delete_block {block}, move_block {block, after|before}, resolve_name {name, entity|notEntity}, open_question {text, items, sides, context, point}, answer_question {question, answer, ruling, settles}, record_point {entity, text, items, ref}, edit_point {point, text}, narrow_point {point, items, text}, settle_point {point, settlement, ruling}, create_ruling {summary, words, decidedOn, scope}, rehome_document {document, to, facts}, merge_entities {from, into, allowTypeChange}, fold_entity {from, into}, delete_entity {entity, redirect}, retire_document {document, redirect, facts: {to}}, set_link {from, rel: depends_on|related, to|document, remove}. Images (topic gallery): add_image_note {image, region, text}, edit_image_note, delete_image_note {note}, link_images {from, rel, to, position}, unlink_images. Types (wiki_type, owner’s ask only): add_type, add_field, change_field, remove_field, change_type. $ref: what an earlier op made (ref: "$desert", then to: "$desert"). A block’s content is a node, never a string: {"type": "paragraph", "content": [{"type":"text","text":"Words."},{"type":"mention","entity":"e_…","words":"Name"}]}. Prose: prefer wiki_edit.',
+    'Operations (wiki_revision add): create_entity {type, name, ref}, rename_entity {entity, name, start (none for an image)}, retype {entity, type, fields: {old: new}}, set_fact {fact|subject, property, value, start, end, status, sources, point}, retract_fact {fact}, create_document {entity, name, ref}, update_document {document, name, scope}, insert_block {document, after|before, content, ref} (neither: first if empty), edit_block {block, content}, delete_block {block}, move_block {block, after|before}, resolve_name {name, entity|notEntity}, open_question {text, items, sides, context, point}, answer_question {question, answer, ruling, settles}, record_point {entity, text, items, ref}, edit_point {point, text}, narrow_point {point, items, text}, settle_point {point, settlement, ruling}, create_ruling {summary, words, decidedOn, scope}, rehome_document {document, to, facts}, merge_entities {from, into, allowTypeChange}, fold_entity {from, into}, delete_entity {entity, redirect}, retire_document {document, redirect, facts: {to}}, set_link {from, rel: depends_on|related, to|document, remove}. Images (topic gallery): add_image_note {image, region, text}, edit_image_note, delete_image_note {note}, link_images {from, rel, to, position}, unlink_images. Types (wiki_type, owner’s ask only): add_type, add_field, change_field, remove_field, change_type. $ref: what an earlier op made (ref: "$desert", then to: "$desert"). A block’s content is a node, never a string: {"type": "paragraph", "content": [{"type":"text","text":"Words."},{"type":"mention","entity":"e_…","words":"Name"}]}. Prose: prefer wiki_edit.',
   structure:
     'Three ways to regroup. Rehome (wiki_rehome) moves a document to another entity, keeping its uid; to {type, name} creates that entity in the same revision (a region split out of a polity); its facts move (the default) or stay. Merge (wiki_merge) says two entities are one: documents, facts, names (as aliases), references (their words kept), links, tags, questions and rulings all go to the target, and the merged uid redirects; Kulu Menkhet’s pages are one person, so they merge (a separate incarnation is an identity, not a merge). Fold-in (wiki_merge as: documents) says an entity was only ever a page of another: its documents and their facts move, references and links redirect, its uid and addresses redirect, but its names are not added; each document takes its distinguishing title (Devlet-i Aliyye-i Mehraniye Census and Territorial Records folds into the Devlet as “Census and Territorial Records”). wiki_delete removes an entity with no documents (no references unless given a redirect), or retires one document (document; preview first): an index, or one clean-up emptied (kept in history). Links to it need a redirect (a document, or the entity); its facts move (factsTo, else the entity); findings resolve. Check wiki_impact before a merge or fold-in. Places nest by contained_in (a fact: the region a place lies in), not by documents; control and sovereignty are separate, dated facts. All of these are revertible. Collections (wiki_collection) are the owner’s lists and saved queries, not structure: read them freely; make or change one only when the owner asked in this conversation.',
   canon:

@@ -52,10 +52,14 @@ export function operationWords(op: Op, say: OpNamer): string {
       return `creates ${op.type} “${op.name}”${op.ref ? ` as ${op.ref}` : ''}${op.uid ? ` (${op.uid})` : ''}${op.person ? `, a life of ${say.entity(op.person)}` : ''}`;
     case 'order_names':
       return `puts ${say.entity(op.entity)}’s names in order, without dates: ${op.names.map((n) => (/^f_/.test(n) ? n : `“${n}”`)).join(', then ')}`;
+    case 'order_lives':
+      return `renumbers ${say.entity(op.person)}’s lives, earliest first: ${op.lives.map((l) => say.entity(l)).join(', then ')}`;
     case 'rename_entity':
       return op.retrospective
         ? `gives ${say.entity(op.entity)} the retrospective name “${op.name}” from a date`
-        : `renames ${say.entity(op.entity)} “${op.name}” from a date`;
+        : op.start
+          ? `renames ${say.entity(op.entity)} “${op.name}” from a date`
+          : `retitles ${say.entity(op.entity)} “${op.name}” (an image’s title: undated, the old title kept as an alias)`;
     case 'retype': {
       const moved = Object.entries(op.fields ?? {});
       return `makes ${say.entity(op.entity)} a ${op.type}${moved.length ? `, moving its ${moved.map(([a, b]) => `${a} to ${b}`).join(', ')}` : ''}`;
