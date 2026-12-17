@@ -869,6 +869,40 @@ export const ANSWERS_CARRIED_OUT: Upgrade = {
   },
 };
 
+/** W4h (ADR 0147): the reason the findings the W4h checks no longer raise are resolved with. */
+export const W4H_CHECKS_REASON =
+  'no longer found (W4h, ADR 0147): “born X” is judged at birth, a participant by its own dates, a word by every field it names, a name by the longest written';
+
+/**
+ * W4h.1 (ADR 0147; FB-059, FB-061, FB-067, FB-071): every open prose and lifespan finding checked again under the W4h
+ * reading: “born X” judged at birth and a subordinate clause's date kept to it; a participant's own start and end; a
+ * vocabulary word compared with every field it names; the longest name written, and an entity's own page preferring it.
+ * Those no longer found are resolved, never dismissed.
+ */
+export const W4H_CHECKS_RECHECK: Upgrade = {
+  name: 'w4h-checks-recheck',
+  words:
+    'open prose and lifespan findings checked again under W4h (born X at birth, a participant’s own dates, every field a word names, the longest name)',
+  run(svc) {
+    const t0 = performance.now();
+    const rows = svc.db
+      .prepare<[], FindingRow>(
+        "SELECT * FROM findings WHERE state = 'open' AND kind IN ('prose', 'lifespan') ORDER BY id",
+      )
+      .all();
+    const r = recheckFindings(svc.store, rows, W4H_CHECKS_REASON);
+    const prose = r.resolved.filter((f) => f.kind === 'prose').length;
+    return {
+      checked: r.checked,
+      resolved: r.resolved.length,
+      prose,
+      lifespan: r.resolved.length - prose,
+      stillOpen: r.checked - r.resolved.length,
+      ms: Math.round(performance.now() - t0),
+    };
+  },
+};
+
 export const UPGRADES: Upgrade[] = [
   SPANS_FROM_TIMELINE_RANGES,
   CONTESTS_RECALCULATED,
@@ -894,6 +928,7 @@ export const UPGRADES: Upgrade[] = [
   MAP_TYPE_DEFINED,
   SAME_EVENT_OCCASIONS,
   ANSWERS_CARRIED_OUT,
+  W4H_CHECKS_RECHECK,
 ];
 
 /** Runs each upgrade the file has not had yet, in order, each in its own transaction; returns those run now. */
