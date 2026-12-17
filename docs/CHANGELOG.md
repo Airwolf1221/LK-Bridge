@@ -29,6 +29,27 @@ itself is unchanged: the same tools, pages and answers.
 - **Deploy:** nothing to do. No migration, nothing dropped from either database, no re-import. You may comment out the
   two retired settings; the deploy does it for you.
 
+## Unreleased — W4i: names, given names and surnames are one at a time
+
+Your decision of 17 December 2026: a new name ends the old one the day before
+([ADR 0150](adr/0150-w4i-names-one-at-a-time.md)).
+
+- **Agents are warned.** A name, given name or surname that overlaps another of the same person (or place, or anything)
+  is now warned of in the preview and the apply result, naming both and the days they share, and becomes an overlap
+  finding for the nightly sweeps, as a culture or a sovereign already did. It is never refused: two at once can still be
+  written deliberately. Aliases, retrospective names and names put in order are never warned of.
+- **A rename from an exact day** ends the old name the day before, instead of on the new name's first day.
+- **The Types page** shows the name as one at a time.
+- **The clean-up, once, at the first start.** Where an earlier name has no end and the next has a known start, the
+  earlier is ended: the day before an exact start, or “before” a month, a year or a range. Each gets a note citing your
+  decision. It is one revision by the bridge on Wiki review, revertible as a whole; any single name can be corrected in
+  the editor. What it cannot end from a start (an unknown or “by” start, two names starting the same day, dates set
+  deliberately, the same name twice) is left as it is and raised as an overlap finding for the sweeps.
+- **Deploy:** nothing to do. No migration, no new setting, no re-import. The start logs
+  `wiki upgrade: names, given names and surnames one at a time…` with, by field, the subjects examined, the ends set
+  (`endedDayBefore`, `endedBefore`), the findings raised and why (`findings.unknownStart`, `.sameDay`, `.setDates`,
+  `.duplicate`), the revision and the time taken.
+
 ## Unreleased — FB-072 Art from attached files and uploads, ZIPs included
 
 Agents can import the art you attach, ZIPs of a wardrobe included

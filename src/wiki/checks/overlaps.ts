@@ -21,6 +21,13 @@ export interface Overlap {
   readonly text: string;
 }
 
+/**
+ * W4i (ADR 0150): roles of a name that never hold one at a time: an alias (used alongside the name) and a retrospective
+ * name (given later, never lived under). Values put in an order (`order_names`) carry `after:<uid>` and are compared
+ * only with facts of the same role, so two values of one order never raise an overlap between them.
+ */
+export const NOT_ONE_AT_A_TIME_ROLES: ReadonlySet<string> = new Set(['alias', 'retrospective']);
+
 const valueKey = (f: FactRow): string =>
   `${f.value_kind}|${f.value_text ?? ''}|${f.value_entity ?? ''}|${f.value_number ?? ''}|${f.value_date ?? ''}`;
 
@@ -63,6 +70,8 @@ export function overlapsOf(store: WikiStore, wikiId: number, factIds: Iterable<n
     if (!(field?.single ?? SINGLE_VALUED.has(f.property))) continue;
     // W4d.3 (ADR 0130): deaths are moments, several of them episodes with an end: never two values held at once.
     if (f.property === 'died' || f.property === 'born') continue;
+    // W4i (ADR 0150): an alias runs alongside a name, and a retrospective name was never lived under: neither overlaps.
+    if (NOT_ONE_AT_A_TIME_ROLES.has(f.role ?? '')) continue;
     for (const g of others.all(f.subject_id, f.property, f.id, f.end_hi, f.start_lo)) {
       if (g.date_problem !== null || (g.role ?? '') !== (f.role ?? '')) continue;
       // A contest already says these two disagree; the same value twice is a repeat, not two at once.
@@ -195,15 +204,21 @@ export function overlapFindings(
  * W4g (ADR 0136, FB-048): the facts of one-at-a-time fields in a wiki (every live fact of a field the subject's type
  * marks single, or of the standing one-at-a-time properties), for the once-only pass over what is already stored.
  */
-export function singleFieldFacts(store: WikiStore, wikiId: number): number[] {
+export function singleFieldFacts(
+  store: WikiStore,
+  wikiId: number,
+  /** W4i (ADR 0150): only these properties (absent: every one). */
+  properties?: readonly string[],
+): number[] {
+  const only = properties?.length ? `AND f.property IN (${properties.map(() => '?').join(', ')})` : '';
   const rows = store.db
-    .prepare<[number], { id: number; property: string; type_key: string }>(
+    .prepare<(number | string)[], { id: number; property: string; type_key: string }>(
       `SELECT f.id, f.property, e.type_key FROM facts f JOIN entities e ON e.id = f.subject_id
         WHERE e.wiki_id = ? AND e.deleted = 0 AND f.deleted = 0 AND f.date_problem IS NULL
-          AND f.property NOT IN ('born', 'died')
+          AND f.property NOT IN ('born', 'died') ${only}
         ORDER BY f.id`,
     )
-    .all(wikiId);
+    .all(wikiId, ...(properties ?? []));
   const single = new Map<string, boolean>();
   const isSingle = (type: string, property: string) => {
     const k = `${type}|${property}`;
