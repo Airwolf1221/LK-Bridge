@@ -9,6 +9,7 @@
 import type { RecurringSpec } from './recurring.js';
 import { fieldRows, nameOrder, orderOf, type NameOrder, type OrderStanding } from './name-order.js';
 import { collectionChangeWords } from './collection-store.js';
+import { timelineChangeWords } from './timeline-store.js';
 import { typeChangeWords } from './type-changes.js';
 import { previewConvert, type ConvertPreview } from './convert-field.js';
 import type { Narrative, Superseded } from './narrative.js';
@@ -2464,6 +2465,8 @@ export class WikiService {
       }),
       // W4f (ADR 0135): type changes keep their own records too.
       ...typeChangeWords(this.store, rev.id),
+      // W5b.1 (ADR 0140): and saved timelines.
+      ...timelineChangeWords(this.store, rev.id),
     ];
     return {
       revision,
