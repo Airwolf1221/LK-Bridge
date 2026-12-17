@@ -12,6 +12,9 @@
  *   questions for the owner, every kind, with answers and the rulings they became; `POST
  *   /wiki/questions/:question/answer?project=` `{answer, ruling?: {summary}}`: the owner answers in their own words,
  *   and, when they say it settles canon, the answer becomes a ruling too (one revision by the owner).
+ * - W5b.3 (ADR 0144): each answer comes with whether it has been carried out (`carryOut`; `state=to_carry_out`: the
+ *   queue, oldest first), and `POST /wiki/questions/:question/to-carry-out?project=`: the owner sets an answer back to
+ *   carry out (a record about canon, not a revision, so allowed while the wiki is a shadow too).
  * - W3b (ADR 0114): `GET /wiki/findings?project=&kind=&state=&offset=&limit=`: the live checks' findings (open by
  *   default; the import's identity copies included), and `POST /wiki/findings/:finding/dismiss?project=` `{reason}`:
  *   the owner dismisses one, remembered so it is never raised again. Dismissing changes no record of the wiki, so it is
@@ -146,8 +149,11 @@ export const registerWikiReview: Register = (api, ctx) => {
       const f = t.svc.reopenFinding(t.slug, uid);
       return {
         finding: f,
-        message:
-          f.state === 'open'
+        message: f.occasion
+          ? f.state === 'open'
+            ? `Reopened ${uid}: the occasion’s ${f.occasion.events.length} events are listed again, its pairs to decide anew.`
+            : `Reopened ${uid}, and checked again: its events no longer form an occasion, so it is resolved.`
+          : f.state === 'open'
             ? `Reopened ${uid}: the two events are listed again as likely one.`
             : `Reopened ${uid}, and checked again: the two events are no longer alike, so it is resolved.`,
       };
@@ -164,14 +170,14 @@ export const registerWikiReview: Register = (api, ctx) => {
       limit?: string;
     };
     const t = target(q);
-    if (q.state !== undefined && !['open', 'answered', 'all'].includes(q.state))
-      throw new AdminHttpError(400, 'INVALID', 'state is open, answered or all.');
+    if (q.state !== undefined && !['open', 'answered', 'all', 'to_carry_out'].includes(q.state))
+      throw new AdminHttpError(400, 'INVALID', 'state is open, answered, all or to_carry_out.');
     try {
       return {
         slug: t.slug,
         writable: isWritable(),
         ...t.svc.questions(t.slug, {
-          ...(q.state ? { state: q.state as 'open' | 'answered' | 'all' } : {}),
+          ...(q.state ? { state: q.state as 'open' | 'answered' | 'all' | 'to_carry_out' } : {}),
           ...(q.offset ? { offset: Number(q.offset) } : {}),
           ...(q.limit ? { limit: Number(q.limit) } : {}),
         }),
@@ -209,6 +215,21 @@ export const registerWikiReview: Register = (api, ctx) => {
         message: r.ruling
           ? `Answered ${uid} (${r.revision}); your words are now ruling ${r.ruling}. Agents see both with wiki_open_questions.`
           : `Answered ${uid} (${r.revision}). Agents see your answer with wiki_open_questions.`,
+      };
+    } catch (e) {
+      return wikiFail(e);
+    }
+  });
+
+  // W5b.3 (ADR 0144): the owner sets an answer back to carry out; agents find it in the queue again.
+  api.post('/wiki/questions/:question/to-carry-out', (req) => {
+    const t = target(req.query as { project?: string });
+    const uid = (req.params as { question: string }).question;
+    try {
+      const question = t.svc.answerToCarryOut(t.slug, uid);
+      return {
+        question,
+        message: `Set back to carry out: agents find ${uid} in the queue again (wiki_open_questions state to_carry_out).`,
       };
     } catch (e) {
       return wikiFail(e);

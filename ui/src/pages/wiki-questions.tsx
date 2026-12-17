@@ -3,6 +3,7 @@ import { Badge, Button, Empty, ErrorNote, Loading, PageHeader, useAction } from 
 import { fmtAgo } from '../format';
 import { useNow, useReloadOn } from '../hooks';
 import { useProject, useProjectApi, useScopedApi } from '../project';
+import { Link } from '../router';
 import { authorText } from './wiki-review';
 
 /**
@@ -28,7 +29,21 @@ export interface QuestionView {
   ruling?: string;
   /** W4c.6 (ADR 0127): the unresolved point it asks about. */
   point?: { uid: string; text: string; state: 'open' | 'settled' | 'withdrawn' };
+  /** W5b.3 (ADR 0144): whether the answer has been carried out into the wiki. */
+  carryOut?: {
+    state: 'to_carry_out' | 'carried_out' | 'nothing_to_change';
+    revisions?: string[];
+    reason?: string;
+    by?: string;
+    at?: number;
+  };
 }
+
+const CARRY_WORDS: Record<NonNullable<QuestionView['carryOut']>['state'], string> = {
+  to_carry_out: 'to carry out',
+  carried_out: 'carried out',
+  nothing_to_change: 'nothing to change',
+};
 
 interface QuestionsPayload {
   slug: string;
@@ -76,6 +91,14 @@ export function WikiQuestionsPage() {
     open.reload();
     answered.reload();
     return Boolean(r);
+  };
+
+  // W5b.3 (ADR 0144): an answer recorded as carried out (or as needing no change) set back, for agents to carry out.
+  const setBack = async (q: QuestionView) => {
+    setStatus({ doing: `Setting ${q.question} back to carry out…` });
+    const r = await run(() => api.post<{ message: string }>(`/wiki/questions/${q.question}/to-carry-out`));
+    setStatus(r ? { done: r.message } : { done: 'It was not set back: see the message.', failed: true });
+    answered.reload();
   };
 
   return (
@@ -145,6 +168,45 @@ export function WikiQuestionsPage() {
                   </>
                 )}
                 {q.answeredAt && <span className="muted"> · {fmtAgo(q.answeredAt, now)}</span>}
+                {q.carryOut && (
+                  <div className="carry-out" data-testid="carry-out" data-state={q.carryOut.state}>
+                    <Badge tone={q.carryOut.state === 'to_carry_out' ? 'warn' : 'ok'}>
+                      {CARRY_WORDS[q.carryOut.state]}
+                    </Badge>
+                    {q.carryOut.revisions && q.carryOut.revisions.length > 0 && (
+                      <>
+                        {' by '}
+                        {q.carryOut.revisions.map((r, i) => (
+                          <span key={r}>
+                            {i > 0 && ', '}
+                            <Link to={`/review?revision=${r}`}>{r}</Link>
+                          </span>
+                        ))}
+                      </>
+                    )}
+                    {q.carryOut.reason && <span> · “{q.carryOut.reason}”</span>}
+                    {q.carryOut.by && (
+                      <span className="muted">
+                        {' '}
+                        · {authorText(q.carryOut.by)}
+                        {q.carryOut.at ? `, ${fmtAgo(q.carryOut.at, now)}` : ''}
+                      </span>
+                    )}
+                    {q.carryOut.state !== 'to_carry_out' && (
+                      <>
+                        {' '}
+                        <Button
+                          busy={busy}
+                          className="small"
+                          onClick={() => void setBack(q)}
+                          aria-label={`Set ${q.question} back to carry out`}
+                        >
+                          To carry out
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                )}
               </li>
             ))}
           </ul>

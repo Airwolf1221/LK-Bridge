@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased — W5b.3 One finding per occasion, and answers carried out
+
+A big day told as many events is one finding, and your answers are worked from a queue
+([ADR 0144](adr/0144-w5b3-one-finding-per-occasion-and-answers-carried-out.md)).
+
+- **One finding per occasion**: events of one day joined by a participant in common (a coronation's receptions and
+  pledges, a treaty's partition and vassalages) are one `same_event` finding listing every event, its date and its
+  participants, instead of a finding for every pair of them. It follows the day: an event joining updates it, a merge
+  or a redate that takes events out updates it, two occasions joined by a new event become one, and below two events
+  it closes. Pairs with similar names, and a point that is likely a span's start or end, stay pairs.
+- **Resolving an occasion**: agents merge its duplicates, then resolve the rest at once with “different events: …”,
+  saying what the occasion was. Every pair left in it is remembered, so a new event on that day raises only its own
+  pairs. **Different events** on Review shows an occasion as one line with its events; **Reopen** forgets its pairs.
+- **Answers carried out**: each answer on the **Questions page** shows whether it is to carry out, carried out (with
+  links to the revisions that did it) or needs nothing to change (with the reason). **To carry out** sets one back.
+- **For agents**: `wiki_open_questions` lists the answers to carry out, oldest first (only those given before a time,
+  if asked), and marks one carried out or nothing to change; `wiki_findings` lists pairs and occasions apart. The
+  `nightly` topic puts your answers first: carry out exactly what each says, cite the question, then mark it; and look
+  for an answer before asking again. `bridge_info`'s newest are W5b.3's.
+- **Deploy:** migration 0027 adds the records of answers carried out (empty). Two once-only passes at the first start
+  log their counts: the stored participant-only pairs closed as “regrouped into fi_…” and the occasions raised, with
+  their sizes (Arkona: about 192 occasions in place of 517 pairs); and the answers a later revision already cites,
+  marked carried out, with the number still to do. No new setting; no re-import.
+
 ## Unreleased — W5c.2 Drawing maps, maps for agents, maps in documents, and where maps disagree with the facts
 
 You draw on your maps; agents read them and put right what they say; documents show them; a finding says where a map

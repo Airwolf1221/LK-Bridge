@@ -24,6 +24,7 @@ import {
   type Range,
 } from './dates.js';
 import { newUid, slugify, type UidKind } from './ids.js';
+import { DATES_PLACED_AGAIN } from './answers.js';
 import {
   narrativeJson,
   narrativeSchema,
@@ -1400,7 +1401,7 @@ export class WikiStore {
         .prepare(
           "UPDATE questions SET state = 'answered', answer = ?, answered_at = ? WHERE id = ? AND state = 'open'",
         )
-        .run('The dates can be placed again.', this.now(), f.date_problem);
+        .run(DATES_PLACED_AGAIN, this.now(), f.date_problem);
     this.stmt.setPositions.run(
       start.lo,
       start.hi,

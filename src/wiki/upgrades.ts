@@ -8,6 +8,7 @@ import { DateProblem, rangeOf, type DateSpec } from './dates.js';
 import { recalculateContests } from './contests.js';
 import { Findings, type FindingRow } from './checks/findings.js';
 import { SameEvents } from './checks/same-event.js';
+import { Answers, TO_CARRY_OUT } from './answers.js';
 import { recheckFindings, resolveDuplicateFindings } from './checks/recheck.js';
 import { mentionSyntaxFound } from './checks/live.js';
 import { overlapFindings, singleFieldFacts, undatedOverlapText } from './checks/overlaps.js';
@@ -701,7 +702,8 @@ export const IMAGE_TITLES_UNDATED: Upgrade = {
  * check now raises at apply when an event gains or changes a date, name or participant. Nothing is merged: whether two
  * are one event is for the agent (wiki_merge, or “different events: …”) or the owner. Logs the events examined, the
  * pairs found (by why: similar names, the same date and a participant; and how many are a span's likely start or end)
- * and the findings raised.
+ * and the findings raised. W5b.3 (ADR 0144): raised as the live check now raises them: the participant-only matches as
+ * occasions, one finding each (a file that has not had this pass yet has no participant-only pairs to regroup).
  */
 export const STORED_SAME_EVENTS: Upgrade = {
   name: 'w5b2-same-event-pairs',
@@ -724,8 +726,11 @@ export const STORED_SAME_EVENTS: Upgrade = {
         else participant++;
         if (f.details?.edge) edges++;
       }
-      raised += new Findings(svc.store).reconcile(w.id, null, { kinds: [], items: new Set() }, found).raised
-        .length;
+      const all = s.allFindings();
+      raised += new Findings(svc.store).reconcile(w.id, null, { kinds: [], items: new Set() }, [
+        ...all.pairs,
+        ...all.occasions,
+      ]).raised.length;
     }
     return { wikis: wikis.length, events, pairs, names, participant, edges, raised };
   },
@@ -748,6 +753,106 @@ export const MAP_TYPE_DEFINED: Upgrade = {
       defined++;
     }
     return { wikis: wikis.length, defined };
+  },
+};
+
+/** W5b.3 (ADR 0144): the reason a participant-only pair finding is closed with, regrouped into its occasion. */
+export const REGROUPED_REASON = (occasion: string) => `regrouped into ${occasion}`;
+
+/**
+ * W5b.3 (ADR 0144): the stored participant-only pairs (the same date, and a participant in common) regrouped into
+ * occasions, one finding each: every open pair finding of that kind is closed by the system as “regrouped into fi_…”
+ * (resolved, never dismissed), and each occasion is raised. Pairs already found different (or dismissed) stay so: they
+ * join no occasion. Nothing in the wiki changes. Logs the pair findings closed, the occasions found and raised, and
+ * their sizes (“events: occasions”).
+ */
+export const SAME_EVENT_OCCASIONS: Upgrade = {
+  name: 'w5b3-same-event-occasions',
+  words:
+    'likely duplicate events of one day regrouped: one same_event finding per occasion, not one per pair',
+  run(svc) {
+    const wikis = svc.db.prepare<[], { id: number }>('SELECT id FROM wikis ORDER BY id').all();
+    let closed = 0;
+    let unmatched = 0;
+    let occasions = 0;
+    let raised = 0;
+    let largest = 0;
+    const bySize = new Map<number, number>();
+    const findings = new Findings(svc.store);
+    for (const w of wikis) {
+      const s = new SameEvents(svc.store, w.id);
+      const all = s.allFindings();
+      const rec = findings.reconcile(w.id, null, { kinds: [], items: new Set() }, all.occasions);
+      raised += rec.raised.length;
+      const uidOf = new Map([...rec.raised, ...rec.again].map((r) => [r.key, r.uid]));
+      const holding = new Map<string, string>();
+      for (const o of all.occasions) {
+        const n = (o.details?.events as string[]).length;
+        occasions++;
+        largest = Math.max(largest, n);
+        bySize.set(n, (bySize.get(n) ?? 0) + 1);
+        const u = uidOf.get(o.key);
+        if (u) for (const e of o.details?.events as string[]) holding.set(e, u);
+      }
+      const pairs = svc.db
+        .prepare<[number], FindingRow>(
+          `SELECT * FROM findings WHERE wiki_id = ? AND kind = 'same_event' AND state = 'open'
+              AND json_extract(details, '$.why') = 'date and participant'
+              AND json_extract(details, '$.occasion') IS NULL ORDER BY id`,
+        )
+        .all(w.id);
+      for (const p of pairs) {
+        const [a, b] = (JSON.parse(p.details) as { events: [string, string] }).events;
+        const into = holding.get(a);
+        if (into && holding.get(b) === into) {
+          findings.resolveNotFound([p], new Set(), REGROUPED_REASON(into));
+          closed++;
+        } else {
+          findings.resolveNotFound([p], new Set(), NO_LONGER_FOUND_REASON);
+          unmatched++;
+        }
+      }
+    }
+    return {
+      wikis: wikis.length,
+      closed,
+      unmatched,
+      occasions,
+      raised,
+      largest,
+      sizes: [...bySize.entries()].sort((x, y) => x[0] - y[0]).map(([n, k]) => `${n} events: ${k}`),
+    };
+  },
+};
+
+/** W5b.3 (ADR 0144): who the pass records an answer carried out by. */
+export const ANSWERS_PASS_AUTHOR = 'bridge (w5b3-answers-carried-out)';
+
+/**
+ * W5b.3 (ADR 0144): the answers a later revision already carried out, recorded so: an answered question whose present
+ * answer a later revision cites (applied after it, touching its items, naming its uid in the summary, a fact's note or
+ * a point's text) is marked carried out, with those revisions. Nothing in the wiki changes; the owner can set any back.
+ * Logs the answers marked carried out and those still to do.
+ */
+export const ANSWERS_CARRIED_OUT: Upgrade = {
+  name: 'w5b3-answers-carried-out',
+  words:
+    'answers a later revision already cites marked carried out, with those revisions (the rest stay to carry out)',
+  run(svc) {
+    const wikis = svc.db.prepare<[], { id: number }>('SELECT id FROM wikis ORDER BY id').all();
+    const answers = new Answers(svc.store);
+    let carriedOut = 0;
+    let revisions = 0;
+    for (const w of wikis)
+      for (const c of answers.cited(w.id)) {
+        answers.record(c.question, 'carried_out', c.revisions, null, ANSWERS_PASS_AUTHOR);
+        carriedOut++;
+        revisions += c.revisions.length;
+      }
+    const toDo = svc.db
+      .prepare<[], { n: number }>(`SELECT COUNT(*) AS n FROM questions q WHERE ${TO_CARRY_OUT}`)
+      .get()!.n;
+    return { wikis: wikis.length, carriedOut, revisions, toDo };
   },
 };
 
@@ -774,6 +879,8 @@ export const UPGRADES: Upgrade[] = [
   CALENDAR_SECONDS,
   STORED_SAME_EVENTS,
   MAP_TYPE_DEFINED,
+  SAME_EVENT_OCCASIONS,
+  ANSWERS_CARRIED_OUT,
 ];
 
 /** Runs each upgrade the file has not had yet, in order, each in its own transaction; returns those run now. */

@@ -123,6 +123,8 @@ export class Findings {
     const refresh = this.db.prepare<[string, string, number]>(
       'UPDATE findings SET text = ?, details = ? WHERE id = ?',
     );
+    // W5b.3 (ADR 0144): an occasion found again stands on its first event now (the one it stood on may be merged away).
+    const move = this.db.prepare<[number, number]>('UPDATE findings SET entity_id = ? WHERE id = ?');
     const seen = new Set<string>();
     for (const f of found) {
       if (seen.has(f.key)) continue;
@@ -132,6 +134,8 @@ export class Findings {
         if (rev !== null) link.run(open.id, rev);
         const details = JSON.stringify(f.details ?? {});
         if (open.text !== f.text || open.details !== details) refresh.run(f.text, details, open.id);
+        if (f.kind === 'same_event' && f.entity !== null && open.entity_id !== f.entity)
+          move.run(f.entity, open.id);
         again.push(open);
         continue;
       }
@@ -283,6 +287,8 @@ export class Findings {
   /**
    * W5b.2 (ADR 0141): an agent resolves a `same_event` finding whose two events it found to be different, with the
    * reason (“different events: …”). The pair is remembered, so it is never raised again until the owner reopens it.
+   * W5b.3 (ADR 0144): an occasion resolved so remembers every pair still to decide within it (its `pairs`), each under
+   * the occasion: a later event on that day raises only its own new pairs.
    */
   resolveDifferent(wikiId: number, uid: string, reason: string, author: string): FindingRow {
     const f = this.finding(uid);
@@ -290,13 +296,22 @@ export class Findings {
     if (f.kind !== 'same_event')
       throw new WikiError('INVALID', `Finding ${uid} is a ${f.kind} finding, not a same_event one.`);
     if (f.state !== 'open') throw new WikiError('INVALID', `Finding ${uid} is already ${f.state}.`);
+    const pairs = occasionPairs(f);
     this.db.transaction(() => {
-      this.db
-        .prepare(
-          `INSERT OR REPLACE INTO same_event_distinct (wiki_id, key, finding_id, reason, author, decided_at)
+      const now = this.store.now();
+      if (pairs) {
+        const put = this.db.prepare(
+          `INSERT OR IGNORE INTO same_event_distinct (wiki_id, key, finding_id, reason, author, decided_at)
            VALUES (?, ?, ?, ?, ?, ?)`,
-        )
-        .run(wikiId, f.key, f.id, reason.trim(), author, this.store.now());
+        );
+        for (const [a, b] of pairs) put.run(wikiId, `same_event:${a}:${b}`, f.id, reason.trim(), author, now);
+      } else
+        this.db
+          .prepare(
+            `INSERT OR REPLACE INTO same_event_distinct (wiki_id, key, finding_id, reason, author, decided_at)
+             VALUES (?, ?, ?, ?, ?, ?)`,
+          )
+          .run(wikiId, f.key, f.id, reason.trim(), author, now);
       this.close(f, 'resolved', null, reason.trim());
     })();
     return this.finding(uid);
@@ -305,22 +320,25 @@ export class Findings {
   /**
    * W5b.2 (ADR 0141): the owner reopens a pair an agent resolved as different events. The pair is forgotten and the
    * finding is open again; the caller checks the two events again, which resolves it if they are no longer alike.
+   * W5b.3 (ADR 0144): an occasion's every pair it remembered is forgotten.
    */
   reopenDifferent(wikiId: number, uid: string): FindingRow {
     const f = this.finding(uid);
     if (f.wiki_id !== wikiId) throw new WikiError('NOT_FOUND', `No finding ${uid} in this wiki.`);
     const d = this.db
-      .prepare<[number, string, number], { key: string }>(
-        'SELECT key FROM same_event_distinct WHERE wiki_id = ? AND key = ? AND finding_id = ?',
+      .prepare<[number, number], { key: string }>(
+        'SELECT key FROM same_event_distinct WHERE wiki_id = ? AND finding_id = ? LIMIT 1',
       )
-      .get(wikiId, f.key, f.id);
+      .get(wikiId, f.id);
     if (f.kind !== 'same_event' || f.state !== 'resolved' || !d)
       throw new WikiError(
         'INVALID',
-        `Finding ${uid} is not a pair resolved as different events: only such a pair can be reopened.`,
+        `Finding ${uid} is not a pair or occasion resolved as different events: only such a pair can be reopened.`,
       );
     this.db.transaction(() => {
-      this.db.prepare('DELETE FROM same_event_distinct WHERE wiki_id = ? AND key = ?').run(wikiId, f.key);
+      this.db
+        .prepare('DELETE FROM same_event_distinct WHERE wiki_id = ? AND finding_id = ?')
+        .run(wikiId, f.id);
       this.db
         .prepare(
           "UPDATE findings SET state = 'open', closed_rev = NULL, reason = NULL, closed_at = NULL WHERE id = ?",
@@ -334,10 +352,10 @@ export class Findings {
   different(f: FindingRow): { author: string; at: number } | null {
     if (f.kind !== 'same_event') return null;
     const d = this.db
-      .prepare<[number, string, number], { author: string; decided_at: number }>(
-        'SELECT author, decided_at FROM same_event_distinct WHERE wiki_id = ? AND key = ? AND finding_id = ?',
+      .prepare<[number, number], { author: string; decided_at: number }>(
+        'SELECT author, decided_at FROM same_event_distinct WHERE wiki_id = ? AND finding_id = ? LIMIT 1',
       )
-      .get(f.wiki_id, f.key, f.id);
+      .get(f.wiki_id, f.id);
     return d ? { author: d.author, at: d.decided_at } : null;
   }
 
@@ -367,6 +385,8 @@ export class Findings {
       state?: 'open' | 'resolved' | 'dismissed' | 'all';
       /** W5b.2 (ADR 0141): only the pairs resolved as different events (and still remembered). */
       different?: boolean;
+      /** W5b.3 (ADR 0144): only `same_event` pairs, or only occasions. */
+      group?: 'pairs' | 'occasions';
       offset?: number;
       limit?: number;
     } = {},
@@ -389,6 +409,11 @@ export class Findings {
     if (o.different) {
       where.push('f.id IN (SELECT finding_id FROM same_event_distinct WHERE wiki_id = ?)');
       params.push(wikiId);
+    }
+    if (o.group) {
+      where.push(
+        `f.kind = 'same_event' AND json_extract(f.details, '$.occasion') ${o.group === 'occasions' ? '= 1' : 'IS NULL'}`,
+      );
     }
     let from = 'findings f';
     if (o.revision !== undefined) {
@@ -415,4 +440,11 @@ export class Findings {
       )
       .all(revisionId);
   }
+}
+
+/** W5b.3 (ADR 0144): an occasion's pairs still to decide (each in uid order); null for a finding not an occasion. */
+export function occasionPairs(f: FindingRow): (readonly [string, string])[] | null {
+  if (f.kind !== 'same_event') return null;
+  const d = JSON.parse(f.details) as { occasion?: boolean; pairs?: [string, string][] };
+  return d.occasion ? (d.pairs ?? []) : null;
 }
