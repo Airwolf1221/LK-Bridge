@@ -44,7 +44,8 @@ it('adds collections to an imported wiki, carrying every record forward', () => 
 
   // 0015.
   const r = runMigrations(db, wikiMigrationsDir());
-  expect(r.applied).toEqual([expect.stringMatching(/^0015/)]);
+  // W4h (ADR 0147): and 0029, newer than the frozen world (a table of its own, empty).
+  expect(r.applied).toEqual([expect.stringMatching(/^0015/), expect.stringMatching(/^0029/)]);
   expect(snapshot()).toEqual(was);
   expect(db.pragma('foreign_key_check')).toEqual([]);
   expect(db.pragma('integrity_check', { simple: true })).toBe('ok');

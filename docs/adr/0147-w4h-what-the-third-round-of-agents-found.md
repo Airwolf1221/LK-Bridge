@@ -197,11 +197,14 @@ changed since, revertible, once only; `wiki_edit` with names only and with uncha
 re-points and unlinks. `test/wiki/w4h2-tools.test.ts`: revert withdraws, re-revert reopens, answered kept, the
 once-only pass (and a revert itself reverted), the open lists; pronouns from the last life in `wiki_entity` and the
 reader; search without a merged or deleted event's facts; the vocabulary without a deleted entity's; an end “before X”
-with the stored start, and refused with none; `order_names` by uid. `test/wiki/migration-0029.test.ts`: 0029 on a
-wiki as deployed, every row carried forward, then the pass. Tests that recorded the old behaviour were updated:
-a mention now keeps its bold (`w5a-feedback36`), and a reverted asking revision withdraws its question
-(`migration-0017`); `migration-0027` applies 0029 before running today's code. The start-up budget test measures the
-two new passes with the others.
+with the stored start, and refused with none; `order_names` by uid. `test/wiki/migration-0029.test.ts`: 0029 on the
+frozen fixture world (W7a.1, [ADR 0145](0145-w7a-retiring-the-legendkeeper-era-code.md)), stored as deployed before
+W4h, every row carried forward, then the pass. Tests that recorded the old behaviour were updated: a mention now keeps
+its bold (`w5a-feedback36`), and a reverted asking revision withdraws its question (`migration-0017`). On the frozen
+worlds, which predate 0029: `migration-0027` and `migration-0028` apply 0029 before running today's code,
+`migration-0015` and `migration-0031` see it applied beside their own, and `frozen/worlds.test.ts` compares a world with
+today's import over the tables the world has (a newer migration's table must be empty in the import). The start-up
+budget test measures the two new passes with the others.
 
 ### Consequences (W4h.2)
 
@@ -209,8 +212,8 @@ two new passes with the others.
   two passes run and log: `wiki upgrade: marks that names-with-blocks revisions took off linked words put back …` with
   `{upgrade: "w4h-mention-marks-repaired", wikis, revisions, blocks, mentions, repairRevisions, notExact, ms}` (the
   repair revision is on Review, by the bridge, revertible), and `wiki upgrade: open questions whose asking revision had
-  been reverted withdrawn by that revert` with `{upgrade: "w4h-questions-withdrawn", checked, withdrawn, questions,
-  ms}` (q_v5309128tj7kczev among them). No new setting. **No re-import**.
+been reverted withdrawn by that revert` with `{upgrade: "w4h-questions-withdrawn", checked, withdrawn, questions,
+ms}` (q_v5309128tj7kczev among them). No new setting. **No re-import**.
 
 ### Not done (W4h.2)
 
