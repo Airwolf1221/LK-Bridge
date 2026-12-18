@@ -102,27 +102,7 @@ export const TOOLS_ENV_SCHEMA = z.object({
   ART_CACHE_DIR: z.string().min(1).optional(),
   /** The most the art cache holds, in MB; the least recently used entries go first. */
   ART_CACHE_MAX_MB: intFrom(500, 1, 1_000_000),
-  // ---- v3 F7d (ADR 0077, A1): one arkona_add_character_art call with `groups`
-  /** The most images one groups call may carry, every group together. */
-  ART_CALL_MAX_IMAGES: intFrom(120, 1, 1000),
-  /** The most groups (design pieces, outfits) one groups call may carry. */
-  ART_CALL_MAX_GROUPS: intFrom(40, 1, 200),
-  // ---- A1 (ADR 0101): the audits' re-check
-  /** The most pages one "Re-check" of a finding reads live; a finding involving more offers "Run this check now". */
-  AUDIT_RECHECK_MAX_PAGES: intFrom(25, 1, 500),
-  // ---- I1 (ADR 0094): agents' sweeps for inconsistencies
-  /** The most inconsistencies one agent may report in one sweep run. */
-  INCONSISTENCY_REPORTS_PER_RUN_MAX: intFrom(20, 1, 1_000),
-  // ---- I1.2 (ADR 0097): sweeps that decide, agents' retired descriptions, legacy era dates, the current-canon clean-up
-  /** The most questions (reports the rules cannot decide) one agent may ask in one sweep run. */
-  INCONSISTENCY_QUESTIONS_PER_RUN_MAX: intFrom(10, 1, 1_000),
-  /**
-   * Terms too generic for a retired description, refused whoever declares them. C1.2 (ADR 0100): layered over the
-   * defaults (`{"add":[…],"remove":[…]}`); a plain comma-separated line or JSON array is still read, as a full list.
-   */
-  RETIRED_TERM_STOPLIST: layeredListField('RETIRED_TERM_STOPLIST'),
-  /** The shortest retired term (characters, without spaces). */
-  RETIRED_TERM_MIN_LENGTH: intFrom(4, 1, 40),
+  // ---- I1.2 (ADR 0097): legacy era dates and the current-canon patterns; W7a.4 (ADR 0145): read by the wiki's canon check
   /** The archive's era notation mapped to the calendar's ages (`1E=<3A` counts backwards from the start of 3A). */
   LEGACY_ERA_MAP: z
     .string()
@@ -133,16 +113,6 @@ export const TOOLS_ENV_SCHEMA = z.object({
   CLEANUP_HEADING_PATTERNS: layeredListField('CLEANUP_HEADING_PATTERNS'),
   /** The clean-up's design-history phrase patterns, layered over the defaults (C1.2). */
   CLEANUP_PHRASE_PATTERNS: layeredListField('CLEANUP_PHRASE_PATTERNS'),
-  /** The most words one small clean-up edit may remove from a page (beyond it the edit is a proposal). */
-  CLEANUP_SMALL_EDIT_MAX_WORDS: intFrom(60, 1, 1_000),
-  /** The write-time "current canon only" lint: off, warn (findings in the result) or refuse. */
-  CANON_ONLY_LINT: z.enum(['off', 'warn', 'refuse']).default('warn'),
-  /** The most small clean-up edits one agent may make in one run. */
-  CLEANUP_EDITS_PER_RUN_MAX: intFrom(30, 1, 1_000),
-  /** The most clean-up proposals one agent may make in one run. */
-  CLEANUP_PROPOSALS_PER_RUN_MAX: intFrom(15, 1, 1_000),
-  /** I1.1: the most passages the sweeps keep cached (their subjects' passages and the pages'), across projects. */
-  INCONSISTENCY_CACHE_MAX_PASSAGES: intFrom(50_000, 0, 2_000_000),
   /**
    * W2b (ADR 0108): image conversions the wiki runs at once (each holds one decoded image in memory): thumbnails and art
    * imports (W5a.2). W7a.3 (ADR 0145): the import whose image pass it first set has gone.
@@ -198,24 +168,6 @@ export const TOOLS_ENV_SCHEMA = z.object({
    * recently than this undeletes it; an older one is recreated from the snapshot. LegendKeeper does not publish it.
    */
   SNAPSHOT_SOFT_DELETE_DAYS: intFrom(30, 1, 3650),
-  // ---- v3 F6a.1 (ADR 0076 amendment 1, ADR 0061 amendment 1): bounds, and the warnings that name a hang
-  /** The most Reference Type rows one "Accept all confident suggestions" decides (one request, one transaction). */
-  REFTYPE_BULK_MAX: intFrom(500, 1, 5000),
-  // ---- v3 F6b (ADR 0079): the index classification's bulk approve
-  /** The most index rows one "Approve all as proposed" decides (one request, one transaction). */
-  INDEX_CLASSIFY_BULK_MAX: intFrom(500, 1, 5000),
-  // ---- v3 F6c (ADR 0080): the Nation Subindexes page's "for every page with this name"
-  /** The most nation children one "Map to a role, for every page with this name" decides (one request, one transaction). */
-  NATION_SUBINDEX_BULK_MAX: intFrom(500, 1, 5000),
-  // ---- v3 F10 (ADR 0078): the chronology repaired soon after an edit
-  /**
-   * How long after the last change snapshot that touched a chronology document (the Main table, an age table or an age
-   * timeline) the project's chronology check runs (debounced: a burst of edits is one check).
-   */
-  CHRONOLOGY_CHECK_DELAY_MS: intFrom(600_000, 1_000, 86_400_000),
-  // ---- v3 F14 (ADR 0084): the chronology prose check
-  /** Durations and ages in prose at or above this many years are listed for review (report only). */
-  CHRONOLOGY_PROSE_DURATION_MIN_YEARS: intFrom(1_000, 1, 1_000_000),
   // ---- v3 F15 (ADR 0090): multi-table chronology ages
   /** An age table document past this size (bytes, as a whole-document write sends it) is reported as growing large. */
   CHRONOLOGY_TABLE_WARN_BYTES: intFrom(409_600, 10_240, 1_048_576),
@@ -225,15 +177,7 @@ export const TOOLS_ENV_SCHEMA = z.object({
   CHRONOLOGY_SPLIT_TARGET_BYTES: intFrom(307_200, 10_240, 1_048_576),
   /** ... and at most this many rows, whichever is smaller. */
   CHRONOLOGY_SPLIT_TARGET_ROWS: intFrom(350, 10, 5_000),
-  // ---- v3 F5b.1 (ADR 0068 amendment): automation paces itself instead of stopping on a short budget wait
-  /** The longest budget wait (seconds) a run sleeps through before carrying on; a longer one stops the run. */
-  AUTOMATION_BUDGET_MAX_WAIT_SECONDS: intFrom(600, 0, 86_400),
-  /** The most pages one code acts on in a run (a pack rule until F5b.1). */
-  AUTOMATION_CAP_PER_CODE: intFrom(25, 1, 500),
-  /** The most pages every code together act on in a run. */
-  AUTOMATION_CAP_PER_RUN: intFrom(100, 1, 2000),
-  /** The whole-run ceiling (minutes): after it the run stops and the rest waits for the next run. */
-  AUTOMATION_RUN_MAX_MINUTES: intFrom(120, 1, 1_440),
+  // ---- v3 F6a.1 (ADR 0061 amendment 1): the warnings that name a hang
   /** A request still running after this long is logged as a warning (method, URL, tool name; never the body). */
   SLOW_REQUEST_WARN_MS: intFrom(30_000, 1_000, 3_600_000),
   /** ...and again every this long while it runs. */
@@ -251,17 +195,6 @@ export const DEFAULT_WATCHDOG_SETTINGS = {
   eventLoopLagWarnMs: 2_000,
   memoryWarnFraction: 0.7,
 } as const;
-export const DEFAULT_REFTYPE_BULK_MAX = 500;
-/** v3 F6b (ADR 0079): INDEX_CLASSIFY_BULK_MAX's default. */
-export const DEFAULT_INDEX_CLASSIFY_BULK_MAX = 500;
-/** v3 F6c (ADR 0080): NATION_SUBINDEX_BULK_MAX's default. */
-export const DEFAULT_NATION_SUBINDEX_BULK_MAX = 500;
-/** v3 F10 (ADR 0078): CHRONOLOGY_CHECK_DELAY_MS's default, 10 minutes. */
-export const DEFAULT_CHRONOLOGY_CHECK_DELAY_MS = 600_000;
-/** v3 F5b.1 (ADR 0068 amendment 1): AUTOMATION_BUDGET_MAX_WAIT_SECONDS' default, 10 minutes. */
-export const DEFAULT_AUTOMATION_BUDGET_MAX_WAIT_SECONDS = 600;
-/** v3 F5b.1 (ADR 0068 amendment 1): AUTOMATION_RUN_MAX_MINUTES' default, 2 hours. */
-export const DEFAULT_AUTOMATION_RUN_MAX_MINUTES = 120;
 
 export interface ToolsSettings {
   /** HIDDEN_DOCUMENT_NAME (ADR 0086). Optional: the default (Hidden) applies. */
@@ -286,16 +219,6 @@ export interface ToolsSettings {
   readonly snapshots?: SnapshotStoreSettings;
   /** v3 F7b (ADR 0071, D6): the art cache (ART_CACHE_DIR, ART_CACHE_MAX_MB). Optional: the defaults apply. */
   readonly artCache?: ArtCacheSettings;
-  /** v3 F6a.1: REFTYPE_BULK_MAX (optional for callers built before F6a.1: the default applies). */
-  readonly reftypeBulkMax?: number;
-  /** v3 F6b (ADR 0079): INDEX_CLASSIFY_BULK_MAX. Optional: the default (500) applies. */
-  readonly indexClassifyBulkMax?: number;
-  /** v3 F6c (ADR 0080): NATION_SUBINDEX_BULK_MAX. Optional: the default (500) applies. */
-  readonly nationSubindexBulkMax?: number;
-  /** v3 F10 (ADR 0078): CHRONOLOGY_CHECK_DELAY_MS. Optional: the default (10 minutes) applies. */
-  readonly chronologyCheckDelayMs?: number;
-  /** v3 F14 (ADR 0084): CHRONOLOGY_PROSE_DURATION_MIN_YEARS. Optional: the default (1,000) applies. */
-  readonly chronologyProseDurationMinYears?: number;
   /** v3 F15 (ADR 0090): the age table sizes (bytes) and the split plan's targets. Optional: the defaults apply. */
   readonly chronologyTableWarnBytes?: number;
   readonly chronologyTableSplitBytes?: number;
@@ -307,14 +230,6 @@ export interface ToolsSettings {
   readonly lifecycleSetMaxPages?: number;
   /** R4 A6-02: ASSET_URL_RELIST_MS. Optional: the default (five minutes) applies. */
   readonly assetUrlRelistMs?: number;
-  /** v3 F5b.1: AUTOMATION_BUDGET_MAX_WAIT_SECONDS. Optional: the default (600) applies. */
-  readonly automationBudgetMaxWaitSeconds?: number;
-  /** v3 F5b.1: AUTOMATION_RUN_MAX_MINUTES. Optional: the default (120) applies. */
-  readonly automationRunMaxMinutes?: number;
-  /** v3 F5b.1: AUTOMATION_CAP_PER_CODE. Optional: the default (25) applies. */
-  readonly automationCapPerCode?: number;
-  /** v3 F5b.1: AUTOMATION_CAP_PER_RUN. Optional: the default (100) applies. */
-  readonly automationCapPerRun?: number;
   /** v3 F6a.1: SLOW_REQUEST_WARN_MS. */
   readonly slowRequestWarnMs?: number;
   /** v3 F6a.1: SLOW_REQUEST_REPEAT_MS. */
@@ -323,27 +238,10 @@ export interface ToolsSettings {
   readonly eventLoopLagWarnMs?: number;
   /** v3 F6a.1: MEMORY_WARN_FRACTION. */
   readonly memoryWarnFraction?: number;
-  /** v3 F7d (ADR 0077, A1): ART_CALL_MAX_IMAGES. Optional: the default (120) applies. */
-  readonly artCallMaxImages?: number;
-  /** v3 F7d (A1): ART_CALL_MAX_GROUPS. Optional: the default (40) applies. */
-  readonly artCallMaxGroups?: number;
-  /** A1 (ADR 0101): AUDIT_RECHECK_MAX_PAGES. Optional: the default (25) applies. */
-  readonly auditRecheckMaxPages?: number;
-  /** I1: INCONSISTENCY_REPORTS_PER_RUN_MAX. Optional: the default (20) applies. */
-  readonly inconsistencyReportsPerRunMax?: number;
-  /** I1.2 (ADR 0097): the canon settings below. Optional: their defaults apply. */
-  readonly inconsistencyQuestionsPerRunMax?: number;
-  readonly retiredTermStoplist?: string;
-  readonly retiredTermMinLength?: number;
+  /** I1.2 (ADR 0097): the canon settings below (W7a.4: the wiki's canon check reads them). Optional: their defaults apply. */
   readonly legacyEraMap?: string;
   readonly cleanupHeadingPatterns?: string;
   readonly cleanupPhrasePatterns?: string;
-  readonly cleanupSmallEditMaxWords?: number;
-  readonly canonOnlyLint?: 'off' | 'warn' | 'refuse';
-  readonly cleanupEditsPerRunMax?: number;
-  readonly cleanupProposalsPerRunMax?: number;
-  /** I1.1: INCONSISTENCY_CACHE_MAX_PASSAGES. Optional: the default (50,000) applies. */
-  readonly inconsistencyCacheMaxPassages?: number;
   readonly wikiImageConcurrency?: number;
   readonly wikiSweepNightlyCap?: number;
   /** W5a.3 (ADR 0139): WIKI_ART_IMPORT_MAX_IMAGES and WIKI_ART_IMPORT_MAX_BYTES. Optional: the defaults apply. */
@@ -353,12 +251,6 @@ export interface ToolsSettings {
   readonly feedbackDriveFolder?: string;
   readonly wikiArtImportMaxBytes?: number;
 }
-
-/** v3 F7d (ADR 0077, A1): the defaults of ART_CALL_MAX_IMAGES and ART_CALL_MAX_GROUPS. */
-export const DEFAULT_ART_CALL_MAX_IMAGES = 120;
-export const DEFAULT_ART_CALL_MAX_GROUPS = 40;
-/** A1 (ADR 0101): the default of AUDIT_RECHECK_MAX_PAGES. */
-export const DEFAULT_AUDIT_RECHECK_MAX_PAGES = 25;
 
 /** v3 F7b (ADR 0071, D6): the art cache's settings. */
 export interface ArtCacheSettings {
@@ -460,11 +352,6 @@ export const DEFAULT_TOOLS_SETTINGS: ToolsSettings = {
   images: DEFAULT_IMAGE_SETTINGS,
   snapshots: DEFAULT_SNAPSHOT_SETTINGS,
   artCache: DEFAULT_ART_CACHE_SETTINGS,
-  reftypeBulkMax: DEFAULT_REFTYPE_BULK_MAX,
-  indexClassifyBulkMax: DEFAULT_INDEX_CLASSIFY_BULK_MAX,
-  nationSubindexBulkMax: DEFAULT_NATION_SUBINDEX_BULK_MAX,
-  chronologyCheckDelayMs: DEFAULT_CHRONOLOGY_CHECK_DELAY_MS,
-  chronologyProseDurationMinYears: 1000,
   chronologyTableWarnBytes: 409_600,
   chronologyTableSplitBytes: 512_000,
   chronologySplitTargetBytes: 307_200,
@@ -472,26 +359,10 @@ export const DEFAULT_TOOLS_SETTINGS: ToolsSettings = {
   deleteCopyMaxPages: 1000,
   lifecycleSetMaxPages: 100,
   assetUrlRelistMs: 5 * 60_000,
-  automationBudgetMaxWaitSeconds: DEFAULT_AUTOMATION_BUDGET_MAX_WAIT_SECONDS,
-  automationRunMaxMinutes: DEFAULT_AUTOMATION_RUN_MAX_MINUTES,
-  automationCapPerCode: 25,
-  automationCapPerRun: 100,
   ...DEFAULT_WATCHDOG_SETTINGS,
-  artCallMaxImages: DEFAULT_ART_CALL_MAX_IMAGES,
-  artCallMaxGroups: DEFAULT_ART_CALL_MAX_GROUPS,
-  auditRecheckMaxPages: DEFAULT_AUDIT_RECHECK_MAX_PAGES,
-  inconsistencyReportsPerRunMax: 20,
-  inconsistencyQuestionsPerRunMax: 10,
-  retiredTermStoplist: EMPTY_LAYERED_TEXT,
-  retiredTermMinLength: 4,
   legacyEraMap: DEFAULT_LEGACY_ERA_MAP,
   cleanupHeadingPatterns: EMPTY_LAYERED_TEXT,
   cleanupPhrasePatterns: EMPTY_LAYERED_TEXT,
-  cleanupSmallEditMaxWords: 60,
-  canonOnlyLint: 'warn',
-  cleanupEditsPerRunMax: 30,
-  cleanupProposalsPerRunMax: 15,
-  inconsistencyCacheMaxPassages: 50_000,
   wikiImageConcurrency: 2,
   wikiSweepNightlyCap: 50,
   wikiArtImportMaxImages: 20,
@@ -553,11 +424,6 @@ export function loadToolsConfig(env: NodeJS.ProcessEnv = process.env): ToolsSett
       deleteCopyDays: e.DELETE_COPY_RETENTION_DAYS,
     },
     artCache: { dir: e.ART_CACHE_DIR ?? null, maxBytes: e.ART_CACHE_MAX_MB * 1024 * 1024 },
-    reftypeBulkMax: e.REFTYPE_BULK_MAX,
-    indexClassifyBulkMax: e.INDEX_CLASSIFY_BULK_MAX,
-    nationSubindexBulkMax: e.NATION_SUBINDEX_BULK_MAX,
-    chronologyCheckDelayMs: e.CHRONOLOGY_CHECK_DELAY_MS,
-    chronologyProseDurationMinYears: e.CHRONOLOGY_PROSE_DURATION_MIN_YEARS,
     chronologyTableWarnBytes: e.CHRONOLOGY_TABLE_WARN_BYTES,
     chronologyTableSplitBytes: e.CHRONOLOGY_TABLE_SPLIT_BYTES,
     chronologySplitTargetBytes: e.CHRONOLOGY_SPLIT_TARGET_BYTES,
@@ -565,29 +431,13 @@ export function loadToolsConfig(env: NodeJS.ProcessEnv = process.env): ToolsSett
     deleteCopyMaxPages: e.DELETE_COPY_MAX_PAGES,
     lifecycleSetMaxPages: e.LIFECYCLE_SET_MAX_PAGES,
     assetUrlRelistMs: e.ASSET_URL_RELIST_MS,
-    automationBudgetMaxWaitSeconds: e.AUTOMATION_BUDGET_MAX_WAIT_SECONDS,
-    automationRunMaxMinutes: e.AUTOMATION_RUN_MAX_MINUTES,
-    automationCapPerCode: e.AUTOMATION_CAP_PER_CODE,
-    automationCapPerRun: e.AUTOMATION_CAP_PER_RUN,
     slowRequestWarnMs: e.SLOW_REQUEST_WARN_MS,
     slowRequestRepeatMs: e.SLOW_REQUEST_REPEAT_MS,
     eventLoopLagWarnMs: e.EVENT_LOOP_LAG_WARN_MS,
     memoryWarnFraction: e.MEMORY_WARN_FRACTION,
-    artCallMaxImages: e.ART_CALL_MAX_IMAGES,
-    artCallMaxGroups: e.ART_CALL_MAX_GROUPS,
-    auditRecheckMaxPages: e.AUDIT_RECHECK_MAX_PAGES,
-    inconsistencyReportsPerRunMax: e.INCONSISTENCY_REPORTS_PER_RUN_MAX,
-    inconsistencyQuestionsPerRunMax: e.INCONSISTENCY_QUESTIONS_PER_RUN_MAX,
-    retiredTermStoplist: e.RETIRED_TERM_STOPLIST,
-    retiredTermMinLength: e.RETIRED_TERM_MIN_LENGTH,
     legacyEraMap: e.LEGACY_ERA_MAP,
     cleanupHeadingPatterns: e.CLEANUP_HEADING_PATTERNS,
     cleanupPhrasePatterns: e.CLEANUP_PHRASE_PATTERNS,
-    cleanupSmallEditMaxWords: e.CLEANUP_SMALL_EDIT_MAX_WORDS,
-    canonOnlyLint: e.CANON_ONLY_LINT,
-    cleanupEditsPerRunMax: e.CLEANUP_EDITS_PER_RUN_MAX,
-    cleanupProposalsPerRunMax: e.CLEANUP_PROPOSALS_PER_RUN_MAX,
-    inconsistencyCacheMaxPassages: e.INCONSISTENCY_CACHE_MAX_PASSAGES,
     wikiImageConcurrency: e.WIKI_IMAGE_CONCURRENCY,
     wikiSweepNightlyCap: e.WIKI_SWEEP_NIGHTLY_CAP,
     wikiArtImportMaxImages: e.WIKI_ART_IMPORT_MAX_IMAGES,

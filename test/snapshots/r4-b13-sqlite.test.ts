@@ -70,9 +70,8 @@ describe('R4 B13: SQLite statistics and the hottest queries’ indexes', () => {
     }
   });
 
-  it('the five SELECTs run most often (a full snapshot, an audit, an agent’s reads) each use an index', async () => {
-    // The workload: the full snapshot above, the audit it starts (waited for here), and an agent's reads.
-    await w.stack.runtime.audits.settled();
+  it('the five SELECTs run most often (a full snapshot, an agent’s reads) each use an index', async () => {
+    // The workload: the full snapshot above and an agent's reads (W7a.4, ADR 0145: no audit follows the snapshot now).
     // W7a.2 (ADR 0145): LegendKeeper's read tools are withdrawn; an agent's reads here are the bridge's own.
     for (const [name, args] of [
       ['bridge_info', {}],

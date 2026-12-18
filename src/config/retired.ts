@@ -45,6 +45,111 @@ export const RETIRED_SETTINGS: readonly RetiredSetting[] = [
     retiredIn: 'W7a.3',
     why: 'the wiki import, whose sanity guard it set, has gone',
   },
+  {
+    key: 'REFTYPE_BULK_MAX',
+    retiredIn: 'W7a.4',
+    why: 'the Reference Types page and its service have gone',
+  },
+  {
+    key: 'INDEX_CLASSIFY_BULK_MAX',
+    retiredIn: 'W7a.4',
+    why: 'the index classification and its page have gone',
+  },
+  {
+    key: 'NATION_SUBINDEX_BULK_MAX',
+    retiredIn: 'W7a.4',
+    why: 'the Nation Subindexes page and its service have gone',
+  },
+  {
+    key: 'CHRONOLOGY_CHECK_DELAY_MS',
+    retiredIn: 'W7a.4',
+    why: 'the chronology check after an edit went with the automation',
+  },
+  {
+    key: 'CHRONOLOGY_PROSE_DURATION_MIN_YEARS',
+    retiredIn: 'W7a.4',
+    why: 'the chronology prose check has gone (prose dates are not ported: decision 5, Q7)',
+  },
+  {
+    key: 'AUTOMATION_RUN_MAX_MINUTES',
+    retiredIn: 'W7a.4',
+    why: 'the automation engine has gone',
+  },
+  {
+    key: 'AUTOMATION_CAP_PER_CODE',
+    retiredIn: 'W7a.4',
+    why: 'the automation engine has gone',
+  },
+  {
+    key: 'AUTOMATION_CAP_PER_RUN',
+    retiredIn: 'W7a.4',
+    why: 'the automation engine has gone',
+  },
+  {
+    key: 'AUTOMATION_BUDGET_MAX_WAIT_SECONDS',
+    retiredIn: 'W7a.4',
+    why: 'the automation engine has gone',
+  },
+  {
+    key: 'ART_CALL_MAX_IMAGES',
+    retiredIn: 'W7a.4',
+    why: 'arkona_add_character_art, a pack tool, is withdrawn',
+  },
+  {
+    key: 'ART_CALL_MAX_GROUPS',
+    retiredIn: 'W7a.4',
+    why: 'arkona_add_character_art, a pack tool, is withdrawn',
+  },
+  {
+    key: 'AUDIT_RECHECK_MAX_PAGES',
+    retiredIn: 'W7a.4',
+    why: 'the audits have gone',
+  },
+  {
+    key: 'INCONSISTENCY_REPORTS_PER_RUN_MAX',
+    retiredIn: 'W7a.4',
+    why: 'the inconsistency sweeps have gone; the wiki’s checks raise findings',
+  },
+  {
+    key: 'INCONSISTENCY_QUESTIONS_PER_RUN_MAX',
+    retiredIn: 'W7a.4',
+    why: 'the inconsistency sweeps have gone; the wiki’s checks raise findings',
+  },
+  {
+    key: 'INCONSISTENCY_CACHE_MAX_PASSAGES',
+    retiredIn: 'W7a.4',
+    why: 'the inconsistency sweeps, whose cache it bounded, have gone',
+  },
+  {
+    key: 'RETIRED_TERM_STOPLIST',
+    retiredIn: 'W7a.4',
+    why: 'declaring retired terms went with the inconsistency engine; the wiki reads the declarations',
+  },
+  {
+    key: 'RETIRED_TERM_MIN_LENGTH',
+    retiredIn: 'W7a.4',
+    why: 'declaring retired terms went with the inconsistency engine; the wiki reads the declarations',
+  },
+  {
+    key: 'CLEANUP_SMALL_EDIT_MAX_WORDS',
+    retiredIn: 'W7a.4',
+    why: 'the current-canon clean-up has gone; the wiki’s canon check raises findings',
+  },
+  {
+    key: 'CANON_ONLY_LINT',
+    retiredIn: 'W7a.4',
+    why: 'the write-time lint has gone; the wiki’s canon check raises findings',
+  },
+  {
+    key: 'CLEANUP_EDITS_PER_RUN_MAX',
+    retiredIn: 'W7a.4',
+    why: 'the current-canon clean-up has gone; the wiki’s canon check raises findings',
+  },
+  {
+    key: 'CLEANUP_PROPOSALS_PER_RUN_MAX',
+    retiredIn: 'W7a.4',
+    why: 'the current-canon clean-up has gone; the wiki’s canon check raises findings',
+  },
 ];
 
 const BY_KEY = new Map(RETIRED_SETTINGS.map((s) => [s.key, s]));

@@ -9,8 +9,6 @@ import * as z from 'zod';
 import { DEFAULT_TOOLS_SETTINGS } from '../../src/config/index.js';
 import { createBridgeTools } from '../../src/mcp/tools/index.js';
 import type { ToolDeps } from '../../src/mcp/tools/index.js';
-import { ARKONA_RENAME_HINT } from '../../src/packs/rename/guard.js';
-import { ARKONA_SPLIT_HINT } from '../../src/packs/split/guard.js';
 
 const tools = createBridgeTools({ settings: DEFAULT_TOOLS_SETTINGS } as unknown as ToolDeps);
 /** A tool's description and every description in its input schema. */
@@ -47,14 +45,7 @@ describe('the wording of canon and lifecycle at scope write (R4 A2-03)', () => {
     }
   });
 
-  it('nor do the rename and split hints', () => {
-    for (const hint of [ARKONA_RENAME_HINT, ARKONA_SPLIT_HINT]) {
-      for (const re of FALSE_AT_WRITE) expect(hint, String(re)).not.toMatch(re);
-      expect(hint).toMatch(
-        /direct at scope write \(on the owner’s Review page, with Revert; only when the owner asked for it in this conversation\)/,
-      );
-    }
-  });
   // W7a.2 (ADR 0145): the tools whose texts the review named (create_many_resources, restore_resource, lk_api_write,
-  // the lifecycle and pack tools, bridge_job_resume) are withdrawn, so that check went with them.
+  // the lifecycle and pack tools, bridge_job_resume) are withdrawn, so that check went with them; W7a.4 took the rename
+  // and split hints with the packs.
 });

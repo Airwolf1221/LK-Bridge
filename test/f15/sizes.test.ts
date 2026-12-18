@@ -6,8 +6,6 @@
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { CAL } from '../chronology/world.js';
-import { chronologyCheck } from '../../src/audits/checks/lifecycle.js';
-import type { AuditContext } from '../../src/audits/context.js';
 import { planSplit } from '../../src/chronology/split.js';
 import { documentBytes, partsOf } from '../../src/chronology/parts.js';
 import {
@@ -67,19 +65,11 @@ describe('the size findings', () => {
     expect(bytes).toBe(documentBytes(blocks));
   });
 
-  it('past the split size: table_split_due, and the audit codes carry both', async () => {
+  it('past the split size: table_split_due', async () => {
     pad(25_000);
     const findings = await w.check();
     expect(findings.map((f) => f.kind)).toEqual(['table_split_due']);
     expect(findings[0]!.message).toContain('Plan its split');
-    // The audit's fold-in of the last check (as a run does, with no LegendKeeper request).
-    const drafts = chronologyCheck({
-      chronologyConfigured: true,
-      chronology: w.stack.runtime.chronology.store.lastCheck(PROJECT),
-    } as unknown as AuditContext);
-    const codes = drafts.map((f) => f.code);
-    expect(codes).toEqual(['chronology_table_split_due']);
-    expect(drafts[0]!.evidence).toMatchObject({ rows: 9, threshold: 20480 });
   });
 });
 

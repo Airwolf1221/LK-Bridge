@@ -14,7 +14,21 @@ import {
   QUALITY,
 } from '../../src/art/view/derive.js';
 import { fixture } from '../images/world.js';
-import { noise } from './world.js';
+
+/** An RGB noise image (no alpha), which compresses badly: for the size limits. */
+async function noise(width: number, height: number, seed = 1): Promise<Buffer> {
+  const raw = Buffer.alloc(width * height * 3);
+  let x = seed >>> 0 || 1;
+  for (let i = 0; i < raw.length; i++) {
+    x ^= x << 13;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    raw[i] = x & 0xff;
+  }
+  return sharp(raw, { raw: { width, height, channels: 3 } })
+    .png()
+    .toBuffer();
+}
 
 const LIMITS = { maxPixels: 100_000_000, timeoutMs: 60_000 };
 

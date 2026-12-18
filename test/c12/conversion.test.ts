@@ -4,8 +4,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_CLEANUP_HEADING_PATTERNS,
   DEFAULT_CLEANUP_PHRASE_PATTERNS,
-  DEFAULT_RETIRED_TERM_STOPLIST,
 } from '../../src/config/canon-defaults.js';
 import { baselineScalarDefaults, scalarDefaultChange } from '../../src/config/default-notices.js';
 import { envWithOverrides, readConfigOverrides } from '../../src/config/live.js';
@@ -89,31 +89,40 @@ describe('the start converts stored plain lists, once', () => {
   it('is idempotent: a second start changes nothing and audits nothing', () => {
     const db = freshDb();
     store(db, 'CLEANUP_PHRASE_PATTERNS', JSON.stringify([...DEFAULT_CLEANUP_PHRASE_PATTERNS, SYSTEM_A]));
-    store(db, 'RETIRED_TERM_STOPLIST', [...DEFAULT_RETIRED_TERM_STOPLIST, 'sword'].join(', '));
+    store(db, 'CLEANUP_HEADING_PATTERNS', JSON.stringify([...DEFAULT_CLEANUP_HEADING_PATTERNS, 'sword']));
     expect(convertStoredListSettings(db, 1_000)).toHaveLength(2);
     const after = {
       phrases: stored(db, 'CLEANUP_PHRASE_PATTERNS'),
-      stop: stored(db, 'RETIRED_TERM_STOPLIST'),
+      headings: stored(db, 'CLEANUP_HEADING_PATTERNS'),
       meta: readMeta(db, 'CLEANUP_PHRASE_PATTERNS'),
     };
     expect(convertStoredListSettings(db, 2_000)).toEqual([]);
     expect(convertStoredListSettings(db, 3_000)).toEqual([]);
     expect({
       phrases: stored(db, 'CLEANUP_PHRASE_PATTERNS'),
-      stop: stored(db, 'RETIRED_TERM_STOPLIST'),
+      headings: stored(db, 'CLEANUP_HEADING_PATTERNS'),
       meta: readMeta(db, 'CLEANUP_PHRASE_PATTERNS'),
     }).toEqual(after);
     expect(auditRows(db)).toHaveLength(2);
-    expect(JSON.parse(stored(db, 'RETIRED_TERM_STOPLIST') as string)).toEqual({
+    expect(JSON.parse(stored(db, 'CLEANUP_HEADING_PATTERNS') as string)).toEqual({
       add: [{ value: 'sword' }],
       remove: [],
     });
   });
 
+  it('W7a.4: leaves a retired list’s saved value as it was (no data dropped)', () => {
+    const db = freshDb();
+    const line = 'the, and, sword';
+    store(db, 'RETIRED_TERM_STOPLIST', line);
+    expect(convertStoredListSettings(db, 1_000)).toEqual([]);
+    expect(stored(db, 'RETIRED_TERM_STOPLIST')).toBe(line);
+    expect(readMeta(db, 'RETIRED_TERM_STOPLIST')).toBeNull();
+  });
+
   it('records what the owner has seen for every list, stored or not; a fresh bridge has nothing new', () => {
     const db = freshDb();
     convertStoredListSettings(db, 1_000);
-    for (const key of ['CLEANUP_PHRASE_PATTERNS', 'CLEANUP_HEADING_PATTERNS', 'RETIRED_TERM_STOPLIST'])
+    for (const key of ['CLEANUP_PHRASE_PATTERNS', 'CLEANUP_HEADING_PATTERNS'])
       expect(readMeta(db, key)?.seen?.length).toBeGreaterThan(0);
     expect(auditRows(db)).toEqual([]);
   });

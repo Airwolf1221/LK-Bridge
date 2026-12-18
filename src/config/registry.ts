@@ -470,26 +470,6 @@ const SPECS: readonly Spec[] = [
     unit: UNITS.megabytes,
     applies: 'next_start',
   },
-  {
-    key: 'ART_CALL_MAX_IMAGES',
-    schema: 'tools',
-    group: 'art',
-    label: 'Images per art call',
-    description:
-      'The most images one arkona_add_character_art call with groups may carry, every group together (a character’s whole art set). A larger call is refused before anything is planned.',
-    unit: UNITS.count,
-    applies: 'now',
-  },
-  {
-    key: 'ART_CALL_MAX_GROUPS',
-    schema: 'tools',
-    group: 'art',
-    label: 'Groups per art call',
-    description:
-      'The most groups (the design pieces and each outfit) one arkona_add_character_art call may carry. A larger call is refused before anything is planned.',
-    unit: UNITS.count,
-    applies: 'now',
-  },
 
   // ---------------------------------------------------------------- Jobs and engine
   {
@@ -864,92 +844,12 @@ const SPECS: readonly Spec[] = [
   },
 
   {
-    key: 'REFTYPE_BULK_MAX',
-    schema: 'tools',
-    group: 'automation',
-    label: 'Reference Types: most rows one “Accept all” decides',
-    description:
-      'The Reference Types page’s “Accept all confident suggestions” decides at most this many rows in one request and one transaction; the page asks again for the rest.',
-    unit: UNITS.count,
-    applies: 'now',
-  },
-  {
-    key: 'INDEX_CLASSIFY_BULK_MAX',
-    schema: 'tools',
-    group: 'automation',
-    label: 'Index Classification: most rows one “Approve all” decides',
-    description:
-      'The Index Classification page’s “Approve all as proposed” decides at most this many rows in one request and one transaction; the page asks again for the rest.',
-    unit: UNITS.count,
-    applies: 'now',
-  },
-  {
-    key: 'NATION_SUBINDEX_BULK_MAX',
-    schema: 'tools',
-    group: 'automation',
-    label: 'Nation Subindexes: most rows one “for every page with this name” maps',
-    description:
-      'The Nation Subindexes page’s “Map to a role, for every page with this name” decides at most this many nation children in one request and one transaction; above it nothing is decided and the page says so.',
-    unit: UNITS.count,
-    applies: 'now',
-  },
-  {
-    key: 'CHRONOLOGY_CHECK_DELAY_MS',
-    schema: 'tools',
-    group: 'automation',
-    label: 'Chronology check after an edit',
-    description:
-      'How long after the last change to a chronology document (the Main table, an age table or an age timeline) the project’s chronology check runs. A burst of edits gives one check; the automation’s chronology codes then act on its findings.',
-    unit: UNITS.msAsMinutes,
-    applies: 'now',
-  },
-  {
-    key: 'INCONSISTENCY_REPORTS_PER_RUN_MAX',
-    schema: 'tools',
-    group: 'automation',
-    label: 'Inconsistency reports per sweep run',
-    description:
-      'The most inconsistencies one agent may report in one sweep run (the Inconsistencies page); past it a report is refused until the next run. A brake on a runaway sweep: the reports wait for your review, and nothing is ever edited without you.',
-    unit: UNITS.count,
-    applies: 'now',
-  },
-  // I1.2 (ADR 0097): sweeps that decide, agents' retired descriptions, legacy era dates and the current-canon clean-up.
-  {
-    key: 'INCONSISTENCY_QUESTIONS_PER_RUN_MAX',
-    schema: 'tools',
-    group: 'automation',
-    label: 'Inconsistency questions per sweep run',
-    description:
-      'The most questions one agent may ask in one sweep run: reports the deciding rules cannot settle (same age, both dates valid, no consensus), which wait for your answer on the Inconsistencies page. Counted apart from the reports.',
-    unit: UNITS.count,
-    applies: 'now',
-  },
-  {
-    key: 'RETIRED_TERM_STOPLIST',
-    schema: 'tools',
-    group: 'automation',
-    label: 'Retired descriptions: terms too generic',
-    description:
-      'Words no retired description may use as a term (an agent’s or yours): a sentence using one proves nothing about the old design. Kept as your additions and removals over the built-in list, so words added to it later reach you.',
-    type: 'list',
-    applies: 'now',
-  },
-  {
-    key: 'RETIRED_TERM_MIN_LENGTH',
-    schema: 'tools',
-    group: 'automation',
-    label: 'Retired descriptions: shortest term',
-    description: 'The shortest term a retired description may use, in letters and digits.',
-    unit: UNITS.count,
-    applies: 'now',
-  },
-  {
     key: 'LEGACY_ERA_MAP',
     schema: 'tools',
     group: 'chronology',
     label: 'Legacy era map',
     description:
-      'How the archive’s era notation maps to the calendar’s ages, for the legacy-date suggestions: “1E=<3A” counts 1E backwards from the start of 3A; “2E=3A” makes 2E N into 3A N. Entries separated by “;”.',
+      'How the archive’s era notation maps to the calendar’s ages, for the wiki’s check of old-era dates in prose: “1E=<3A” counts 1E backwards from the start of 3A; “2E=3A” makes 2E N into 3A N. Entries separated by “;”.',
     applies: 'now',
   },
   {
@@ -958,7 +858,7 @@ const SPECS: readonly Spec[] = [
     group: 'automation',
     label: 'Clean-up: heading patterns',
     description:
-      'The headings of provenance and former-history sections the current-canon clean-up finds: regular expressions, matched without case. Kept as your additions and removals over the built-in patterns, so patterns added to them later reach you.',
+      'The headings of provenance and former-history sections the wiki’s current-canon check finds: regular expressions, matched without case. Kept as your additions and removals over the built-in patterns, so patterns added to them later reach you.',
     type: 'json',
     applies: 'now',
   },
@@ -968,65 +868,8 @@ const SPECS: readonly Spec[] = [
     group: 'automation',
     label: 'Clean-up: phrase patterns',
     description:
-      'The design-history phrases the current-canon clean-up and the write-time lint find in a sentence: regular expressions, matched without case. Phrases, never lone words: “former Caliph” is in-world. Kept as your additions and removals over the built-in patterns, so patterns added to them later reach you.',
+      'The design-history phrases the wiki’s current-canon check finds in a sentence: regular expressions, matched without case. Phrases, never lone words: “former Caliph” is in-world. Kept as your additions and removals over the built-in patterns, so patterns added to them later reach you.',
     type: 'json',
-    applies: 'now',
-  },
-  {
-    key: 'CLEANUP_SMALL_EDIT_MAX_WORDS',
-    schema: 'tools',
-    group: 'automation',
-    label: 'Clean-up: small edit word limit',
-    description:
-      'The most words one small clean-up edit may remove from a page. An edit within it that only trims design-history sentences goes straight through; anything larger is a proposal for you.',
-    unit: UNITS.count,
-    applies: 'now',
-  },
-  {
-    key: 'CANON_ONLY_LINT',
-    schema: 'tools',
-    group: 'automation',
-    label: 'Current canon only: write-time lint',
-    description:
-      'Checks the text every page write adds for design-history phrases and headings (not on the Legacy Canon Archive, the Design References or the governance pages): off; warn (the findings come back with the result); refuse (the write is refused with CANON_ONLY_LINT).',
-    applies: 'now',
-  },
-  {
-    key: 'CLEANUP_EDITS_PER_RUN_MAX',
-    schema: 'tools',
-    group: 'automation',
-    label: 'Clean-up: small edits per run',
-    description: 'The most small clean-up edits one agent may make in one run.',
-    unit: UNITS.count,
-    applies: 'now',
-  },
-  {
-    key: 'CLEANUP_PROPOSALS_PER_RUN_MAX',
-    schema: 'tools',
-    group: 'automation',
-    label: 'Clean-up: proposals per run',
-    description: 'The most clean-up proposals one agent may make in one run.',
-    unit: UNITS.count,
-    applies: 'now',
-  },
-  {
-    key: 'INCONSISTENCY_CACHE_MAX_PASSAGES',
-    schema: 'tools',
-    group: 'automation',
-    label: 'Inconsistency sweeps: passages kept in memory',
-    description:
-      'The most passages the inconsistency sweeps keep in memory (each subject’s passages and each page’s sentences, about half a kilobyte each), so a paged context or a second look reads them again for free; the least recently used go first. 0 keeps none: every call works them out again. The subjects’ digests are stored whatever this is.',
-    unit: UNITS.count,
-    applies: 'now',
-  },
-  {
-    key: 'CHRONOLOGY_PROSE_DURATION_MIN_YEARS',
-    schema: 'tools',
-    group: 'chronology',
-    label: 'Chronology prose: durations to review',
-    description:
-      'The chronology prose check lists every duration or age in Main CANON prose of at least this many years (“2,000 years”, “a 3,000-year reign”) for review after a calendar migration. Report only: durations are never fixed automatically.',
-    unit: UNITS.years,
     applies: 'now',
   },
   {
@@ -1067,56 +910,6 @@ const SPECS: readonly Spec[] = [
     description:
       'The split plan proposes cut years so that each part holds at most about this many rows (or the size target above, whichever is reached first).',
     unit: UNITS.count,
-    applies: 'now',
-  },
-  {
-    key: 'AUDIT_RECHECK_MAX_PAGES',
-    schema: 'tools',
-    group: 'automation',
-    label: 'Audits: most pages one re-check reads',
-    description:
-      'The most pages one “Re-check” of an audit finding reads live from LegendKeeper (the finding’s page and every page its evidence names, with the parents and siblings its check compares). A finding involving more offers “Run this check now” instead: its check runs again over the current snapshot.',
-    unit: UNITS.count,
-    applies: 'now',
-  },
-  {
-    key: 'AUTOMATION_CAP_PER_CODE',
-    schema: 'tools',
-    group: 'automation',
-    label: 'Automation: most pages a code acts on in a run',
-    description:
-      'At most this many pages for each automatic code in one run; the rest waits for the next run. (Until v3 F5b.1 this was a pack rule; the codes’ governance paragraphs now say “within the automation caps set on the Settings page”, so changing it never touches Repository Automation.)',
-    unit: UNITS.count,
-    applies: 'now',
-  },
-  {
-    key: 'AUTOMATION_CAP_PER_RUN',
-    schema: 'tools',
-    group: 'automation',
-    label: 'Automation: most pages a run acts on in all',
-    description:
-      'At most this many pages for every automatic code together in one run; the rest waits for the next run.',
-    unit: UNITS.count,
-    applies: 'now',
-  },
-  {
-    key: 'AUTOMATION_BUDGET_MAX_WAIT_SECONDS',
-    schema: 'tools',
-    group: 'automation',
-    label: 'Automation: longest budget wait it sleeps through',
-    description:
-      'When the rate budget says wait before the next page, an automation run pauses for that wait if it is no longer than this, then carries on with the same page. A longer wait, or any wait on the daily tier (or its maintenance floor), stops the run and the rest waits for the next one. Also the longest it waits for one of its own jobs that is waiting for budget.',
-    unit: UNITS.seconds,
-    applies: 'now',
-  },
-  {
-    key: 'AUTOMATION_RUN_MAX_MINUTES',
-    schema: 'tools',
-    group: 'automation',
-    label: 'Automation: longest a run may take',
-    description:
-      'The whole-run ceiling, pauses included. After it the run stops (“the run’s time limit was reached; the rest waits for the next run”). The per-code and per-run page caps are unchanged.',
-    unit: UNITS.minutes,
     applies: 'now',
   },
   {

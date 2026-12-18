@@ -15,7 +15,7 @@
  */
 import { DateParser } from '../calendar/parse.js';
 import { DEFAULT_LEGACY_ERA_MAP, parseEraMapSafe } from '../config/canon-defaults.js';
-import { convertLegacy, findLegacyDates } from '../inconsistencies/legacy.js';
+import { convertLegacy, findLegacyDates } from './legacy-dates.js';
 import type { DatePoint, DateSpec, WikiCalendar } from './dates.js';
 
 export type Precision = 'year' | 'month' | 'day' | 'minute';

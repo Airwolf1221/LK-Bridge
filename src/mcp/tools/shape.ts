@@ -1,6 +1,5 @@
 import type { WikiArtRuntime } from './wiki-art.js';
 import type { LkArchiveView } from '../../db/lk-archive-record.js';
-import type { UndatedEvents } from '../../chronology/undated.js';
 /**
  * Result shaping shared by every tool (PLAN §7):
  *
@@ -11,17 +10,10 @@ import type { UndatedEvents } from '../../chronology/undated.js';
  *   below that;
  * - failures become typed `{ error: { code, message, … } }` results, never thrown exceptions.
  */
-import type { NationTaxonomyService } from '../../packs/nations/service.js';
-import type { IndexClassifyService } from '../../packs/indextax/service.js';
-import type { AutomationService } from '../../automation/service.js';
-import type { Packs } from '../../packs/service.js';
-import type { Consistency } from '../../consistency/service.js';
-import type { Appraisal } from '../../appraisal/service.js';
 import type { BlockwiseUndo } from '../../pages/undo.js';
 import * as z from 'zod';
 import type { ToolCallLog } from '../../toolcalls/index.js';
 import type { ImageService } from '../../images/service.js';
-import type { Audits } from '../../audits/service.js';
 import type { SnapshotService } from '../../snapshots/service.js';
 import type { Restores } from '../../snapshots/restores.js';
 import type { AssetQueries } from '../../assets/index.js';
@@ -59,15 +51,7 @@ import type {
 import type { ProjectView } from '../../projects/types.js';
 import type { McpToolResult } from '../server.js';
 import { unknownOperationBody } from './discovery.js';
-import type { RenameService } from '../../packs/rename/service.js';
-import type { ReferenceTypeService } from '../../packs/reftypes/service.js';
-import type { RetagService } from '../../packs/retag/service.js';
-import type { SplitService } from '../../packs/split/service.js';
-import type { ResumeService } from '../../resume/service.js';
 import type { GuardOptions } from './upload-http.js';
-import type { WorkstreamDefaults } from '../../workstreams/defaults.js';
-import type { WorkstreamReports } from '../../workstreams/report.js';
-import type { IdentityService } from '../../packs/identity/service.js';
 import type { ArtCache } from '../../art/view/cache.js';
 
 /** The projects as the tools see them (v2 A1): `ProjectRegistry` and `StaticProjects` both provide this. */
@@ -78,9 +62,6 @@ export type ToolProjects = ProjectsRuntime & SelectableProjects & { list(): Proj
  * asset tree. Optional so the tool list can be built without them (tests); a tool that needs one says so when called.
  */
 import type { MeterStyles } from '../../facts/meters.js';
-import type { Inconsistencies } from '../../inconsistencies/service.js';
-import type { LegacyDates } from '../../inconsistencies/legacy-scan.js';
-import type { Cleanup } from '../../cleanup/service.js';
 
 export interface DiscoverServices {
   readonly meterStyles?: MeterStyles;
@@ -120,64 +101,12 @@ export interface DiscoverServices {
   /** v2 E1a (ADR 0042): snapshots (list_snapshots, snapshot_diff) and restore proposals (restore_snapshot). */
   readonly snapshots?: SnapshotService;
   readonly restores?: Restores;
-  /** v2 E2 (ADR 0044): the audits (audit_findings). */
-  readonly audits?: Audits;
-  readonly undatedEvents?: UndatedEvents;
-  /** I1 (ADR 0094): agents' sweeps and reports of inconsistencies. Local database only. */
-  readonly inconsistencies?: Inconsistencies;
-  /** I1.2 (ADR 0097, part 6): legacy era dates in current canon. Local database only. */
-  readonly legacyDates?: LegacyDates;
-  /** I1.2 (ADR 0097, part 8): the current-canon clean-up. */
-  readonly cleanup?: Cleanup;
-  /**
-   * I1.2 (ADR 0097, part 8): the write-time lint (CANON_ONLY_LINT): new design history about to be written into current
-   * canon. Null when it is off or finds nothing.
-   */
-  readonly canonLint?: (
-    projectId: string,
-    tool: string,
-    spec: {
-      readonly proposal: { readonly operation?: unknown; readonly operations?: readonly unknown[] };
-      readonly holdLock?: { readonly resourceId: string } | undefined;
-    },
-  ) => Promise<{
-    readonly mode: 'warn' | 'refuse';
-    readonly findings: readonly Record<string, unknown>[];
-  } | null>;
   /** v2 E4 (ADR 0046): the undo of a block-by-block page write that stopped part-way. */
   readonly blockwiseUndo?: BlockwiseUndo;
-  /** v3 F3a (ADR 0050): the setting packs (their rules, attachments, governance and approval). */
-  readonly packs?: Packs;
-  /** v3 F3c (ADR 0054): the appraisal tools and the full-text index (read-only; fixes are proposals). */
-  readonly appraisal?: Appraisal;
-  /** v3 F4b (ADR 0064): the consistency check and "as of a date" (read-only; the owner's pick is a proposal). */
-  readonly consistency?: Consistency;
   /** v3 F4c (ADR 0065): a note on a pending proposal (where promoted lore came from). */
   readonly proposals?: { annotate(id: string, note: string): boolean };
-  /** v3 F3d (ADR 0058): resuming a package or a rename that stopped part-way (bridge_job_resume). */
-  readonly resume?: ResumeService;
-  /** v3 F3d (ADR 0058): `arkona_rename`'s records, token versions and leftover reports. */
-  readonly renames?: RenameService;
-  /** v3 F3e (ADR 0059): `arkona_split_owner`'s records, phase 2 (the source's archive proposal) and reverts. */
-  readonly splits?: SplitService;
-  /** v3 F3f (ADR 0060): the retag audit, apply batches, the owner's classifications and reconciliations. */
-  readonly retag?: RetagService;
-  /** v3 F6a (ADR 0076): the Reference Type report (arkona_reference_types). */
-  readonly referenceTypes?: ReferenceTypeService;
-  /** v3 F6b (ADR 0079): arkona_index_classify's report, and the creation tools' index rule. */
-  readonly indexClassify?: IndexClassifyService;
-  /** v3 F6c (ADR 0080): territories, nations and their subindexes (placement by role, create_index's role form). */
-  readonly nationTaxonomy?: NationTaxonomyService;
   /** v3 F7 (ADR 0070, G3): each character's outfits (placement of outfit art, the art layout audit). */
   readonly outfits?: OutfitStore;
-  /** v3 F5b (ADR 0068): which finding codes the automation runs (bridge_info only; agents cannot change a setting). */
-  readonly automation?: Pick<AutomationService, 'automated'> & { store: { global(): { paused: boolean } } };
-  /** v3 F5c (ADR 0069, H8): each connection's default workstream label (`bridge_workstream`). */
-  readonly workstreams?: WorkstreamDefaults;
-  /** v3 F5c (ADR 0069, H8): the workstream report (`bridge_workstream_report`, read-only and free). */
-  readonly workstreamReports?: WorkstreamReports;
-  /** v3 F5c (ADR 0069, H6): `arkona_identity_reconcile`'s records. */
-  readonly identity?: IdentityService;
   /** v3 F7b (ADR 0071, D6): the derivatives `arkona_get_art` delivers inline, on the bridge's disk. */
   readonly artCache?: ArtCache;
 }

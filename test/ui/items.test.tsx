@@ -4,12 +4,13 @@
  * A proposal made of items shows a tickbox per item, the plan's own ticks first (an unticked one says why); unticking an
  * item that others need leaves them out too, and the page says which BEFORE the owner confirms; the approval sends
  * exactly the closed selection, through the same canonical confirmation as the whole. Once decided, what was left out is
- * listed, with "Propose these again". A job that stopped part-way shows where, and Resume.
+ * listed, with "Propose these again". W7a.4 (ADR 0145): Resume of a job that stopped part-way went with the resume
+ * engine.
  */
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { baseRoutes, installApi, job, renderApp, step, useDom } from './helpers';
+import { baseRoutes, installApi, renderApp, useDom } from './helpers';
 
 useDom();
 
@@ -141,66 +142,5 @@ describe('Selective approval', () => {
     );
     await waitFor(() => expect(api.find('POST', '/proposals/prop_rn/repropose')).toHaveLength(1));
     expect(api.find('POST', '/proposals/prop_rn/repropose')[0]!.body).toEqual({ confirm: true });
-  });
-});
-
-describe('Resume', () => {
-  it('shows where a rename stopped, and resumes it after a confirmation', async () => {
-    const stopped = job({
-      id: 'job_rn',
-      title: 'arkona_rename: “Nadira al-Khalid” → “Laila al-Khalid”',
-      status: 'failed',
-      approvedBy: 'owner',
-      lastError: { code: 'LK_ERROR', message: 'model VALIDATION_ERROR', stepNo: 9 },
-      finishedAt: Date.now() - 5000,
-    });
-    const stop = {
-      jobId: 'job_rn',
-      kind: 'rename',
-      lastVerifiedStep: 8,
-      lastVerifiedLabel: 'rename the Art page',
-      stoppedStep: 9,
-      stoppedLabel: 'Qasr › Scholars: 1 occurrence renamed',
-      reason: 'model VALIDATION_ERROR',
-      status: 'failed',
-      stoppedAt: Date.now() - 5000,
-      resumes: 0,
-      lastResumedAt: null,
-      lastResumedBy: null,
-    };
-    const api = installApi({
-      ...baseRoutes(),
-      'GET /jobs/job_rn': {
-        job: { ...stopped, steps: [step({ jobId: 'job_rn', status: 'failed', stepNo: 9 })], artifacts: [] },
-        stop,
-        resume: {
-          resumable: true,
-          reason: null,
-          kind: 'rename',
-          stop,
-          left: [
-            { stepNo: 9, op: 'replaceBlock', status: 'failed' },
-            { stepNo: 10, op: 'bridge.verify', status: 'pending' },
-          ],
-          recheck: [1],
-          approvedBy: 'owner',
-        },
-      },
-      'POST /jobs/job_rn/resume-stopped': { resume: { status: 'resumed', jobId: 'job_rn' } },
-    });
-    const user = userEvent.setup();
-    renderApp('/ui/jobs/job_rn');
-    const card = await screen.findByRole('region', { name: 'Stopped part-way' });
-    expect(card).toHaveTextContent('This rename stopped at step 9 (Qasr › Scholars: 1 occurrence renamed)');
-    expect(card).toHaveTextContent(
-      'Every step up to step 8 (rename the Art page) succeeded and was verified',
-    );
-    await user.click(within(card).getByRole('button', { name: 'Resume' }));
-    const dialog = screen.getByRole('alertdialog');
-    expect(dialog).toHaveTextContent('It continues from step 9: 2 steps left');
-    expect(dialog).toHaveTextContent('resumes without a new approval');
-    await user.click(within(dialog).getByRole('button', { name: 'Resume' }));
-    await waitFor(() => expect(api.find('POST', '/jobs/job_rn/resume-stopped')).toHaveLength(1));
-    expect(api.find('POST', '/jobs/job_rn/resume-stopped')[0]!.body).toEqual({ confirm: true });
   });
 });

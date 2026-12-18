@@ -15,7 +15,21 @@ import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { defaultMigrationsDir, runMigrations } from '../../src/db/migrate.js';
 import { openDatabase } from '../../src/db/open.js';
-import { isDropIn } from '../../src/inconsistencies/limits.js';
+
+/**
+ * The rule migration 5770 applies (it was `isDropIn` in src/inconsistencies/limits.ts, which W7a.4 removed with the
+ * engine): a short name-like phrase, at most four words, no sentence punctuation, at most 80 characters.
+ */
+const isDropIn = (v: string): boolean => {
+  const t = v.trim();
+  return (
+    t !== '' &&
+    t.length <= 80 &&
+    t.split(/\s+/u).filter((w) => w !== '').length <= 4 &&
+    !/[.,;:!?…()]/u.test(t) &&
+    !/\n/u.test(t)
+  );
+};
 
 const MEHRANA_HALIME =
   "Mehrana's Second-life birth as the younger sister of Leyla, in the 527 life; the earlier source boundary between Mehrana and Halime is withdrawn.";

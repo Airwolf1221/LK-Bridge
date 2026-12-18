@@ -12,8 +12,6 @@ import { OutcomeReconciler, RECONCILE_DELAYS_MS } from '../../src/jobs/reconcile
 import { BridgeLkError } from '../../src/lk/errors.js';
 import { FakeClock, flushMicrotasks } from '../../src/lk/governor/clock.js';
 import { ProjectStore } from '../../src/projects/index.js';
-import { writesCheck } from '../../src/audits/checks/writes.js';
-import type { AuditContext } from '../../src/audits/context.js';
 import type { OpParams } from '../../src/jobs/types.js';
 
 const PROJECT = 'proj_arkona_fixture';
@@ -196,7 +194,7 @@ describe('H10: each outcome, on mocks', () => {
 });
 
 describe('H10: a write that stays unknown', () => {
-  it('reads back with back-off for about five minutes, then is unresolved and becomes a writes finding', async () => {
+  it('reads back with back-off for about five minutes, then is unresolved', async () => {
     // The version moved, but the content is neither what was sent nor what was there: an edit outside the bridge.
     const w = world({
       reads: () => ({
@@ -227,20 +225,6 @@ describe('H10: a write that stays unknown', () => {
     expect(journalLookup(w.db, PROJECT, { id })[0]!.outcome).toBe('unknown');
     const items = w.rec.unresolved(PROJECT);
     expect(items).toHaveLength(1);
-    const findings = writesCheck({ unknownWrites: items } as unknown as AuditContext);
-    expect(findings).toHaveLength(1);
-    expect(findings[0]).toMatchObject({
-      code: 'write_outcome_unknown',
-      pageId: 'r1',
-      documentId: 'd1',
-      evidence: {
-        journalId: id,
-        operation: 'replaceDocumentBlocks',
-        preImage: { blocks: [{ id: 'p', kind: 'paragraph', content: [{ text: 'before' }] }] },
-        intendedChange: { body: { blocks } },
-        highLevel: { tool: 'write_page', mode: 'replace_section' },
-      },
-    });
   });
 
   it('a read that fails is retried at the next step of the back-off, not judged', async () => {

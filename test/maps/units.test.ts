@@ -9,42 +9,44 @@ import { describe, expect, it } from 'vitest';
 import { operationInputSchema } from '../../src/lk/registry.js';
 import {
   appBounds,
+  frameFrom,
+  frameState,
+  pixelInside,
+  pixelToPos,
+  posInside,
+  posToPixel,
+  resolveGeometry,
+  roundCoord,
+  sameFrame,
+  zoomOf,
+  type MapFrame,
+} from '../../src/maps/geometry.js';
+import {
   buildCreate,
   buildUpdate,
   checkDelete,
   descendantsOf,
-  featureHash,
   featureView,
   findFeature,
   findFolder,
-  frameFrom,
-  frameState,
-  holds,
-  isOrderKey,
-  keyBetween,
   mapState,
+  planDelete,
+  siblingsOf,
+  verifyFeatures,
+  type CreateRequest,
+} from '../../src/maps/plan.js';
+import {
+  featureHash,
+  holds,
   misplacedStyles,
   parentOf,
   parentOfValue,
-  pixelInside,
-  pixelToPos,
-  planDelete,
-  posInside,
-  posToPixel,
-  rankAmong,
-  resolveGeometry,
-  roundCoord,
-  sameFrame,
   shapeProblem,
-  siblingsOf,
   styleSchema,
-  verifyFeatures,
   wireParent,
-  zoomOf,
-  type CreateRequest,
-  type MapFrame,
   type Obj,
-} from '../../src/maps/index.js';
+} from '../../src/maps/features.js';
+import { isOrderKey, keyBetween, rankAmong } from '../../src/maps/rank.js';
 
 const frameOf = (w: number, h: number): MapFrame => ({ width: w, height: h, bounds: appBounds(w, h) });
 

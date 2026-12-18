@@ -21,7 +21,6 @@ const RECORDED: Readonly<Record<string, readonly (readonly [id: string, fingerpr
     ['i1.2', '879153b5e5c51f87'],
     ['c1.1', '3c28bd6626529815'],
   ],
-  RETIRED_TERM_STOPLIST: [['i1.2', '99349e9477f60397']],
 };
 
 const fingerprint = (values: readonly string[]): string =>

@@ -86,7 +86,8 @@ const created = (id: string): string[] => {
 };
 
 describe('the dashboard’s approval routes', () => {
-  it('AP-40 an agent’s bearer token approves, selects, reproposes and resumes nothing', async () => {
+  // W7a.4 (ADR 0145): resuming a stopped job went with the resume engine.
+  it('AP-40 an agent’s bearer token approves, selects and reproposes nothing', async () => {
     const id = await itemized('ap40');
     const asAgent = { cookie: null, csrf: null, authorization: `Bearer ${pat}` } as const;
     const r1 = await s.call('POST', `/api/admin/proposals/${id}/approve`, {
@@ -102,17 +103,11 @@ describe('the dashboard’s approval routes', () => {
       ...asAgent,
       body: { confirm: true },
     });
-    const r5 = await s.call('POST', '/api/admin/jobs/j_nope/resume-stopped', {
-      ...asAgent,
-      body: { confirm: true },
-    });
-    const r6 = await s.call('POST', '/api/admin/proposals/bulk', {
+    const r5 = await s.call('POST', '/api/admin/proposals/bulk', {
       ...asAgent,
       body: { action: 'approve', ids: [id] },
     });
-    expect([r1, r2, r3, r4, r5, r6].map((r) => r.status >= 400 && r.status < 500)).toEqual(
-      Array(6).fill(true),
-    );
+    expect([r1, r2, r3, r4, r5].map((r) => r.status >= 400 && r.status < 500)).toEqual(Array(5).fill(true));
     expect(state(id)).toBe('pending');
   });
 

@@ -39,6 +39,7 @@ import {
   type TypeDefinition,
   type ValueKind,
 } from './types.js';
+import type { CanonSettings } from './checks/canon.js';
 
 // ----------------------------------------------------------------------------------------------------- errors
 
@@ -367,6 +368,11 @@ export interface StoreOptions {
    * import's (the default). Off only where a world is generated in bulk (the fixture generator), never in the bridge.
    */
   readonly liveChecks?: boolean;
+  /**
+   * W7a.4 (ADR 0145): the owner's settings the canon checks read (LEGACY_ERA_MAP, CLEANUP_HEADING_PATTERNS,
+   * CLEANUP_PHRASE_PATTERNS); the built-in defaults where absent. The bridge's runtime sets them (`WikiStore.canon`).
+   */
+  readonly canon?: CanonSettings;
 }
 
 /** What one apply touched, for the cascade and the result. */
@@ -386,6 +392,8 @@ export const newTouched = (): Touched => ({ events: new Set(), names: new Set(),
 export class WikiStore {
   readonly now: () => number;
   readonly liveChecks: boolean;
+  /** W7a.4 (ADR 0145): the owner's canon settings (see StoreOptions), set by the bridge's runtime once it is attached. */
+  canon: CanonSettings | null;
   private readonly random: (() => Buffer) | undefined;
   private readonly calendars = new Map<string, WikiCalendar>();
   private readonly types = new Map<string, TypeDefinition | null>();
@@ -397,6 +405,7 @@ export class WikiStore {
   ) {
     this.now = options.now ?? Date.now;
     this.liveChecks = options.liveChecks ?? true;
+    this.canon = options.canon ?? null;
     this.random = options.random;
     cacheStatements(db);
     this.stmt = this.prepare();

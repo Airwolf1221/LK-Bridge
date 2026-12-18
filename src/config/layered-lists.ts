@@ -1,8 +1,8 @@
 /**
  * C1.2 (ADR 0100): list settings layered over their built-in defaults.
  *
- * A list setting with defaults in code (the clean-up's heading and phrase patterns, the retired-term stoplist) is
- * stored not as a full copy but as the owner's changes to the defaults:
+ * A list setting with defaults in code (the current-canon heading and phrase patterns) is stored not as a full copy
+ * but as the owner's changes to the defaults:
  *
  *     { "add": [ { "value": "…", "note": "…" } ], "remove": [ "…" ] }
  *
@@ -10,7 +10,7 @@
  * de-duplicated: in default order, then in the order added. A default added in code therefore reaches the owner at
  * once; one the owner removed stays removed, and so does the default that replaces it in code (`replaces`).
  *
- * A plain list (a JSON array; for the stoplist also a comma-separated line) is still read: from the environment, an
+ * A plain list (a JSON array; for a term list also a comma-separated line) is still read: from the environment, an
  * API caller or an old backup. The dashboard converts one when it is saved, and the bridge converts every stored one
  * at its start ({@link convertStoredListSettings}): an entry also in the defaults is implied, one not in them is an
  * addition, a default missing from it is removed. The defaults it is compared with are those of the **generation it
@@ -20,14 +20,15 @@
  *
  * Every consumer reads the effective list through {@link effectiveList}, and nothing else reads the stored value
  * (test/c12/consumers.test.ts greps for it).
+ *
+ * W7a.4 (ADR 0145): the one term list, `RETIRED_TERM_STOPLIST`, was retired with the inconsistency engine. The `terms`
+ * kind stays, tested on a definition of the tests' own, for the next list of words.
  */
 import type { Db } from '../db/open.js';
 import {
   CLEANUP_DEFAULTS_GENERATIONS,
   DEFAULT_CLEANUP_HEADING_PATTERNS,
   DEFAULT_CLEANUP_PHRASE_PATTERNS,
-  DEFAULT_RETIRED_TERM_STOPLIST,
-  RETIRED_TERM_STOPLIST_GENERATIONS,
   type DefaultsGeneration,
 } from './canon-defaults.js';
 
@@ -85,19 +86,6 @@ export const LAYERED_LISTS: Readonly<Record<string, LayeredListDef>> = {
     replaces: {},
     maxEntries: 200,
     maxLength: 500,
-  },
-  RETIRED_TERM_STOPLIST: {
-    key: 'RETIRED_TERM_STOPLIST',
-    kind: 'terms',
-    defaults: DEFAULT_RETIRED_TERM_STOPLIST,
-    current: {
-      id: RETIRED_TERM_STOPLIST_GENERATIONS[RETIRED_TERM_STOPLIST_GENERATIONS.length - 1]!.id,
-      label: RETIRED_TERM_STOPLIST_GENERATIONS[RETIRED_TERM_STOPLIST_GENERATIONS.length - 1]!.label,
-    },
-    history: RETIRED_TERM_STOPLIST_GENERATIONS.slice(0, -1),
-    replaces: {},
-    maxEntries: 500,
-    maxLength: 60,
   },
 };
 

@@ -159,48 +159,20 @@ export const LIVE_TOOL_SETTINGS: Readonly<Record<string, readonly [Section, stri
   ASSET_URL_RELIST_MS: [null, 'assetUrlRelistMs'],
   SNAPSHOT_SOFT_DELETE_DAYS: ['snapshots', 'softDeleteDays'],
   MCP_RESULT_MAX_CHARS: [null, 'resultMaxChars'],
-  // v3 F6a.1 (ADR 0076 amendment 1): read on each use by the Reference Type service and the watchdog.
-  REFTYPE_BULK_MAX: [null, 'reftypeBulkMax'],
-  // v3 F6b (ADR 0079): read on each use by the index classification service.
-  INDEX_CLASSIFY_BULK_MAX: [null, 'indexClassifyBulkMax'],
-  // v3 F6c (ADR 0080): read on each use by the Nation Subindexes service.
-  NATION_SUBINDEX_BULK_MAX: [null, 'nationSubindexBulkMax'],
-  // v3 F10 (ADR 0078): read each time a change snapshot schedules the chronology check.
-  CHRONOLOGY_CHECK_DELAY_MS: [null, 'chronologyCheckDelayMs'],
-  // v3 F14 (ADR 0084): read on each run of the chronology prose check.
-  CHRONOLOGY_PROSE_DURATION_MIN_YEARS: [null, 'chronologyProseDurationMinYears'],
   // v3 F15 (ADR 0090): read on each chronology check and each split plan.
   CHRONOLOGY_TABLE_WARN_BYTES: [null, 'chronologyTableWarnBytes'],
   CHRONOLOGY_TABLE_SPLIT_BYTES: [null, 'chronologyTableSplitBytes'],
   CHRONOLOGY_SPLIT_TARGET_BYTES: [null, 'chronologySplitTargetBytes'],
   CHRONOLOGY_SPLIT_TARGET_ROWS: [null, 'chronologySplitTargetRows'],
-  // v3 F5b.1 (ADR 0068 amendment 1): read on each budget check of an automation run.
-  AUTOMATION_BUDGET_MAX_WAIT_SECONDS: [null, 'automationBudgetMaxWaitSeconds'],
-  AUTOMATION_RUN_MAX_MINUTES: [null, 'automationRunMaxMinutes'],
-  AUTOMATION_CAP_PER_CODE: [null, 'automationCapPerCode'],
-  AUTOMATION_CAP_PER_RUN: [null, 'automationCapPerRun'],
+  // v3 F6a.1 (ADR 0061 amendment 1): read on each check of the watchdog.
   SLOW_REQUEST_WARN_MS: [null, 'slowRequestWarnMs'],
   SLOW_REQUEST_REPEAT_MS: [null, 'slowRequestRepeatMs'],
   EVENT_LOOP_LAG_WARN_MS: [null, 'eventLoopLagWarnMs'],
   MEMORY_WARN_FRACTION: [null, 'memoryWarnFraction'],
-  ART_CALL_MAX_IMAGES: [null, 'artCallMaxImages'],
-  ART_CALL_MAX_GROUPS: [null, 'artCallMaxGroups'],
-  // A1 (ADR 0101): read on each re-check of a finding and each findings listing.
-  AUDIT_RECHECK_MAX_PAGES: [null, 'auditRecheckMaxPages'],
-  INCONSISTENCY_REPORTS_PER_RUN_MAX: [null, 'inconsistencyReportsPerRunMax'],
-  // I1.2 (ADR 0097): read on each sweep report, declaration, scan, clean-up call and page write.
-  INCONSISTENCY_QUESTIONS_PER_RUN_MAX: [null, 'inconsistencyQuestionsPerRunMax'],
-  RETIRED_TERM_STOPLIST: [null, 'retiredTermStoplist'],
-  RETIRED_TERM_MIN_LENGTH: [null, 'retiredTermMinLength'],
+  // I1.2 (ADR 0097); W7a.4 (ADR 0145): read by the wiki's canon check on each page write.
   LEGACY_ERA_MAP: [null, 'legacyEraMap'],
   CLEANUP_HEADING_PATTERNS: [null, 'cleanupHeadingPatterns'],
   CLEANUP_PHRASE_PATTERNS: [null, 'cleanupPhrasePatterns'],
-  CLEANUP_SMALL_EDIT_MAX_WORDS: [null, 'cleanupSmallEditMaxWords'],
-  CANON_ONLY_LINT: [null, 'canonOnlyLint'],
-  CLEANUP_EDITS_PER_RUN_MAX: [null, 'cleanupEditsPerRunMax'],
-  CLEANUP_PROPOSALS_PER_RUN_MAX: [null, 'cleanupProposalsPerRunMax'],
-  // I1.1 (ADR 0096): read on each use of the sweeps' cache.
-  INCONSISTENCY_CACHE_MAX_PASSAGES: [null, 'inconsistencyCacheMaxPassages'],
   // W2b (ADR 0108): read by the thumbnails and the art import on each use.
   WIKI_IMAGE_CONCURRENCY: [null, 'wikiImageConcurrency'],
   // W4b.2 (ADR 0121): read by wiki_sweep each time it starts a night's run.

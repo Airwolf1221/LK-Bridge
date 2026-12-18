@@ -29,12 +29,8 @@ interface Route {
 
 const ROUTES: Record<string, Route> = {
   // ---- jobs and errors
-  // ADR 0066 part B, questions 3 and 4 had releasing a stopped or paused job ask; ADR 0081: it does not.
-  'POST /api/admin/jobs/:id/resume-stopped': {
-    kind: 'was-asked',
-    params: { id: 'job_r4x' },
-    body: { confirm: true },
-  },
+  // ADR 0066 part B, questions 3 and 4 had releasing a stopped or paused job ask; ADR 0081: it does not. W7a.4 (ADR
+  // 0145): resuming a stopped job went with the resume engine.
   'POST /api/admin/jobs/:id/cancel': { kind: 'no' },
   'POST /api/admin/jobs/:id/pause': { kind: 'no' },
   'POST /api/admin/jobs/:id/resume': { kind: 'was-asked', params: { id: 'job_r4x' } }, // a paused job's brake released (asked before ADR 0081)
@@ -92,12 +88,12 @@ const ROUTES: Record<string, Route> = {
   // C1.2 (ADR 0100): a list setting's additions and removals, and acknowledging changed defaults (never asked).
   'PUT /api/admin/settings/config/:key/list': {
     kind: 'no',
-    params: { key: 'RETIRED_TERM_STOPLIST' },
+    params: { key: 'CLEANUP_PHRASE_PATTERNS' },
     body: { value: { add: [], remove: [] }, confirm: true },
   },
   'POST /api/admin/settings/config/:key/acknowledge': {
     kind: 'no',
-    params: { key: 'RETIRED_TERM_STOPLIST' },
+    params: { key: 'CLEANUP_PHRASE_PATTERNS' },
   },
   'POST /api/admin/bridge/restart': { kind: 'was-asked', body: { confirm: true } },
   'POST /api/admin/maintenance/:id/enable': { kind: 'was-asked', params: { id: 'journal-prune' } },

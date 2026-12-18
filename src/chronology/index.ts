@@ -525,8 +525,8 @@ const nodeView = (n: TreeNode) => ({ id: n.id, name: n.rawName, path: n.path.nam
 
 /**
  * R4 A1-02: how long the chronology's own reader waits out budget refusals in all (one check, or one plan of a fix)
- * before the refusal is thrown. **Chosen** as AUTOMATION_BUDGET_MAX_WAIT_SECONDS' default: a day-tier wait, hours
- * long, is never slept through; the next check (the nightly one, or the next edit's) starts afresh.
+ * before the refusal is thrown. **Chosen** as the automation's longest budget wait was (ten minutes; the automation and
+ * its setting went in W7a.4): a day-tier wait, hours long, is never slept through; the next check starts afresh.
  */
 export const CHECK_BUDGET_MAX_WAIT_MS = 600_000;
 
