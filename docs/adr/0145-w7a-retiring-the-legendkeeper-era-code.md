@@ -579,7 +579,7 @@ runs) stay.
 
 **Tests.** 134 test files deleted with what they tested (105 test files and 29 worlds and helpers: `test/automation`,
 `packs`, `audits`, `inconsistencies`, `consistency`, `appraisal`, `narrative`, `mappings`, `evaluation`, `discover` and
-the stage folders that tested those engines), 29 adapted (among them `tool-list-changed`, rebuilt on the stack without
+the stage folders that tested those engines), 30 adapted (among them `tool-list-changed`, rebuilt on the stack without
 the packs; the sandbox's background-work case; the database maintenance test, now on SQL of its own; the layered list
 and settings tests, off the stoplist; the Resume cases of the Jobs page, the archive's job controls and the approval
 routes, cut; and `test/mappings/no-mcp.test.ts`, moved to `test/maintenance`), and five added for the gaps

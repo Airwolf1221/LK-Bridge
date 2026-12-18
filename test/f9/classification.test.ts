@@ -7,7 +7,8 @@
  *   `BULK_FILES` with the reason in ADR 0074), so a whole-repository pass cannot slip back into P3 unnoticed.
  *
  * The behaviour behind it is tested where it runs: test/f9/snapshot-classes, pass-classes and link-sweep-class (bulk),
- * test/automation/engine, test/blockids/sweep, test/chronology/check and test/maintenance/scheduler (routine at P3).
+ * test/chronology/check and test/maintenance/scheduler (routine at P3). W7a.4 (ADR 0145): the automation, the block-id
+ * upkeep and the retag batch went with their engines, and their rows with them.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -76,52 +77,13 @@ const BULK_FILES: Record<string, { readonly bulk: string; readonly routineP3: re
 
 /** The routine callers (stay P3): file, the function the P3 request is made in, and why it is routine. */
 const ROUTINE: readonly (readonly [file: string, fn: string, why: string])[] = [
-  // (R4 A1-10: the governance reads before a run are checked at their real calls, below: a parameter's type alone,
-  // `priority: 'P1' | 'P3'`, made this row pass.)
-  ['src/automation/service.ts', 'applyOne', 'automation: one fix (a page, re-checked live, then written)'],
-  // (F6d follow-up: `guarded` no longer submits anything: a refusal at Apply is recorded, never proposed.)
-  ['src/automation/service.ts', 'applyBatchOne', 'automation: one page of a batch code, direct at Apply'],
-  ['src/automation/service.ts', 'proposeAll', 'automation: one proposal per code'],
-  ['src/automation/service.ts', 'budgetWaits', 'automation: whether the P3 budget says wait'],
-  ['src/blockids/service.ts', 'dryRun', 'block-id upkeep: the dry run’s estimate'],
-  ['src/blockids/service.ts', 'read', 'block-id upkeep: one document’s blocks'],
-  ['src/blockids/service.ts', 'write', 'block-id upkeep: one document, its own job'],
-  ['src/blockids/service.ts', 'budgetWaits', 'block-id upkeep: whether the P3 budget says wait'],
   ['src/chronology/index.ts', 'check', 'chronology on demand and its weekly check (about 15 requests)'],
   ['src/maintenance/scheduler.ts', 'executeOne', 'a maintenance job’s own engine calls and its job record'],
-  ['src/packs/retag/service.ts', 'submitApply', 'automation’s retag batch'],
   ['src/snapshots/rehearsal.ts', 'job', 'the restore rehearsal’s jobs (in a sandbox project; job rows)'],
   ['src/tree/service.ts', 'processPending', 'the tree’s re-reads after a bridge write'],
   ['src/tree/service.ts', 'findRoot', 'the AI REPOSITORY root suggestion (one listing)'],
   ['src/assets/service.ts', 'processPending', 'the asset tree’s re-reads after a bridge write'],
 ];
-
-describe('automation’s governance reads before a run ask for P3 at their real calls (R4 A1-10)', () => {
-  // The governance check takes its class from its caller (the owner's own check stays P1), so the calls are read: each
-  // check a run makes passes P3, the check passes its class to every read, and the automation's own amendments read
-  // at P3.
-  const f = 'src/automation/service.ts';
-  it('every governance check a run makes passes P3; the owner’s (setMode) takes the default, P1', () => {
-    // The run's two: the once-only amendment's and the check at the run's start (in runOnce, below its `finish`).
-    const classed = sites(f, 'this.governanceState(projectId, ');
-    expect(classed).toHaveLength(2);
-    expect(sites(f, "this.governanceState(projectId, 'P3')")).toEqual(classed);
-    expect(classed).toContain('amendCapsWording');
-    expect(sites(f, 'this.governanceState(projectId)')).toEqual(['setMode']);
-  });
-  it('the check passes its class to the pack’s sources and to Repository Automation', () => {
-    expect(sites(f, 'packs.governance(PACK_ID, { priority, ')).toEqual(['governanceState']);
-    expect(sites(f, 'packs.governance(PACK_ID, { priority })')).toEqual(['governanceState']);
-    expect(sites(f, 'this.readDoc(projectId, src, priority)')).toEqual([
-      'governanceState',
-      'governanceState',
-    ]);
-  });
-  it('the automation’s own amendments read at P3 (the owner’s at P1)', () => {
-    expect(sites(f, "this.readDoc(projectId, src, 'P3')")).toEqual(['carry', 'writeParagraph']);
-    expect(sites(f, "packs.governance(PACK_ID, { priority: 'P3'")).toEqual(['carry']);
-  });
-});
 
 describe('bulk callers ask for P4', () => {
   it.each(Object.entries(BULK_FILES))('%s', (file, c) => {
