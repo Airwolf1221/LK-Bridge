@@ -641,25 +641,28 @@ once the prune lost its retag runs.
    stay findings. The calendar's refusal (`DATE_OUTSIDE_ERA`) now carries the date's first minute, its detail and the
    Age's last day, from which the reason is written.
 2. The calendar's reader takes a date as prose writes it, as the calendar's own form: a month with a comma before its
-   year (“Surion, 4A 565”, “Frostmoot, 4A 663”: all 16 open such findings on the live wiki were this case) and a day
-   written “17th of Surion, 5A 931”, with or without its weekday first (“Naelia, 17th of Surion, 5A 931”; a weekday that
-   is not that day's is refused). So `calendar_date`, the dates check and every other reader accept them. A once-only
-   pass, `w7a5-dates-recheck`, checks every open dates finding again: those that named only such dates are resolved
-   (never dismissed), those still found take the new wording, and it logs how many closed.
+   year (“Surion, 4A 565”, “Frostmoot, 4A 663”: FB-075, “Zarzakh, 4A 134” on Ak-Orda War Opening Campaigns; all 16 open
+   such findings on the live wiki were this case) and a day written “17th of Surion, 5A 931”, with or without its
+   weekday first (“Naelia, 17th of Surion, 5A 931”; a weekday that is not that day's is refused). So `calendar_date`,
+   the dates check and every other reader accept them. A once-only pass, `w7a5-dates-recheck`, checks every open dates
+   finding again: those that named only such dates are resolved (never dismissed), those still found take the new
+   wording, and it logs how many closed.
 
-**Tests.** A shared harness for what still talks to LegendKeeper (`test/support/lk-harness.ts`). 144 test files deleted
-with what they tested (125 test files and 19 worlds and helpers: `test/jobs`, `review`, `tree`, `markdown`,
-`snapshots`, `assets`, `registry`, `facts`, `pages`, `chronology`, `lifecycle`, `resources`, `lmr`, the UI tests of the
-pages that went, and the stage folders' cases of the engine), among them five for a reason worth recording:
-`test/f9/classification.test.ts` (no bulk or routine caller is left to classify), `test/unit/migration-5500.test.ts`
-(it needed `TreeStore`), `test/images/redirect.test.ts` (`images/download` went), and
-`review/r3-shutdown/restart.test.ts` and `review/r3-fixes/check-patience.test.ts` (engine only). 57 adapted (47 test
-files and 10 helpers: the settings, overview, stream, sessions, maintenance, scheduler, projects and connections tests
-among them, now on the tool-call log and the wiki's events where they read the engine's). The dates fixes extend
+**Tests.** A shared harness for what still talks to LegendKeeper (`test/support/lk-harness.ts`, made from
+`test/jobs/helpers.ts`). 144 test files deleted with what they tested (126 test files and 18 worlds and helpers:
+`test/jobs`, `review`, `tree`, `markdown`, `snapshots`, `assets`, `registry`, `facts`, `pages`, `chronology`,
+`lifecycle`, `resources`, `lmr`, the proposal routes, the UI tests of the pages that went, and the stage folders' cases
+of the engine), among them five for a reason worth recording: `test/f9/classification.test.ts` (no bulk or routine
+caller is left to classify), `test/unit/migration-5500.test.ts` (it needed `TreeStore`), `test/images/redirect.test.ts`
+(`images/download` went), and `review/r3-shutdown/restart.test.ts` and `review/r3-fixes/check-patience.test.ts` (engine
+only). 65 adapted (55 test files and 10 helpers: the settings, overview, stream, sessions, maintenance, scheduler,
+projects, connections and routes-inventory tests among them, now on the tool-call log and the wiki's events where they
+read the engine's; the old jobs, journal and proposals of a migrated database are checked as rows kept; the browser
+tests' server seeds the client profile the token test needs). The dates fixes extend
 `test/wiki/w7a4-canon-documents.test.ts`; the once-only pass has its own, `test/wiki/w7a5-dates-recheck.test.ts`.
 
 **Figures** (lines of TypeScript; `main` with W7a.4 against this pull request): `src/` 204,251 → 114,499 (the wiki
-45,435 → 46,114); `ui/src` 34,794 → 30,795; `test/` 122,457 → 89,665; test files 488 → 364.
+45,435 → 46,114); `ui/src` 34,794 → 30,795; `test/` 122,457 → 89,536; test files 488 → 363.
 
 ## CI before W7a
 

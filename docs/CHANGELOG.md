@@ -18,9 +18,9 @@ code only they still used. The wiki is unchanged but for two fixes to its dates 
   - A date past an Age's end now says where the Age ends and what the date is in the next, as `calendar_date` does:
     “after 1A ends on Surion 20th, 1A 50,000: that day is Surion 21st, 2A 1”. A date past the present in the Fifth Age
     is “after the wiki’s present (5A 931)”. Both are still findings.
-  - The calendar now reads a month written with a comma (“Surion, 4A 565”) and a day written “17th of Surion, 5A 931”,
-    with or without its weekday first (“Naelia, 17th of Surion, 5A 931”; a weekday that is not that day's is refused).
-    `calendar_date` and every check accept them.
+  - The calendar now reads a month written with a comma (“Surion, 4A 565”; FB-075, “Zarzakh, 4A 134” on Ak-Orda War
+    Opening Campaigns) and a day written “17th of Surion, 5A 931”, with or without its weekday first (“Naelia, 17th of
+    Surion, 5A 931”; a weekday that is not that day's is refused). `calendar_date` and every check accept them.
   - **At start:** a once-only pass checks every open dates finding again. Those that named only such dates are resolved
     (the 16 you found should be among them), those still found take the new wording, and the log says how many closed.
 - **33 settings retired** (read-only mode and the writers, member administration, the proposals' expiry and retention,

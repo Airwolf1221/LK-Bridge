@@ -28,31 +28,11 @@ interface Route {
 }
 
 const ROUTES: Record<string, Route> = {
-  // ---- jobs and errors
-  // ADR 0066 part B, questions 3 and 4 had releasing a stopped or paused job ask; ADR 0081: it does not. W7a.4 (ADR
-  // 0145): resuming a stopped job went with the resume engine.
-  'POST /api/admin/jobs/:id/cancel': { kind: 'no' },
-  'POST /api/admin/jobs/:id/pause': { kind: 'no' },
-  'POST /api/admin/jobs/:id/resume': { kind: 'was-asked', params: { id: 'job_r4x' } }, // a paused job's brake released (asked before ADR 0081)
-  'POST /api/admin/jobs/:id/steps/:stepNo/retry': { kind: 'was-asked' }, // a forced retry asked: SE-14
-  'POST /api/admin/errors/resolve': { kind: 'no' },
-  // ---- budgets and writers
+  // W7a.5 (ADR 0145): the jobs, errors, writers, write-control and proposal routes went with the engine.
+  // ---- budgets
   'PUT /api/admin/budgets/reserve-floors': { kind: 'was-asked', body: { reset: true, confirm: true } },
   // v3 F9 amendment 1 (ADR 0074): the daily tier's floors, a setting.
   'PUT /api/admin/budgets/reserve-day-floors': { kind: 'was-asked', body: { reset: true, confirm: true } },
-  'PUT /api/admin/writers/max': { kind: 'was-asked', body: { value: 2, confirm: true } },
-  'POST /api/admin/writes/pause': { kind: 'no' },
-  'POST /api/admin/writes/resume': { kind: 'was-asked' },
-  'POST /api/admin/writes/drain': { kind: 'no' },
-  'POST /api/admin/writes/undrain': { kind: 'was-asked' },
-  // ---- proposals (approvals: test/review/r4-sessions/approvals-*.test.ts)
-  'POST /api/admin/proposals/:id/approve': { kind: 'was-asked' },
-  'POST /api/admin/proposals/:id/approve-as-canon': { kind: 'was-asked' },
-  'POST /api/admin/proposals/:id/repropose': { kind: 'no' }, // makes a proposal
-  'POST /api/admin/proposals/:id/reject': { kind: 'no' },
-  'POST /api/admin/proposals/bulk': { kind: 'was-asked' },
-  // v3 F5a (ADR 0067, H4): a decision over a filter (approving asked when guarded, before ADR 0081).
-  'POST /api/admin/proposals/bulk-matching': { kind: 'was-asked' },
   // ---- clients and access
   'POST /api/admin/clients/profiles': { kind: 'asks' },
   'PUT /api/admin/clients/profiles/:id/scope': { kind: 'asks' },
@@ -68,11 +48,7 @@ const ROUTES: Record<string, Route> = {
   'PUT /api/admin/clients/settings/stale-after-days': { kind: 'was-asked', body: { days: 0 } },
   'POST /api/admin/clients/pats': { kind: 'asks', body: { name: 'r4 key', profileId: 'prof_r4x' } },
   // ---- the bridge's settings
-  'PUT /api/admin/settings/read-only': { kind: 'was-asked' },
-  'PUT /api/admin/settings/expose-per-op-tools': { kind: 'was-asked', body: { value: true, confirm: true } },
-  'PUT /api/admin/settings/member-admin': { kind: 'was-asked', body: { value: true, confirm: true } },
   'PUT /api/admin/settings/contact-email': { kind: 'was-asked', body: { value: null, confirm: true } },
-  'PUT /api/admin/settings/journal-retention': { kind: 'was-asked', body: { value: null, confirm: true } },
   'PUT /api/admin/settings/tier-limits': { kind: 'was-asked', body: { value: null, confirm: true } },
   // v3 F8 (ADR 0073): every registry setting's edit and reset, and "Restart the bridge" (asked before ADR 0081).
   'PUT /api/admin/settings/config/:key': {

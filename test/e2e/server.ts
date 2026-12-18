@@ -122,6 +122,9 @@ const { app, runtime } = await createBridge({
 (runtime.wiki as { mode: string }).mode = 'primary';
 // W4a: the bridge's main() opens the wiki at start; createBridge leaves it to the caller, as here.
 runtime.wiki.attach(WikiService.open(wikiPaths.live, { bridgeDbPath: join(dir, 'bridge.db') }));
+// A profile for the token the dashboard test makes (W7a.5: the proposer that once made it went with the job engine).
+if (!runtime.policy.store.getProfileByLabel('Scribe'))
+  runtime.policy.commands.createProfile('owner', { label: 'Scribe', kind: 'claude', scope: 'propose' });
 await app.listen({ host: '127.0.0.1', port: PORT });
 
 // Control server: the test adds wiki fixtures here. Loopback only.
