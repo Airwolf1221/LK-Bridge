@@ -22,6 +22,7 @@ import { MAP, VESSEL } from './types.js';
 import { PRONOUNS_FIELD } from './pronouns.js';
 import { convertTextOutfits } from './outfits.js';
 import type { WikiService } from './service.js';
+import { CATEGORY_ABOUT, CATEGORY_FIELD, SEED_CATEGORIES } from './categories.js';
 import { rmSync, statSync } from 'node:fs';
 
 /** What an upgrade may count or list (a list: what it could not do, line by line). */
@@ -1212,6 +1213,76 @@ export const DATES_RECHECKED: Upgrade = {
   },
 };
 
+/** R1.2 (ADR 0151): who seeded the event categories. */
+export const CATEGORIES_SEED_AUTHOR = 'bridge (r1-event-categories)';
+
+/**
+ * R1.2 (ADR 0151, amendment 1; the owner's decision of 18 December 2026): the event categories seeded once, as one
+ * revision per wiki by the bridge saying it seeded them: the event type gains its `category` field (a vocabulary, one
+ * value at a time) holding Historical, Political, Military, Personal, Religious & Divine, Magical and Relationships,
+ * each with its colour. On Review with Revert; from then on the list is the owner's, on the Types page. A wiki without
+ * an event type, or whose event type already has a category field, is left as it is. No event is given a category:
+ * agents set them from what each event is. Logs the wikis seeded and left, and the time taken.
+ */
+export const EVENT_CATEGORIES: Upgrade = {
+  name: 'r1-event-categories',
+  words:
+    'the event categories seeded: the event type’s category field, with seven categories and their colours',
+  run(svc) {
+    const t0 = performance.now();
+    const wikis = svc.db
+      .prepare<[], { id: number; slug: string }>('SELECT id, slug FROM wikis ORDER BY id')
+      .all();
+    let seeded = 0;
+    let noEventType = 0;
+    let had = 0;
+    const revisions: string[] = [];
+    for (const w of wikis) {
+      const def = svc.store.typeDef(w.id, 'event');
+      if (!def) {
+        noEventType++;
+        continue;
+      }
+      if (def.fields.some((f) => f.key === CATEGORY_FIELD)) {
+        had++;
+        continue;
+      }
+      const r = svc.edit(
+        w.slug,
+        {
+          author: CATEGORIES_SEED_AUTHOR,
+          summary: `Event categories seeded by the bridge (R1.2, ADR 0151; the owner’s decision of 18 December 2026): ${SEED_CATEGORIES.map((c) => c.name).join(', ')}. The list is the owner’s to change on the Types page.`,
+        },
+        [
+          {
+            op: 'add_field',
+            type: 'event',
+            field: {
+              key: CATEGORY_FIELD,
+              label: 'Category',
+              value: 'vocabulary',
+              values: SEED_CATEGORIES.map((c) => c.name),
+              colours: Object.fromEntries(SEED_CATEGORIES.map((c) => [c.name, c.colour])),
+              single: true,
+              about: CATEGORY_ABOUT,
+            },
+          },
+        ],
+      );
+      revisions.push(r.revision);
+      seeded++;
+    }
+    return {
+      wikis: wikis.length,
+      seeded,
+      had,
+      noEventType,
+      revisions,
+      ms: Math.round(performance.now() - t0),
+    };
+  },
+};
+
 export const UPGRADES: Upgrade[] = [
   SPANS_FROM_TIMELINE_RANGES,
   CONTESTS_RECALCULATED,
@@ -1244,6 +1315,7 @@ export const UPGRADES: Upgrade[] = [
   CANON_CHECKS,
   AUTOMATIC_DOCUMENT_ORDER,
   DATES_RECHECKED,
+  EVENT_CATEGORIES,
 ];
 
 /** Runs each upgrade the file has not had yet, in order, each in its own transaction; returns those run now. */

@@ -90,7 +90,6 @@ const GalleryTab = lazy(() => import('./gallery').then((m) => ({ default: m.Gall
 /** W5b.1 (ADR 0140): the Timeline tab drawn, and “Add to timeline”, in the timelines' own chunk. */
 const EntityTimeline = lazy(() => import('./timeline').then((m) => ({ default: m.EntityTimeline })));
 const AddToTimeline = lazy(() => import('./timeline').then((m) => ({ default: m.AddToTimeline })));
-const ViewSwitch = lazy(() => import('./timeline').then((m) => ({ default: m.ViewSwitch })));
 const ImageTab = lazy(() => import('./gallery').then((m) => ({ default: m.ImageTab })));
 
 /** W4c.1: the editor is its own chunk, loaded when the owner first starts editing (reading stays as light as it was). */
@@ -605,70 +604,14 @@ function RelationshipsTab({ uid }: { uid: string }) {
 }
 
 /**
- * W5b.1 (ADR 0140): the Timeline tab is the entity's lanes drawn; its list (W4c.2) stays as the List view (`view=list`):
- * the accessible alternative, and where the owner adds an undated event's date.
+ * R1.2 (ADR 0151): the Timeline tab is the vertical list of the entity's lanes (its undated events last, where the
+ * owner adds a date), with the chart a click away (`view=chart`). It replaces W4c.2's list; `view=list` still opens it.
  */
-function TimelineTab({ uid, name, address }: { uid: string; name: string; address: string }) {
-  const { query } = useRoute();
-  const list = query.get('view') === 'list';
+function TimelineTab({ uid, name }: { uid: string; name: string; address: string }) {
   return (
     <Suspense fallback={<Loading />}>
-      <ViewSwitch href={`/w/${encodeURIComponent(address)}/timeline`} list={list} />
-      {list ? <TimelineList uid={uid} /> : <EntityTimeline uid={uid} name={name} />}
+      <EntityTimeline uid={uid} name={name} />
     </Suspense>
-  );
-}
-
-function TimelineList({ uid }: { uid: string }) {
-  const r = useReadApi<{
-    events: {
-      uid: string;
-      name: string;
-      href: string;
-      role: string | null;
-      date: string | null;
-      precision: string;
-      /** W4d.1 (ADR 0128): it lasted (a span), drawn as a bar. */
-      lasts?: true;
-      life?: string;
-      /** W4c.2: the event's date fact, to edit. */
-      dateFact?: string;
-    }[];
-  }>(`timeline?ref=${uid}`);
-  const edit = useTabEdit(r.reload);
-  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
-  if (!r.data) return <Loading />;
-  if (r.data.events.length === 0) return <Empty>It took part in no event the wiki knows of.</Empty>;
-  return (
-    <EditContext.Provider value={edit}>
-      <ol className="timeline" data-testid="timeline">
-        {r.data.events.map((e) => (
-          <li
-            key={`${e.uid}-${e.role ?? ''}-${e.life ?? ''}`}
-            className={e.lasts ? 'timeline-lasts' : undefined}
-          >
-            {e.lasts && (
-              <span className="timeline-bar" aria-label="lasted" title={`lasted ${e.date ?? ''}`} />
-            )}
-            <EditableFact fact={e.dateFact} label={`the date of ${e.name}`}>
-              <span className="timeline-date">{e.date ?? 'Undated'}</span>
-              <span className="muted small-text"> ({e.precision})</span>
-            </EditableFact>{' '}
-            <WLink href={e.href}>{e.name}</WLink>
-            {e.role && <span className="muted"> · {e.role}</span>}
-            {e.life && <span className="muted small-text"> · in the life “{e.life}”</span>}
-            {!e.dateFact && (
-              <AddFact
-                target={{ entity: e.uid, property: 'date', fixed: true, title: `The date of ${e.name}` }}
-                className="inline-add"
-              >
-                Add its date
-              </AddFact>
-            )}
-          </li>
-        ))}
-      </ol>
-    </EditContext.Provider>
   );
 }
 

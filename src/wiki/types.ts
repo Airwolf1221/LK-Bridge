@@ -20,6 +20,8 @@ export const fieldSchema = z
     value: z.enum(VALUE_KINDS),
     /** An enum field's values. */
     values: z.array(z.string().min(1)).optional(),
+    /** R1.2 (ADR 0151): a vocabulary's colours by value (`#rrggbb`), as the event categories have them. */
+    colours: z.record(z.string(), z.string().regex(/^#[0-9a-f]{6}$/)).optional(),
     /** For an entity field: the types its value may be (any when absent). */
     entityTypes: z.array(z.string().min(1)).optional(),
     /** Where the fact belongs for a type with incarnations (design 1E): the person, one life, or either. */

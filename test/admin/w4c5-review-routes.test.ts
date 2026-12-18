@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { WikiService } from '../../src/wiki/service.js';
 import { frozenWiki, worldFor } from '../wiki/frozen/worlds.js';
 import { inMode, startAdminStack, type AdminStack } from './helpers.js';
+import { seedReviewed } from '../wiki/r1-timeline-world.js';
 
 let dir: string;
 let stack: AdminStack;
@@ -33,6 +34,9 @@ beforeAll(async () => {
   stack.runtime.wiki.attach(live);
   w = live;
   slug = name;
+  // R1.2 (ADR 0151): the start seeds the event categories as a revision of the bridge's, on Review; marked reviewed
+  // here, so the list holds only what these tests make.
+  seedReviewed(w, slug);
   const place = (n: string, who: { author: string; tool?: string; summary?: string } = AGENT) =>
     w.edit(slug, { summary: `Make ${n}`, ...who }, [
       { op: 'create_entity', type: 'place', name: n, distinct: true },

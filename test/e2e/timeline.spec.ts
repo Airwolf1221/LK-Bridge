@@ -52,7 +52,8 @@ test('an entity’s timeline: marks in date order by keyboard, the panel, zoom, 
   page,
 }) => {
   const problems = watch(page);
-  await signIn(page, '/ui/w/Kael%20Dorn/timeline');
+  // R1.2 (ADR 0151): the list is the tab's default; the chart is `view=chart`.
+  await signIn(page, '/ui/w/Kael%20Dorn/timeline?view=chart');
   const chart = page.getByTestId('timeline-chart');
   await expect(chart).toBeVisible();
   const marks = chart.getByTestId('timeline-mark');
@@ -122,7 +123,7 @@ test('an entity’s timeline: marks in date order by keyboard, the panel, zoom, 
   // The whole span, then a point on the axis sets the reader's date.
   await page.getByRole('button', { name: 'The whole span' }).click();
   await expect(page.getByTestId('timeline-range')).toHaveText(/^AA .* – 5A 931$/);
-  await page.goto('/ui/w/Kael%20Dorn/timeline?from=5A+800&to=5A+900');
+  await page.goto('/ui/w/Kael%20Dorn/timeline?view=chart&from=5A+800&to=5A+900');
   const axis = page.getByTestId('timeline-axis');
   await expect(axis).toBeVisible();
   const a = await axis.boundingBox();
@@ -131,11 +132,11 @@ test('an entity’s timeline: marks in date order by keyboard, the panel, zoom, 
   await expect(page.getByTestId('date-said')).toContainText(/Reading as of 5A 8[45]\d/);
   await expect(axis).toHaveAttribute('aria-label', /as of 5A 8[45]\d/);
 
-  // The List view is kept: the owner adds an undated event's date there.
+  // The list (R1.2: the default): the owner adds an undated event's date there.
   await page.getByRole('link', { name: 'List', exact: true }).click();
-  await expect(page.getByTestId('timeline')).toBeVisible();
-  await expect(page.getByTestId('timeline')).toContainText('A Night Unremembered');
-  await expect(page.getByTestId('timeline').getByRole('button', { name: 'Add its date' })).toBeVisible();
+  const undated = page.getByTestId('timeline-vertical-undated');
+  await expect(undated).toContainText('A Night Unremembered');
+  await expect(undated.getByRole('button', { name: 'Add its date' })).toBeVisible();
   expect(problems).toEqual([]);
 });
 
@@ -147,7 +148,7 @@ test('a phone: the timeline is drawn within the screen and moves with a drag', a
   });
   const page = await ctx.newPage();
   const problems = watch(page);
-  await signIn(page, '/ui/w/Kael%20Dorn/timeline');
+  await signIn(page, '/ui/w/Kael%20Dorn/timeline?view=chart');
   const box = page.getByTestId('timeline-box');
   await expect(box.getByTestId('timeline-mark').first()).toBeVisible();
   const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
@@ -201,6 +202,9 @@ test('the Timelines page: lanes by name, saved, then listed', async ({ page }) =
   await add.getByRole('button', { name: 'Add the lane' }).click();
   await add.getByRole('textbox', { name: 'Name' }).fill('Tarek Voss');
   await add.getByRole('button', { name: 'Add the lane' }).click();
+  // The list (R1.2) names both lanes; the chart draws them.
+  await expect(page.getByRole('list', { name: 'The lanes' }).getByRole('listitem')).toHaveCount(2);
+  await page.getByRole('link', { name: 'Chart', exact: true }).click();
   await expect(page.getByTestId('timeline-lane')).toHaveCount(2);
   await expect(page).toHaveURL(/lane=e%3AKael\+Dorn&lane=e%3ATarek\+Voss/);
   await page.getByRole('button', { name: 'Save the timeline' }).click();
@@ -280,7 +284,7 @@ function heavyView(lo: number, hi: number) {
 }
 
 test('a frame of panning or zooming with the whole wiki’s lane: under 16 ms', async ({ page }) => {
-  await signIn(page, '/ui/w/chronology');
+  await signIn(page, '/ui/w/chronology?view=chart');
   await expect(page.getByTestId('timeline-lane').first()).toBeVisible();
   // The range of 5A, as the scale gives it, for the heavy view's positions.
   const scale = (await (await page.request.get('/api/admin/wiki/read/timeline-scale')).json()) as {
@@ -290,7 +294,7 @@ test('a frame of panning or zooming with the whole wiki’s lane: under 16 ms', 
   await page.route(/\/api\/admin\/wiki\/read\/timeline-view/, (route) =>
     route.fulfill({ json: heavyView(fifth.lo, fifth.hi) }),
   );
-  await page.goto('/ui/w/chronology?from=5A+1&to=5A+931');
+  await page.goto('/ui/w/chronology?view=chart&from=5A+1&to=5A+931');
   const box = page.getByTestId('timeline-box');
   await expect(box.getByTestId('timeline-mark').first()).toBeVisible();
   const drawn = await box.locator('[data-tl-mark]').count();
@@ -363,9 +367,11 @@ test('a timeline block in a document: drawn where it stands, read-only, and open
   await signIn(page, `/ui/w/doc/${b.document}`);
   const blocks = page.getByTestId('timeline-block');
   await expect(blocks).toHaveCount(2);
-  // The saved timeline, by its title, and the block's own lane over its own range (the dates as written).
+  // The saved timeline, by its title, as the list (R1.2), and the block's own lane over its own range (the dates as
+  // written) as the chart, chosen in the block.
   await expect(blocks.nth(0)).toContainText('The Ford in its years');
-  await expect(blocks.nth(0).getByTestId('timeline-mark').first()).toBeVisible();
+  await expect(blocks.nth(0).getByTestId('timeline-vertical')).toContainText('Founding of the Ward');
+  await blocks.nth(1).getByRole('button', { name: 'Chart', exact: true }).click();
   await expect(blocks.nth(1).getByTestId('timeline-range')).toHaveText(/^5A 840 – 5A 85\d$/);
   await expect(page.locator('figure.wiki-timeline figcaption')).toHaveText([
     'The saved timeline',
@@ -381,7 +387,7 @@ test('a timeline block in a document: drawn where it stands, read-only, and open
   // “Open in Timelines”: the saved timeline's own page.
   await blocks.nth(0).getByRole('link', { name: 'Open in Timelines' }).click();
   await expect(page).toHaveURL(new RegExp(`/ui/w/timelines/${b.slug}`));
-  await expect(page.getByTestId('timeline-chart')).toBeVisible();
+  await expect(page.getByTestId('timeline-vertical')).toBeVisible();
   expect(problems).toEqual([]);
 });
 

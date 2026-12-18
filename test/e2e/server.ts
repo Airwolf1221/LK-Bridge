@@ -26,6 +26,8 @@ import {
 } from '../wiki/reader-world.js';
 import { addTimelineWorld, type TimelineWorld } from '../wiki/w5b1-timeline-world.js';
 import { makeTimeline } from '../../src/wiki/timelines.js';
+import { seedReviewed, withCategories } from '../wiki/r1-timeline-world.js';
+import { EVENT_CATEGORIES, runUpgrades } from '../../src/wiki/upgrades.js';
 import { addE2eMap } from '../wiki/maps/e2e-map.js';
 import { randomBytes } from 'node:crypto';
 import { MockLk } from '../contract/mock-lk.js';
@@ -74,6 +76,10 @@ const wikiPaths = {
     addLargeDocument(w, slug, world);
     // W5c.1 (ADR 0142): a map of Arka with four political moments, for test/e2e/maps.spec.ts (tiles cut at start).
     await addE2eMap(w, slug, wikiPaths.images);
+    // R1.2 (ADR 0151): the event categories seeded before the start (the start-up pass then has nothing to do), and its
+    // revision reviewed, so Review starts empty as its browser test expects.
+    runUpgrades(w, [EVENT_CATEGORIES]);
+    seedReviewed(w, slug);
     w.db
       .prepare('UPDATE image_files SET bytes = ?, width = 320, height = 400 WHERE sha256 = ?')
       .run(webp.length, sha);
@@ -150,14 +156,16 @@ createServer((req, res) => {
       // to the reader's world for the timeline's browser test.
       const w = runtime.wiki?.wiki();
       if (!w) throw new Error('no wiki');
-      if (!timelineWorld) timelineWorld = addTimelineWorld(w, 'test', readerWorld!);
+      if (!timelineWorld)
+        timelineWorld = withCategories(w, 'test', addTimelineWorld(w, 'test', readerWorld!));
       res.end(JSON.stringify(timelineWorld));
     } else if (url.pathname === '/wiki-timeline-block') {
       // W5b.2 (ADR 0141): a saved timeline and a document on Kael with two timeline blocks (the saved one, and Kael's own
       // lane over a range written in words), added once.
       const w = runtime.wiki?.wiki();
       if (!w) throw new Error('no wiki');
-      if (!timelineWorld) timelineWorld = addTimelineWorld(w, 'test', readerWorld!);
+      if (!timelineWorld)
+        timelineWorld = withCategories(w, 'test', addTimelineWorld(w, 'test', readerWorld!));
       if (!timelineBlock) {
         const saved = makeTimeline(w, 'test', {
           title: 'The Ford in its years',
