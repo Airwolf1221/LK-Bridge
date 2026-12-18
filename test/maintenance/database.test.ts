@@ -13,7 +13,6 @@ import { openDatabase, type Db } from '../../src/db/open.js';
 import { runMigrations } from '../../src/db/migrate.js';
 import { vacuumDatabase } from '../../src/db/vacuum.js';
 import { DatabaseUpkeep, type DatabaseUpkeepSettings } from '../../src/maintenance/database.js';
-import { RetagStore } from '../../src/packs/retag/store.js';
 import { harness, origin, PROJECT, queue, type EngineHandle, type Harness } from '../jobs/helpers.js';
 
 const DAY = 86_400_000;
@@ -217,7 +216,6 @@ describe('finished jobs', () => {
 
 describe('retag audit runs', () => {
   function seed(db: Db, now: number) {
-    const store = new RetagStore(db, () => now);
     const ids: string[] = [];
     for (let i = 0; i < 7; i++) {
       const id = `rr${i}`;
@@ -245,25 +243,33 @@ describe('retag audit runs', () => {
       `INSERT INTO retag_reconciliation_pages (reconciliation_id, page_id, name, inputs_hash, run_id, updated_at)
        VALUES ('rc', 'pa', 'Page pa', 'h', 'rr1', ?)`,
     ).run(now);
-    return { store, ids };
+    return { ids };
   }
 
   it('keeps the newest RETAG_RUNS_KEPT and every run a live batch or open reconciliation names; the rest lose their pages', async () => {
     h = await harness();
     const e = h.newEngine();
     const now = h.clock.now();
-    const { store } = seed(e.db, now);
+    seed(e.db, now);
+    // W7a.4 (ADR 0145): read straight from the tables (the retag engine and its store have gone; the tables stay).
+    const pages = (id: string) =>
+      (e.db.prepare('SELECT COUNT(*) AS n FROM retag_run_pages WHERE run_id = ?').get(id) as { n: number }).n;
+    const run = (id: string) =>
+      e.db.prepare('SELECT counts, pages_pruned_at AS prunedAt FROM retag_runs WHERE id = ?').get(id) as {
+        counts: string;
+        prunedAt: number | null;
+      };
     const r = await upkeep(e.db, now).pruneRetagPages();
     expect(r.kept).toEqual({ activeBatch: 1, openReconciliation: 1 });
     expect(r.removed[0]).toMatchObject({ table: 'retag_run_pages', rows: 4, how: 'deleted' }); // rr2, rr3
     expect(r.summary).toMatch(/pages of 2 runs older than the newest 3/);
-    for (const id of ['rr0', 'rr1', 'rr4', 'rr5', 'rr6']) expect(store.verdicts(id)).toHaveLength(2);
+    for (const id of ['rr0', 'rr1', 'rr4', 'rr5', 'rr6']) expect(pages(id)).toBe(2);
     for (const id of ['rr2', 'rr3']) {
-      expect(store.verdicts(id)).toEqual([]);
+      expect(pages(id)).toBe(0);
       // The row and its counts stay (the Tagging page's run list); readers say why the pages are gone.
-      expect(store.run(id)).toMatchObject({ counts: { pages: 2 }, pagesPrunedAt: now });
+      expect(JSON.parse(run(id).counts)).toEqual({ pages: 2 });
+      expect(run(id).prunedAt).toBe(now);
     }
-    expect(store.latestRun(PROJECT)!.id).toBe('rr6');
   });
 });
 

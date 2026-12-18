@@ -6,9 +6,9 @@
  * 1. invisible to agents: `list_projects` lists only alpha; every tool treats beta as unknown, word for word as a project
  *    that does not exist; a write that names no project goes to alpha;
  * 2. "Visible to agents" (an audited dashboard setting, off by default) lifts that for beta, and records when;
- * 3. no background work for it: the maintenance scheduler (scheduled and manual), the budget sampler, change snapshots,
- *    full snapshots, audits, the full-text index, the inconsistency sweep queue and the chronology automation all skip
- *    it, while alpha is unaffected, whether or not beta is visible to agents;
+ * 3. no background work for it: the maintenance scheduler (scheduled and manual), the budget sampler, change snapshots
+ *    and full snapshots all skip it, while alpha is unaffected, whether or not beta is visible to agents (W7a.4, ADR
+ *    0145: the audits, the full-text index, the inconsistency sweep queue and the chronology automation have gone);
  * 4. the dashboard shows one world, and a "Test world" section's facts (sandbox status, last used) on the Projects page.
  *
  * No live system: LegendKeeper is the mock.
@@ -19,7 +19,6 @@ import { defaultMaintenanceSettings } from '../../src/config/index.js';
 import { systemClock, type Clock } from '../../src/lk/index.js';
 import { MaintenanceScheduler, type MaintenanceJobDef } from '../../src/maintenance/index.js';
 import type { PriorityClass } from '../../src/lk/index.js';
-import { createAfterEdit } from '../../src/chronology/after-edit.js';
 import { SYSTEM_PRINCIPAL } from '../../src/jobs/index.js';
 import { IDS, startTwoProjects, type TwoProjects } from './helpers.js';
 
@@ -170,18 +169,13 @@ describe('"Visible to agents": the owner’s temporary opt-in', () => {
     expect(beta).toMatchObject({ agentVisible: true, agentVisibleSince: row.agentVisibleSince });
   });
 
-  it('still never starts background work for it (change snapshots, full snapshots, audits, the index, sweeps)', async () => {
+  it('still never starts background work for it (change snapshots, full snapshots)', async () => {
     const rt = t.stack.runtime;
     // The write just made in beta (a job of its own) owed no change snapshot; the same kind of write in alpha does.
     const jobs = rt.engine.queries.listJobs(IDS.beta, { limit: 20 }) as { id: string }[];
     expect(jobs.length).toBeGreaterThan(0);
     for (const j of jobs) expect(rt.snapshots.index.owedFor(IDS.beta, j.id)).toEqual([]);
     expect(await rt.snapshots.full(IDS.beta, 'test')).toMatchObject({ skipped: true, changed: false });
-    expect((await rt.audits.run(IDS.beta, 'manual')).summary).toMatch(/sandbox/);
-    expect(await rt.inconsistencies.queue(IDS.beta, { limit: 10 })).toMatchObject({
-      subjects: [],
-      note: expect.stringMatching(/sandbox/),
-    });
     expect(rt.projects.backgroundIds()).toEqual([IDS.alpha]);
   });
 
@@ -313,40 +307,6 @@ describe('no background work for a sandbox project', () => {
     await obs.afterWrite!(step(IDS.alpha, 'job-ordinary') as never);
     expect(rt.snapshots.index.owedFor(IDS.beta, 'job-sandbox')).toEqual([]);
     expect(rt.snapshots.index.owedFor(IDS.alpha, 'job-ordinary')).toHaveLength(1);
-  });
-
-  it('audits and the full-text index: skipped for the sandbox; alpha is not skipped for that reason', async () => {
-    const rt = t.stack.runtime;
-    const sandbox = await rt.audits.run(IDS.beta, 'manual');
-    expect(sandbox).toMatchObject({ state: 'skipped', skipped: true });
-    expect(sandbox.summary).toMatch(/sandbox/);
-    const ordinary = await rt.audits.run(IDS.alpha, 'manual');
-    expect(ordinary.summary).not.toMatch(/sandbox/);
-    // The index after a full snapshot: a no-op for the sandbox (no state is created for it).
-    rt.appraisal.afterFullSnapshot(IDS.beta);
-    expect(
-      t.stack.db
-        .prepare('SELECT COUNT(*) AS n FROM appraisal_index_state WHERE project_id = ?')
-        .get(IDS.beta),
-    ).toEqual({ n: 0 });
-  });
-
-  it('chronology automation: an edit of the sandbox’s chronology schedules no check', () => {
-    const scheduled: string[] = [];
-    const hook = createAfterEdit({
-      chronology: {
-        readiness: () => ({ ok: false }),
-        check: () => Promise.reject(new Error('not used')),
-      } as never,
-      background: { trigger: (key) => void scheduled.push(key) },
-      delayMs: () => 1,
-      runsFor: (projectId) => t.stack.runtime.projects.background(projectId),
-    });
-    const change = { jobId: 'j', tool: 'write_page', pages: [] } as never;
-    // The sandbox is refused before its chronology is even looked at; alpha reaches the readiness check (not ready here).
-    expect(hook(IDS.beta, change)).toBe(false);
-    expect(hook(IDS.alpha, change)).toBe(false);
-    expect(scheduled).toEqual([]);
   });
 
   it('a snapshot rehearsal still restores into the sandbox, and counts as the sandbox tooling’s use', () => {

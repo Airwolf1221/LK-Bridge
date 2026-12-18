@@ -49,14 +49,8 @@ const UI_PAGES = readdirSync(new URL('ui/src/pages/', root))
 
 /** The modules the owner's actions on these items run through (their messages reach the dashboard). */
 const OWNER_PATHS = [
-  'src/text/span-edit.ts',
-  'src/text/block-write.ts',
+  // W7a.4 (ADR 0145): the clean-up, inconsistency, consistency and prose-date fixes went with their engines.
   'src/markdown/inline-edit.ts',
-  'src/cleanup/write.ts',
-  'src/inconsistencies/fix.ts',
-  'src/consistency/fix.ts',
-  'src/chronology/prose-fix.ts',
-  'src/chronology/prose-runner.ts',
 ];
 
 describe('the dashboard is never a dead end', () => {

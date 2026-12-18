@@ -149,20 +149,9 @@ describe('the registry agrees with the schemas', () => {
         .map((e) => [e.key, [e.default, e.min, e.max]]),
     );
     expect(table).toEqual({
-      INCONSISTENCY_REPORTS_PER_RUN_MAX: [20, 1, 1000],
-      // A1 (ADR 0101): the most pages one re-check reads.
-      AUDIT_RECHECK_MAX_PAGES: [25, 1, 500],
-      // I1.2 (ADR 0097): questions, retired terms and the current-canon clean-up.
-      INCONSISTENCY_QUESTIONS_PER_RUN_MAX: [10, 1, 1000],
-      RETIRED_TERM_MIN_LENGTH: [4, 1, 40],
       // OPS2 (ADR 0112): the nightly database prune's retention.
       BUDGET_SAMPLE_RETENTION_DAYS: [14, 2, 3650],
       RETAG_RUNS_KEPT: [3, 1, 100],
-      CLEANUP_SMALL_EDIT_MAX_WORDS: [60, 1, 1000],
-      CLEANUP_EDITS_PER_RUN_MAX: [30, 1, 1000],
-      CLEANUP_PROPOSALS_PER_RUN_MAX: [15, 1, 1000],
-      // I1.1 (ADR 0096): the sweeps' cache.
-      INCONSISTENCY_CACHE_MAX_PASSAGES: [50000, 0, 2000000],
       // W2b (ADR 0108): image conversions at once (thumbnails and art imports).
       WIKI_IMAGE_CONCURRENCY: [2, 1, 4],
       UPLOAD_MAX_BYTES: [10485760, 1024, 104857600],
@@ -186,9 +175,6 @@ describe('the registry agrees with the schemas', () => {
       IMAGE_ARCHIVE_MAX_UNCOMPRESSED_BYTES: [2147483648, 1048576, 21474836480],
       IMAGE_STAGED_MAX_BYTES: [5368709120, 1048576, 1099511627776],
       ART_CACHE_MAX_MB: [500, 1, 1000000],
-      // v3 F7d (ADR 0077, A1): one groups call's limits.
-      ART_CALL_MAX_IMAGES: [120, 1, 1000],
-      ART_CALL_MAX_GROUPS: [40, 1, 200],
       WRITERS_MAX: [2, 1, 8],
       RESERVE_FLOOR_INTERACTIVE: [0.1, 0, 1],
       RESERVE_FLOOR_JOB: [0.25, 0, 1],
@@ -220,24 +206,12 @@ describe('the registry agrees with the schemas', () => {
       JOURNAL_RETENTION_DAYS: [30, 1, 3650],
       JOURNAL_MAX_BYTES: [2147483648, 1048576, null],
       MCP_RESULT_MAX_CHARS: [40000, 4000, 400000],
-      // v3 F6a.1 (ADR 0076 amendment 1, ADR 0061 amendment 1): the bulk accept's bound and the hang warnings.
-      REFTYPE_BULK_MAX: [500, 1, 5000],
-      // v3 F6b (ADR 0079).
-      INDEX_CLASSIFY_BULK_MAX: [500, 1, 5000],
-      NATION_SUBINDEX_BULK_MAX: [500, 1, 5000],
-      // v3 F10 (ADR 0078): the chronology check after an edit (10 minutes).
-      CHRONOLOGY_CHECK_DELAY_MS: [600000, 1000, 86400000],
-      // v3 F14 (ADR 0084): the chronology prose check's durations to review.
-      CHRONOLOGY_PROSE_DURATION_MIN_YEARS: [1000, 1, 1000000],
       // v3 F15 (ADR 0090): the table sizes and the split plan's targets.
       CHRONOLOGY_TABLE_WARN_BYTES: [409600, 10240, 1048576],
       CHRONOLOGY_TABLE_SPLIT_BYTES: [512000, 10240, 1048576],
       CHRONOLOGY_SPLIT_TARGET_BYTES: [307200, 10240, 1048576],
       CHRONOLOGY_SPLIT_TARGET_ROWS: [350, 10, 5000],
-      AUTOMATION_CAP_PER_CODE: [25, 1, 500],
-      AUTOMATION_CAP_PER_RUN: [100, 1, 2000],
-      AUTOMATION_BUDGET_MAX_WAIT_SECONDS: [600, 0, 86400],
-      AUTOMATION_RUN_MAX_MINUTES: [120, 1, 1440],
+      // v3 F6a.1 (ADR 0061 amendment 1): the hang warnings.
       SLOW_REQUEST_WARN_MS: [30000, 1000, 3600000],
       SLOW_REQUEST_REPEAT_MS: [60000, 1000, 3600000],
       EVENT_LOOP_LAG_WARN_MS: [2000, 50, 600000],

@@ -3,13 +3,10 @@
  * C1.2 (ADR 0100), on the real bridge (admin stack, mock LegendKeeper): a list setting on the Settings page in three
  * parts (defaults with Remove / Restore, additions with notes, new since you last looked with Acknowledge), the
  * effective list, plain-list conversion on save, validation, the navigation badge, the scalar settings'
- * default-changed notice, and the consumers (the clean-up scan, the retired-term check) seeing the effective list.
+ * default-changed notice, and the consumers (the wiki's canon check, W7a.4) seeing the effective list.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import {
-  DEFAULT_CLEANUP_PHRASE_PATTERNS,
-  DEFAULT_RETIRED_TERM_STOPLIST,
-} from '../../src/config/canon-defaults.js';
+import { DEFAULT_CLEANUP_PHRASE_PATTERNS } from '../../src/config/canon-defaults.js';
 import { META_PREFIX, readMeta, writeMeta } from '../../src/config/layered-lists.js';
 import { registryEntry } from '../../src/config/registry.js';
 import { startAdminStack, type AdminStack } from '../admin/helpers.js';
@@ -46,7 +43,8 @@ describe('list settings on the Settings page', () => {
     expect(e.list.defaults.every((d: any) => !d.removed)).toBe(true);
     expect(e.list.additions).toEqual([]);
     expect(e.list.effective).toEqual([...DEFAULT_CLEANUP_PHRASE_PATTERNS]);
-    expect(entry(await config(s), 'RETIRED_TERM_STOPLIST').list.kind).toBe('terms');
+    // W7a.4 (ADR 0145): the term list RETIRED_TERM_STOPLIST was retired.
+    expect(entry(await config(s), 'RETIRED_TERM_STOPLIST')).toBeUndefined();
     expect(entry(await config(s), 'CLEANUP_HEADING_PATTERNS').list).toBeDefined();
     // A scalar has no list part.
     expect(entry(await config(s), 'IMAGE_MAX_FRAMES').list).toBeUndefined();
@@ -113,28 +111,15 @@ describe('list settings on the Settings page', () => {
     });
   });
 
-  it('the consumers see the effective list: the clean-up scan and the retired-term check', async () => {
+  it('the consumers see the effective list: the wiki’s canon check (W7a.4, ADR 0145)', async () => {
     await putList(s, 'CLEANUP_PHRASE_PATTERNS', {
       add: [{ value: SYSTEM_A }],
       remove: [DEFAULT_CLEANUP_PHRASE_PATTERNS[0]],
     });
-    const patterns = (s.runtime.cleanup as any).patterns() as { phrases: RegExp[] };
-    const sources = patterns.phrases.map((p) => p.source);
-    expect(sources).toContain(SYSTEM_A);
-    expect(sources).not.toContain(DEFAULT_CLEANUP_PHRASE_PATTERNS[0]);
-    expect(sources).toHaveLength(DEFAULT_CLEANUP_PHRASE_PATTERNS.length);
-
-    // The stoplist: an added term is refused, a removed default is allowed.
-    expect(() => s.runtime.inconsistencies.checkTerms(['swordmaster'])).not.toThrow();
-    expect(() => s.runtime.inconsistencies.checkTerms(['married'])).toThrow();
-    const r = await putList(s, 'RETIRED_TERM_STOPLIST', {
-      add: [{ value: 'Swordmaster', note: 'too common' }],
-      remove: ['married'],
-    });
-    expect(r.status, r.text).toBe(200);
-    expect(() => s.runtime.inconsistencies.checkTerms(['swordmaster'])).toThrow();
-    expect(() => s.runtime.inconsistencies.checkTerms(['married'])).not.toThrow();
-    expect(DEFAULT_RETIRED_TERM_STOPLIST).toContain('married');
+    const phrases = s.runtime.wiki.canon!.phrases();
+    expect(phrases).toContain(SYSTEM_A);
+    expect(phrases).not.toContain(DEFAULT_CLEANUP_PHRASE_PATTERNS[0]);
+    expect(phrases).toHaveLength(DEFAULT_CLEANUP_PHRASE_PATTERNS.length);
   });
 
   it('“new since you last looked”: appears after a defaults change, badges the navigation, clears on Acknowledge', async () => {

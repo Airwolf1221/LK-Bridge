@@ -1,24 +1,25 @@
 /**
  * The owner's report (20 November 2026): after approving arkona-2026-11-20-f4b, a Claude session connected before the
- * approval kept the old tool list until the bridge restarted. Approving a pack version (or changing any setting) that
+ * approval kept the old tool list until the bridge restarted. A change (a setting, a project, a profile's scope) that
  * changes what is listed now sends `notifications/tools/list_changed` to every connected session listening for it, and
- * the session's next `tools/list` is worked out afresh. A change that lists the same tools sends nothing.
+ * the session's next `tools/list` is worked out afresh. A change that lists the same tools sends nothing. W7a.4 (ADR
+ * 0145): the setting packs have gone, so a switch stands for the approval that listed a new tool.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import * as z from 'zod';
 import { defineTool, READ_ANNOTATIONS } from '../../src/mcp/tools/define.js';
 import type { McpToolProvider } from '../../src/mcp/server.js';
-import { packWorld, type PackWorld } from '../packs/world.js';
+import { startStack, type Stack } from './helpers.js';
 
-let w: PackWorld;
-let approvedAt = 0;
+let w: { stack: Stack; close(): Promise<void> };
+/** Whether the probe is listed: the change a setting makes. */
+let switchedOn = false;
 
 beforeAll(async () => {
-  w = await packWorld();
-  approvedAt = w.stack.runtime.packs.get('arkona')!.approved!.version;
-  // A probe listed only once the owner has approved a LATER version of the pack than the one approved now: exactly how
-  // a pack tool appears when its version is approved.
+  const stack = await startStack();
+  w = { stack, close: () => stack.close() };
+  // A probe listed only once a setting is switched on: how a tool appears when the owner's change lists it.
   const probe: McpToolProvider = defineTool({
     name: 'probe_after_approval',
     title: 'Probe',
@@ -26,7 +27,7 @@ beforeAll(async () => {
     description: 'A test probe.',
     inputSchema: z.object({}),
     annotations: READ_ANNOTATIONS,
-    listed: () => (w.stack.runtime.packs.get('arkona')?.approved?.version ?? 0) > approvedAt,
+    listed: () => switchedOn,
     handler: () => ({ content: [{ type: 'text', text: '{}' }] }),
   });
   // W7a.2: the bridge's own tools are all read tools now, so a write probe stands for the withdrawn write tools (a
@@ -78,21 +79,20 @@ const until = async (ok: () => boolean, ms = 10_000) => {
 };
 
 describe('tools/list_changed (the owner’s report)', () => {
-  it('advertises listChanged, and a pack approval that lists a new tool tells the connected session, whose list then has it', async () => {
+  it('advertises listChanged, and a change that lists a new tool tells the connected session, whose list then has it', async () => {
     const { client, changes } = await listening();
     expect(client.getServerCapabilities()?.tools?.listChanged).toBe(true);
     const before = (await client.listTools()).tools.map((t) => t.name);
     expect(before).not.toContain('probe_after_approval');
 
-    // A new version waiting for approval lists nothing new: no notification.
-    w.stack.runtime.packs.commands.setTokens('owner', 'arkona', {
-      race: { ...w.stack.runtime.packs.get('arkona')!.rules.tags.race, Kirin: 'Kirin' },
-    });
+    // A change that lists nothing new: no notification.
+    w.stack.runtime.toolList.poke();
     await new Promise((r) => setTimeout(r, 300));
     expect(changes).toEqual([]);
 
-    // The owner approves it: the probe is listed, the session is told, and its list is worked out afresh.
-    await w.stack.runtime.packs.commands.approve('owner', 'arkona');
+    // The switch is turned on: the probe is listed, the session is told, and its list is worked out afresh.
+    switchedOn = true;
+    w.stack.runtime.toolList.poke();
     expect(await until(() => changes.length > 0)).toBe(true);
     expect(changes.at(-1)).toContain('probe_after_approval');
     expect((await client.listTools()).tools.map((t) => t.name)).toContain('probe_after_approval');
@@ -135,9 +135,7 @@ describe('tools/list_changed (the owner’s report)', () => {
     const watch = w.stack.runtime.toolList;
     let told = 0;
     const off = watch.subscribe(() => told++);
-    w.stack.runtime.packs.commands.setTokens('owner', 'arkona', {
-      race: { ...w.stack.runtime.packs.get('arkona')!.rules.tags.race, Qilin: 'Qilin' },
-    });
+    w.stack.runtime.toolList.poke();
     expect(watch.check()).toBe(false);
     expect(told).toBe(0);
     off();

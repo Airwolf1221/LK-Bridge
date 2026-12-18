@@ -402,34 +402,6 @@ export interface JobDetail extends Job {
   artifacts: Artifact[];
 }
 
-/** v3 F3d (ADR 0058): where a package, a rename or a recreate stopped part-way. */
-export interface JobStop {
-  jobId: string;
-  kind: 'package' | 'rename' | 'recreate' | 'split';
-  /** Every step up to this one succeeded and none was read back different from its plan (0: none). */
-  lastVerifiedStep: number;
-  lastVerifiedLabel: string | null;
-  stoppedStep: number | null;
-  stoppedLabel: string | null;
-  reason: string | null;
-  status: 'failed' | 'cancelled';
-  stoppedAt: number;
-  resumes: number;
-  lastResumedAt: number | null;
-  lastResumedBy: string | null;
-}
-
-/** v3 F3d (ADR 0058): whether Resume applies to a stopped job now, and what it would do. */
-export interface ResumeView {
-  resumable: boolean;
-  reason: { code: string; message: string } | null;
-  kind: JobStop['kind'] | null;
-  stop: JobStop | null;
-  left: { stepNo: number; op: string; status: string }[];
-  recheck: number[];
-  approvedBy: string | null;
-}
-
 export interface ErrorGroup {
   fingerprint: string;
   opId: string;

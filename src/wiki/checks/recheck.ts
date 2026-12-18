@@ -8,6 +8,7 @@ import type { WikiStore } from '../store.js';
 import { Findings, type FindingRow } from './findings.js';
 import { checkDeductions, checkLifeSpans, checkProse, unlinkedNameKeys } from './live.js';
 import { normName } from './names.js';
+import { checkCanonDocuments } from './canon.js';
 
 export interface Recheck {
   readonly checked: number;
@@ -55,6 +56,11 @@ export function recheckFindings(store: WikiStore, rows: readonly FindingRow[], r
       if (prose.length) {
         const blocks = [...new Set(prose.filter((r) => r.item_id !== null).map((r) => r.item_id!))];
         for (const f of checkProse(store, wikiId, blocks).found) found.add(f.key);
+        // W7a.4 (ADR 0145): a document's dates and design history, on its entity with no item.
+        const entities = new Set(
+          prose.filter((r) => r.item_kind === null && r.entity_id !== null).map((r) => r.entity_id!),
+        );
+        for (const f of checkCanonDocuments(store, wikiId, entities).found) found.add(f.key);
       }
       const unlinked = ofKind('unlinked_name');
       if (unlinked.length) {

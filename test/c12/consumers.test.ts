@@ -24,7 +24,6 @@ function files(dir: string): string[] {
 const PROPS: Record<string, string> = {
   CLEANUP_HEADING_PATTERNS: 'cleanupHeadingPatterns',
   CLEANUP_PHRASE_PATTERNS: 'cleanupPhrasePatterns',
-  RETIRED_TERM_STOPLIST: 'retiredTermStoplist',
 };
 
 /** Where the raw value may be named: the configuration's definition, loading, registry and the helper itself. */
@@ -66,9 +65,9 @@ describe('consumers read the effective list through one helper', () => {
 
   it('the consumers take effective lists, not raw text', () => {
     const src = (p: string) => readFileSync(join(ROOT, p), 'utf8');
-    expect(src('src/cleanup/lint.ts')).toMatch(/headingPatterns: \(\) => readonly string\[\]/u);
-    expect(src('src/cleanup/service.ts')).toMatch(/phrasePatterns: \(\) => readonly string\[\]/u);
-    expect(src('src/inconsistencies/service.ts')).toMatch(/retiredStoplist\?: \(\) => readonly string\[\]/u);
+    // W7a.4 (ADR 0145): the clean-up and the inconsistency sweeps have gone; the wiki's canon check reads the lists.
+    expect(src('src/wiki/checks/canon.ts')).toMatch(/headings: \(\) => readonly string\[\]/u);
+    expect(src('src/wiki/checks/canon.ts')).toMatch(/phrases: \(\) => readonly string\[\]/u);
     const runtime = src('src/runtime.ts');
     for (const [key, prop] of Object.entries(PROPS))
       expect(runtime).toContain(`effectiveList('${key}', toolsSettings.${prop})`);

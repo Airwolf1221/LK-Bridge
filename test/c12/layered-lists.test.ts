@@ -9,7 +9,6 @@ import {
   CLEANUP_DEFAULTS_GENERATIONS,
   DEFAULT_CLEANUP_HEADING_PATTERNS,
   DEFAULT_CLEANUP_PHRASE_PATTERNS,
-  DEFAULT_RETIRED_TERM_STOPLIST,
 } from '../../src/config/canon-defaults.js';
 import {
   LAYERED_LISTS,
@@ -28,7 +27,21 @@ import { loadToolsConfig } from '../../src/config/tools.js';
 
 const PHRASES = LAYERED_LISTS.CLEANUP_PHRASE_PATTERNS!;
 const HEADINGS = LAYERED_LISTS.CLEANUP_HEADING_PATTERNS!;
-const STOP = LAYERED_LISTS.RETIRED_TERM_STOPLIST!;
+/**
+ * W7a.4 (ADR 0145): the one term list, RETIRED_TERM_STOPLIST, was retired with the inconsistency engine; the `terms`
+ * kind is tested on a list of the test's own.
+ */
+const TERM_DEFAULTS: readonly string[] = ['the', 'and', 'tall', 'short', 'young'];
+const STOP: LayeredListDef = {
+  key: 'TEST_TERMS',
+  kind: 'terms',
+  defaults: TERM_DEFAULTS,
+  current: { id: 't1', label: 'T1' },
+  history: [],
+  replaces: {},
+  maxEntries: 500,
+  maxLength: 60,
+};
 
 /** The owner's two System patterns (stored beside the defaults before C1.2). */
 const SYSTEM_A = String.raw`\bSystem (?:mechanics|ledger|records?)\b`;
@@ -63,8 +76,8 @@ describe('the effective list', () => {
       ...DEFAULT_CLEANUP_HEADING_PATTERNS,
     ]);
     // The loader's default is the empty layer.
-    expect(effectiveList('RETIRED_TERM_STOPLIST', loadToolsConfig({}).retiredTermStoplist)).toEqual([
-      ...DEFAULT_RETIRED_TERM_STOPLIST,
+    expect(effectiveList('CLEANUP_PHRASE_PATTERNS', loadToolsConfig({}).cleanupPhrasePatterns)).toEqual([
+      ...DEFAULT_CLEANUP_PHRASE_PATTERNS,
     ]);
   });
 
@@ -104,7 +117,7 @@ describe('the effective list', () => {
 
   it('terms compare without case and are kept lower-cased', () => {
     const raw = JSON.stringify({ add: [{ value: 'Sword' }, { value: 'THE' }], remove: ['Tall'] });
-    const list = effectiveList('RETIRED_TERM_STOPLIST', raw);
+    const list = effectiveListOf(STOP, parseListSetting(STOP, raw));
     expect(list).toContain('sword');
     expect(list).not.toContain('tall');
     expect(list.filter((t) => t === 'the')).toHaveLength(1);
@@ -172,8 +185,8 @@ describe('converting a plain list', () => {
     expect(new Set(effectiveList('CLEANUP_PHRASE_PATTERNS', layeredText(c.value)))).toEqual(new Set(values));
   });
 
-  it('the stoplist as a comma-separated line', () => {
-    const line = [...DEFAULT_RETIRED_TERM_STOPLIST.filter((t) => t !== 'tall'), 'Sword'].join(', ');
+  it('a term list as a comma-separated line', () => {
+    const line = [...TERM_DEFAULTS.filter((t) => t !== 'tall'), 'Sword'].join(', ');
     const parsed = parseListSetting(STOP, line);
     const c = convertPlain(STOP, parsed.form === 'plain' ? parsed.values : []);
     expect(c.value).toEqual({ add: [{ value: 'sword' }], remove: ['tall'] });

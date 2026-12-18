@@ -141,6 +141,7 @@ import {
   type NameChoice,
   type UnresolvedName,
 } from './checks/live.js';
+import { checkCanonDocuments, entitiesOfBlocks, entitiesOfDocuments } from './checks/canon.js';
 import { editDistance, NameDictionary, nearLimit, normName } from './checks/names.js';
 import {
   addressName,
@@ -1526,6 +1527,15 @@ export class Revisions {
         ? vocabulary(this.store, rev.wiki_id, dict)
         : { phrases: new Map(), longest: 1, entities: new Map() },
     });
+    // W7a.4 (ADR 0145, gaps 3 and 4): dates the calendar cannot read and design history, over every document of each
+    // entity whose prose changed (one finding per document, on the entity).
+    const canon = checkCanonDocuments(this.store, rev.wiki_id, [
+      ...entitiesOfBlocks(this.store, blocks),
+      ...entitiesOfDocuments(
+        this.store,
+        changed.filter((c) => c.kind === 'document').map((c) => c.id),
+      ),
+    ]);
     // W4c.1 (ADR 0122): the names the owner left unlinked, and those still unlinked in the blocks changed.
     const unlinked = unlinkedNames(
       this.store,
@@ -1552,6 +1562,7 @@ export class Revisions {
       ...lives.examined,
       ...deductions.examined,
       ...prose.examined,
+      ...canon.examined,
       ...unlinked.examined,
       ...mentions.examined,
       ...overlaps.examined,
@@ -1568,6 +1579,7 @@ export class Revisions {
         ...lives.found,
         ...deductions.found,
         ...prose.found,
+        ...canon.found,
         ...unlinked.found,
         ...mentions.found,
         ...overlaps.found,

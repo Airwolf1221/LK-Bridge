@@ -13,7 +13,7 @@
  * - FB-014: a mention may name an entity the draft creates by its `$ref`.
  */
 import { describe, expect, it } from 'vitest';
-import { betweenAsRange } from '../../src/mcp/tools/timelines.js';
+import { betweenAsRange } from '../../src/mcp/tools/calendar-date.js';
 import { CAL } from '../chronology/world.js';
 import { checkProse } from '../../src/wiki/checks/live.js';
 import type { BlockContent, Inline } from '../../src/wiki/content.js';

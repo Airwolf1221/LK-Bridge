@@ -519,6 +519,76 @@ generator, the CI script's test and the four perf files), 46 adapted, and three 
 **Figures** (lines of TypeScript; `main` with W7a.2 against this pull request): `src/` 329,506 → 317,236 (the wiki
 56,220 → 44,024); `test/` 159,774 → 150,616; test files 611 → 593.
 
+## W7a.4, as built (amended 18 December 2026)
+
+The gaps, then the engines. The wiki's tests, tools, routes and pages keep their behaviour but for the checks added
+below; `IMPORT_VERSION` stays, and no migration file or table goes (no wiki migration was needed: every finding sits
+under an existing kind).
+
+**The gaps ported** (decision 5), each a live check in `src/wiki/checks`:
+
+1. Retired descriptions: `checks/retired.ts` reads the `retired_descriptions` table and `checkProse` raises a `prose`
+   finding per block, term and subject (`prose:<block>:<subject>:retired:<term>`), with the attribution, negation and
+   retirement-statement rules of the old engine, on the wiki's own tokens.
+2. Births and deaths: `checkBirthsAndDeaths` in `checks/live.ts` raises `lifespan` findings for a birth after the death,
+   a second differing birth or death, and a `born` or `died` event that disagrees with the life's fact.
+3. and 4. Old-era and unreadable dates in prose, and design history in current canon: `checks/canon.ts`, run on each
+   document a revision saves, one `prose` finding per document (`prose:<document>:dates`,
+   `prose:<document>:design-history`) listing its blocks and naming what it found. It reads `LEGACY_ERA_MAP`,
+   `CLEANUP_HEADING_PATTERNS` and `CLEANUP_PHRASE_PATTERNS` through the wiki runtime's new `canon` option, on each call,
+   so a change on the Settings page applies at once. The old-era date conversion moved with it, unchanged, from
+   `inconsistencies/legacy.ts` to `src/wiki/legacy-dates.ts`.
+
+A once-only pass, `w7a4-canon-checks`, runs the four over the wiki as it stands (412 ms on the big-ledger world).
+Chapters out of order (question 8) were cheap: `wiki_chapter_save` returns a note when a chapter is dated certainly
+before the one before it, after the one after it, or outside its story's span, and never refuses. The `findings` topic
+of `wiki_guide` names the new findings (1,571 characters).
+
+**Removed.** The twelve engines with nothing left to serve: `src/packs`, `appraisal`, `automation`, `audits`,
+`consistency`, `inconsistencies`, `cleanup`, `mappings`, `evaluation`, `resume`, `workstreams` and `discover`; then the
+42 files only they reached (the chronology's after-edit check, prose and undated checks and migration map; the rest of
+`src/narrative`, `src/blockids` and `src/text`; the art seed, lines, placement and view files; `src/maps`' index, jobs,
+pages and tab dates; and the MCP tool modules for the lifecycle, the sets, the timelines, the resources, the repository,
+the write job and reading a document, whose tools went in W7a.2): 216 files; `src/` is 113,746 lines shorter, net of the
+checks added. The runtime lost every service they built and the hooks that fed them (the audits and the appraisal after
+a full snapshot, the chronology check after a change snapshot, the packs' seeding and change notices, the block-id
+sweep, the split and resume checks). The job page's Resume card and the `/jobs/:id/resume-stopped` routes went with the
+resume engine.
+
+**Deferred to W7a.5.** The tree, the registry, the lifecycle, the facts, the chronology's core, the assets, the art
+store, Markdown, the text helpers, the pages, LMR, `src/maps`' geometry and checkers, the resources and the documents
+stay: the job engine, the snapshot writer and the old Review still import them, and they go with their last user. Their
+options that only the packs fed (the sibling order, `templateOf`, the guard's tag rules and narratives, the tree's
+narrative roots) are dropped, as LegendKeeper is frozen in primary mode and nothing writes through them.
+
+**Kept on purpose, unreachable from the entry points:** `src/jobs/selection.ts`, `src/observability/slices.ts`,
+`src/db/sizes-worker.ts` (a worker started by path), and the `index.ts` of `auth` and `secrets`,
+`secrets/project-key.ts` and `snapshots/history.ts`, which W6 and W7a.5 decide.
+
+**The retired settings**, listed in `src/config/retired.ts` and on a `# @retired W7a.4 …` line in
+`deploy/env.template`, 21 of them: the three bulk bounds of the Reference Types, index classification and Nation
+Subindexes pages (`REFTYPE_BULK_MAX`, `INDEX_CLASSIFY_BULK_MAX`, `NATION_SUBINDEX_BULK_MAX`); the chronology's
+`CHRONOLOGY_CHECK_DELAY_MS` and `CHRONOLOGY_PROSE_DURATION_MIN_YEARS`; the automation's four (`AUTOMATION_*`); the art
+call's two (`ART_CALL_MAX_*`); `AUDIT_RECHECK_MAX_PAGES`; the inconsistency sweeps' three (`INCONSISTENCY_*`); the
+retired-term declarations' two (`RETIRED_TERM_STOPLIST`, `RETIRED_TERM_MIN_LENGTH`); and the clean-up's four
+(`CLEANUP_SMALL_EDIT_MAX_WORDS`, `CANON_ONLY_LINT`, `CLEANUP_EDITS_PER_RUN_MAX`, `CLEANUP_PROPOSALS_PER_RUN_MAX`). They
+warn and never fail. `RETIRED_TERM_STOPLIST` was the one list of words among the layered list settings: a value saved
+for it stays in `runtime_settings` and is no longer converted, and the `terms` kind stays, tested on a list of the
+tests' own. `LEGACY_ERA_MAP`, the two pattern lists and `RETAG_RUNS_KEPT` (the database prune still trims old retag
+runs) stay.
+
+**Tests.** 134 test files deleted with what they tested (105 test files and 29 worlds and helpers: `test/automation`,
+`packs`, `audits`, `inconsistencies`, `consistency`, `appraisal`, `narrative`, `mappings`, `evaluation`, `discover` and
+the stage folders that tested those engines), 30 adapted (among them `tool-list-changed`, rebuilt on the stack without
+the packs; the sandbox's background-work case; the database maintenance test, now on SQL of its own; the layered list
+and settings tests, off the stoplist; the Resume cases of the Jobs page, the archive's job controls and the approval
+routes, cut; and `test/mappings/no-mcp.test.ts`, moved to `test/maintenance`), and five added for the gaps
+(`test/wiki/w7a4-*`: retired descriptions, births and deaths, the canon check on documents, the once-only pass, chapters
+out of order).
+
+**Figures** (lines of TypeScript; W7a.3's branch against this pull request): `src/` 317,997 → 204,251 (the wiki
+44,358 → 45,435); `ui/src` 34,932 → 34,794; `test/` 151,336 → 122,495; test files 583 → 483.
+
 ## CI before W7a
 
 Recorded before anything was removed, from CI run

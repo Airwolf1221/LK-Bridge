@@ -6,11 +6,13 @@
  */
 import { DateProblem, rangeOf, type DateSpec } from './dates.js';
 import { recalculateContests } from './contests.js';
-import { Findings, type FindingRow } from './checks/findings.js';
+import { Findings, type Found, type FindingRow } from './checks/findings.js';
 import { SameEvents } from './checks/same-event.js';
 import { Answers, TO_CARRY_OUT } from './answers.js';
 import { recheckFindings, resolveDuplicateFindings } from './checks/recheck.js';
-import { mentionSyntaxFound } from './checks/live.js';
+import { checkBirthsAndDeaths, checkProse, mentionSyntaxFound } from './checks/live.js';
+import { declarationsOf } from './checks/retired.js';
+import { checkCanonDocuments } from './checks/canon.js';
 import { mentionMarksRepair } from './mention-marks.js';
 import { overlapFindings, singleFieldFacts, undatedOverlapText } from './checks/overlaps.js';
 import { NAME_FIELDS, namesOneAtATime } from './names-one-at-a-time.js';
@@ -1052,6 +1054,70 @@ export const NAMES_ONE_AT_A_TIME: Upgrade = {
   },
 };
 
+/**
+ * W7a.4 (ADR 0145, decision 5): the four checks ported from the old engines, run once over the wiki as it stands, since
+ * the live checks see prose and facts only when a revision changes them: the retired descriptions (only the blocks that
+ * hold a declared term are read, and only those findings kept), births and deaths (every life with either), and the
+ * dates and design history of every entity's documents. Nothing is changed; each is a finding for an agent or the
+ * owner. Logs what each found and the findings raised.
+ */
+export const CANON_CHECKS: Upgrade = {
+  name: 'w7a4-canon-checks',
+  words:
+    'the checks carried over from the old engines run once over the wiki: retired descriptions, births and deaths, dates the calendar cannot read, and design history',
+  run(svc) {
+    const db = svc.db;
+    const wikis = db.prepare<[], { id: number }>('SELECT id FROM wikis ORDER BY id').all();
+    let retired = 0;
+    let lives = 0;
+    let documents = 0;
+    let raised = 0;
+    for (const w of wikis) {
+      const found: Found[] = [];
+      const declarations = declarationsOf(svc.store, w.id);
+      if (declarations.length) {
+        const words = [
+          ...new Set(declarations.flatMap((d) => d.terms.map((t) => t.norm.split(' ')[0]!)).filter(Boolean)),
+        ];
+        const holding = db.prepare<[number, string], { id: number }>(
+          `SELECT b.id FROM blocks b JOIN documents d ON d.id = b.document_id
+            WHERE d.wiki_id = ? AND d.kind <> 'narrative' AND b.deleted = 0 AND d.deleted = 0 AND b.text LIKE ? ORDER BY b.id`,
+        );
+        const blocks = [...new Set(words.flatMap((word) => holding.all(w.id, `%${word}%`).map((b) => b.id)))];
+        const hits = checkProse(svc.store, w.id, blocks, { declarations }).found.filter((f) =>
+          f.key.includes(':retired:'),
+        );
+        retired += hits.length;
+        found.push(...hits);
+      }
+      const ids = db
+        .prepare<[number, number], { id: number }>(
+          `SELECT DISTINCT f.subject_id AS id FROM facts f JOIN entities e ON e.id = f.subject_id
+            WHERE e.wiki_id = ? AND f.property IN ('born', 'died') AND f.deleted = 0
+           UNION SELECT DISTINCT f.value_entity FROM facts f JOIN entities e ON e.id = f.subject_id
+            WHERE e.wiki_id = ? AND f.property = 'participant' AND f.role IN ('born', 'died') AND f.deleted = 0
+              AND f.value_entity IS NOT NULL`,
+        )
+        .all(w.id, w.id)
+        .map((r) => r.id);
+      lives += ids.length;
+      found.push(...checkBirthsAndDeaths(svc.store, w.id, new Set(ids)).found);
+      const owners = db
+        .prepare<[number], { id: number }>(
+          "SELECT DISTINCT entity_id AS id FROM documents WHERE wiki_id = ? AND kind = 'entity' AND deleted = 0 AND entity_id IS NOT NULL",
+        )
+        .all(w.id)
+        .map((r) => r.id);
+      const canon = checkCanonDocuments(svc.store, w.id, owners).found;
+      documents += canon.length;
+      found.push(...canon);
+      raised += new Findings(svc.store).reconcile(w.id, null, { kinds: [], items: new Set() }, found).raised
+        .length;
+    }
+    return { retired, lives, documents, raised };
+  },
+};
+
 export const UPGRADES: Upgrade[] = [
   SPANS_FROM_TIMELINE_RANGES,
   CONTESTS_RECALCULATED,
@@ -1081,6 +1147,7 @@ export const UPGRADES: Upgrade[] = [
   MENTION_MARKS_REPAIRED,
   QUESTIONS_WITHDRAWN,
   NAMES_ONE_AT_A_TIME,
+  CANON_CHECKS,
 ];
 
 /** Runs each upgrade the file has not had yet, in order, each in its own transaction; returns those run now. */

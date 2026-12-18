@@ -39,7 +39,7 @@ const valid = (extra: Record<string, string> = {}): Record<string, string> => ({
 });
 
 describe('the retired settings list', () => {
-  it('names W7a.2’s two and W7a.3’s four, none of them still in the registry', () => {
+  it('names W7a.2’s two, W7a.3’s four and W7a.4’s 21, none of them still in the registry', () => {
     expect(KEYS).toEqual([
       'MAP_TAB_COPY_MAX_FEATURES',
       'PACK_CREATE_OWNER_BATCH_MAX',
@@ -47,6 +47,27 @@ describe('the retired settings list', () => {
       'WIKI_IMPORT_GUARD_MIN_PAGES',
       'WIKI_IMPORT_MAX_GOVERNANCE_SHARE',
       'WIKI_IMPORT_MAX_DISPOSITION_SHARE',
+      'REFTYPE_BULK_MAX',
+      'INDEX_CLASSIFY_BULK_MAX',
+      'NATION_SUBINDEX_BULK_MAX',
+      'CHRONOLOGY_CHECK_DELAY_MS',
+      'CHRONOLOGY_PROSE_DURATION_MIN_YEARS',
+      'AUTOMATION_RUN_MAX_MINUTES',
+      'AUTOMATION_CAP_PER_CODE',
+      'AUTOMATION_CAP_PER_RUN',
+      'AUTOMATION_BUDGET_MAX_WAIT_SECONDS',
+      'ART_CALL_MAX_IMAGES',
+      'ART_CALL_MAX_GROUPS',
+      'AUDIT_RECHECK_MAX_PAGES',
+      'INCONSISTENCY_REPORTS_PER_RUN_MAX',
+      'INCONSISTENCY_QUESTIONS_PER_RUN_MAX',
+      'INCONSISTENCY_CACHE_MAX_PASSAGES',
+      'RETIRED_TERM_STOPLIST',
+      'RETIRED_TERM_MIN_LENGTH',
+      'CLEANUP_SMALL_EDIT_MAX_WORDS',
+      'CANON_ONLY_LINT',
+      'CLEANUP_EDITS_PER_RUN_MAX',
+      'CLEANUP_PROPOSALS_PER_RUN_MAX',
     ]);
     for (const k of KEYS) expect(registryEntry(k)).toBeUndefined();
   });
@@ -80,6 +101,27 @@ describe('the boot and config:check with every retired key set', () => {
         'WIKI_IMPORT_GUARD_MIN_PAGES: retired in W7a.3; ignored; you may comment it out (the wiki import, whose sanity guard it set, has gone)',
         'WIKI_IMPORT_MAX_GOVERNANCE_SHARE: retired in W7a.3; ignored; you may comment it out (the wiki import, whose sanity guard it set, has gone)',
         'WIKI_IMPORT_MAX_DISPOSITION_SHARE: retired in W7a.3; ignored; you may comment it out (the wiki import, whose sanity guard it set, has gone)',
+        'REFTYPE_BULK_MAX: retired in W7a.4; ignored; you may comment it out (the Reference Types page and its service have gone)',
+        'INDEX_CLASSIFY_BULK_MAX: retired in W7a.4; ignored; you may comment it out (the index classification and its page have gone)',
+        'NATION_SUBINDEX_BULK_MAX: retired in W7a.4; ignored; you may comment it out (the Nation Subindexes page and its service have gone)',
+        'CHRONOLOGY_CHECK_DELAY_MS: retired in W7a.4; ignored; you may comment it out (the chronology check after an edit went with the automation)',
+        'CHRONOLOGY_PROSE_DURATION_MIN_YEARS: retired in W7a.4; ignored; you may comment it out (the chronology prose check has gone (prose dates are not ported: decision 5, Q7))',
+        'AUTOMATION_RUN_MAX_MINUTES: retired in W7a.4; ignored; you may comment it out (the automation engine has gone)',
+        'AUTOMATION_CAP_PER_CODE: retired in W7a.4; ignored; you may comment it out (the automation engine has gone)',
+        'AUTOMATION_CAP_PER_RUN: retired in W7a.4; ignored; you may comment it out (the automation engine has gone)',
+        'AUTOMATION_BUDGET_MAX_WAIT_SECONDS: retired in W7a.4; ignored; you may comment it out (the automation engine has gone)',
+        'ART_CALL_MAX_IMAGES: retired in W7a.4; ignored; you may comment it out (arkona_add_character_art, a pack tool, is withdrawn)',
+        'ART_CALL_MAX_GROUPS: retired in W7a.4; ignored; you may comment it out (arkona_add_character_art, a pack tool, is withdrawn)',
+        'AUDIT_RECHECK_MAX_PAGES: retired in W7a.4; ignored; you may comment it out (the audits have gone)',
+        'INCONSISTENCY_REPORTS_PER_RUN_MAX: retired in W7a.4; ignored; you may comment it out (the inconsistency sweeps have gone; the wiki’s checks raise findings)',
+        'INCONSISTENCY_QUESTIONS_PER_RUN_MAX: retired in W7a.4; ignored; you may comment it out (the inconsistency sweeps have gone; the wiki’s checks raise findings)',
+        'INCONSISTENCY_CACHE_MAX_PASSAGES: retired in W7a.4; ignored; you may comment it out (the inconsistency sweeps, whose cache it bounded, have gone)',
+        'RETIRED_TERM_STOPLIST: retired in W7a.4; ignored; you may comment it out (declaring retired terms went with the inconsistency engine; the wiki reads the declarations)',
+        'RETIRED_TERM_MIN_LENGTH: retired in W7a.4; ignored; you may comment it out (declaring retired terms went with the inconsistency engine; the wiki reads the declarations)',
+        'CLEANUP_SMALL_EDIT_MAX_WORDS: retired in W7a.4; ignored; you may comment it out (the current-canon clean-up has gone; the wiki’s canon check raises findings)',
+        'CANON_ONLY_LINT: retired in W7a.4; ignored; you may comment it out (the write-time lint has gone; the wiki’s canon check raises findings)',
+        'CLEANUP_EDITS_PER_RUN_MAX: retired in W7a.4; ignored; you may comment it out (the current-canon clean-up has gone; the wiki’s canon check raises findings)',
+        'CLEANUP_PROPOSALS_PER_RUN_MAX: retired in W7a.4; ignored; you may comment it out (the current-canon clean-up has gone; the wiki’s canon check raises findings)',
       ]);
       expect(() => loadToolsConfig(env)).not.toThrow();
       const check = checkConfig(env);
