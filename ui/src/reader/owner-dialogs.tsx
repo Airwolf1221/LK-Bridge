@@ -134,7 +134,9 @@ export function DeleteEntityDialog({
   return (
     <Dialog label={`Delete ${name}`} onClose={onClose} testid="delete-entity-dialog" wide>
       <form onSubmit={(e) => void submit(e)} aria-labelledby={headId}>
-        <h3 id={headId}>Delete {name}?</h3>
+        <h3 id={headId}>
+          Delete {name}? {preview && <Badge>{preview.entity.typeLabel}</Badge>}
+        </h3>
         {!preview && !problem && <p className="muted small-text">Working out what it would change…</p>}
         {preview && g && r && (
           <>
@@ -304,7 +306,6 @@ export function DeleteEntityDialog({
           <button type="button" onClick={onClose} disabled={busy}>
             Cancel
           </button>
-          {preview && <Badge>{preview.entity.typeLabel}</Badge>}
         </p>
       </form>
     </Dialog>

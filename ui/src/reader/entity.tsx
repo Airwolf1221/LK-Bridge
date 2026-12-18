@@ -1142,7 +1142,13 @@ function EntityArticle({
   const { writable } = useEdit();
   const [renaming, setRenaming] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<OwnedDocument | null>(null);
-  const [dragged, setDragged] = useState<string | null>(null);
+  const [dragged, setDraggedState] = useState<string | null>(null);
+  // Read by dragover and drop, which can come before React draws the drag's start.
+  const draggedRef = useRef<string | null>(null);
+  const setDragged = (k: string | null) => {
+    draggedRef.current = k;
+    setDraggedState(k);
+  };
   const [deletingEntity, setDeletingEntity] = useState(false);
   const order = useOrderDocuments();
   const groupOf = (entity: string): OwnedDocument[] =>
@@ -1321,7 +1327,7 @@ function EntityArticle({
                   onDragOver={
                     writable && t.doc
                       ? (e) => {
-                          const from = tabs.find((x) => x.key === dragged)?.doc;
+                          const from = tabs.find((x) => x.key === draggedRef.current)?.doc;
                           if (from && from.entity === t.doc!.entity && from.uid !== t.key) e.preventDefault();
                         }
                       : undefined
@@ -1330,7 +1336,7 @@ function EntityArticle({
                     writable && t.doc
                       ? (e) => {
                           e.preventDefault();
-                          const from = tabs.find((x) => x.key === dragged)?.doc;
+                          const from = tabs.find((x) => x.key === draggedRef.current)?.doc;
                           setDragged(null);
                           if (!from || from.entity !== t.doc!.entity) return;
                           const next = droppedOnto(groupOf(from.entity), from.uid, t.key);
