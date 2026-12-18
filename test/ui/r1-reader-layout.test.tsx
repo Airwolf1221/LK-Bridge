@@ -16,7 +16,7 @@
  */
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { seededRandom } from '../../src/wiki/ids.js';
 import { factForm, fieldsFor } from '../../src/wiki/owner-facts.js';
 import {
@@ -56,13 +56,14 @@ beforeAll(() => {
   ]);
 });
 
-let scrollIntoView: ReturnType<typeof vi.fn>;
-let scrollTo: ReturnType<typeof vi.fn>;
-let scrollBy: ReturnType<typeof vi.fn>;
+type Scroll = (...args: unknown[]) => void;
+let scrollIntoView: Mock<Scroll>;
+let scrollTo: Mock<Scroll>;
+let scrollBy: Mock<Scroll>;
 beforeEach(() => {
-  scrollIntoView = vi.fn();
-  scrollTo = vi.fn();
-  scrollBy = vi.fn();
+  scrollIntoView = vi.fn<Scroll>();
+  scrollTo = vi.fn<Scroll>();
+  scrollBy = vi.fn<Scroll>();
   Element.prototype.scrollIntoView = scrollIntoView;
   window.scrollTo = scrollTo;
   window.scrollBy = scrollBy;
