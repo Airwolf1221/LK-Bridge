@@ -29,7 +29,7 @@ export function liveWiki(ctx: RouteContext, project: string | undefined): WikiTa
     throw new AdminHttpError(
       404,
       'WIKI_NOT_IMPORTED',
-      `There is no wiki for ${p.name} yet: import it first.`,
+      `There is no wiki for ${p.name}: only a project whose wiki was imported has one, and the import has gone (W7a.3).`,
     );
   }
   return { svc, slug: p.name };

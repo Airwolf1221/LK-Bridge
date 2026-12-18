@@ -12,7 +12,7 @@
  *   5A 846 – 5A 848), a relative one (after the siege), one with an unknown date, and one with two contested dates.
  * - A festival kept every year on Azah 16th from 5A 900, and the keep's garrison (a number) of 300 at 5A 890.
  */
-import { textDate } from '../../src/wiki/import/dates.js';
+import { textDate } from '../../src/wiki/written-dates.js';
 import type { DateSpec, DatePoint } from '../../src/wiki/dates.js';
 import type { WikiService } from '../../src/wiki/service.js';
 import { buildReaderWorld, type ReaderWorld } from './reader-world.js';

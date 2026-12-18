@@ -34,7 +34,7 @@ import {
   type BlockContent,
 } from './content.js';
 import { DateProblem, dateSpecSchema, mapAnchors, POS_MAX, rangeOf, type DateSpec } from './dates.js';
-import { writtenDateSpec } from './import/dates.js';
+import { writtenDateSpec } from './written-dates.js';
 import { fieldOf, type FieldDef } from './types.js';
 import {
   addFieldSchema,

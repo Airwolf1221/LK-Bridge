@@ -16,7 +16,7 @@ import { dirname, join } from 'node:path';
 import * as z from 'zod';
 import type { Db } from '../../db/open.js';
 import { rangeOf, type DateSpec, type Range } from '../dates.js';
-import { writtenDateSpec } from '../import/dates.js';
+import { writtenDateSpec } from '../written-dates.js';
 import { applyOwner } from '../owner-facts.js';
 import type { WikiService } from '../service.js';
 import { WikiError } from '../store.js';

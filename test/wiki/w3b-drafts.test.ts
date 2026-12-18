@@ -19,8 +19,9 @@ import { wikiTools } from '../../src/mcp/tools/wiki.js';
 import { wikiWriteTools } from '../../src/mcp/tools/wiki-write.js';
 import type { BlockContent, Inline } from '../../src/wiki/content.js';
 import type { WikiService } from '../../src/wiki/service.js';
-import { PROJECT } from './import/fixture.js';
 import { freshWiki, WIKI } from './helpers.js';
+
+const PROJECT = 'prj_arkona';
 
 const deps = {
   selector: { select: () => ({ ok: true, project: { id: PROJECT, name: WIKI, isDefault: true } }) },

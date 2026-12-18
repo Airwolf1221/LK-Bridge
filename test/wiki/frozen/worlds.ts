@@ -1,8 +1,8 @@
 /**
  * W7a.1 (ADR 0145): the frozen fixture worlds. Until W7a the tests built "the imported fixture world" by running the
- * one-off importer over an in-memory LegendKeeper snapshot (test/wiki/import/fixture.ts), and the map tests the same
- * with the map import. Both are finished for good, and go in W7a; so each world was generated once
- * (test/wiki/frozen/freeze.ts, while the importer existed) and is stored in test/fixtures/wiki-worlds/.
+ * one-off importer over an in-memory LegendKeeper snapshot (the importer's test fixture), and the map tests the same
+ * with the map import. Both are finished for good, and went in W7a.3; so each world was generated once (by
+ * test/wiki/frozen/freeze.ts, while the importer existed; it went with it) and is stored in test/fixtures/wiki-worlds/.
  *
  * A test opens a world and migrates it forward, as a live wiki is migrated at the bridge's start (`frozenWiki`), so
  * every later migration runs on realistic data too. The migration tests open their world as stored, at the older
@@ -26,7 +26,10 @@ import type { StoreOptions } from '../../../src/wiki/store.js';
 
 export const WORLDS_DIR = join(import.meta.dirname, '../../fixtures/wiki-worlds');
 
-/** Every stored world, and what it is. */
+/**
+ * Every stored world, and what it is: as stored with it (its `about`), so the paths name the importer's test fixtures as
+ * they were when it was generated (they went with the importer in W7a.3).
+ */
 export const WORLDS = {
   fixture: 'the fixture world (test/wiki/import/fixture.ts) imported, as most wiki tests used it',
   'fixture-test': 'the same, as the wiki of the admin stack’s project (`test`)',

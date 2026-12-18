@@ -14,7 +14,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { imagesDepicting, selfAndLives } from '../../src/wiki/gallery.js';
-import { cleanTextDate } from '../../src/wiki/import/dates.js';
+import { cleanTextDate } from '../../src/wiki/written-dates.js';
 import { entityPage, readDate } from '../../src/wiki/reader.js';
 import { Sweeps } from '../../src/wiki/sweep.js';
 import { OUTFITS, runUpgrades } from '../../src/wiki/upgrades.js';

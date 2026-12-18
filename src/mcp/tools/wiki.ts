@@ -13,7 +13,7 @@ import { blockMarkdown, blocksToMarkdown, tableLines, type MarkdownContext } fro
 import type { WikiService } from '../../wiki/service.js';
 import { type FactView } from '../../wiki/service.js';
 import { WikiError } from '../../wiki/store.js';
-import { writtenDateSpec } from '../../wiki/import/dates.js';
+import { writtenDateSpec } from '../../wiki/written-dates.js';
 import { viewOf } from '../../wiki/views.js';
 import { FINDING_KINDS } from '../../wiki/checks/findings.js';
 import type { McpToolProvider } from '../server.js';
@@ -70,7 +70,7 @@ export function wikiCall(
       return errorResult(
         {
           code: 'WIKI_NOT_IMPORTED',
-          message: `There is no wiki for ${slug} yet: the owner imports it first (npm run wiki:import).`,
+          message: `There is no wiki for ${slug}: only a project whose wiki was imported from LegendKeeper has one, and the import has gone (W7a.3).`,
         },
         pd,
       );

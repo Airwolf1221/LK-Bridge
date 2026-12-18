@@ -4,12 +4,11 @@
  * - `w5a-outfits` defines the outfit type and the image type whose outfit names one, and makes each text outfit an
  *   outfit entity: one per distinct text per wearer, worn by them; the fact keeps its uid, dates and authorship; couple
  *   art gains a fact for its second wearer. Counted; a second start changes nothing.
- * - `w5a-lk-outfits` carries the LegendKeeper-era records over from the bridge's database: an existing outfit of the
- *   name worn by the same character reused, aliases as alias names, each piece's image given the outfit through its
- *   asset id; unmatched pieces and characters listed, never guessed. It waits, unrecorded, for a start with the bridge.
+ * - `w5a-lk-outfits` carried the LegendKeeper-era records over from the bridge's database. W7a.3 (ADR 0145, decision 4)
+ *   retired it: where it has not run it records itself, carrying nothing, and says so.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { cleanTextDate } from '../../src/wiki/import/dates.js';
+import { cleanTextDate } from '../../src/wiki/written-dates.js';
 import { LK_OUTFITS, OUTFITS, runUpgrades } from '../../src/wiki/upgrades.js';
 import { AGENT } from './w5a-tools.js';
 import { imageWorld, WIKI, type ImageWorld } from './w5a-world.js';
@@ -132,70 +131,17 @@ describe('w5a-outfits: text outfits become outfit entities', () => {
   });
 });
 
-describe('w5a-lk-outfits: the LegendKeeper-era records carried over', () => {
-  function records() {
-    const db = x.f.db;
-    const now = Date.UTC(2026, 10, 1);
-    const outfitRow = db.prepare(
-      `INSERT INTO art_outfits (id, project_id, character_folder_id, character_name, name, name_key, folder_id, created_by, created_at, updated_at)
-       VALUES (?, 'prj_arkona', ?, ?, ?, ?, NULL, 'owner', ?, ?)`,
+describe('w5a-lk-outfits: retired in W7a.3', () => {
+  it('records itself where it has not run, carrying nothing, and says so; it never runs again', () => {
+    const [report] = runUpgrades(x.svc, [LK_OUTFITS]);
+    expect(report).toMatchObject({ name: 'w5a-lk-outfits', counts: { carried: 0 } });
+    expect(report!.words).toMatch(/not carried over: this pass was retired in W7a\.3/);
+    expect(x.svc.db.prepare("SELECT 1 AS ok FROM wiki_upgrades WHERE name = 'w5a-lk-outfits'").get()).toEqual(
+      { ok: 1 },
     );
-    const alias = db.prepare(
-      "INSERT INTO art_outfit_aliases (outfit_id, alias, alias_key, by, at) VALUES (?, ?, ?, 'owner', ?)",
-    );
-    const piece = db.prepare(
-      'INSERT INTO art_outfit_pieces (outfit_id, asset_id, name, added_at) VALUES (?, ?, ?, ?)',
-    );
-    outfitRow.run('of1', 'fold_m', 'Mehrana al-Khalid', 'Court dress', 'court dress', now, now);
-    alias.run('of1', 'Court gown', 'court gown', now);
-    alias.run('of1', 'court dress', 'court dress', now);
-    piece.run('of1', 'as_art1', 'Court dress, front', now);
-    piece.run('of1', 'as_gone', 'Court dress, back', now);
-    // A character the wiki does not know by that name: the one person its pieces depict wears it.
-    outfitRow.run('of2', 'fold_x', 'Mehrana (young)', 'Night silks', 'night silks', now, now);
-    piece.run('of2', 'as_art2', 'Night silks', now);
-    // No character and no pieces: made without a wearer, listed.
-    outfitRow.run('of3', 'fold_y', 'Nobody Known', 'Ghost veil', 'ghost veil', now, now);
-  }
-  const ctx = () => ({ bridge: { db: x.f.db, slugOf: (id: string) => (id === 'prj_arkona' ? WIKI : null) } });
-
-  it('reuses, creates, gives the pieces their outfit, and lists what it cannot match', () => {
-    textOutfits();
-    runUpgrades(x.svc, [OUTFITS]);
-    records();
-    const courtDress = outfitFacts(x.imageOf('as_art1'))[0]!.value_entity!;
-    const [report] = runUpgrades(x.svc, [LK_OUTFITS], ctx());
-    expect(report!.counts).toMatchObject({
-      records: 3,
-      outfitsReused: 1,
-      outfitsCreated: 2,
-      aliases: 1,
-      pieces: 3,
-      piecesMatched: 2,
-      imagesGivenOutfit: 1,
-      unmatchedPieces: [
-        expect.stringMatching(/Court dress: “Court dress, back” \(asset as_gone\) is no image/),
-      ],
-      unmatchedCharacters: [expect.stringMatching(/^Nobody Known \(outfit “Ghost veil”\): no character/)],
-      noWiki: [],
+    expect(x.svc.db.prepare("SELECT COUNT(*) AS n FROM entities WHERE type_key = 'outfit'").get()).toEqual({
+      n: 0,
     });
-    // The converted outfit, reused: its alias added once; art1 already wore it.
-    expect(outfit(courtDress)).toMatchObject({ name: 'Court dress', aliases: ['Court gown'] });
-    expect(outfitFacts(x.imageOf('as_art1'))).toHaveLength(1);
-    // Night silks: worn by the one person art2 depicts; art2 now has both outfits.
-    const art2 = outfitFacts(x.imageOf('as_art2')).map((f) => outfit(f.value_entity!));
-    expect(art2.map((o) => o.name).sort()).toEqual(['Court dress', 'Night silks']);
-    expect(art2.find((o) => o.name === 'Night silks')!.wornBy).toEqual(['Mehrana al-Khalid']);
-    expect(outfit(x.svc.store.entity(x.uidOf('Ghost veil')).id)).toMatchObject({ wornBy: [] });
-    expect(runUpgrades(x.svc, [LK_OUTFITS], ctx())).toEqual([]);
-  });
-
-  it('waits, unrecorded, for a start that has the bridge', () => {
-    records();
     expect(runUpgrades(x.svc, [LK_OUTFITS])).toEqual([]);
-    expect(
-      x.svc.db.prepare("SELECT 1 FROM wiki_upgrades WHERE name = 'w5a-lk-outfits'").get(),
-    ).toBeUndefined();
-    expect(runUpgrades(x.svc, [LK_OUTFITS], ctx())).toHaveLength(1);
   });
 });

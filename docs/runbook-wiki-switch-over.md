@@ -1,5 +1,10 @@
 # Runbook: switching the wiki over from shadow to primary ✋
 
+> **Done, and retired in W7a.3 ([ADR 0145](adr/0145-w7a-retiring-the-legendkeeper-era-code.md)).** The owner's wiki is
+> primary (the Overview's **Wiki** card gives the date). The switch-over check (`npm run wiki:switchover`), the import
+> (`npm run wiki:import`), the shadow comparison (`npm run wiki:shadow`) and the shadow sync (`WIKI_SHADOW_SYNC`) have
+> gone with the importer, and the way back to shadow was retired in W4f. The steps below are kept as history.
+
 W3b ([ADR 0114](adr/0114-w3b-live-checks-names-questions-and-the-switch-over.md)). The owner decides when; nothing
 in the bridge flips it. Until then the wiki is in **shadow**: the shadow sync imports LegendKeeper into it, and the live
 wiki refuses every write, saying why. In **primary** the wiki is the canon: the shadow sync stops for it, the import

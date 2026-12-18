@@ -40,7 +40,7 @@ describe('with WIKI_ENABLED', () => {
   let stack: Stack;
   let svc: WikiService;
   beforeAll(async () => {
-    stack = await startStack({ env: { WIKI_ENABLED: 'true', WIKI_SHADOW_SYNC: 'true' } });
+    stack = await startStack({ env: { WIKI_ENABLED: 'true' } });
   });
   afterAll(async () => {
     stack.runtime.wiki.attach(null);
@@ -48,14 +48,13 @@ describe('with WIKI_ENABLED', () => {
     await stack.close();
   });
 
-  it('registers the seven read tools (read-only), the W3a write tools, and the shadow sync', () => {
+  it('registers the seven read tools (read-only) and the W3a write tools', () => {
     const names = stack.runtime.tools.map((t) => t.name);
     for (const n of [...WIKI_TOOLS, 'wiki_guide']) expect(names).toContain(n);
     for (const t of stack.runtime.tools.filter((x) => WIKI_TOOLS.includes(x.name) || x.name === 'wiki_guide'))
       expect(t.access).toBe('read');
     for (const n of WIKI_WRITE_TOOLS)
       expect(stack.runtime.tools.find((t) => t.name === n)?.access).toBe('write');
-    expect(stack.runtime.wiki.sync).not.toBeNull();
   });
 
   it('answers over MCP once the wiki is attached, without a LegendKeeper request', async () => {
@@ -84,11 +83,10 @@ describe('with WIKI_ENABLED', () => {
 });
 
 describe('without WIKI_ENABLED', () => {
-  it('registers no wiki tool and no sync', async () => {
+  it('registers no wiki tool', async () => {
     const stack = await startStack();
     try {
       expect(stack.runtime.tools.filter((t) => t.name.startsWith('wiki_'))).toEqual([]);
-      expect(stack.runtime.wiki.sync).toBeNull();
     } finally {
       await stack.close();
     }

@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { seededRandom } from '../../src/wiki/ids.js';
-import { IMPORT_TYPES } from '../../src/wiki/import/mapping.js';
+import { IMPORT_TYPES } from '../../src/wiki/types.js';
 import { WikiService } from '../../src/wiki/service.js';
 
 export const ARKONA_CALENDAR = (
@@ -40,7 +40,7 @@ export const checkedWiki = (seed = 1): WikiService => freshWiki(seed, { liveChec
 
 /**
  * W3b.2: a checked wiki with the import's types (species, culture, image, aliases on every type), as the live wiki has
- * after `npm run wiki:import`.
+ * them (the import that defined them went in W7a.3).
  */
 export function importTypedWiki(seed = 1, o: { liveChecks?: boolean } = {}): WikiService {
   const w = freshWiki(seed, { liveChecks: o.liveChecks ?? true });

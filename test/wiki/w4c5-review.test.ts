@@ -6,7 +6,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import type { BlockContent, Inline } from '../../src/wiki/content.js';
-import { cleanTextDate } from '../../src/wiki/import/dates.js';
+import { cleanTextDate } from '../../src/wiki/written-dates.js';
 import { onWikiChange, type WikiChange } from '../../src/wiki/events.js';
 import { authorshipOf } from '../../src/mcp/tools/wiki-write.js';
 import { revertPreview, reviewDetail, reviewList, whoOf } from '../../src/wiki/review.js';

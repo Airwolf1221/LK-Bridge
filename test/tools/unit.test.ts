@@ -77,9 +77,6 @@ describe('tools configuration', () => {
       cleanupSmallEditMaxWords: 60,
       canonOnlyLint: 'warn',
       inconsistencyCacheMaxPassages: 50000,
-      wikiImportGuardMinPages: 100,
-      wikiImportMaxGovernanceShare: 0.05,
-      wikiImportMaxDispositionShare: 0.9,
       // W5a.3 (ADR 0139): an agent's art import, per call.
       wikiArtImportMaxBytes: 64 * 1024 * 1024,
       // OPS5 (ADR 0148): the feedback log's export on Google Drive.

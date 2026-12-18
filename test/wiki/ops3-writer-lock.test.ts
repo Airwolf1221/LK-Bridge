@@ -5,7 +5,8 @@
  * On 13–14 December 2026 an import, the images report and a shadow comparison were frozen with Ctrl-Z and sat for an
  * hour; nothing stopped a second import writing the same wiki meanwhile. Now a second writer refuses at once, naming
  * the holder and whether it is running or frozen, with how to end it; a lock whose process has gone (a zombie too) is
- * taken over with a note; the bridge's own sync and catch-up honour the lock and the Wiki page says so.
+ * taken over with a note. W7a.3 (ADR 0145): the import, the shadow comparison and the bridge's shadow sync and
+ * catch-up have gone; the images report (`wiki:images`) still holds the lock.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -13,11 +14,7 @@ import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { inspectProcess, processStartToken } from '../../src/observability/liveness.js';
-import { main as importCli } from '../../src/wiki/import/cli.js';
-import { runImport } from '../../src/wiki/import/importer.js';
-import { BridgeReader } from '../../src/wiki/import/source.js';
-import { ShadowSync } from '../../src/wiki/import/sync.js';
-import { WikiService } from '../../src/wiki/service.js';
+import { main as imagesCli } from '../../src/wiki/images/cli.js';
 import {
   acquireWikiLock,
   LOCKED_EXIT,
@@ -25,7 +22,6 @@ import {
   readWikiLock,
   WikiLockedError,
 } from '../../src/wiki/writer-lock.js';
-import { buildFixture, PROJECT } from './import/fixture.js';
 
 const LINUX = process.platform === 'linux';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -194,11 +190,11 @@ describe.runIf(LINUX)('a second writer', () => {
     lock.release();
   });
 
-  it('the import command refuses with exit 4 and the message, before opening anything', async () => {
+  it('the images command refuses with exit 4 and the message, before opening anything', async () => {
     await otherHolder();
     const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     try {
-      const code = await importCli('import', ['--wiki', wikiPath]);
+      const code = imagesCli(['--wiki', wikiPath]);
       expect(code).toBe(LOCKED_EXIT);
       expect(err.mock.calls.map((c) => String(c[0])).join('')).toMatch(
         /^REFUSED: This wiki .* is held by wiki:import/,
@@ -210,56 +206,7 @@ describe.runIf(LINUX)('a second writer', () => {
   });
 });
 
-describe.runIf(LINUX)('the bridge’s sync and catch-up honour the lock', () => {
-  it('a catch-up while a command holds the wiki does not run, and says why', async () => {
-    const g = buildFixture();
-    const wiki = WikiService.open(wikiPath);
-    try {
-      await runImport(wiki, new BridgeReader(g.db), g.world, { wiki: 'arkona', imageDir: join(dir, 'img') });
-      const c = await otherHolder();
-      const sync = new ShadowSync({
-        wiki: () => wiki,
-        bridge: () => new BridgeReader(g.db),
-        source: () => g.world,
-        slugOf: () => 'arkona',
-        images: () => ({ imageDir: join(dir, 'img') }),
-        lockRetryMs: 50,
-      });
-      expect(sync.catchUp(PROJECT)).toBe('queued');
-      await sync.idle();
-      const last = sync.lastCatchUp(PROJECT)!;
-      expect(last.ok).toBe(false);
-      expect(last.summary).toMatch(
-        new RegExp(
-          `^The catch-up did not run: This wiki .* is held by wiki:import .*\\(pid ${c.pid}\\), running since .* then ask for it again\\.$`,
-        ),
-      );
-      expect(sync.held(PROJECT)?.kind).toBe('catch-up');
-      // A change re-import while held is put back, and tried again once the holder has gone.
-      const before = sync.recent().length;
-      sync.afterChange(PROJECT, ['some-page']);
-      await sync.idle();
-      expect(sync.recent().length).toBe(before);
-      expect(sync.held(PROJECT)?.kind).toBe('change');
-      process.kill(c.pid!, 'SIGKILL');
-      await new Promise((r) => c.once('exit', r));
-      for (let i = 0; i < 100 && sync.recent().length === before; i++) {
-        await sleep(20);
-        await sync.idle();
-      }
-      expect(sync.recent().length).toBe(before + 1);
-      expect(sync.catchUp(PROJECT)).toBe('queued');
-      await sync.idle();
-      expect(sync.lastCatchUp(PROJECT)!.ok).toBe(true);
-      expect(sync.held(PROJECT)).toBeNull();
-      // While the bridge's run held it, the lock named the bridge; after, it is free.
-      expect(existsSync(lockPathFor(wikiPath))).toBe(false);
-      sync.stop();
-    } finally {
-      wiki.close();
-    }
-  });
-
+describe.runIf(LINUX)('a lock the bridge’s own run holds', () => {
   it('a command started while the bridge’s run holds the wiki is told to wait, not to kill the bridge', () => {
     writeFileSync(
       lockPathFor(wikiPath),

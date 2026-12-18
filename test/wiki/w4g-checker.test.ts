@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest';
 import { checkProse } from '../../src/wiki/checks/live.js';
 import { Findings } from '../../src/wiki/checks/findings.js';
 import type { BlockContent, Inline } from '../../src/wiki/content.js';
-import { cleanTextDate } from '../../src/wiki/import/dates.js';
+import { cleanTextDate } from '../../src/wiki/written-dates.js';
 import {
   CHECK_RETIRED_REASON,
   IDENTITY_COPY_RETIRED,

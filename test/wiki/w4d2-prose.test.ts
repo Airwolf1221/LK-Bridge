@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest';
 import { Findings } from '../../src/wiki/checks/findings.js';
 import { checkProse } from '../../src/wiki/checks/live.js';
 import type { BlockContent, Inline } from '../../src/wiki/content.js';
-import { cleanTextDate } from '../../src/wiki/import/dates.js';
+import { cleanTextDate } from '../../src/wiki/written-dates.js';
 import { PROSE_OWNERS_RULE, runUpgrades } from '../../src/wiki/upgrades.js';
 import { importTypedWiki, WIKI } from './helpers.js';
 

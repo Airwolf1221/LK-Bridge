@@ -19,7 +19,7 @@ import { dateOf } from '../../src/mcp/tools/wiki.js';
 import { describer } from '../../src/wiki/asof.js';
 import type { DateSpec } from '../../src/wiki/dates.js';
 import { entityImpact } from '../../src/wiki/impact.js';
-import { cleanTextDate } from '../../src/wiki/import/dates.js';
+import { cleanTextDate } from '../../src/wiki/written-dates.js';
 import { parseInlines } from '../../src/wiki/mdparse.js';
 import { ESCAPED_MENTIONS, runUpgrades, STORED_OVERLAPS } from '../../src/wiki/upgrades.js';
 import { checkedWiki, freshWiki, importTypedWiki, WIKI } from './helpers.js';

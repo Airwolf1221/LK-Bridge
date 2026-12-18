@@ -7,9 +7,8 @@
  */
 import { rmSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { MAP_IMPORT } from '../../../src/wiki/maps/lk-import.js';
-import { MAP_FINDINGS, runMapFindingsPass } from '../../../src/wiki/maps/findings.js';
-import { cleanTextDate } from '../../../src/wiki/import/dates.js';
+import { MAP_FINDINGS, MAP_IMPORT, runMapFindingsPass } from '../../../src/wiki/maps/findings.js';
+import { cleanTextDate } from '../../../src/wiki/written-dates.js';
 import { mapWorld, WIKI, type FrozenMapWorld } from './map-world.js';
 
 let w: FrozenMapWorld;

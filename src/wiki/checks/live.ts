@@ -16,12 +16,12 @@
  *   entity did not hold at the date its clause gives. Free text is never compared.
  * - d. Deductions: a necessary deduction one of whose sources changed (`stale`), and each passage showing it.
  *
- * The import's identity copies (e) are compared by the import (src/wiki/import/identity-copies.ts) and recorded through
- * the same findings.
+ * The import's identity copies (e) were compared by the import and recorded through the same findings; the importer went
+ * in W7a.3 (ADR 0145), and the findings it raised stay as they are.
  */
 import { judgeInterval } from '../asof.js';
 import { describeDate, POS_MAX, POS_MIN, type DateSpec, type Range } from '../dates.js';
-import { cleanTextDate } from '../import/dates.js';
+import { cleanTextDate } from '../written-dates.js';
 import {
   mapRuns,
   MARKS,

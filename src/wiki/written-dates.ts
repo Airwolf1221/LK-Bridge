@@ -9,11 +9,14 @@
  *   approximate date (± the pack's margin in years) or an unknown date by its bound.
  * - Text (the present, a sidebar date) is read by the calendar's own parser; legacy era dates (1E–4E) are converted
  *   through LEGACY_ERA_MAP and recorded as converted.
+ *
+ * W7a.3 (ADR 0145, decision 4): moved here from the importer (`src/wiki/import/dates.ts`), which has gone; the wiki's
+ * date reading (facts, the reader, the checks, the map editor and the once-only passes) uses it.
  */
-import { DateParser } from '../../calendar/parse.js';
-import { DEFAULT_LEGACY_ERA_MAP, parseEraMapSafe } from '../../config/canon-defaults.js';
-import { convertLegacy, findLegacyDates } from '../../inconsistencies/legacy.js';
-import type { DatePoint, DateSpec, WikiCalendar } from '../dates.js';
+import { DateParser } from '../calendar/parse.js';
+import { DEFAULT_LEGACY_ERA_MAP, parseEraMapSafe } from '../config/canon-defaults.js';
+import { convertLegacy, findLegacyDates } from '../inconsistencies/legacy.js';
+import type { DatePoint, DateSpec, WikiCalendar } from './dates.js';
 
 export type Precision = 'year' | 'month' | 'day' | 'minute';
 

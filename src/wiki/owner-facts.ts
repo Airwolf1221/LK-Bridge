@@ -24,7 +24,7 @@ import type { RecurringSpec } from './recurring.js';
 import { IDENTITY_PROPERTIES } from './checks/live.js';
 import { normName } from './checks/names.js';
 import { dateSpecSchema, rangeOf, type DateSpec } from './dates.js';
-import { singleDate } from './import/dates.js';
+import { singleDate } from './written-dates.js';
 import { IDENTITY, LABELS } from './reader.js';
 import { readerHref } from './render.js';
 import { nearDuplicates, OWNER_AUTHOR, type ApplyResult } from './revisions.js';

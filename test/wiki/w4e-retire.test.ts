@@ -7,8 +7,9 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { BlockContent, Inline } from '../../src/wiki/content.js';
-import { cleanTextDate } from '../../src/wiki/import/dates.js';
+import { cleanTextDate } from '../../src/wiki/written-dates.js';
 import type { WikiService } from '../../src/wiki/service.js';
+import { frozenWiki } from './frozen/worlds.js';
 import { checkedWiki, WIKI } from './helpers.js';
 
 const t = (text: string): Inline => ({ type: 'text', text });
@@ -319,13 +320,9 @@ describe('retire_document: a routing document', () => {
 });
 
 describe('retire_document on the imported fixture world', () => {
-  it('retires a LegendKeeper index of a real import (preview first), and a revert puts every record back', async () => {
-    const { runImport } = await import('../../src/wiki/import/importer.js');
-    const { BridgeReader } = await import('../../src/wiki/import/source.js');
-    const { buildFixture } = await import('./import/fixture.js');
-    const w = checkedWiki();
-    const f = buildFixture();
-    await runImport(w, new BridgeReader(f.db), f.world, { wiki: WIKI, guard: false });
+  it('retires a LegendKeeper index of a real import (preview first), and a revert puts every record back', () => {
+    // W7a.1 and W7a.3 (ADR 0145): the import, frozen; its live checks on, as checkedWiki's.
+    const w = frozenWiki('fixture', { options: { liveChecks: true } });
     const e = w.entity(WIKI, 'Mehrana al-Khalid');
     const index = e.documents.find((d) => d.routing)!;
     const preview = w.retirePreview(WIKI, {

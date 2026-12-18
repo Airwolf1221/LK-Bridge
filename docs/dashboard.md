@@ -1260,7 +1260,8 @@ The sweep's jobs are the system's: they are on the Jobs page (origin `maintenanc
 The shadow sync's **Wiki** page, its routes (`GET /api/admin/wiki/status`, `POST /api/admin/wiki/images/fetch`) and
 its place in the sidebar are gone since W4f ([ADR 0135](adr/0135-w4f-the-dashboard-and-reader-tidied-for-primary.md)):
 the wiki is primary and LegendKeeper is frozen, so there is nothing to sync. The date the wiki became primary is on
-the Overview's **Wiki** card. The rest of the shadow sync's code goes with W7.
+the Overview's **Wiki** card. The rest of the shadow sync's code went in W7a.3
+([ADR 0145](adr/0145-w7a-retiring-the-legendkeeper-era-code.md)), with the importer.
 
 ## Wiki review (W3a)
 

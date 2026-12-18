@@ -17,7 +17,7 @@ import { runsOf } from './content.js';
 import { IMPORTED_WITHOUT_DATES, type DateSpec } from './dates.js';
 import { portraitAt, type Moment } from './gallery.js';
 import { slugify } from './ids.js';
-import { writtenDateSpec } from './import/dates.js';
+import { writtenDateSpec } from './written-dates.js';
 import { readerHref, factStatus } from './render.js';
 import { nameStanding, type FactAt, type WikiService } from './service.js';
 import { NOT_WITHDRAWN, WikiError, type EntityRow } from './store.js';

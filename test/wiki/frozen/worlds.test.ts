@@ -1,7 +1,8 @@
 /**
  * W7a.1 (ADR 0145): the frozen fixture worlds. Each is stored whole and as described, opens migrated forward to
- * today's schema (the `before-*` worlds too: every later migration runs on realistic data), keeps its image files, and
- * (while the importer still exists) holds exactly what the import makes of the same input today.
+ * today's schema (the `before-*` worlds too: every later migration runs on realistic data) and keeps its image files.
+ * Until W7a.3 (ADR 0145) each was also checked against what the import made of the same input; the importer has gone,
+ * and nothing can make them again (refreeze.ts migrates them forward).
  */
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -10,7 +11,6 @@ import { afterAll, describe, expect, it } from 'vitest';
 import type { Db } from '../../../src/db/open.js';
 import { prepareWikiDatabase, wikiMigrationsDir } from '../../../src/wiki/db.js';
 import { relativePathOf } from '../../../src/wiki/images/store.js';
-import { BUILDERS } from './freeze.js';
 import { CURRENT_WORLDS } from './refreeze.js';
 import {
   frozenDb,
@@ -35,17 +35,6 @@ const clean = (db: Db) => {
   expect(db.pragma('integrity_check', { simple: true })).toBe('ok');
   expect(db.pragma('foreign_key_check')).toEqual([]);
 };
-function rows(db: Db): Record<string, number> {
-  const out: Record<string, number> = {};
-  for (const { name } of db
-    .prepare<[], { name: string }>(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '%fts%' ORDER BY name",
-    )
-    .all())
-    out[name] = db.prepare<[], { n: number }>(`SELECT COUNT(*) AS n FROM "${name}"`).get()!.n;
-  return out;
-}
-
 const dirs: string[] = [];
 afterAll(() => {
   for (const d of dirs) rmSync(d, { recursive: true, force: true });
@@ -111,31 +100,4 @@ describe('every frozen world', () => {
       svc.close();
     }
   });
-});
-
-// Removed with the importer (W7a's removal): nothing can make the worlds again once it has gone.
-describe('the frozen worlds against today’s import', () => {
-  it.each(NAMES)(
-    '%s holds as many rows in every table as the import makes of the same input',
-    async (name) => {
-      const built = await BUILDERS[name]();
-      const db = frozenDb(name);
-      const frozen = rows(db);
-      const today = rows(built.db);
-      // W4h (ADR 0147): a later migration (the world predates it) is among today's, and a table it adds is empty in
-      // what the import makes.
-      expect(schemaOf(built.db)).toEqual(expect.arrayContaining(schemaOf(db)));
-      delete frozen.schema_migrations;
-      delete today.schema_migrations;
-      for (const t of Object.keys(today))
-        if (!(t in frozen)) {
-          expect(today[t], t).toBe(0);
-          delete today[t];
-        }
-      expect(frozen).toEqual(today);
-      db.close();
-      built.db.close();
-      if (built.imageDir) rmSync(built.imageDir, { recursive: true, force: true });
-    },
-  );
 });

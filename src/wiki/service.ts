@@ -79,8 +79,8 @@ import {
   type Sayer,
 } from './wording.js';
 import { blockMarkdown } from './markdown.js';
-import { isPlaceholderName } from './import/identity-copies.js';
-import { writtenDateSpec } from './import/dates.js';
+import { isPlaceholderName } from './placeholder-names.js';
+import { writtenDateSpec } from './written-dates.js';
 import { plainText, runsOf } from './content.js';
 import type { MarkdownContext } from './markdown.js';
 import type { Db } from '../db/open.js';

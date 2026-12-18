@@ -1,7 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return -- route JSON */
 /**
- * W5c.1 (ADR 0142): maps through the real admin stack. The once-only map import waits, unrecorded, while the bridge's
- * snapshot store holds no full snapshot of the project; the tiles are cut in the background for every image a map uses
+ * W5c.1 (ADR 0142): maps through the real admin stack. The tiles are cut in the background for every image a map uses
  * (never blocking a request) and served from disk to the owner only; the map, the list, an entity's maps and the
  * slider's dates are read as of a date; the scale is set as one owner revision (409 on an old version). No route makes
  * a LegendKeeper request.
@@ -10,7 +9,6 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { MAP_IMPORT } from '../../src/wiki/maps/lk-import.js';
 import { tileDirOf, tileUrlOf } from '../../src/wiki/maps/tiles.js';
 import { mapWorld, type FrozenMapWorld } from '../wiki/maps/map-world.js';
 import { startAdminStack, type AdminStack } from './helpers.js';
@@ -33,7 +31,6 @@ beforeAll(async () => {
     )
     .get()!.uid;
   stack.runtime.wiki.attach(w.svc);
-  await stack.runtime.wiki.mapsImported();
   await stack.runtime.wiki.tiles!.idle();
 }, 60_000);
 
@@ -45,10 +42,6 @@ afterAll(async () => {
 });
 
 describe('maps in the admin stack', () => {
-  it('leaves the once-only import unrecorded while no full snapshot of the project can be read', () => {
-    expect(w.svc.db.prepare('SELECT 1 FROM wiki_upgrades WHERE name = ?').get(MAP_IMPORT)).toBeUndefined();
-  });
-
   it('cuts tiles for every image a map uses, in the background, and records each one’s time', () => {
     const p = stack.runtime.wiki.tiles!.progress();
     expect(p).toMatchObject({ waiting: 0, running: 0, failed: 0, done: 3 });

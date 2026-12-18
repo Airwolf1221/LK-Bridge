@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { DatePoint } from '../../src/wiki/dates.js';
-import { cleanTextDate } from '../../src/wiki/import/dates.js';
+import { cleanTextDate } from '../../src/wiki/written-dates.js';
 import { LIFELONG_FIELDS, runUpgrades } from '../../src/wiki/upgrades.js';
 import { UNDATED_REASON } from '../../src/wiki/asof.js';
 import { freshWiki, WIKI } from './helpers.js';

@@ -100,7 +100,6 @@ import { createImages, imageDataDir, type ImageService } from './images/service.
 import { ArtCache, artCacheDir } from './art/view/cache.js';
 import { Audits, SPLIT_CHECK, SPLIT_VERIFY, splitChecker, splitVerifier } from './audits/index.js';
 import { Appraisal } from './appraisal/index.js';
-import { sourceOf } from './audits/reader.js';
 import { wikiTools } from './mcp/tools/wiki.js';
 import { wikiWriteTools } from './mcp/tools/wiki-write.js';
 import { WIKI_PRIMARY_INSTRUCTIONS } from './wiki/mode.js';
@@ -980,18 +979,10 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     log: { warn: (obj, msg) => log.warn(obj, msg), debug: (obj, msg) => log.debug(obj, msg) },
     debounceMs: 2_000,
   });
-  // W2a (ADR 0105): the wiki, attached by the server once it is open (WIKI_ENABLED); the shadow sync follows the
-  // snapshots below (WIKI_SHADOW_SYNC). Neither makes a LegendKeeper request.
+  // W2a (ADR 0105): the wiki, attached by the server once it is open (WIKI_ENABLED). It makes no LegendKeeper request
+  // (W7a.3, ADR 0145: the shadow sync that followed the snapshots has gone).
   const wikiRuntime = createWikiRuntime({
-    shadowSync: config.wiki.shadowSync,
-    bridgeDbPath: runtimeDbPath,
-    bridgeDb: o.db,
-    source: () => sourceOf(snapshots),
-    projectName: (projectId) => projectStore.byId(projectId)?.name ?? null,
     log: { info: (obj, msg) => log.info(obj, msg), warn: (obj, msg) => log.warn(obj, msg) },
-    // W2b (ADR 0108): the sync's image pass. An image no snapshot holds (a change snapshot never downloads one) is
-    // fetched through the snapshot service's governed fetcher (paced and budgeted, P4), stored in the snapshot store,
-    // and read from there.
     imageDir: config.wiki.imageDir,
     imageServing: config.wiki.imageServing,
     // W5a.2 (ADR 0134): thumbnails and art imports keep to the import's conversions at once.
@@ -1012,22 +1003,9 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     assetHosts: imageSettings.assetHosts,
     // W4f (ADR 0135): where W3a's trial wiki lived, for the once-only pass that deletes it.
     ...retiredTrialOption(config.wiki.dbPath, runtimeDbPath, settingsEnv.WIKI_TRIAL_DB_PATH),
-    // W3b (ADR 0114): who holds the canon (WIKI_MODE; in primary the shadow sync is off already, by the config).
+    // W3b (ADR 0114): who holds the canon (WIKI_MODE).
     mode: config.wiki.mode,
     now: () => (o.clock ?? systemClock).now(),
-    images: (projectId) => {
-      const fetch = snapshots.imageFetcher(projectId, 'P4');
-      return {
-        imageDir: config.wiki.imageDir,
-        imageConcurrency: toolsSettings.wikiImageConcurrency ?? 2,
-        imageLimits: {
-          maxPixels: imageSettings.maxPixels,
-          maxFrames: imageSettings.maxFrames,
-          timeoutMs: imageSettings.convertTimeoutMs,
-        },
-        fetchImage: async (url) => snapshots.store.get((await fetch(url)).sha256),
-      };
-    },
   });
   // OPS5 (ADR 0148): the feedback log's export for Google Drive, beside the database (none for an in-memory one).
   const feedbackExport = new FeedbackExport({
@@ -1082,16 +1060,9 @@ export function createRuntime(o: RuntimeOptions): Runtime {
       audits?.afterFullSnapshot(projectId);
       // v3 F3c (ADR 0054): the appraisal's overlay and full-text index rebuilt from it (likewise).
       appraisal?.afterFullSnapshot(projectId);
-      // W2a: the wiki checked against it for drift (in the background; it writes nothing).
-      wikiRuntime.sync?.afterFull(projectId);
     },
     afterChange: (projectId, change) => {
       afterEditRef.current?.(projectId, change);
-      // W2a: the pages the change snapshot took, re-imported into the wiki (in the background).
-      wikiRuntime.sync?.afterChange(
-        projectId,
-        change.pages.map((p) => p.pageId),
-      );
     },
   });
   // v3 F12 (ADR 0081, D3): a restorable copy before every agent's (and Revert's) page or document delete.

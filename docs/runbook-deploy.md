@@ -976,8 +976,9 @@ in the journal. The card shows the journal's size against its cap, for you to de
 [ADR 0108](adr/0108-w2b-images-backups-and-import-refinements.md). The wiki's images are files on this server, one
 per fingerprint: WebP at quality 90, or the WebP LegendKeeper held, byte for byte. They live in `WIKI_IMAGE_DIR`
 (default `/var/lib/lk-bridge/wiki-images`), as `<aa>/<bb>/<sha256>.webp` (the first two pairs of hex digits of the
-file's SHA-256), files 0640 and folders 0750, group `lkbridge`. They are written only by the wiki import (and by the
-shadow sync, when a change snapshot brings a new image) and never changed afterwards.
+file's SHA-256), files 0640 and folders 0750, group `lkbridge`. The wiki import wrote the first of them (it went in
+W7a.3, [ADR 0145](adr/0145-w7a-retiring-the-legendkeeper-era-code.md)); new ones come by the art import (`wiki_image`
+and the Gallery page). A file is never changed afterwards.
 
 Signed-in readers' browsers ask for `/wiki-images/<aa>/<bb>/<sha256>.webp`. Only the owner's live session gets an
 image (no session: 401; a request from another site: 403; anything but an exact fingerprint path: 404). The answer
@@ -1054,6 +1055,10 @@ image once.
   Caddy passes the bridge's answer through unchanged. (Or restore the `.bak-…` copy and restart Caddy.)
 
 ### Images no snapshot holds yet (W2b.1)
+
+> **Retired.** The **Wiki** page and **Catch up now** went in W4f, and the shadow sync and the import in W7a.3
+> ([ADR 0145](adr/0145-w7a-retiring-the-legendkeeper-era-code.md)): the wiki is primary, and an image comes in by the art
+> import. The section is kept as history.
 
 [ADR 0109](adr/0109-w2b1-page-type-image-ruling-and-image-budgets-on-change.md). An image added in LegendKeeper after
 the last full snapshot has no bytes in the snapshot store: change snapshots never download images. The import lists it
@@ -1181,28 +1186,27 @@ No pronoun is written: agents record them from the prose. Neither pass needs a r
 
 ## One writer per wiki (OPS3)
 
-Every command that writes a wiki file holds a lock beside it while it runs: the import (and `--check`), `wiki:images`,
-`wiki:shadow`, and the switch-over (the clone into a trial file went with W4f); the bridge's own shadow sync and catch-ups take it
-too. The lock is `<wiki file>.lock` (for example `/var/lib/lk-bridge/wiki.db.lock`, `0600`), naming the process (its
+Every command that writes a wiki file holds a lock beside it while it runs: today `wiki:images` (opening the file may
+migrate it). Until W7a.3 ([ADR 0145](adr/0145-w7a-retiring-the-legendkeeper-era-code.md)) the import, `wiki:shadow`,
+the switch-over check and the bridge's own shadow sync and catch-ups took it too; they went with the importer (the clone
+into a trial file went with W4f). The lock is `<wiki file>.lock` (for example `/var/lib/lk-bridge/wiki.db.lock`, `0600`), naming the process (its
 pid and start time), the command, the host and when it started. The round trip only reads, so it takes no lock; it
 says so when the wiki is held, since it reads the wiki as it is at that moment.
 
 A second writer refuses at once (exit status 4), naming the holder and how to end it, for example:
 
 ```text
-REFUSED: This wiki (/var/lib/lk-bridge/wiki.db) is held by wiki:import --wiki … (pid 81234), frozen since
+REFUSED: This wiki (/var/lib/lk-bridge/wiki.db) is held by wiki:images --wiki … (pid 81234), frozen since
 2026-12-13T22:04:11Z (stopped, e.g. by Ctrl-Z; it started 2026-12-13T21:58:40Z). End it with: sudo kill -TERM 81200
 81234 && sudo kill -CONT 81200 81234 (or `fg` then Ctrl-C in the terminal where it was stopped), then run this again.
 ```
 
 A lock whose process has gone (ended, crashed, or a zombie left by a frozen parent) is taken over with a note naming
-what had held it. The dashboard's **Wiki** page shows who holds the wiki while it is held; the shadow sync and the
-catch-up wait (a sync retries a minute later; a catch-up says it did not run and why). Never delete a lock file by hand
-while its process is running.
+what had held it. Never delete a lock file by hand while its process is running.
 
-The import's progress now lists its phases at the start and counts the entity phase on its own: `Phase 3 of 6: creating
-the entities the wiki does not have yet (2,403 to create, in batches of 400)`, then `… creating entities: 400 of 2,403`
-after each batch, before `… writing subjects: n of N`.
+Until W7a.3 the import's progress listed its phases at the start and counted the entity phase on its own: `Phase 3 of
+6: creating the entities the wiki does not have yet (2,403 to create, in batches of 400)`, then `… creating entities:
+400 of 2,403` after each batch, before `… writing subjects: n of N`.
 
 ## Rollback
 

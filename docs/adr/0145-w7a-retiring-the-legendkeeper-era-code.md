@@ -472,6 +472,53 @@ still runs those steps, and so does the snapshot rehearsal.
 wiki 56,139 → 55,828, almost all of it `primary-tools.ts`); `ui/src` 55,503 → 34,822; `test/` 292,682 → 159,268; test
 files 1,104 → 594. The engines themselves go in W7a.4, which is where most of `src/` is.
 
+## W7a.3, as built (amended 17 December 2026)
+
+The importer and what fed it. The wiki's tests, tools, routes, pages and performance budgets are unchanged but for the
+cases below that measured the import itself; `IMPORT_VERSION` stays, and no migration file or table goes.
+
+**Removed.** `src/wiki/import` (16 files: the importer, the shadow sync, the image catch-up and their CLIs), the map
+import (`src/wiki/maps/lk-import.ts`) and the switch-over check (`src/wiki/switchover.ts`): 12,268 lines of `src/`. The
+commands `wiki:import`, `wiki:shadow` and `wiki:switchover` go with them. The wiki runtime no longer takes a bridge
+database, a snapshot source or a shadow-sync flag, and the snapshot hooks in `src/runtime.ts` no longer call it.
+
+**Moved, unchanged** (decision 4): the written-date helpers into `src/wiki/written-dates.ts`; the type names and the
+import's type table into `src/wiki/types.ts` (`IMAGE`, `OUTFIT` and `IMPORT_TYPES` as well as `MAP` and `VESSEL`: the
+inventory missed the first three, which the art import, the outfits and the type-definition pass use);
+`isPlaceholderName` into `src/wiki/placeholder-names.ts`; `derivedUid` and `imageEntityUid` into `src/wiki/ids.ts`; and
+the map import's pass name, `MAP_IMPORT`, into `src/wiki/maps/findings.ts`. `written-dates.ts` still reads
+`inconsistencies/legacy.ts` for the old-era dates; that file moves in W7a.4 with the gaps it serves.
+
+**The once-only passes.** `w5a-lk-outfits` is a no-op that records itself as done with nothing carried, its words saying
+it was retired here; `UpgradeContext` lost the LegendKeeper side it needed. The map findings pass still runs at start-up
+where the map import is recorded; where it is not, nothing pretends it ran.
+
+**Kept.** `wiki:images`, the image check, now its own command (`src/wiki/images/cli.ts`): the off-site restore rehearsal
+runs it, so it outlives the importer that used to host it. It holds the writer lock, which stays, and its exit codes
+are unchanged (0 clean, 1 not, 2 a usage error, 4 locked).
+
+**Deferred: `src/maps`.** It cannot go in W7a.3, as the plan said: besides the map import, the Markdown documents, the
+audits, the packs' owner engine, the tree's ranking and the repository and read-document tools import it (W7a.4), and
+so do the job engine and the snapshots (W7a.5). It goes with its last user.
+
+**The retired settings**, listed in `src/config/retired.ts` and on a `# @retired W7a.3 …` line in
+`deploy/env.template`: `WIKI_SHADOW_SYNC`, `WIKI_IMPORT_GUARD_MIN_PAGES`, `WIKI_IMPORT_MAX_GOVERNANCE_SHARE` and
+`WIKI_IMPORT_MAX_DISPOSITION_SHARE`. They warn and never fail, as W7a.2's do.
+
+**CI.** The `changes` job, `perf-images` and `scripts/ci-image-changes.ts` go: what they gated was the import's image
+pass. The perf job runs every perf file, and `check` needs the static, test, perf and end-to-end jobs. `import.perf.ts`
+and `images.perf.ts` go with their generators (`lkworld.ts`, `imagegen.ts`); the W1 budgets they repeated on the
+imported world stay in `budgets.perf.ts`. The start-up case for the map findings pass is rebuilt on 30 maps drawn by
+owner edits (three times Arkona's), under the same 10 s; the map import's own budget goes with it.
+
+**Tests.** 29 test files deleted with what they tested (`test/wiki/import`, the map import's two, the frozen-world
+generator, the CI script's test and the four perf files), 46 adapted, and three added:
+`test/wiki/w7a3-images-cli.test.ts` (the command on a clean world, a missing file, an empty wiki and no arguments), and
+`age-year.test.ts` and `placeholder-names.test.ts`, which keep the coverage the import's tests gave helpers that stay.
+
+**Figures** (lines of TypeScript; `main` with W7a.2 against this pull request): `src/` 329,506 → 317,236 (the wiki
+56,220 → 44,024); `test/` 159,774 → 150,616; test files 611 → 593.
+
 ## CI before W7a
 
 Recorded before anything was removed, from CI run

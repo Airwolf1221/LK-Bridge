@@ -5,7 +5,7 @@
  * time or a range of times; validated against the calendar; the fact's own dates say when it applies.
  */
 import { describe, expect, it } from 'vitest';
-import { cleanTextDate } from '../../src/wiki/import/dates.js';
+import { cleanTextDate } from '../../src/wiki/written-dates.js';
 import { readRecurring, recurringWords } from '../../src/wiki/recurring.js';
 import type { WikiService } from '../../src/wiki/service.js';
 import { importTypedWiki, WIKI } from './helpers.js';

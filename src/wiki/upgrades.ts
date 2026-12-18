@@ -14,11 +14,11 @@ import { mentionSyntaxFound } from './checks/live.js';
 import { mentionMarksRepair } from './mention-marks.js';
 import { overlapFindings, singleFieldFacts, undatedOverlapText } from './checks/overlaps.js';
 import { NAME_FIELDS, namesOneAtATime } from './names-one-at-a-time.js';
-import { yearDate } from './import/dates.js';
+import { yearDate } from './written-dates.js';
 import { anchorTextIn, withoutAnchorText } from './content.js';
-import { MAP, VESSEL } from './import/mapping.js';
+import { MAP, VESSEL } from './types.js';
 import { PRONOUNS_FIELD } from './pronouns.js';
-import { carryLkOutfits, convertTextOutfits, type LkOutfitSource } from './outfits.js';
+import { convertTextOutfits } from './outfits.js';
 import type { WikiService } from './service.js';
 import { rmSync, statSync } from 'node:fs';
 
@@ -26,11 +26,10 @@ import { rmSync, statSync } from 'node:fs';
 export type UpgradeCounts = Record<string, number | readonly string[]>;
 
 /**
- * W5a (ADR 0133): what an upgrade may read beyond the wiki: the bridge's database (read only), for one carrying
- * LegendKeeper-era records over. An upgrade that needs it waits, unrecorded, for a start that has it.
+ * What an upgrade may read beyond the wiki. W5a (ADR 0133) gave it the bridge's database for the one pass carrying
+ * LegendKeeper-era records over; W7a.3 (ADR 0145) retired that pass, and the database with it.
  */
 export interface UpgradeContext {
-  readonly bridge?: LkOutfitSource;
   /** W4f (ADR 0135): where W3a's trial wiki lived (its file, with -wal and -shm), for the pass that deletes it. */
   readonly trialPath?: string;
 }
@@ -39,8 +38,6 @@ export interface Upgrade {
   readonly name: string;
   /** What it does, in a sentence (logged beside its counts). */
   readonly words: string;
-  /** W5a: it needs the bridge's database (it waits for a start that has it). */
-  readonly needs?: 'bridge';
   run(svc: WikiService, ctx: UpgradeContext): UpgradeCounts;
 }
 
@@ -273,14 +270,15 @@ export const OUTFITS: Upgrade = {
 
 /**
  * W5a (ADR 0133, part 1): the LegendKeeper-era outfit records (v3 F7, ADR 0070) carried over from the bridge's database,
- * with their aliases and pieces; what cannot be matched is listed (src/wiki/outfits.ts).
+ * with their aliases and pieces. It ran on the owner's wiki. W7a.3 (ADR 0145, decision 4) retired it with the
+ * importer's read-only view of that database: where it has not run it records itself, carrying nothing, and the start's
+ * log says so.
  */
 export const LK_OUTFITS: Upgrade = {
   name: 'w5a-lk-outfits',
   words:
-    'the LegendKeeper-era outfit records carried over as outfit entities, their pieces’ images given the outfit',
-  needs: 'bridge',
-  run: (svc, ctx) => carryLkOutfits(svc, ctx.bridge!),
+    'the LegendKeeper-era outfit records were not carried over: this pass was retired in W7a.3 (ADR 0145), and it is recorded as done',
+  run: () => ({ carried: 0 }),
 };
 
 /**
@@ -740,8 +738,8 @@ export const STORED_SAME_EVENTS: Upgrade = {
 
 /**
  * W5c.1 (ADR 0142): the `map` type defined (approved), so a map is an entity whose name is a fact, found by search. The
- * maps themselves arrive with the once-only map import (src/wiki/maps/lk-import.ts), which needs the snapshot store and
- * runs in the background after the start.
+ * maps themselves arrived with the once-only map import, which ran on the owner's wiki and went with the importer in
+ * W7a.3 (ADR 0145); new ones are drawn in the map editor.
  */
 export const MAP_TYPE_DEFINED: Upgrade = {
   name: 'w5c1-map-type',
@@ -1096,7 +1094,6 @@ export function runUpgrades(
   const out: UpgradeReport[] = [];
   for (const u of list) {
     if (done.get(u.name)) continue;
-    if (u.needs === 'bridge' && !ctx.bridge) continue;
     const counts = svc.db.transaction(() => {
       const c = u.run(svc, ctx);
       record.run(u.name, svc.store.now(), JSON.stringify(c));
