@@ -3680,3 +3680,23 @@ img.ProseMirror-separator {
 .entity-owner {
   margin-left: auto;
 }
+.delete-group h4 {
+  margin: 0.6rem 0 0.2rem;
+  font-size: 0.95rem;
+}
+.delete-choice {
+  margin: 0.8rem 0;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.delete-choice label {
+  display: block;
+  margin: 0.3rem 0;
+}
+.delete-picker {
+  margin: 0.3rem 0 0.6rem 1.6rem;
+}
+.delete-words {
+  font-weight: 600;
+}

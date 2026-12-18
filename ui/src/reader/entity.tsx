@@ -62,6 +62,7 @@ import {
   DeleteDocumentDialog,
   DocumentTabMenu,
   droppedOnto,
+  OwnerMenu,
   RenameDocument,
   SortAZ,
   useOrderDocuments,
@@ -925,6 +926,9 @@ export function EntityView({ address, tab }: { address: string; tab: string | nu
 }
 
 const Lightbox = lazy(() => import('./gallery').then((m) => ({ default: m.Lightbox })));
+const DeleteEntityDialog = lazy(() =>
+  import('./owner-dialogs').then((m) => ({ default: m.DeleteEntityDialog })),
+);
 
 /**
  * R2.1 (ADR 0152, part 1): the header's portrait is a link to the full-size file: a click opens the viewer; a
@@ -1139,6 +1143,7 @@ function EntityArticle({
   const [renaming, setRenaming] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<OwnedDocument | null>(null);
   const [dragged, setDragged] = useState<string | null>(null);
+  const [deletingEntity, setDeletingEntity] = useState(false);
   const order = useOrderDocuments();
   const groupOf = (entity: string): OwnedDocument[] =>
     tabs.filter((t) => t.doc?.entity === entity).map((t) => t.doc!);
@@ -1232,7 +1237,25 @@ function EntityArticle({
             <Identity facts={page.identity} entity={page.uid} name={page.name.name} />
           </div>
           {page.portrait && <Portrait portrait={page.portrait} />}
+          {writable && !page.person && (
+            <OwnerMenu
+              label={`Options for ${page.name.name}`}
+              className="entity-owner"
+              testid="entity-menu"
+              items={[{ label: 'Delete…', danger: true, onChoose: () => setDeletingEntity(true), testid: 'entity-delete' }]}
+            />
+          )}
         </header>
+        {deletingEntity && (
+          <Suspense fallback={null}>
+            <DeleteEntityDialog
+              entity={page.uid}
+              name={page.name.name}
+              onClose={() => setDeletingEntity(false)}
+              onDeleted={() => go('/w/browse')}
+            />
+          </Suspense>
+        )}
 
         {page.stub && (
           <p className="note" data-testid="stub-note">
