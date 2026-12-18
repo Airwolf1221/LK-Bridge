@@ -1854,6 +1854,12 @@ export interface RetirePreview {
   findings: { uid: string; kind: string; text: string }[];
   notReached: { uid: string; name: string; type: string }[];
   words: string;
+  /** R2.1 (ADR 0152): other documents whose prose links to its passages (`#b_…`). */
+  passageLinks?: {
+    document: { uid: string; name: string };
+    entity: { uid: string; name: string } | null;
+    links: number;
+  }[];
 }
 
 /**
@@ -1865,10 +1871,16 @@ export function RetireForm({
   document: doc,
   onDone,
   onCancel,
+  asDelete,
 }: {
   document: string;
   onDone: (s: Saved, entity: string) => void;
   onCancel: () => void;
+  /**
+   * R2.1 (ADR 0152, part 2): the tab menu's Delete: headed with the document's name and size, made with the version
+   * read, and listing first the passages elsewhere that link into it.
+   */
+  asDelete?: { name: string; chars: number; version: number };
 }) {
   const api = useEditApi();
   const [redirect, setRedirect] = useState('');
@@ -1897,7 +1909,12 @@ export function RetireForm({
         entity: string;
         message: string;
         findings: Saved['findings'];
-      }>('retire', { document: doc, ...(redirect ? { redirect } : {}), ...(factsTo ? { factsTo } : {}) });
+      }>('retire', {
+        document: doc,
+        ...(redirect ? { redirect } : {}),
+        ...(factsTo ? { factsTo } : {}),
+        ...(asDelete ? { version: asDelete.version } : {}),
+      });
       onDone({ revision: r.revision, findings: r.findings, message: r.message }, r.entity);
     } catch (err) {
       setProblem(said(err));
@@ -1910,11 +1927,35 @@ export function RetireForm({
       ref={intoView}
       className="fact-editor retire-form"
       onSubmit={(e) => void submit(e)}
-      aria-label="Retire this document"
+      aria-label={asDelete ? `Delete ${asDelete.name}` : 'Retire this document'}
       data-testid="retire-form"
     >
-      <h3>Retire “{preview?.document.name ?? '…'}”</h3>
+      {asDelete ? (
+        <>
+          <h3 id="delete-document-title">Delete “{asDelete.name}”?</h3>
+          <p className="small-text" data-testid="delete-document-size">
+            {asDelete.chars.toLocaleString('en-GB')} character{asDelete.chars === 1 ? '' : 's'} of text
+            {preview ? ` in ${preview.document.blocks} passage${preview.document.blocks === 1 ? '' : 's'}` : ''}.
+            It leaves {preview?.document.entity.name ?? 'the page'}’s tabs, search and the reader; Revert on Wiki
+            review brings it back.
+          </p>
+        </>
+      ) : (
+        <h3>Retire “{preview?.document.name ?? '…'}”</h3>
+      )}
       {!preview && !problem && <p className="muted small-text">Working out what it would change…</p>}
+      {preview && preview.passageLinks && preview.passageLinks.length > 0 && (
+        <div className="note" data-testid="delete-passage-links">
+          <p className="small-text">Passages elsewhere link to it; those links will lead nowhere:</p>
+          <ul className="plain-list small-text">
+            {preview.passageLinks.map((l) => (
+              <li key={l.document.uid}>
+                “{l.document.name}”{l.entity ? ` of ${l.entity.name}` : ''}: {l.links} link{l.links === 1 ? '' : 's'}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {preview && (
         <>
           <p data-testid="retire-words">{preview.words}</p>
@@ -2021,7 +2062,7 @@ export function RetireForm({
           disabled={busy || !preview || (preview.needsRedirect && !redirect)}
           data-testid="retire-confirm"
         >
-          {busy ? 'Retiring it…' : 'Retire it'}
+          {busy ? (asDelete ? 'Deleting it…' : 'Retiring it…') : asDelete ? 'Delete it' : 'Retire it'}
         </button>
         <button type="button" onClick={onCancel} disabled={busy}>
           Cancel

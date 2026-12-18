@@ -111,7 +111,13 @@ export interface EntityPageData {
     routing: boolean;
     life?: true;
     chars: number;
+    /** R2.1 (ADR 0152): its version, its entity (whose order it follows), and the addresses of its earlier names. */
+    version: number;
+    entity: string;
+    formerSlugs: string[];
   }[];
+  /** R2.1: each document-holding entity's order on this page. */
+  documentOrder: Record<string, 'automatic' | 'manual'>;
   generated: {
     key: 'relationships' | 'timeline' | 'questions' | 'mentions' | 'gallery' | 'image';
     label: string;
