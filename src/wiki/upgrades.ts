@@ -1132,7 +1132,8 @@ export const CATEGORIES_SEED_AUTHOR = 'bridge (r1-event-categories)';
  */
 export const EVENT_CATEGORIES: Upgrade = {
   name: 'r1-event-categories',
-  words: 'the event categories seeded: the event type’s category field, with seven categories and their colours',
+  words:
+    'the event categories seeded: the event type’s category field, with seven categories and their colours',
   run(svc) {
     const t0 = performance.now();
     const wikis = svc.db
@@ -1177,7 +1178,14 @@ export const EVENT_CATEGORIES: Upgrade = {
       revisions.push(r.revision);
       seeded++;
     }
-    return { wikis: wikis.length, seeded, had, noEventType, revisions, ms: Math.round(performance.now() - t0) };
+    return {
+      wikis: wikis.length,
+      seeded,
+      had,
+      noEventType,
+      revisions,
+      ms: Math.round(performance.now() - t0),
+    };
   },
 };
 

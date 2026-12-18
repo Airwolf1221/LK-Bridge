@@ -272,7 +272,11 @@ through revisions (the reader's Types page, `wiki_type` on the owner's ask); fee
 owner's instruction, with Undo; names in order without dates (FB-028). **R1.1**
 ([ADR 0151](adr/0151-r1-a-reader-thats-easier-to-use.md)), the owner's decisions of 18 December 2026: documents and
 lives switch in place (a cache in the reader, prefetch, no jump to the top), one page per person with a life switcher
-(`?life=`), a table of contents beside each document, and a quieter, folding sidebar.
+(`?life=`), a table of contents beside each document, and a quieter, folding sidebar. **R1.2** (ADR 0151, amended): the
+vertical timeline, the default wherever a timeline is shown (the chart a click away), with gaps from the calendar
+engine, honest uncertainty, filters by track and lane in the address, and Ages and lives in the contents; event
+categories as the event type's ordered, coloured `category` field, seeded once at start-up and edited on the Types
+page.
 
 ### W5: maps, timelines and the gallery
 
@@ -390,6 +394,7 @@ the world has a history at three times Arkona's too: 50,000 revisions and 1,200 
 | W5b: the whole wiki's lane at overview                           | under 500 ms |
 | W5b: a frame of pan or zoom, the whole wiki's lane (browser)     | under 16 ms  |
 | R1.1: a cached document switch, about 150,000 chars (browser)    | under 100 ms |
+| R1.2: a 5,000-item vertical timeline, cards drawn (jsdom)        | under 100    |
 | W5b.2: the likely-duplicate check for one changed event          | under 25 ms  |
 | W5b.2: the once-only pass over every stored event                | under 5 s    |
 | W5b.3: the duplicate check for one event, through its occasion   | under 25 ms  |

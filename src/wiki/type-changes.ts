@@ -393,7 +393,11 @@ function fieldFrom(
  * R1.2 (ADR 0151): colours given by value: each value one the vocabulary has, each colour readable on a card in both
  * themes, with its chip's text (src/wiki/categories.ts).
  */
-function checkColours(field: string, values: readonly string[], given: Readonly<Record<string, string>>): void {
+function checkColours(
+  field: string,
+  values: readonly string[],
+  given: Readonly<Record<string, string>>,
+): void {
   for (const [v, c] of Object.entries(given)) {
     if (!values.includes(v))
       throw new WikiError('INVALID', `“${v}” is not a value of ${field} (its values: ${values.join(', ')}).`);
@@ -803,7 +807,13 @@ export function typeOpWords(op: TypeOp): string {
     case 'add_field':
       return `adds the field ${op.field.key} “${op.field.label}” (${op.field.value}${op.field.level ? `, of ${op.field.level === 'life' ? 'one life' : 'the person'}` : ''}) to ${op.type}`;
     case 'change_field':
-      return `changes the field ${op.type}.${op.field}${op.addValues ? `: values ${op.addValues.join(', ')} added` : ''}${op.removeValues ? `: values ${op.removeValues.join(', ')} removed` : ''}${op.order ? `: values in the order ${op.order.join(', ')}` : ''}${op.colours ? `: colours ${Object.entries(op.colours).map(([v, c]) => `${v} ${c}`).join(', ')}` : ''}${op.addTypes ? `: may name ${op.addTypes.join(', ')}` : ''}${op.label ? `: “${op.label}”` : ''}${op.lifelong === true ? ': lifelong' : op.lifelong === false ? ': no longer lifelong' : ''}`;
+      return `changes the field ${op.type}.${op.field}${op.addValues ? `: values ${op.addValues.join(', ')} added` : ''}${op.removeValues ? `: values ${op.removeValues.join(', ')} removed` : ''}${op.order ? `: values in the order ${op.order.join(', ')}` : ''}${
+        op.colours
+          ? `: colours ${Object.entries(op.colours)
+              .map(([v, c]) => `${v} ${c}`)
+              .join(', ')}`
+          : ''
+      }${op.addTypes ? `: may name ${op.addTypes.join(', ')}` : ''}${op.label ? `: “${op.label}”` : ''}${op.lifelong === true ? ': lifelong' : op.lifelong === false ? ': no longer lifelong' : ''}`;
     case 'remove_field':
       return `removes the field ${op.field} from ${op.type}`;
     case 'change_type':

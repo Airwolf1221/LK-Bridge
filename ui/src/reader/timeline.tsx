@@ -58,12 +58,7 @@ import {
   zoomView,
   type View,
 } from '../../../src/wiki/timescale';
-import {
-  laneParam,
-  timelineSearch,
-  type LaneQuery,
-  type LaneSpec,
-} from '../../../src/wiki/timeline-lanes';
+import { laneParam, timelineSearch, type LaneQuery, type LaneSpec } from '../../../src/wiki/timeline-lanes';
 import {
   TYPE_NAMES,
   Truth,
@@ -800,7 +795,6 @@ function LaneHeader({
   );
 }
 
-
 /** What a lane cannot place: listed beside it, never drawn; the owner adds an event's date or edits a fact here. */
 function UndatedList({ rows }: { rows: Row[] }) {
   return (
@@ -1183,14 +1177,14 @@ function Workbench({
         />
       ) : (
         <TimelineList
-            key={round}
-            lanes={lanes}
-            onLanes={setLanes}
-            removable
-            from={query.get('from') ?? from ?? null}
-            to={query.get('to') ?? to ?? null}
-            label={label}
-          />
+          key={round}
+          lanes={lanes}
+          onLanes={setLanes}
+          removable
+          from={query.get('from') ?? from ?? null}
+          to={query.get('to') ?? to ?? null}
+          label={label}
+        />
       )}
     </>
   );

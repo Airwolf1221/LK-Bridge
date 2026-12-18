@@ -9,8 +9,15 @@ import { checkedWiki, WIKI } from './helpers.js';
 const w = checkedWiki();
 const cal = w.calendar(WIKI);
 const M = cal.definition.months.map((m) => m.id);
-const dayAt = (y: number, m: number, d: number): GapShape => ({ kind: 'point', ...cal.dayRange(y, M[m]!, d) });
-const monthOf = (y: number, m: number): GapShape => ({ kind: 'within', unit: 'month', ...cal.monthRange(y, M[m]!) });
+const dayAt = (y: number, m: number, d: number): GapShape => ({
+  kind: 'point',
+  ...cal.dayRange(y, M[m]!, d),
+});
+const monthOf = (y: number, m: number): GapShape => ({
+  kind: 'within',
+  unit: 'month',
+  ...cal.monthRange(y, M[m]!),
+});
 const yearOf = (y: number): GapShape => ({ kind: 'within', unit: 'year', ...cal.yearRange(y) });
 const gap = (a: GapShape, b: GapShape) => gapWords(cal, placeOf(cal, a), placeOf(cal, b));
 
@@ -19,7 +26,11 @@ describe('the timeline list’s margin', () => {
     expect(gap(dayAt(5900, 0, 3), dayAt(5900, 0, 3))).toBe('the same day');
     expect(gap(dayAt(5900, 0, 3), dayAt(5900, 0, 4))).toBe('1 day later');
     const a = dayAt(5900, 0, 3);
-    const b = { kind: 'point' as const, lo: placeOf(cal, a)!.pos + 571 * cal.perDay, hi: placeOf(cal, a)!.pos + 572 * cal.perDay };
+    const b = {
+      kind: 'point' as const,
+      lo: placeOf(cal, a)!.pos + 571 * cal.perDay,
+      hi: placeOf(cal, a)!.pos + 572 * cal.perDay,
+    };
     expect(gap(a, b)).toBe('571 days later');
     expect(gap(dayAt(5900, 3, 10), dayAt(5903, 3, 9))).toBe('2 years later');
     expect(gap(dayAt(5900, 3, 10), dayAt(5903, 3, 10))).toBe('3 years later');
@@ -53,9 +64,13 @@ describe('the timeline list’s margin', () => {
     const from = cal.dayRange(5900, M[0]!, 1);
     const to = cal.dayRange(5900, M[0]!, 20);
     expect(lastedWords(cal, { kind: 'span', from, to })).toBe('for 19 days');
-    expect(lastedWords(cal, { kind: 'span', from: cal.yearRange(5900), to: cal.yearRange(5912) })).toBe('for 12 years');
+    expect(lastedWords(cal, { kind: 'span', from: cal.yearRange(5900), to: cal.yearRange(5912) })).toBe(
+      'for 12 years',
+    );
     expect(lastedWords(cal, { kind: 'span', from, to, open: 'present' })).toBeNull();
     expect(marginDate(cal, placeOf(cal, yearOf(5900))!)).toBe(cal.format(cal.yearRange(5900).lo, 1));
-    expect(marginDate(cal, placeOf(cal, dayAt(5900, 0, 3))!)).toBe(cal.format(cal.dayRange(5900, M[0]!, 3).lo, 3));
+    expect(marginDate(cal, placeOf(cal, dayAt(5900, 0, 3))!)).toBe(
+      cal.format(cal.dayRange(5900, M[0]!, 3).lo, 3),
+    );
   });
 });

@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- tool JSON */
+/* eslint-disable @typescript-eslint/no-unsafe-assignment -- tool JSON */
 /**
  * R1.2 (ADR 0151, amendment 1): event categories, the event type's own `category` vocabulary.
  *
@@ -55,7 +55,7 @@ function seeded(): WikiService {
 const categories = (w: WikiService) => categoriesOf(w.store.typeDef(w.wiki(WIKI).id, 'event'));
 const ownerChange = (w: WikiService, change: Record<string, unknown>) =>
   w.edit(WIKI, { author: 'owner', summary: 'Type change' }, [
-    { op: 'change_field', type: 'event', field: 'category', ...change } as never,
+    { op: 'change_field', type: 'event', field: 'category', ...change },
   ]);
 
 describe('the seed', () => {
@@ -123,8 +123,12 @@ describe('the owner’s changes', () => {
 
   it('refuses a colour that would not read, an order that leaves one out, and removing a category in use', () => {
     const w = seeded();
-    expect(() => ownerChange(w, { colours: { Military: '#f0f0f0' } })).toThrow(/too light against a light card/);
-    expect(() => ownerChange(w, { colours: { Military: '#202020' } })).toThrow(/too dark against a dark card/);
+    expect(() => ownerChange(w, { colours: { Military: '#f0f0f0' } })).toThrow(
+      /too light against a light card/,
+    );
+    expect(() => ownerChange(w, { colours: { Military: '#202020' } })).toThrow(
+      /too dark against a dark card/,
+    );
     expect(() => ownerChange(w, { colours: { Nowhere: '#3d7a8a' } })).toThrow(/not a value of category/);
     expect(() => ownerChange(w, { order: ['Military', 'Political'] })).toThrow(/names every value/);
     w.edit(WIKI, { author: 'owner' }, [
@@ -190,6 +194,8 @@ describe('on the timeline', () => {
     const items = timelineItems(v).items.filter((i) => i.name === 'Battle of Red Ford');
     expect(items[0]).toMatchObject({ category: 'Military' });
     const all = timelineView(w, WIKI, { lanes: [{ kind: 'all' }], asOf });
-    expect(all.lanes[0]!.rows[0]!.marks.find((m) => m.label === 'Battle of Red Ford')!.category).toBe('Military');
+    expect(all.lanes[0]!.rows[0]!.marks.find((m) => m.label === 'Battle of Red Ford')!.category).toBe(
+      'Military',
+    );
   });
 });

@@ -73,16 +73,23 @@ export function EventCategories({
     void send({ order });
   };
   return (
-    <section className="types-type event-categories" aria-labelledby="event-categories" data-testid="event-categories">
+    <section
+      className="types-type event-categories"
+      aria-labelledby="event-categories"
+      data-testid="event-categories"
+    >
       <h2 id="event-categories">Event categories</h2>
       <p className="muted small-text">
-        An event’s category is its track on a timeline, in its colour, and agents set it from what the event is.{' '}
+        An event’s category is its track on a timeline, in its colour, and agents set it from what the event
+        is.{' '}
         {writable
           ? 'Each change is a revision of yours, on Review with Revert. A colour must stand out on both light and dark cards, with its chip’s text readable; one in use cannot be removed.'
           : ''}
       </p>
       {!field ? (
-        <p className="note">The event type has no categories yet: the bridge adds them when it next starts.</p>
+        <p className="note">
+          The event type has no categories yet: the bridge adds them when it next starts.
+        </p>
       ) : (
         <ol className="plain-list category-list">
           {values.map((v, i) => (
@@ -184,7 +191,11 @@ function CategoryRow({
               disabled={busy || uses > 0}
               onClick={onRemove}
               aria-label={`Remove ${name}`}
-              title={uses > 0 ? `In use by ${uses} event${uses === 1 ? '' : 's'}: recategorise them first` : undefined}
+              title={
+                uses > 0
+                  ? `In use by ${uses} event${uses === 1 ? '' : 's'}: recategorise them first`
+                  : undefined
+              }
             >
               Remove
             </button>

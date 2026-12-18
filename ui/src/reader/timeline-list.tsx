@@ -134,7 +134,9 @@ export function buildList(data: ListData, cal: WikiCalendar) {
       for (const m of row.marks) {
         if (m.kind === 'life' && lives) continue; // a life is its divider
         const track =
-          m.kind === 'event' ? eventTrack(m.category) : rowTrack(lane, m.kind === 'life' ? 'life' : row.key, row.label);
+          m.kind === 'event'
+            ? eventTrack(m.category)
+            : rowTrack(lane, m.kind === 'life' ? 'life' : row.key, row.label);
         const had = byId.get(m.id);
         if (had) {
           if (!had.lanes.includes(li)) had.lanes.push(li);
@@ -158,12 +160,17 @@ export function buildList(data: ListData, cal: WikiCalendar) {
           row: row.label,
           rowKey: row.key,
           lane: li,
-          track: row.key === 'events' || lane.kind === 'all' ? eventTrack(u.category) : rowTrack(lane, row.key, row.label),
+          track:
+            row.key === 'events' || lane.kind === 'all'
+              ? eventTrack(u.category)
+              : rowTrack(lane, row.key, row.label),
         }),
       );
     }
   });
-  const items = [...byId.values()].sort((a, b) => a.sort - b.sort || a.mark.label.localeCompare(b.mark.label));
+  const items = [...byId.values()].sort(
+    (a, b) => a.sort - b.sort || a.mark.label.localeCompare(b.mark.label),
+  );
   return {
     items,
     dividers: dividers.sort((a, b) => a.sort - b.sort),
@@ -198,7 +205,13 @@ export function arrange(
     const a = ages.findIndex((x) => sort >= x.lo && sort < x.hi);
     if (a >= 0 && a !== age) {
       age = a;
-      entries.push({ kind: 'age', key: `age:${ages[a]!.id}`, label: ages[a]!.name, sort: ages[a]!.lo, lane: -1 });
+      entries.push({
+        kind: 'age',
+        key: `age:${ages[a]!.id}`,
+        label: ages[a]!.name,
+        sort: ages[a]!.lo,
+        lane: -1,
+      });
     }
   };
   let li = 0;
@@ -231,7 +244,9 @@ function useFilters(storeKey: string, embedded: boolean): [Filters, (f: Filters)
   const { query } = useRoute();
   const setAddress = useSetAddress();
   const key = `timeline.filters.${storeKey}`;
-  const [local, setLocal] = useState<Filters>(() => remembered.get<Filters>(key, { hide: [], hideLanes: [] }));
+  const [local, setLocal] = useState<Filters>(() =>
+    remembered.get<Filters>(key, { hide: [], hideLanes: [] }),
+  );
   const fromAddress = useMemo<Filters>(
     () => ({ hide: query.getAll('hide'), hideLanes: query.getAll('hidelane') }),
     [query.getAll('hide').join('\n'), query.getAll('hidelane').join('\n')],
@@ -338,7 +353,7 @@ function List({
   const items = shown.entries.filter((e) => e.kind === 'item').length;
   return (
     <EditContext.Provider value={edit}>
-      <div className="tl-list-wrap" data-testid="timeline-list">
+      <div className="tl-list-wrap" data-testid="timeline-vertical">
         {onLanes && (
           <LaneControls
             lanes={lanes}
@@ -349,12 +364,7 @@ function List({
         )}
         <div className="tl-filters" role="group" aria-label="Show or hide by track">
           {shown.tracks.map((t) => (
-            <TrackChip
-              key={t.key}
-              track={t}
-              on={!hide.has(t.key)}
-              onToggle={() => toggle('hide', t.key)}
-            />
+            <TrackChip key={t.key} track={t} on={!hide.has(t.key)} onToggle={() => toggle('hide', t.key)} />
           ))}
           {anyHidden && (
             <button
@@ -384,7 +394,7 @@ function List({
             ))}
           </div>
         )}
-        <p className="muted small-text" aria-live="polite" data-testid="timeline-list-count">
+        <p className="muted small-text" aria-live="polite" data-testid="timeline-vertical-count">
           {items === 1 ? '1 item' : `${items.toLocaleString('en-GB')} items`}
           {shown.undated.length ? `, and ${shown.undated.length.toLocaleString('en-GB')} undated` : ''}
           {anyHidden ? ' shown' : ''}
@@ -426,7 +436,9 @@ function List({
         {shown.undated.length > 0 && (
           <UndatedSection undated={shown.undated} tracks={built.tracks} embedded={embedded} />
         )}
-        {!items && !shown.undated.length && <Empty>Nothing to show{anyHidden ? ' with these filters' : ''}.</Empty>}
+        {!items && !shown.undated.length && (
+          <Empty>Nothing to show{anyHidden ? ' with these filters' : ''}.</Empty>
+        )}
       </div>
     </EditContext.Provider>
   );
@@ -709,7 +721,7 @@ function VirtualLine({
       className="tl-line tl-line-virtual"
       aria-label={`${label} (${entries.length.toLocaleString('en-GB')} entries; those near the screen are drawn)`}
       style={{ height: tops[entries.length] }}
-      data-testid="timeline-list-virtual"
+      data-testid="timeline-vertical-virtual"
     >
       {entries.map((e, i) =>
         (i >= win[0] && i < win[1]) || e.kind !== 'item' ? (
@@ -754,7 +766,7 @@ function UndatedSection({
   embedded: boolean;
 }) {
   return (
-    <section className="tl-undated-list" data-testid="timeline-list-undated">
+    <section className="tl-undated-list" data-testid="timeline-vertical-undated">
       <h3 className="tl-divider-label" {...(embedded ? {} : { id: 'tl-undated', 'data-toc-level': '1' })}>
         Undated
       </h3>

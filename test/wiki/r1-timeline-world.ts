@@ -1,0 +1,32 @@
+/**
+ * R1.2 (ADR 0151): the timeline world (w5b1-timeline-world.ts) with the event categories seeded, as the start-up pass
+ * seeds them, and some of its events given one (the rest stay uncategorised): the vertical timeline's tracks and
+ * colours, for the jsdom tests and the browser tests' server.
+ */
+import type { WikiService } from '../../src/wiki/service.js';
+import { EVENT_CATEGORIES, runUpgrades } from '../../src/wiki/upgrades.js';
+import type { TimelineWorld } from './w5b1-timeline-world.js';
+
+export const WORLD_CATEGORIES = {
+  founding: 'Political',
+  siege: 'Military',
+  contested: 'Military',
+  monthEvent: 'Military',
+  approx: 'Personal',
+  yearEvent: 'Religious & Divine',
+} as const;
+
+export function withCategories(svc: WikiService, slug: string, t: TimelineWorld): TimelineWorld {
+  runUpgrades(svc, [EVENT_CATEGORIES]);
+  svc.edit(
+    slug,
+    { author: 'owner', summary: 'Categories for the timeline world’s events' },
+    Object.entries(WORLD_CATEGORIES).map(([k, category]) => ({
+      op: 'set_fact' as const,
+      subject: t[k as keyof typeof WORLD_CATEGORIES],
+      property: 'category',
+      value: { enum: category },
+    })),
+  );
+  return t;
+}

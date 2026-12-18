@@ -84,10 +84,16 @@ function yearIndex(cal: WikiCalendar, kcy: number): number {
   return cal.definition.hasZeroYear === true || kcy <= 0 ? kcy : kcy - 1;
 }
 
-const plural = (n: number, one: string, many: string) => `${n.toLocaleString('en-GB')} ${n === 1 ? one : many}`;
+const plural = (n: number, one: string, many: string) =>
+  `${n.toLocaleString('en-GB')} ${n === 1 ? one : many}`;
 
 /** The whole time from `a` to `b` at `unit`, as a count and its unit (null: `b` is before `a`). */
-function between(cal: WikiCalendar, a: number, b: number, unit: GapUnit): { n: number; unit: GapUnit } | null {
+function between(
+  cal: WikiCalendar,
+  a: number,
+  b: number,
+  unit: GapUnit,
+): { n: number; unit: GapUnit } | null {
   if (b < a) return null;
   const ra = resolve(cal, a);
   const rb = resolve(cal, b);
@@ -95,7 +101,8 @@ function between(cal: WikiCalendar, a: number, b: number, unit: GapUnit): { n: n
   if (unit === 'year') return { n: years, unit: 'year' };
   const perYear = cal.definition.months.length;
   const months = years * perYear + (rb.monthIndex - ra.monthIndex);
-  if (unit === 'month') return months < 24 ? { n: months, unit: 'month' } : { n: Math.floor(months / perYear), unit: 'year' };
+  if (unit === 'month')
+    return months < 24 ? { n: months, unit: 'month' } : { n: Math.floor(months / perYear), unit: 'year' };
   const days = Math.floor(b / cal.perDay) - Math.floor(a / cal.perDay);
   if (days < 731) return { n: days, unit: 'day' };
   // Whole years: one fewer where `b` falls earlier in its year than `a` in its.

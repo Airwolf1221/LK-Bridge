@@ -5,8 +5,9 @@
 amended here). It builds on the reader of W4a ([ADR 0119](0119-w4a-the-reading-view-and-the-trials-loose-ends.md)), the
 editor in place of W4c ([ADR 0122](0122-w4c1-the-prose-editor.md), [ADR 0125](0125-w4c4-sections-in-place.md)) and the
 facts in place of W4c.2 ([ADR 0123](0123-w4c2-facts-and-new-pages.md)). R1.1, this record as first written, is the
-reader's layout; R1.2 (the vertical timeline and event categories) amends it. Nothing an agent sees changes: the
-tools, the `wiki_entity` shapes and the guide are as they were. No migration.
+reader's layout; R1.2 (the vertical timeline and event categories) amends it, below. Nothing an agent sees changes
+but R1.2's three additions (an event's `category` field, the category on `wiki_timeline`'s items, and a line of the
+guide): the tools, the `wiki_entity` shapes and the rest of the guide are as they were. No migration.
 
 ## Context
 
@@ -140,3 +141,88 @@ alone.
   change.
 - The page is no longer rebuilt per life: anything keyed to the address must follow `page.uid` and `openLife`.
 - The design record's topic 4 D (each entity has one page) now says a person's lives share it.
+
+## Amendment: R1.2, the vertical timeline and event categories (18 December 2026)
+
+The owner: the horizontal timeline is “a pain in my ass to use”. R1.2 makes a vertical list the default wherever a
+timeline is shown, and gives events categories with colours, the list's tracks.
+
+### 6. The vertical timeline
+
+- **Where**: an entity's Timeline tab, Chronology, a saved timeline (and a new one), and a timeline block. A List | Chart
+  switch keeps the choice in the address (`view=chart`; the list is the default, and an old `view=list` address opens
+  it). A timeline block's choice is its own (the document's address is not the block's). The chart is unchanged. The
+  W4c.2 list of the Timeline tab and the W4a list of Chronology are replaced by it; `wiki:view/chronology` is unchanged.
+- **Data**: the chart's own view, asked with `list=1` (`timeline-view`): every row rather than only those switched on,
+  and every mark rather than bins up to 20,000 a row (`LIST_MAX_MARKS`; 1,000 undated, `LIST_MAX_UNDATED`), with the
+  event categories in order and their colours. The timeline's data is not changed.
+- **The line**: a marker per item, a card per item: its track's chip, its title (a link), its date as written with its
+  precision, and ⋮, which opens the item's panel (where it is told, its participants, and for the owner its date to
+  edit) with “Add to timeline”. The margin says the date at the precision it is known to and the time since the item
+  before (“571 days later”, “2 years later”, “the same month”), from the calendar engine (`src/wiki/timeline-gaps.ts`):
+  at the coarser of the two precisions; days below two years (731 days), else whole years; months below 24, else
+  years; KCY years with no year 0 where the calendar has none. No gap where either date is approximate, bounded,
+  relative, recurring, a start known only as “unknown (by X)”, or wider than a year.
+- **Uncertainty**: approximate is “c.” in the margin and a faded, dashed card with a hollow marker; bounded is “between
+  A and B” on the card, its years in the margin and a bracket marker; a span says from and to and how long it lasted
+  (“for 2 years”); “possibly” is labelled; a start known only by a bound is “by 5A 830”; the undated come last, under
+  “Undated” (the owner adds an event's date there).
+- **Tracks**: an event's category, in its colour; uncategorised events on a neutral track; a dated fact by its kind (the
+  chart's rows: Office held, Title, Residence…), outlined. Each chip carries its name, so nothing is told by colour
+  alone.
+- **Filters**: a chip per track with its count (`aria-pressed`), and with several lanes a chip per lane; cards from
+  several lanes interleave by date, each marked with its lane's number and name (for a screen reader). The filters are
+  in the address (`hide=`, `hidelane=`) and the last choice for a timeline (its lanes) is remembered in the browser
+  (`lkb.reader.timeline.filters.<lanes>`), put back into the address when it names none. On the Timelines page the
+  list also removes a lane and narrows the whole wiki's, as the chart's lane headers do.
+- **Dividers**: each Age and each of a person's lives (“Life: Kael the Returned”), and “Undated”, carry
+  `data-toc-level` and an `id`, so the contents column lists them for this tab. A timeline block's do not (they are not
+  the document's sections).
+- **Long timelines**: from 1,000 entries the list draws only what is near the screen, each entry at its place in the
+  line's full height so the page scrolls as if all were there; the dividers are always drawn. In that mode ⋮'s panel
+  stands above the line.
+- The chart's shared pieces (the server's shapes, the address and scale hooks, a mark's panel, the whole wiki's
+  narrowing) move unchanged to `ui/src/reader/timeline-common.tsx`, so neither view imports the other.
+
+### 7. Event categories
+
+- **No migration.** The categories are the event type's own `category` field: a one-at-a-time vocabulary whose values
+  are the list, in order, each with a colour (`colours`, a new optional part of a field). They change as any type
+  does: a type change, one revision with Revert, refused from a chat without the owner's words (the `wiki_type` rule).
+  `change_field` gains `colours` (a value's colour) and `order` (every value, once), with `removeValues`; removing a
+  value takes its colour, and one events use is refused, as before.
+- **Colours** are checked (`src/wiki/categories.ts`, shared with the reader): at least 3:1 against both themes' card
+  surfaces (#ffffff and #21201d), and the chip's text, black or white whichever reads better, at least 4.5:1. A colour
+  that fails is refused in words (“too dark against a dark card (2.7:1, at least 3:1)”), by the server and, before it
+  is sent, by the Types page.
+- **The seed**: the start-up pass `r1-event-categories` adds the field once per wiki, as one revision by `bridge
+(r1-event-categories)` saying it was seeded: Historical, Political, Military, Personal, Religious & Divine, Magical,
+  Relationships, with colours that meet the rule in both themes. A wiki whose event type already has the field, or has
+  no event type, is left alone. It logs `wiki upgrade: the event categories seeded: the event type’s category field,
+with seven categories and their colours` with `wikis`, `seeded`, `had`, `noEventType`, `revisions` and `ms`.
+- **The Types page** has a section of its own (`ui/src/reader/categories.tsx`, two lines in the page): each category
+  with its swatch, its events, and a preview on a light and a dark card with its contrast; add (a name and a colour),
+  change a colour, move up or down, remove (not while in use).
+- **Agents**: an event's category is a fact like any other (`wiki_set_facts`, one value from the list);
+  `wiki_timeline`'s items carry it; the guide's `time` topic says to give an event its category, and `enrichment` to set
+  each event's category from what it is (a plain fix). `enrichment` was trimmed to stay under the guide's 1,600
+  characters a topic. `wiki_type`'s description names `colours` and `order`.
+
+### Tests (R1.2)
+
+- `test/wiki/r1-categories.test.ts`: the seed (one revision, its author and words, once only; left alone where the
+  field exists); the seeded colours' contrast; an owner's add, recolour and move, each reverted in turn back to exactly
+  the list before; refusals (too light, too dark, an unknown value, a partial order, removing a category in use); an
+  event's category from the list only; `wiki_type` without and with `ownerWords`; the category on timeline marks and
+  `wiki_timeline` items.
+- `test/wiki/r1-timeline-gaps.test.ts`: gaps in days and years, at the coarser precision, no year 0, none where a date
+  is too uncertain, a span's length, the margin's date.
+- `test/ui/r1-timeline-list.test.tsx` (jsdom, the server's own reading functions): order, dividers and the contents
+  column; gaps and every kind of uncertainty; tracks and their colours and text; filters in the address and
+  remembered; lanes interleaved and filtered; List | Chart; an old `view=list`; ⋮'s panel; the timeline block; the
+  Types page's categories (previews with contrast, a failing colour refused before sending, an add and a move each one
+  change); a 5,000-item timeline drawing only what is near the screen.
+- `test/e2e/timeline-list.spec.ts` (Playwright): the filters in a real browser (a track hidden, the address, remembered,
+  Show all, the lanes, by keyboard with visible focus); the category's colour; nothing off a phone's screen;
+  screenshots light and dark, wide and narrow, and the Types page's categories. `test/e2e/timeline.spec.ts` opens the
+  chart with `view=chart`.
