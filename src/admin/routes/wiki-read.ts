@@ -23,12 +23,13 @@
  *   `map-dates?pos=a,b,…&detail=`: positions in the world's calendar, in words (the slider's labels, from the engine).
  * - W5b.1 (ADR 0140): `timeline-scale`: the calendar's definition, the Ages and the present, so the reader draws with
  *   the same scale and calendar engine. `timeline-view?lane=…&lane=…&from=&to=&lo=&hi=&width=`: the lanes' rows and marks in
- *   a range (as written, or as positions) (bins where a row has too many). `timeline-mark?ref=`: one mark's panel (an event's participants
+ *   a range (as written, or as positions) (bins where a row has too many; R1.2: `list=1`, every row and every mark). `timeline-mark?ref=`: one mark's panel (an event's participants
  *   by side and where it is told; a fact). `timelines`: the saved timelines. `saved-timeline?ref=&lo=&hi=&width=`: one,
  *   with its lanes drawn (`view=0`: without). `timelines-of?entity=`: those an entity has a lane in, or could be added to.
  * - W5c.2 (ADR 0143): `map-tiles?ref=`: how far the cutting of a map's images has gone (the editor's progress).
  */
 import { tilingOf } from '../../wiki/maps/editor.js';
+import { categoriesOf } from '../../wiki/categories.js';
 import {
   Ambiguous,
   browse,
@@ -287,7 +288,17 @@ export const registerWikiRead: Register = (api, ctx) => {
       const from = q.from?.trim() ? readDate(svc, slug, q.from.trim()).spec : null;
       const to = q.to?.trim() ? readDate(svc, slug, q.to.trim()).spec : null;
       const written = rangeOfTimeline(svc, slug, from, to);
-      return timelineView(svc, slug, { lanes, ...written, ...range(q), asOf: dateOf(svc, slug, q) });
+      // R1.2 (ADR 0151): `list=1`, the list's view: every row, and every mark rather than bins, with the event
+      // categories (their order and colours) for its tracks.
+      const view = timelineView(svc, slug, {
+        lanes,
+        ...written,
+        ...range(q),
+        asOf: dateOf(svc, slug, q),
+        ...(q.list === '1' ? { list: true } : {}),
+      });
+      if (q.list !== '1') return view;
+      return { ...view, categories: categoriesOf(svc.store.typeDef(svc.wiki(slug).id, 'event')) };
     }),
   );
 

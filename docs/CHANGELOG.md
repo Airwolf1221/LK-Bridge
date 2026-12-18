@@ -21,6 +21,36 @@ move into the bridge, one per type, where they can grow and sit beside the field
   and every field it lists”. Update it after this deploys.
 - **Deploy:** nothing to do. No migration, no re-import, no new setting.
 
+## Unreleased — R1.2 The vertical timeline and event categories
+
+Your decisions of 18 December 2026 ([ADR 0151](adr/0151-r1-a-reader-thats-easier-to-use.md), amended).
+
+- **A timeline you can read down.** Every timeline (a page's Timeline tab, Chronology, your saved timelines, a timeline
+  in a document) is now a list down a line, one card an item: what it is (a category in its colour, or the kind of
+  fact), its title, its date as written, and ⋮ for where it's told, its date to edit and Add to timeline. The chart is
+  still a click away (List | Chart).
+- **How long between.** Beside each card, its date and the time since the one before (“571 days later”, “2 years
+  later”), worked out by Arkona's calendar. Where either date is too uncertain, it says nothing rather than guess.
+- **Uncertain dates look uncertain.** “c.” and faded for approximate; “between A and B” with a bracket; a span says how
+  long it lasted; “possibly” is labelled; a start known only as “by 5A 830” says so; the undated come last, under
+  “Undated”, where you can add an event's date.
+- **Filters.** A chip per category or kind of fact, with its count, hides or shows it; with several lanes, a chip per
+  lane, and each card says which lane it's in. The filters are in the address, and each timeline remembers your last
+  choice.
+- **Ages and lives.** Each Age and each life (“Life: Kael the Returned”) is a divider, listed in the contents column, so
+  you can jump through a long life.
+- **Long timelines** (Chronology) stay quick: only the part on screen is drawn.
+- **Event categories.** Seven to start (Historical, Political, Military, Personal, Religious & Divine, Magical,
+  Relationships), each with a colour. The Types page has a section for them: add one, change its colour (shown on a
+  light and a dark card, with its contrast; a colour that would be hard to see is refused, with why), reorder, remove
+  one no event uses. Each change is a revision you can revert. A chat changes the list only with your words.
+- **For agents:** an event has a category (one from the list); `wiki_timeline` gives it; the guide tells them to set it
+  from what the event is (a battle is Military). Nothing else changes for them.
+- **Deploy:** nothing to do. At start-up the bridge seeds the categories once, as one revision of its own on Wiki
+  review, and logs `wiki upgrade: the event categories seeded: the event type’s category field, with seven categories
+and their colours` with its counts (`wikis`, `seeded`, `had`, `noEventType`, `revisions`, `ms`). No migration, no
+  new setting.
+
 ## Unreleased — W7a.5 The job engine, the proposals, the old Review and the snapshot writer removed; dates read as prose writes them
 
 The fifth step of retiring the LegendKeeper-era code ([ADR 0145](adr/0145-w7a-retiring-the-legendkeeper-era-code.md),

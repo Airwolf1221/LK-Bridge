@@ -54,8 +54,9 @@ character page, the longest, is 3,242 characters. On the live wiki, where the ow
 `about` lines, the character page may go on to a second.
 
 **Without a type** the topic keeps its present text (the order of work), with one line added at its head: “For a
-subject’s own checklist, call this topic with its type.” To keep it under 1,600, its last sentence is shortened (“The
-whole wiki is enriched night by night by wiki_sweep (topic nightly).”).
+subject’s own checklist, call this topic with its type.” To keep it under 1,600, two sentences are shortened, without
+changing what they say (the retiring of an index, and “The whole wiki is enriched nightly by wiki_sweep (topic
+nightly).”).
 
 ### 3. Seeded once from the owner's prompt
 
@@ -86,7 +87,7 @@ prompt after this deploys.
 
 - The checklists live with the types they describe, and the fields they cannot name are listed beside them from the
   schema itself.
-- `wiki_type`'s description names `checklist` under `change_type` (891 characters, under 900); `wiki_guide`'s says the
+- `wiki_type`'s description names `checklist` under `change_type` (894 characters, under 900, with R1.2's categories); `wiki_guide`'s says the
   topic takes a type.
 - Tests (`test/wiki/e1-checklists.test.ts`, with cases in `test/admin/w4f-types.test.ts` and
   `test/ui/w4f-types-ui.test.tsx`): a checklist set and changed with `ownerWords`, refused without, at most 1,200

@@ -63,6 +63,8 @@ export interface Mark {
   fact?: string;
   href?: string;
   life?: string;
+  /** R1.2 (ADR 0151): an event's category, its track in the list. */
+  category?: string;
   sort: number;
 }
 
