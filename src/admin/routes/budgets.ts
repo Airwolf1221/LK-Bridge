@@ -1,7 +1,6 @@
 import * as z from 'zod';
-import type { BudgetSampleView } from '../../jobs/index.js';
+import { listBudgetSamples, type BudgetSampleView } from '../../maintenance/budget-samples.js';
 import { TIER_IDS } from '../../lk/registry-types.js';
-import { ALL_PROJECTS } from '../../projects/index.js';
 import { redactDeep } from '../redact.js';
 import { AdminHttpError } from '../http.js';
 import { budgetPayload } from '../stream.js';
@@ -37,7 +36,8 @@ export function bucketSamples(
 }
 
 export const registerBudgets: Register = (api, ctx) => {
-  const { engine, projects, envConfig } = ctx.deps.runtime;
+  const { projects, envConfig } = ctx.deps.runtime;
+  const { db } = ctx.deps.runtime.policy.store;
   const { actions, now } = ctx;
   const clientOf = (project: { id: string; name: string }) => {
     const lk = projects.anyClient(project.id);
@@ -72,7 +72,7 @@ export const registerBudgets: Register = (api, ctx) => {
     const p = ctx.project(q.project);
     const until = now();
     const since = until - q.hours * 3_600_000;
-    const samples = engine.queries.listBudgetSamples(p.id, { since, until, limit: 50_000 });
+    const samples = listBudgetSamples(db, p.id, { since, until, limit: 50_000 });
     const live = budgetPayload(clientOf(p));
     const project = live.snapshot.tiers['project-hour'];
     return {
@@ -111,7 +111,7 @@ export const registerBudgets: Register = (api, ctx) => {
         .clients()
         .filter((c) => projects.background(c.id))
         .map((c) => {
-          const samples = engine.queries.listBudgetSamples(c.id, { since, until, limit: 50_000 });
+          const samples = listBudgetSamples(db, c.id, { since, until, limit: 50_000 });
           const live = budgetPayload(c.client);
           return {
             project: { id: c.id, name: c.name },
@@ -156,63 +156,5 @@ export const registerBudgets: Register = (api, ctx) => {
     const { confirm: _confirm, ...floors } = body;
     return { dayReserveFloors: actions.setDayReserveFloors(floors) };
   });
-
-  // ---------------------------------------------------------------------------------------------- writers
-
-  api.get('/writers', (req) => {
-    const writers = engine.queries.writers();
-    const locks = engine.queries.locks();
-    const ids = new Set<string>();
-    for (const s of writers.slots) if (s.jobId) ids.add(s.jobId);
-    for (const w of writers.waiting) ids.add(w.jobId);
-    for (const l of locks) {
-      ids.add(l.holder.jobId);
-      for (const w of l.waiting) ids.add(w.jobId);
-    }
-    // The writer pool and the locks are bridge-wide (shared by every project), so this view spans projects on purpose,
-    // naming each job's project.
-    const jobs: Record<
-      string,
-      { title: string; status: string; profile: string; principalId: string; project: string }
-    > = {};
-    for (const id of ids) {
-      const j = engine.queries.getJob(ALL_PROJECTS, id);
-      if (j) {
-        jobs[id] = {
-          title: j.title,
-          status: j.status,
-          profile: j.profile,
-          principalId: j.principalId,
-          project: projects.nameOf(j.projectId),
-        };
-      }
-    }
-    const q = parseInput(z.object({ project: projectParam }), req.query);
-    const p = ctx.project(q.project);
-    const lk = projects.anyClient(p.id);
-    const live = lk ? budgetPayload(lk) : null;
-    return {
-      project: p,
-      writers,
-      locks,
-      controls: engine.queries.controls(),
-      jobs: redactDeep(jobs),
-      writesPerMinute: live?.writesPerMinute ?? 0,
-      writeMinuteLimit: live?.snapshot.tiers['write-min'].limit ?? null,
-      writeSpacingMs: live?.snapshot.writeSpacingMs ?? 0,
-    };
-  });
-
-  api.put('/writers/max', (req) => {
-    const b = parseInput(
-      z.object({ value: z.number().int(), confirm: z.literal(true).optional() }),
-      req.body,
-    );
-    return { controls: actions.setWritersMax(b.value) };
-  });
-  // The brakes and their release: ADR 0081, none asks for a fresh code (ADR 0062 had asked one of the releases).
-  api.post('/writes/pause', () => ({ controls: actions.pauseWrites() }));
-  api.post('/writes/resume', () => ({ controls: actions.resumeWrites() }));
-  api.post('/writes/drain', () => ({ controls: actions.drain() }));
-  api.post('/writes/undrain', () => ({ controls: actions.undrain() }));
+  // W7a.5 (ADR 0145): the writer pool, the locks and the writes brakes (pause, resume, drain) went with the job engine.
 };

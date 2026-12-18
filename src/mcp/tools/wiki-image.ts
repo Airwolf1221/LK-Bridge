@@ -18,12 +18,12 @@
  *   script for the binary endpoint whose upload id `import` then takes. Either may be one image or a ZIP of images.
  *
  * Paged (a few images a call). Each image is returned as MCP image content after the JSON, scaled for the model (its
- * longest side at most 1,568 px, never enlarged; src/art/view/derive.ts), from the stored file, which is never altered.
+ * longest side at most 1,568 px, never enlarged; src/wiki/images/derive.ts), from the stored file, which is never altered.
  */
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import * as z from 'zod';
-import { deriveInline, fitWithin, MAX_EDGE } from '../../art/view/derive.js';
+import { deriveInline, fitWithin, MAX_EDGE } from '../../wiki/images/derive.js';
 import { relativePathOf } from '../../wiki/images/store.js';
 import {
   AUTHORITY_WORDS,

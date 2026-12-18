@@ -8,8 +8,8 @@
  * Only applied (and verified) revisions are listed: a draft or an abandoned revision changed nothing.
  */
 import { createHash } from 'node:crypto';
-import { textChange, type TextChange } from '../jobs/text-change.js';
-import { markdownDiff, type MarkdownDiff } from '../pages/diff.js';
+import { textChange, type TextChange } from './text-change.js';
+import { markdownDiff, type MarkdownDiff } from './markdown-diff.js';
 import { quietly } from './events.js';
 import { REVERTED_BY_SQL, type ApplyResult, type RevisionRow } from './revisions.js';
 import type { WikiService } from './service.js';

@@ -1,12 +1,8 @@
 import type { FastifyReply } from 'fastify';
-import { JobsError } from '../jobs/index.js';
 import { MaintenanceError } from '../maintenance/scheduler.js';
 import { PolicyError } from '../policy/index.js';
-import { AssetError } from '../assets/index.js';
-import { TreeError } from '../tree/index.js';
 import { ProjectChangeError } from '../projects/registry.js';
 import { SecretStoreError } from '../secrets/store.js';
-import { RegistryError } from '../registry/index.js';
 
 /** An error with an HTTP status, for admin routes. The body is always `{ error: { code, message } }`. */
 export class AdminHttpError extends Error {
@@ -29,25 +25,6 @@ const POLICY_STATUS: Readonly<Record<string, number>> = {
   PROFILE_IN_USE: 409,
   CONNECTION_NOT_FOUND: 404,
   CONNECTION_ACTIVE: 409,
-  PROPOSAL_NOT_FOUND: 404,
-  INVALID_TRANSITION: 409,
-  PROPOSAL_EXPIRED: 409,
-  BRIDGE_READ_ONLY: 409,
-  WRITES_PAUSED: 409,
-  DRAINING: 409,
-  NO_ENGINE: 503,
-  REREAD_FAILED: 502,
-  CANONICAL_APPROVAL_REQUIRED: 409,
-  NOT_CANONICAL: 409,
-  // v3 F3d (ADR 0058): selective approval and "propose these again".
-  NOT_ITEMIZED: 409,
-  UNKNOWN_ITEMS: 400,
-  SELECTION_NOT_CLOSED: 409,
-  NOTHING_SELECTED: 400,
-  NOTHING_LEFT_OUT: 409,
-  ALREADY_REPROPOSED: 409,
-  REPROPOSE_FAILED: 409,
-  APPROVAL_HOOK_REFUSED: 409,
 };
 
 // Chunk 6: maintenance and mapping errors.
@@ -64,13 +41,6 @@ const MAINTENANCE_STATUS: Readonly<Record<string, number>> = {
 };
 
 // v2 A2: repository tree errors are all "not now" conflicts.
-const TREE_STATUS: Readonly<Record<string, number>> = {
-  NOT_CONFIGURED: 409,
-  PASS_RUNNING: 409,
-  NOTHING_TO_CONFIRM: 409,
-  NOTHING_TO_CANCEL: 409,
-};
-
 // OPS2: managing projects and their keys.
 const PROJECT_CHANGE_STATUS: Readonly<Record<string, number>> = {
   INVALID_NAME: 400,
@@ -90,28 +60,7 @@ const PROJECT_CHANGE_STATUS: Readonly<Record<string, number>> = {
 
 // v2 A3: the type registry, taxonomy, resolver and planners. Refusals of a lookup or a plan are 409 (the request
 // was understood; the repository does not allow an answer), with every detail (candidates, available labels).
-const REGISTRY_STATUS: Readonly<Record<string, number>> = {
-  NOT_OWNER: 403,
-  INVALID_INPUT: 400,
-  NOT_FOUND: 404,
-  TEMPLATES_UNREADABLE: 502,
-};
-
 // v2 A4: asset tree errors are all "not now" conflicts.
-const ASSET_STATUS: Readonly<Record<string, number>> = {
-  PASS_RUNNING: 409,
-  NOTHING_TO_CONFIRM: 409,
-  NOTHING_TO_CANCEL: 409,
-};
-
-const JOBS_STATUS: Readonly<Record<string, number>> = {
-  JOB_NOT_FOUND: 404,
-  INVALID_CONTROL: 409,
-  INVALID_PARAMS: 400,
-  READ_ONLY: 409,
-  DRAINING: 409,
-};
-
 /** The status and body for anything a route throws. Unknown errors are a generic 500: no message, no stack. */
 export function describeError(err: unknown): { status: number; body: { error: Record<string, unknown> } } {
   if (err instanceof AdminHttpError) {
@@ -137,30 +86,9 @@ export function describeError(err: unknown): { status: number; body: { error: Re
       },
     };
   }
-  if (err instanceof TreeError) {
-    return {
-      status: TREE_STATUS[err.code] ?? 409,
-      body: { error: { code: err.code, message: err.message } },
-    };
-  }
-  if (err instanceof RegistryError) {
-    return { status: REGISTRY_STATUS[err.code] ?? 409, body: { error: err.toJSON() } };
-  }
-  if (err instanceof AssetError) {
-    return {
-      status: ASSET_STATUS[err.code] ?? 409,
-      body: { error: { code: err.code, message: err.message } },
-    };
-  }
   if (err instanceof MaintenanceError) {
     return {
       status: MAINTENANCE_STATUS[err.code] ?? 400,
-      body: { error: { code: err.code, message: err.message } },
-    };
-  }
-  if (err instanceof JobsError) {
-    return {
-      status: JOBS_STATUS[err.code] ?? 400,
       body: { error: { code: err.code, message: err.message } },
     };
   }

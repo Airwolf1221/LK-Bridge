@@ -16,15 +16,15 @@ import { baseRoutes, installApi, navLink, renderApp, useDom } from './helpers';
 
 useDom();
 
-/** The owner's layout, as specified. W7a.2 (ADR 0145): the LegendKeeper-era pages went with their areas. */
+/**
+ * The owner's layout, as specified. W7a.2 (ADR 0145): the LegendKeeper-era pages went with their areas; W7a.5: the
+ * engine's pages (Jobs, Errors, Journal, Concurrent Writers, Proposals) with the engine, and the LegendKeeper group.
+ */
 const EXPECTED: [string, string[]][] = [
   ['Access & Account', ['Account', 'Clients & Access']],
   ['Backups & Recovery', ['Off-site copy']],
-  // W4f (ADR 0135): Proposals, under the frozen LegendKeeper pages (until W7a.5).
-  ['LegendKeeper', ['Proposals']],
-  ['Limits', ['Concurrent Writers', 'Request Budgets']],
-  // W4f: Jobs are watched here.
-  ['Monitoring', ['Audit log', 'Errors', 'Jobs', 'Journal', 'Tool calls']],
+  ['Limits', ['Request Budgets']],
+  ['Monitoring', ['Audit log', 'Tool calls']],
   ['Setup', ['Maintenance Jobs', 'Projects', 'Settings']],
 ];
 
@@ -77,12 +77,6 @@ describe('the sidebar', () => {
     expect(within(main()).getByRole('link', { name: /^Wiki Questions/ })).toHaveTextContent('3');
     await waitFor(() => expect(within(main()).getByLabelText('2 open')).toBeInTheDocument());
     expect(within(main()).getByRole('link', { name: /^Feedback/ })).toHaveTextContent('2');
-    // Proposals keeps its pending count, in the LegendKeeper group (closed here: the group shows the sum).
-    await waitFor(() =>
-      expect(
-        within(group('LegendKeeper')).getByLabelText(/^\d+ pending in LegendKeeper$/),
-      ).toBeInTheDocument(),
-    );
     expect(api.find('GET', '/wiki/questions')[0]!.query).toContain('state=open');
   });
 
@@ -99,7 +93,6 @@ describe('the sidebar', () => {
       'Access & Account',
       'Automation',
       'Backups & Recovery',
-      'LegendKeeper',
       'Limits',
       'Monitoring',
       'Setup',
@@ -110,14 +103,7 @@ describe('the sidebar', () => {
       'Projects',
       'Settings',
     ]);
-    expect(groups.find(([g]) => g === 'Monitoring')![1]).toEqual([
-      'Audit log',
-      'Errors',
-      'Jobs',
-      'Journal',
-      'Tool calls',
-      'Zebra',
-    ]);
+    expect(groups.find(([g]) => g === 'Monitoring')![1]).toEqual(['Audit log', 'Tool calls', 'Zebra']);
     // The table itself is in any order: shuffling it changes nothing.
     expect(groupNav([...NAV].reverse())).toEqual(groupNav(NAV));
   });
@@ -130,10 +116,10 @@ describe('the sidebar', () => {
       'aria-current',
       'page',
     );
-    expect(within(main()).queryByRole('link', { name: 'Errors' })).toBeNull(); // closed groups hide their links
+    expect(within(main()).queryByRole('link', { name: 'Tool calls' })).toBeNull(); // closed groups hide their links
   });
 
-  it.each([['/jobs/abc/steps', 'Monitoring', 'Jobs']])(
+  it.each([['/maintenance/abc/runs', 'Setup', 'Maintenance Jobs']])(
     'opens the current page’s group for a sub-path (%s)',
     (path, name, label) => {
       renderSidebar(path);
@@ -142,13 +128,16 @@ describe('the sidebar', () => {
     },
   );
 
-  it('marks a page as current on a sub-path (/jobs/abc), with its group open', async () => {
-    installApi({ ...baseRoutes(), 'GET /jobs/abc': { status: 404, body: { error: { code: 'NOT_FOUND' } } } });
-    renderApp('/ui/jobs/abc');
+  it('marks a page as current on a sub-path (/maintenance/abc), with its group open', async () => {
+    installApi({ ...baseRoutes() });
+    renderApp('/ui/maintenance/abc');
     await screen.findByRole('navigation', { name: 'Main' });
-    expect(within(main()).getByRole('link', { name: 'Jobs' })).toHaveAttribute('aria-current', 'page');
+    expect(within(main()).getByRole('link', { name: 'Maintenance Jobs' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
     for (const [name] of EXPECTED)
-      expect(group(name)).toHaveAttribute('aria-expanded', name === 'Monitoring' ? 'true' : 'false');
+      expect(group(name)).toHaveAttribute('aria-expanded', name === 'Setup' ? 'true' : 'false');
   });
 
   it('opens a page’s group when the owner goes to it', async () => {
@@ -156,9 +145,9 @@ describe('the sidebar', () => {
     installApi({ ...baseRoutes() });
     renderApp('/ui');
     await screen.findByRole('navigation', { name: 'Main' });
-    await user.click(await navLink(user, 'Errors'));
+    await user.click(await navLink(user, 'Tool calls'));
     expect(group('Monitoring')).toHaveAttribute('aria-expanded', 'true');
-    expect(within(main()).getByRole('link', { name: 'Errors' })).toHaveAttribute('aria-current', 'page');
+    expect(within(main()).getByRole('link', { name: 'Tool calls' })).toHaveAttribute('aria-current', 'page');
   });
 
   it('remembers the owner’s open and closed choices in this browser', async () => {
@@ -185,7 +174,7 @@ describe('the sidebar', () => {
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(boom);
     try {
       const user = userEvent.setup();
-      renderSidebar('/errors');
+      renderSidebar('/tool-calls');
       expect(group('Monitoring')).toHaveAttribute('aria-expanded', 'true');
       await user.click(group('Setup'));
       expect(group('Setup')).toHaveAttribute('aria-expanded', 'true');
@@ -203,14 +192,14 @@ describe('the sidebar', () => {
 
   it('a closed group shows the sum of its pages’ badges; open, the badge is on the pages', async () => {
     const user = userEvent.setup();
-    renderSidebar('/', NAV, { '/errors': 3, '/journal': 2, '/review': 4 });
+    renderSidebar('/', NAV, { '/audit': 3, '/tool-calls': 2, '/review': 4 });
     const monitoring = group('Monitoring');
     expect(within(monitoring).getByLabelText('5 pending in Monitoring')).toHaveTextContent('5');
     expect(within(group('Setup')).queryByText(/\d/)).toBeNull();
     expect(within(main()).getByRole('link', { name: /^Review/ })).toHaveTextContent('4');
     await user.click(monitoring);
     expect(within(monitoring).queryByLabelText(/pending/)).toBeNull();
-    expect(within(main()).getByRole('link', { name: /^Errors/ })).toHaveTextContent('3');
+    expect(within(main()).getByRole('link', { name: /^Audit log/ })).toHaveTextContent('3');
   });
 
   it('works by keyboard: Enter and Space toggle, aria-expanded and aria-controls follow, Tab goes in visual order', async () => {

@@ -6,8 +6,6 @@ import {
   type MaintenanceJobDef,
 } from '../../src/maintenance/index.js';
 import { defaultMaintenanceSettings } from '../../src/config/index.js';
-import { settle } from '../jobs/helpers.js';
-import { ALL_PROJECTS } from '../../src/projects/index.js';
 import { PROJECT, maintenanceRig, sampleCount, type MaintenanceRig } from './helpers.js';
 
 let m: MaintenanceRig | undefined;
@@ -52,15 +50,11 @@ describe('the registry', () => {
     const jobs = m.maintenance.scheduler.list();
     expect(jobs.map((j) => j.id)).toEqual([
       'budget-sampler',
-      'journal-prune',
-      'proposal-expiry',
-      'proposal-prune',
       'connection-removal',
       'sqlite-optimise',
       // W7a.2 (ADR 0145): the LegendKeeper jobs (templates, tree, block ids, automation, assets, links, chronology,
-      // audits, full snapshots) went with their areas.
-      'snapshot-prune',
-      'snapshot-verify',
+      // audits, full snapshots) went with their areas; W7a.5: the journal prune, the proposals' expiry and prune, and
+      // the snapshot prune and check, with the engine and the snapshot writer.
       'database-prune',
     ]);
     const now = m.rig.h.clock.now();
@@ -72,19 +66,26 @@ describe('the registry', () => {
       lastRun: null,
       nextRunAt: now + 10_000,
     });
-    expect(view('journal-prune')).toMatchObject({ scheduleText: 'Daily at 03:30 (London time)' });
-    expect(view('journal-prune').nextRunAt).toBe(nextDailyRun(now, '03:30'));
-    expect(view('proposal-expiry').scheduleText).toBe('Every 5 minutes');
-    // v1.0.1: daily, at a different time from journal-prune.
-    expect(view('proposal-prune')).toMatchObject({
+    expect(view('connection-removal')).toMatchObject({ scheduleText: 'Daily at 04:00 (London time)' });
+    expect(view('connection-removal').nextRunAt).toBe(nextDailyRun(now, '04:00'));
+    // Daily, at a different time from the connection removal.
+    expect(view('database-prune')).toMatchObject({
       implemented: true,
       enabled: true,
-      scheduleText: 'Daily at 03:45 (London time)',
+      scheduleText: 'Daily at 03:50 (London time)',
     });
-    expect(view('proposal-prune').nextRunAt).toBe(nextDailyRun(now, '03:45'));
+    expect(view('database-prune').nextRunAt).toBe(nextDailyRun(now, '03:50'));
     expect(view('sqlite-optimise').scheduleText).toBe('Weekly');
     // W7a.2 (ADR 0145): the per-project LegendKeeper jobs (tree, assets, block ids, audits and the rest) went.
-    for (const id of ['tree-sweep', 'asset-refresh', 'assign-block-ids-sweep', 'audit-run'])
+    for (const id of [
+      'tree-sweep',
+      'asset-refresh',
+      'assign-block-ids-sweep',
+      'audit-run',
+      'journal-prune',
+      'proposal-expiry',
+      'snapshot-prune',
+    ])
       expect(() => view(id), id).toThrow(/No maintenance job/);
   });
 });
@@ -147,20 +148,21 @@ describe('daily times across the British clocks change', () => {
     expect((nextDailyRun(third, '03:30') - third) / H).toBe(25);
   });
 
-  it('the scheduler fires journal-prune at 03:30 local time on either side of each change', async () => {
-    m = await maintenanceRig();
+  it('the scheduler fires a daily 03:30 job at 03:30 local time on either side of each change', async () => {
+    // W7a.5 (ADR 0145): journal-prune, the daily 03:30 job this followed, went with the job engine; a probe stands in.
+    const daily = probe({ id: 'daily', scope: 'bridge', defaultSchedule: { kind: 'daily', time: '03:30' } });
+    m = await maintenanceRig({ extraJobs: [daily.def] });
     const clock = m.rig.h.clock;
     const c = m.maintenance.commands;
     const sched = m.maintenance.scheduler;
-    // Only journal-prune is examined, so every other job is off: the clock walks almost a year, and with the rest on it
-    // ran thousands of snapshots, sweeps and checks against the mock (about 38 s alone; over 60 s on a loaded CI runner).
-    for (const j of sched.list()) if (j.id !== 'journal-prune' && j.enabled) c.disable('owner', j.id);
-    const lastRunAt = () => sched.history('journal-prune')[0]!.startedAt;
+    // Only the probe is examined, so every other job is off: the clock walks almost a year.
+    for (const j of sched.list()) if (j.id !== 'daily' && j.enabled) c.disable('owner', j.id);
+    const lastRunAt = () => sched.history('daily')[0]!.startedAt;
 
     // Spring forward: Sunday 28 March 2027.
     await clock.advanceTo(Date.UTC(2027, 2, 27, 4, 0, 0));
     expect(lastRunAt()).toBe(Date.UTC(2027, 2, 27, 3, 30)); // Saturday 03:30 GMT
-    expect(sched.get('journal-prune').nextRunAt).toBe(Date.UTC(2027, 2, 28, 2, 30)); // Sunday 03:30 BST
+    expect(sched.get('daily').nextRunAt).toBe(Date.UTC(2027, 2, 28, 2, 30)); // Sunday 03:30 BST
     await clock.advanceTo(Date.UTC(2027, 2, 28, 2, 29, 59));
     expect(lastRunAt()).toBe(Date.UTC(2027, 2, 27, 3, 30));
     await clock.advanceTo(Date.UTC(2027, 2, 28, 2, 30, 0));
@@ -170,15 +172,13 @@ describe('daily times across the British clocks change', () => {
     // Autumn back: Sunday 31 October 2027.
     await clock.advanceTo(Date.UTC(2027, 9, 30, 4, 0, 0));
     expect(lastRunAt()).toBe(Date.UTC(2027, 9, 30, 2, 30)); // Saturday 03:30 BST
-    expect(sched.get('journal-prune').nextRunAt).toBe(Date.UTC(2027, 9, 31, 3, 30)); // Sunday 03:30 GMT
+    expect(sched.get('daily').nextRunAt).toBe(Date.UTC(2027, 9, 31, 3, 30)); // Sunday 03:30 GMT
     await clock.advanceTo(Date.UTC(2027, 9, 31, 3, 30, 0));
     expect(lastRunAt()).toBe(Date.UTC(2027, 9, 31, 3, 30));
     expect((Date.UTC(2027, 9, 31, 3, 30) - Date.UTC(2027, 9, 30, 2, 30)) / H).toBe(25);
     // Exactly one run per day through both changes.
-    const days = new Set(
-      sched.history('journal-prune').map((r) => new Date(r.startedAt).toISOString().slice(0, 10)),
-    );
-    expect(days.size).toBe(sched.history('journal-prune').length);
+    const days = new Set(sched.history('daily').map((r) => new Date(r.startedAt).toISOString().slice(0, 10)));
+    expect(days.size).toBe(sched.history('daily').length);
   }, 60_000);
 });
 
@@ -187,7 +187,7 @@ describe('persistence across a restart', () => {
     m = await maintenanceRig();
     const clock = m.rig.h.clock;
     m.maintenance.commands.disable('owner', 'sqlite-optimise');
-    m.maintenance.commands.setSchedule('owner', 'proposal-expiry', { kind: 'daily', time: '04:15' });
+    m.maintenance.commands.setSchedule('owner', 'database-prune', { kind: 'daily', time: '04:15' });
     await clock.advance(10_000);
     const last = view('budget-sampler').lastRun;
     expect(last).not.toBeNull();
@@ -196,7 +196,7 @@ describe('persistence across a restart', () => {
     m.rig.restart();
     m.mount();
     expect(view('sqlite-optimise')).toMatchObject({ enabled: false, nextRunAt: null });
-    expect(view('proposal-expiry')).toMatchObject({
+    expect(view('database-prune')).toMatchObject({
       scheduleText: 'Daily at 04:15 (London time)',
       scheduleOverridden: true,
     });
@@ -210,14 +210,14 @@ describe('persistence across a restart', () => {
     expect(history('budget-sampler')).toHaveLength(2);
     await m.maintenance.stop();
     m.rig.restart();
-    await clock.advance(3 * D); // three days down: 25,920 sampler slots and three journal-prune slots missed
+    await clock.advance(3 * D); // three days down: 25,920 sampler slots and three connection-removal slots missed
     m.mount();
     await clock.advance(0);
     const runs = history('budget-sampler');
     expect(runs).toHaveLength(3); // 2 before + exactly 1 catch-up
     expect(runs[0]).toMatchObject({ trigger: 'catch-up', outcome: 'succeeded' });
-    expect(history('journal-prune')).toHaveLength(1);
-    expect(history('journal-prune')[0]).toMatchObject({ trigger: 'catch-up' });
+    expect(history('connection-removal')).toHaveLength(1);
+    expect(history('connection-removal')[0]).toMatchObject({ trigger: 'catch-up' });
     expect(history('sqlite-optimise')).toHaveLength(0); // weekly, not yet overdue
     // The schedule carries on from now, not from the missed slots.
     expect(view('budget-sampler').nextRunAt).toBe(clock.now() + 10_000);
@@ -250,42 +250,7 @@ describe('persistence across a restart', () => {
   });
 });
 
-describe('priority and the engine', () => {
-  it('a job that writes does so through the engine at P3 as the system principal, with an origin naming it', async () => {
-    const write = probe({
-      id: 'writer',
-      name: 'Writer',
-      writes: true,
-      usesLk: true,
-      run: async (ctx) => {
-        const r = await ctx.run('updateResource', {
-          path: { resourceId: 'raaaaaaa' },
-          body: { name: 'Renamed' },
-        });
-        return { summary: `wrote (${r.status})`, changed: true };
-      },
-    });
-    m = await maintenanceRig({ extraJobs: [write.def], rig: {} });
-    m.rig.h.model.seedResource('raaaaaaa');
-    const sched = m.maintenance.scheduler;
-    const { done } = sched.runNow('writer');
-    const out = await settle(m.rig.h, m.rig.e, done);
-    expect(out.error).toBeUndefined();
-    expect(history('writer')[0]).toMatchObject({ outcome: 'succeeded' });
-    expect(m.rig.h.model.count('updateResource')).toBe(1);
-    const all = m.rig.e.engine.queries.listJobs(PROJECT, {});
-    const update = all.find(
-      (j) => j.title === 'Maintenance: Writer' && j.priority === 'P3' && j.origin.tool === 'writer',
-    );
-    expect(update).toBeDefined();
-    expect(update).toMatchObject({
-      priority: 'P3',
-      principalId: 'system',
-      profile: 'system',
-      origin: { kind: 'maintenance', tool: 'writer', client: 'maintenance' },
-    });
-  });
-
+describe('priority', () => {
   it('a job that calls LegendKeeper waits while P1 or P2 work is queued, then runs once it clears', async () => {
     const calls: number[] = [];
     const lkJob = probe({ id: 'lkjob', usesLk: true, run: () => (calls.push(1), { summary: 'ok' }) });
@@ -302,7 +267,6 @@ describe('priority and the engine', () => {
     } as never;
     const sched = new MaintenanceScheduler({
       db: m.rig.db,
-      engine: m.rig.e.engine,
       projects,
       clock: m.rig.h.clock,
       settings: defaultMaintenanceSettings({ deferMs: 15_000 }),
@@ -327,77 +291,17 @@ describe('priority and the engine', () => {
   });
 });
 
-describe('read-only mode and paused writes', () => {
-  const writer = () =>
-    probe({
-      id: 'writer',
-      name: 'Writer',
-      writes: true,
-      usesLk: true,
-      defaultSchedule: { kind: 'interval', everySeconds: 60 },
-    });
-
-  it('skip a job that writes, and record the skip with its reason; resume afterwards', async () => {
-    const w = writer();
-    m = await maintenanceRig({ extraJobs: [w.def] });
-    const clock = m.rig.h.clock;
-    m.rig.e.engine.controls.setReadOnly(true, 'owner');
-    await clock.advance(60_000);
-    expect(w.calls).toHaveLength(0);
-    expect(history('writer')[0]).toMatchObject({
-      outcome: 'skipped',
-      detail: 'Skipped: read-only mode is on.',
-    });
-    expect(view('writer').lastRun).toMatchObject({ outcome: 'skipped' });
-    expect(view('writer').nextRunAt).toBe(clock.now() + 60_000); // rescheduled, no backlog
-
-    m.rig.e.engine.controls.setReadOnly(false, 'owner');
-    m.rig.e.engine.controls.pauseWrites('owner');
-    await clock.advance(60_000);
-    expect(history('writer')[0]).toMatchObject({ outcome: 'skipped', detail: 'Skipped: writes are paused.' });
-    expect(w.calls).toHaveLength(0);
-
-    m.rig.e.engine.controls.resumeWrites('owner');
-    await clock.advance(60_000);
-    expect(w.calls).toHaveLength(1);
-    expect(history('writer')[0]).toMatchObject({ outcome: 'succeeded' });
-  });
-
-  it('skip a manual run too', async () => {
-    const w = writer();
-    m = await maintenanceRig({ extraJobs: [w.def] });
-    m.rig.e.engine.controls.pauseWrites('owner');
-    const { done } = m.maintenance.scheduler.runNow('writer');
-    expect(await done).toMatchObject({ outcome: 'skipped' });
-    expect(w.calls).toHaveLength(0);
-  });
-
-  it('do not stop jobs that write nothing to LegendKeeper (they only touch the bridge’s own database)', async () => {
-    m = await maintenanceRig();
-    m.rig.e.engine.controls.setReadOnly(true, 'owner');
-    m.rig.e.engine.controls.pauseWrites('owner');
-    await m.rig.h.clock.advance(10_000);
-    expect(history('budget-sampler')[0]).toMatchObject({ outcome: 'succeeded' });
-    expect(sampleCount(m.rig)).toBe(1);
-  });
-});
-
 describe('run now', () => {
-  it('runs at once, is audited and evented, and records a job that the Jobs page can show', async () => {
+  it('runs at once, is audited and evented', async () => {
     m = await maintenanceRig();
     const seen: string[] = [];
-    m.rig.e.engine.events.on('policy', (e) => seen.push(`${e.actor}:${e.action}:${e.target}`));
+    m.rig.policy.store.onPolicyEvent((e) => seen.push(`${e.actor}:${e.action}:${e.target}`));
     const { job, done } = m.maintenance.commands.runNow('owner', 'sqlite-optimise');
     expect(job.running).toBe(true);
     const run = (await done)!;
     expect(run).toMatchObject({ outcome: 'succeeded', trigger: 'manual' });
     // v2 A1: SQLite upkeep is bridge-wide: its run is in the history (project `*`), not a job of any project.
     expect(run).toMatchObject({ projectId: '*', jobId: null });
-    expect(
-      m.rig.e.engine.queries
-        .listJobs(ALL_PROJECTS, { limit: 500 })
-        .filter((j) => j.origin.tool === 'sqlite-optimise'),
-    ).toEqual([]);
     expect(view('sqlite-optimise').lastRun).toMatchObject({ outcome: 'succeeded', jobId: null });
     expect(seen).toContain('owner:maintenance.run_now:sqlite-optimise');
     expect(m.rig.policy.commands.listAudit('owner').map((a) => a.action)).toContain('maintenance.run_now');
@@ -423,7 +327,7 @@ describe('run now', () => {
     const { done } = m.maintenance.scheduler.runNow('probe');
     const run = (await done)!;
     expect(run).toMatchObject({ outcome: 'failed', detail: 'disk on fire' });
-    expect(m.rig.e.engine.queries.getJob(PROJECT, run.jobId!)).toMatchObject({ status: 'failed' });
+    expect(run.jobId).toBeNull(); // W7a.5 (ADR 0145): no engine job records it any more
     await m.rig.h.clock.advance(60_000);
     expect(history('probe').length).toBeGreaterThanOrEqual(2); // still scheduled
   });
@@ -505,7 +409,7 @@ describe('enable and disable', () => {
     m = await maintenanceRig({ settings: { enabled: false } });
     await m.rig.h.clock.advance(60_000);
     expect(history('budget-sampler')).toHaveLength(0);
-    expect(m.maintenance.scheduler.list()).toHaveLength(9); // W7a.2 (ADR 0145): the LegendKeeper jobs went
+    expect(m.maintenance.scheduler.list()).toHaveLength(4); // ADR 0145: the LegendKeeper jobs (W7a.2), the engine's (W7a.5)
   });
 });
 

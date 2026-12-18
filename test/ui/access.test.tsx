@@ -211,20 +211,6 @@ describe('settings ask for confirmation', () => {
     'GET /audit': { entries: [] },
   });
 
-  it('changes read-only mode only after the owner confirms, and sends confirm: true', async () => {
-    const api = installApi({ ...routes(), 'PUT /settings/read-only': { settings: settings() } });
-    const user = userEvent.setup();
-    renderApp('/ui/settings');
-    const card = await screen.findByRole('region', { name: 'Read-only mode' });
-    await user.click(within(card).getByLabelText('On: refuse every write'));
-    await user.click(within(card).getByRole('button', { name: 'Save' }));
-    expect(screen.getByRole('alertdialog')).toHaveTextContent('Every write will be refused straight away.');
-    expect(api.find('PUT', '/settings/read-only')).toHaveLength(0);
-    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(api.find('PUT', '/settings/read-only')).toHaveLength(1));
-    expect(api.find('PUT', '/settings/read-only')[0]!.body).toEqual({ value: true, confirm: true });
-  });
-
   it('sends nothing when the owner cancels (v3 F8: a registry setting’s edit)', async () => {
     const api = installApi(routes());
     const user = userEvent.setup();

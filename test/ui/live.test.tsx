@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return -- parsed JSON replies and mock data in tests */
-import { act, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { act, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { apiConfig, signInUrl } from '../../ui/src/api';
 import {
@@ -12,7 +11,6 @@ import {
   budgetEvent,
   controls,
   installApi,
-  job,
   lastSource,
   openStream,
   renderApp,
@@ -21,128 +19,6 @@ import {
 } from './helpers';
 
 useDom();
-
-/** The first `hello` makes the pages reload once; wait for that to land so it cannot overwrite what a test pushes. */
-async function settled(
-  api: { find: (m: string, p: string) => unknown[] },
-  path: string,
-  n = 2,
-): Promise<void> {
-  await waitFor(() => expect(api.find('GET', path).length).toBeGreaterThanOrEqual(n));
-  await act(async () => {
-    await new Promise((r) => setTimeout(r, 30));
-  });
-}
-
-const jobsRoutes = (jobs: unknown[]) => ({
-  ...baseRoutes(),
-  'GET /jobs': { jobs, hasMore: false },
-});
-
-describe('a job’s progress updates live from the stream', () => {
-  it('moves the progress bar and the current step without asking the API again', async () => {
-    const api = installApi(jobsRoutes([job()]));
-    renderApp('/ui/jobs');
-    const row = await screen.findByRole('row', { name: /Rewrite the Kingdom page/ });
-    expect(within(row).getByText('2 / 10 steps')).toBeInTheDocument();
-    const stream = await openStream();
-    await settled(api, '/jobs');
-    const before = api.find('GET', '/jobs').length;
-
-    act(() =>
-      stream.emit('job', {
-        type: 'updated',
-        job: job({ progress: { stepsDone: 7, stepsTotal: 10, stepsFailed: 0 }, currentStep: 8 }),
-      }),
-    );
-    expect(
-      within(await screen.findByRole('row', { name: /Rewrite the Kingdom page/ })).getByText('7 / 10 steps'),
-    ).toBeInTheDocument();
-    expect(screen.getByText('Step 8')).toBeInTheDocument();
-    const bar = screen.getByRole('img', { name: '70 per cent complete' });
-    expect(bar).toBeInTheDocument();
-    expect(api.find('GET', '/jobs').length).toBe(before); // no extra request: it came from the stream
-  });
-
-  it('adds a new job at the top, and moves a finished job out of the active list', async () => {
-    const api = installApi(jobsRoutes([job()]));
-    renderApp('/ui/jobs');
-    await screen.findByRole('row', { name: /Rewrite the Kingdom page/ });
-    const stream = await openStream();
-    await settled(api, '/jobs');
-    act(() =>
-      stream.emit('job', {
-        type: 'created',
-        job: job({
-          id: 'job_new',
-          title: 'Brand new job',
-          status: 'queued',
-          progress: { stepsDone: 0, stepsTotal: 3, stepsFailed: 0 },
-          currentStep: null,
-        }),
-      }),
-    );
-    const rows = await screen.findAllByRole('row');
-    expect(rows[1]).toHaveTextContent('Brand new job');
-    expect(rows[1]).toHaveTextContent('Queued');
-
-    act(() =>
-      stream.emit('job', {
-        type: 'updated',
-        job: job({
-          id: 'job_new',
-          title: 'Brand new job',
-          status: 'succeeded',
-          progress: { stepsDone: 3, stepsTotal: 3, stepsFailed: 0 },
-        }),
-      }),
-    );
-    await waitFor(() => expect(screen.queryByRole('row', { name: /Brand new job/ })).toBeNull());
-    expect(screen.getByRole('row', { name: /Rewrite the Kingdom page/ })).toBeInTheDocument();
-  });
-
-  it('respects the filters when a job event arrives', async () => {
-    const api = installApi(jobsRoutes([]));
-    renderApp('/ui/jobs?origin=ui');
-    await screen.findByText('Nothing is running or waiting.');
-    const stream = await openStream();
-    await settled(api, '/jobs');
-    act(() =>
-      stream.emit('job', {
-        type: 'created',
-        job: job({ id: 'mcp_job', title: 'From an agent', origin: { kind: 'mcp' } }),
-      }),
-    );
-    act(() =>
-      stream.emit('job', {
-        type: 'created',
-        job: job({ id: 'ui_job', title: 'From the dashboard', origin: { kind: 'ui' } }),
-      }),
-    );
-    expect(await screen.findByRole('row', { name: /From the dashboard/ })).toBeInTheDocument();
-    expect(screen.queryByRole('row', { name: /From an agent/ })).toBeNull();
-  });
-
-  it('updates the job detail page as the job runs', async () => {
-    const api = installApi({
-      ...baseRoutes(),
-      'GET /jobs/job_1': { job: { ...job(), steps: [], artifacts: [] } },
-    });
-    renderApp('/ui/jobs/job_1');
-    await screen.findByRole('heading', { level: 1, name: 'Rewrite the Kingdom page' });
-    expect(screen.getByText('2 / 10 steps')).toBeInTheDocument();
-    const stream = await openStream();
-    await settled(api, '/jobs/job_1');
-    act(() =>
-      stream.emit('job', {
-        type: 'updated',
-        job: job({ status: 'succeeded', progress: { stepsDone: 10, stepsTotal: 10, stepsFailed: 0 } }),
-      }),
-    );
-    expect(await screen.findByText('10 / 10 steps')).toBeInTheDocument();
-    expect(screen.getAllByText('Succeeded').length).toBeGreaterThan(0);
-  });
-});
 
 describe('the stream connection', () => {
   it('shows whether updates are live, and reloads after a resync but not after a resumed reconnect', async () => {
@@ -321,94 +197,5 @@ describe('budgets and writers update live', () => {
     );
     expect(screen.getByRole('region', { name: 'Writes per minute' })).toHaveTextContent('80% used');
     expect(api.find('GET', '/budgets').length).toBe(calls);
-  });
-
-  it('changes WRITERS_MAX without a restart: the PUT carries the CSRF token and the slots follow', async () => {
-    let max = 2;
-    const slots = () => Array.from({ length: max }, (_, i) => ({ slot: i + 1, state: 'idle' }));
-    const writers = () => ({
-      writers: { max, busy: 0, slots: slots(), waiting: [] },
-      locks: [],
-      controls: controls({ writersMax: max }),
-      jobs: {},
-      writesPerMinute: 0,
-      writeMinuteLimit: 120,
-      writeSpacingMs: 500,
-    });
-    const api = installApi({
-      ...baseRoutes(),
-      'GET /writers': writers,
-      'PUT /writers/max': (c: { body: unknown }) => {
-        max = (c.body as { value: number }).value;
-        return { controls: controls({ writersMax: max }) };
-      },
-    });
-    const user = userEvent.setup();
-    renderApp('/ui/writers');
-    await screen.findByText('Slots (0 of 2 busy)');
-    expect(document.querySelectorAll('[data-slot]')).toHaveLength(2);
-    await user.selectOptions(screen.getByLabelText('Writer slots'), '4');
-    await user.click(screen.getByRole('button', { name: 'Apply' }));
-    await waitFor(() => expect(api.find('PUT', '/writers/max')).toHaveLength(1));
-    const put = api.find('PUT', '/writers/max')[0]!;
-    expect(put.body).toEqual({ value: 4 });
-    expect(put.headers['x-csrf-token']).toBe('csrf-token-for-tests');
-    await waitFor(() => expect(document.querySelectorAll('[data-slot]')).toHaveLength(4));
-    expect(screen.getByText('Slots (0 of 4 busy)')).toBeInTheDocument();
-    expect(screen.getByText(/Writer slots set to 4\. In effect now\./)).toBeInTheDocument();
-  });
-
-  it('shows a busy slot as soon as the stream says writers changed, and the rate from budget events', async () => {
-    let busy = false;
-    const api = installApi({
-      ...baseRoutes(),
-      'GET /writers': () => ({
-        writers: {
-          max: 2,
-          busy: busy ? 1 : 0,
-          slots: [
-            busy
-              ? {
-                  slot: 1,
-                  state: 'busy',
-                  jobId: 'j',
-                  stepNo: 1,
-                  opId: 'updateResource',
-                  profile: 'Claude',
-                  since: Date.now(),
-                }
-              : { slot: 1, state: 'idle' },
-            { slot: 2, state: 'idle' },
-          ],
-          waiting: [],
-        },
-        locks: [],
-        controls: controls(),
-        jobs: { j: { title: 'A job', status: 'running', profile: 'Claude', principalId: 'p' } },
-        writesPerMinute: 0,
-        writeMinuteLimit: 120,
-        writeSpacingMs: 500,
-      }),
-    });
-    renderApp('/ui/writers');
-    await screen.findByText('Slots (0 of 2 busy)');
-    const stream = await openStream();
-    busy = true;
-    act(() => stream.emit('writers', { max: 2, busy: 1 }));
-    await waitFor(() => expect(screen.getByText('Slots (1 of 2 busy)')).toBeInTheDocument(), {
-      timeout: 2000,
-    });
-    // The rate is the selected project's (each project has its own governor), picked from the event by its id.
-    act(() =>
-      stream.emit(
-        'budget',
-        budgetEvent({
-          [OTHER_PROJECT_ID]: { snapshot: snapshot({ 'write-min': { used: 7 } }), writesPerMinute: 7 },
-          [PROJECT_ID]: { snapshot: snapshot({ 'write-min': { used: 61 } }), writesPerMinute: 61 },
-        }),
-      ),
-    );
-    await waitFor(() => expect(screen.getByTestId('writes-per-minute')).toHaveTextContent('61'));
-    expect(api.find('GET', '/writers').length).toBeGreaterThanOrEqual(2);
   });
 });

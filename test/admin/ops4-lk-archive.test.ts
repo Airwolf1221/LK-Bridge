@@ -65,8 +65,6 @@ async function tool(name: string, args: Record<string, unknown>, ctx: never) {
   return { body, text, isError: r.isError === true };
 }
 
-const errorOf = (json: unknown) => (json as Body).error;
-
 describe('the dashboard', () => {
   it('names the archive and the stopped nightly snapshot in the session', async () => {
     const s = (await stack.get('/api/admin/session')).json as Session;
@@ -77,32 +75,6 @@ describe('the dashboard', () => {
       ),
     );
     expect(s.lkHistory.snapshotNote).toMatch(/^The nightly full LegendKeeper snapshot has stopped \(OPS4\)/);
-  });
-
-  it('answers 410 LK_ARCHIVED, naming the file, for an archived job, its artefact, a journal entry and a proposal', async () => {
-    for (const [path, what] of [
-      ['/api/admin/jobs/job_old', 'Job job_old'],
-      ['/api/admin/jobs/job_old/artifacts/job_old_a0', 'Job job_old (with its artefacts)'],
-      ['/api/admin/journal/7', 'Journal entry 7'],
-      ['/api/admin/proposals/prop_old', 'Proposal prop_old'],
-    ] as const) {
-      const r = await stack.get(path);
-      expect(r.status, path).toBe(410);
-      expect(errorOf(r.json), path).toEqual({
-        code: 'LK_ARCHIVED',
-        message: archivedSentence(what),
-        file: FILE,
-      });
-    }
-    // What never was is still 404.
-    expect((await stack.get('/api/admin/jobs/job_never')).status).toBe(404);
-  });
-
-  // W7a.4 (ADR 0145): Resume of a stopped job went with the resume engine.
-  it('says so too on a job control, without a crash', async () => {
-    const cancel = await stack.post('/api/admin/jobs/job_old/cancel', {});
-    expect(cancel.status).toBe(404);
-    expect(errorOf(cancel.json).message).toBe(`No job job_old. ${archivedSentence('Job job_old')}`);
   });
 });
 

@@ -349,32 +349,4 @@ describe('managing keys on the Projects page', () => {
       await screen.findByText(/Now revoke the old key \(ending wxyz\) in LegendKeeper/),
     ).toBeInTheDocument();
   });
-
-  it('removal with work pending offers “pause and drain” instead', async () => {
-    const user = userEvent.setup();
-    const api = installApi({
-      ...baseRoutes(),
-      'GET /projects': {
-        ...projectsJson([
-          project({ pending: { jobs: 2, proposals: 1 }, keySource: 'store', keyHint: 'abcd' }),
-        ]),
-        canManageKeys: true,
-      },
-      'PUT /projects/baisheng/draining': {
-        project: project({ draining: true }),
-        pending: { jobs: 2, proposals: 1 },
-      },
-    });
-    renderApp('/ui/projects');
-    await screen.findByRole('heading', { level: 1, name: 'Projects' });
-    const tr = await waitFor(() => document.querySelector<HTMLElement>('tr[data-project="baisheng"]')!);
-    expect(tr).toHaveTextContent('Encrypted store · ends abcd');
-    await user.click(within(tr).getByRole('button', { name: 'Remove baisheng' }));
-    const dialog = await screen.findByRole('alertdialog', { name: 'Pause and drain baisheng first?' });
-    expect(dialog).toHaveTextContent('2 unfinished job(s) and 1 open proposal(s)');
-    await user.click(within(dialog).getByRole('button', { name: 'Pause and drain' }));
-    await waitFor(() => expect(api.find('PUT', '/projects/baisheng/draining')).toHaveLength(1));
-    expect(api.find('PUT', '/projects/baisheng/draining')[0]!.body).toEqual({ value: true });
-    expect(api.find('POST', '/projects/baisheng/remove')).toHaveLength(0);
-  });
 });

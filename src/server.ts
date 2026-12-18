@@ -314,7 +314,7 @@ export async function buildServer(
     });
   }
 
-  const policy = o.policy ?? createPolicy({ db: o.db, allowMemberAdmin: false });
+  const policy = o.policy ?? createPolicy({ db: o.db });
   const services = createAuthServices({
     config: o.authConfig,
     db: o.db,
@@ -490,8 +490,6 @@ export async function createBridge(
         {
           exitCode: RESTART_EXIT_CODE,
           ms: r.ms,
-          parked: r.parked.length,
-          stillRunning: r.stillRunning,
           ...(r.overran.length > 0 ? { overran: r.overran } : {}),
         },
         'restart requested by the owner: stopped, exiting for systemd to start the bridge again',
@@ -523,7 +521,7 @@ export interface BridgeStopReport extends RestartStopReport {
 
 /**
  * CR-2026-11-R3 (fix A, the owner's clean shutdown): what SIGTERM runs. The runtime's bounded stop (no new work, every
- * job parked at its next step boundary, every wait ended; `Runtime.stopForRestart`), then HTTP (requests still open
+ * wait ended, background work stopped; `Runtime.stopForRestart`), then HTTP (requests still open
  * after `httpMs` are cut), then the database. Never throws for a stage that overruns: it reports it.
  */
 export async function stopBridgeForRestart(
@@ -659,8 +657,8 @@ async function main(): Promise<void> {
     process.exit(1);
   }
   // CR-2026-11-R3 (fix A): SIGTERM (a deploy, `systemctl stop`) stops the bridge for a restart, every stage bounded,
-  // well inside systemd's stop timeout: no new requests (503 BRIDGE_RESTARTING), every job parked at its next step
-  // boundary for the next start (requests in flight finish), every wait ended, HTTP and the database closed. A watchdog
+  // well inside systemd's stop timeout: no new requests (503 BRIDGE_RESTARTING), every wait ended, background work
+  // stopped, HTTP and the database closed. A watchdog
   // makes sure of the exit whatever happens.
   let stopping = false;
   const shutdown = (signal: string) => {
@@ -689,8 +687,6 @@ async function main(): Promise<void> {
           {
             signal,
             ms: r.ms,
-            parked: r.parked.length,
-            stillRunning: r.stillRunning,
             ...(r.overran.length > 0 ? { overran: r.overran } : {}),
           },
           'stopped for a restart',

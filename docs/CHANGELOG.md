@@ -1,5 +1,39 @@
 # Changelog
 
+## Unreleased — W7a.5 The job engine, the proposals, the old Review and the snapshot writer removed; dates read as prose writes them
+
+The fifth step of retiring the LegendKeeper-era code ([ADR 0145](adr/0145-w7a-retiring-the-legendkeeper-era-code.md),
+"W7a.5, as built"). The job engine that wrote to LegendKeeper, the proposals agents made for it, the old Review that
+undid its writes and the snapshots it took have nothing left to do, so they go, with every piece of LegendKeeper-era
+code only they still used. The wiki is unchanged but for two fixes to its dates check.
+
+- **Dashboard pages removed:** Errors, Journal, Jobs, Proposals and Writers. The Overview, the Maintenance Jobs page and
+  the Settings page no longer show the engine; the tool calls are on the Tool calls page as before.
+- **Maintenance:** four jobs remain (the budget sampler, the connection removal, the SQLite optimise and the database
+  prune, which now prunes the budget samples). The journal, proposal and snapshot jobs go; their past runs stay in the
+  database.
+- **Projects:** removing a project is no longer refused for pending work, since none can be pending; pause and drain
+  still comes first.
+- **Dates in the wiki** (your two fixes):
+  - A date past an Age's end now says where the Age ends and what the date is in the next, as `calendar_date` does:
+    “after 1A ends on Surion 20th, 1A 50,000: that day is Surion 21st, 2A 1”. A date past the present in the Fifth Age
+    is “after the wiki’s present (5A 931)”. Both are still findings.
+  - The calendar now reads a month written with a comma (“Surion, 4A 565”; FB-075, “Zarzakh, 4A 134” on Ak-Orda War
+    Opening Campaigns) and a day written “17th of Surion, 5A 931”, with or without its weekday first (“Naelia, 17th of
+    Surion, 5A 931”; a weekday that is not that day's is refused). `calendar_date` and every check accept them.
+  - **At start:** a once-only pass checks every open dates finding again. Those that named only such dates are resolved
+    (the 16 you found should be among them), those still found take the new wording, and the log says how many closed.
+- **33 settings retired** (read-only mode and the writers, member administration, the proposals' expiry and retention,
+  the retag runs kept, the per-operation tools and result size, the snapshots' retention and free space, the delete
+  copies, the lifecycle sets, the write journal, the chronology tables' sizes, the art cache, the image staging and
+  conversion concurrency, and the asset refresh). The bridge **warns and starts as normal** if your env file or the
+  Settings page still has them; a value saved on the Settings page is kept, and ignored. Per-project settings of the
+  removed code are still shown on the Projects page and are left for a later change.
+- **Kept until W7b:** the governor's budgets and pacing, the Budgets page and its sampler, the snapshot store's reader
+  (`SNAPSHOT_DIR`, `BACKUP_DIR`) and the archive of LegendKeeper's data.
+- **Deploy:** nothing to do. No migration, nothing dropped from either database. You may comment out the retired
+  settings; the deploy does it for you.
+
 ## Unreleased — R2.1 The owner's controls in the reader
 
 Your decisions of 18 December 2026 ([ADR 0152](adr/0152-r2-the-owners-controls-and-small-pages.md)).

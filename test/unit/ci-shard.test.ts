@@ -57,7 +57,7 @@ describe('the duration-balanced shards', () => {
   // 10% rule, since I1.4): the plan then gives it a shard to itself, and no other shard is held up by it.
   it('covers the real suite: every file Vitest lists, in nine shards, none past nine minutes unless alone', () => {
     const all = listFiles();
-    expect(all.length).toBeGreaterThan(400); // W7a (ADR 0145) removes the LegendKeeper-era tests, PR by PR
+    expect(all.length).toBeGreaterThan(300); // W7a (ADR 0145) removes the LegendKeeper-era tests, PR by PR
     expect(all.some((f) => f.project === 'timing')).toBe(true);
     const t = readTimings();
     const p = plan(all, t, 9);

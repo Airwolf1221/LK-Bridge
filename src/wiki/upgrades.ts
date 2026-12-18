@@ -1170,6 +1170,48 @@ export const AUTOMATIC_DOCUMENT_ORDER: Upgrade = {
   },
 };
 
+/** W7a.5 (ADR 0145): the reason the dates findings the calendar now reads are resolved with. */
+export const DATES_RECHECK_REASON =
+  'no longer found (W7a.5, ADR 0145): the calendar reads a month written with a comma (“Surion, 4A 565”) and a day written “17th of Surion, 5A 931”';
+
+/**
+ * W7a.5 (ADR 0145): every open dates finding (W7a.4's gap 3) checked again under the W7a.5 reading. The calendar now
+ * reads a month written with a comma and a day written “17th of Surion” (after its weekday or not), so the findings
+ * that named only such dates are resolved, never dismissed; one still found takes the new wording, which says where an
+ * Age ends and what the date is in the next, or that it is after the wiki's present. Nothing new is raised. Logs how
+ * many closed.
+ */
+export const DATES_RECHECKED: Upgrade = {
+  name: 'w7a5-dates-recheck',
+  words:
+    'open dates findings checked again: a month written with a comma and a day written “17th of Surion” are read, and a date past an Age’s end says where it ends',
+  run(svc) {
+    const t0 = performance.now();
+    const db = svc.db;
+    const findings = new Findings(svc.store);
+    let checked = 0;
+    let closed = 0;
+    let reworded = 0;
+    for (const w of db.prepare<[], { id: number }>('SELECT id FROM wikis ORDER BY id').all()) {
+      const rows = db
+        .prepare<[number], FindingRow>(
+          "SELECT * FROM findings WHERE wiki_id = ? AND state = 'open' AND kind = 'prose' AND key LIKE 'prose:%:dates' ORDER BY id",
+        )
+        .all(w.id);
+      if (!rows.length) continue;
+      checked += rows.length;
+      const keys = new Set(rows.map((r) => r.key));
+      const entities = new Set(rows.flatMap((r) => (r.entity_id === null ? [] : [r.entity_id])));
+      const found = checkCanonDocuments(svc.store, w.id, entities).found.filter((f) => keys.has(f.key));
+      const before = new Map(rows.map((r) => [r.key, r.text]));
+      findings.reconcile(w.id, null, { kinds: [], items: new Set() }, found);
+      reworded += found.filter((f) => before.get(f.key) !== f.text).length;
+      closed += findings.resolveNotFound(rows, new Set(found.map((f) => f.key)), DATES_RECHECK_REASON).length;
+    }
+    return { checked, closed, reworded, stillOpen: checked - closed, ms: Math.round(performance.now() - t0) };
+  },
+};
+
 export const UPGRADES: Upgrade[] = [
   SPANS_FROM_TIMELINE_RANGES,
   CONTESTS_RECALCULATED,
@@ -1201,6 +1243,7 @@ export const UPGRADES: Upgrade[] = [
   NAMES_ONE_AT_A_TIME,
   CANON_CHECKS,
   AUTOMATIC_DOCUMENT_ORDER,
+  DATES_RECHECKED,
 ];
 
 /** Runs each upgrade the file has not had yet, in order, each in its own transaction; returns those run now. */

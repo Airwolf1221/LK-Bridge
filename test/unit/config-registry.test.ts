@@ -151,7 +151,6 @@ describe('the registry agrees with the schemas', () => {
     expect(table).toEqual({
       // OPS2 (ADR 0112): the nightly database prune's retention.
       BUDGET_SAMPLE_RETENTION_DAYS: [14, 2, 3650],
-      RETAG_RUNS_KEPT: [3, 1, 100],
       // W2b (ADR 0108): image conversions at once (thumbnails and art imports).
       WIKI_IMAGE_CONCURRENCY: [2, 1, 4],
       UPLOAD_MAX_BYTES: [10485760, 1024, 104857600],
@@ -160,22 +159,14 @@ describe('the registry agrees with the schemas', () => {
       IMAGE_MAX_PIXELS: [100000000, 1000, 1000000000],
       IMAGE_MAX_FRAMES: [300, 1, 10000],
       IMAGE_CONVERT_TIMEOUT_MS: [60000, 1000, 600000],
-      IMAGE_CONVERT_CONCURRENCY: [1, 1, 4],
       // v3 F7c (ADR 0075, Z3): a runaway brake now (30 → 1,000 an hour; the range up to 100,000).
       IMAGE_UPLOAD_RATE_PER_PRINCIPAL: [1000, 1, 100000],
       IMAGE_UPLOAD_RATE_PER_IP: [60, 1, 100000],
       IMAGE_UPLOAD_BODY_TIMEOUT_MS: [120000, 5000, 1800000],
       IMAGE_UPLOAD_IDLE_TIMEOUT_MS: [15000, 1000, 300000],
-      IMAGE_STAGING_REPORT_DAYS: [30, 1, 3650],
-      IMAGE_STAGING_MAX_DAYS: [90, 1, 3650],
-      IMAGE_STAGING_MIN_FREE_GB: [5, 0, 100000],
-      ASSET_BYTES_RETENTION_DAYS: [90, 1, 3650],
       // v3 F7c (ADR 0075): image archives and the staging capacity.
       IMAGE_ARCHIVE_MAX_ENTRIES: [300, 1, 10000],
       IMAGE_ARCHIVE_MAX_UNCOMPRESSED_BYTES: [2147483648, 1048576, 21474836480],
-      IMAGE_STAGED_MAX_BYTES: [5368709120, 1048576, 1099511627776],
-      ART_CACHE_MAX_MB: [500, 1, 1000000],
-      WRITERS_MAX: [2, 1, 8],
       RESERVE_FLOOR_INTERACTIVE: [0.1, 0, 1],
       RESERVE_FLOOR_JOB: [0.25, 0, 1],
       RESERVE_FLOOR_MAINTENANCE: [0.5, 0, 1],
@@ -187,30 +178,8 @@ describe('the registry agrees with the schemas', () => {
       RESERVE_DAY_FLOOR_BULK: [0.15, 0, 1],
       WRITE_SPACING_MS: [500, 0, 60000],
       WRITE_SPACING_STRETCHED_MS: [1200, 0, 60000],
-      POLICY_PROPOSAL_EXPIRY_DAYS: [14, 1, 365],
-      POLICY_EXPIRY_SWEEP_SECONDS: [300, 10, 86400],
-      POLICY_PROPOSAL_RETENTION_DAYS: [90, 1, 3650],
       MAINTENANCE_DEFER_SECONDS: [15, 1, 3600],
       MAINTENANCE_HISTORY_RUNS: [50, 1, 10000],
-      SNAPSHOT_MIN_FREE_GB: [10, 0, 100000],
-      SNAPSHOT_KEEP_FULL_DAYS: [30, 1, 3650],
-      SNAPSHOT_KEEP_WEEKLY: [8, 0, 520],
-      SNAPSHOT_KEEP_DAYS: [30, 1, 3650],
-      // v3 F12 (ADR 0081): added after F8.
-      DELETE_COPY_RETENTION_DAYS: [90, 1, 3650],
-      // R4 A6-02: limits an owner can meet, made settings.
-      DELETE_COPY_MAX_PAGES: [1000, 1, 10000],
-      LIFECYCLE_SET_MAX_PAGES: [100, 1, 1000],
-      ASSET_URL_RELIST_MS: [300000, 60000, 3600000],
-      SNAPSHOT_SOFT_DELETE_DAYS: [30, 1, 3650],
-      JOURNAL_RETENTION_DAYS: [30, 1, 3650],
-      JOURNAL_MAX_BYTES: [2147483648, 1048576, null],
-      MCP_RESULT_MAX_CHARS: [40000, 4000, 400000],
-      // v3 F15 (ADR 0090): the table sizes and the split plan's targets.
-      CHRONOLOGY_TABLE_WARN_BYTES: [409600, 10240, 1048576],
-      CHRONOLOGY_TABLE_SPLIT_BYTES: [512000, 10240, 1048576],
-      CHRONOLOGY_SPLIT_TARGET_BYTES: [307200, 10240, 1048576],
-      CHRONOLOGY_SPLIT_TARGET_ROWS: [350, 10, 5000],
       // v3 F6a.1 (ADR 0061 amendment 1): the hang warnings.
       SLOW_REQUEST_WARN_MS: [30000, 1000, 3600000],
       SLOW_REQUEST_REPEAT_MS: [60000, 1000, 3600000],
@@ -289,7 +258,6 @@ describe('the registry’s own rules', () => {
         .sort(),
     ).toEqual(
       [
-        'ART_CACHE_DIR',
         'AUTH_MCP_ALLOWED_ORIGINS',
         'BACKUP_DIR', // R4 A6-01
         'BRIDGE_PUBLIC_URL',
@@ -325,8 +293,8 @@ describe('the registry’s own rules', () => {
   it('the settings that existed before F8 keep their stored keys', () => {
     const stored = new Set(CONFIG_REGISTRY.map((e) => e.storedAs));
     for (const k of Object.values(SETTING_KEYS)) expect(stored.has(k), k).toBe(true);
-    expect(registryEntry('LK_READ_ONLY')?.storedAs).toBe('jobs.read_only_override');
-    expect(registryEntry('WRITERS_MAX')?.storedAs).toBe('jobs.writers_max');
+    // W7a.5 (ADR 0145): LK_READ_ONLY (jobs.read_only_override) and WRITERS_MAX (jobs.writers_max) are retired; their
+    // saved values stay in runtime_settings.
     expect(registryEntry('UPLOAD_MAX_BYTES')?.storedAs).toBe('dash.cfg.UPLOAD_MAX_BYTES');
   });
 

@@ -82,8 +82,6 @@ export const MAIN_ENV_SCHEMA = z.object({
   // LegendKeeper. The projects themselves (LK_PROJECTS and each LK_PROJECT_<NAME>_API_KEY, or the single-project
   // form's LK_API_KEY / LK_PROJECT_ID / LK_PROJECT_NAME) are read by `projectsFrom` below: their names are dynamic.
   LK_BASE_URL: z.url().default(DEFAULT_LK_BASE_URL),
-  LK_READ_ONLY: bool(true), // fail closed; set false deliberately at go-live (PLAN §9.7)
-  LK_ALLOW_MEMBER_ADMIN: bool(false),
   LK_TIER_LIMITS: tierOverrides,
   // v2 A1: a write tool called with no `project` is refused when more than one project is registered.
   REQUIRE_PROJECT_FOR_WRITES: bool(true),
@@ -102,16 +100,6 @@ export const MAIN_ENV_SCHEMA = z.object({
   RESERVE_DAY_FLOOR_BULK: fraction(DEFAULT_DAY_FLOORS.bulk),
   WRITE_SPACING_MS: intFrom(500, 0, 60000),
   WRITE_SPACING_STRETCHED_MS: intFrom(1200, 0, 60000),
-
-  // Writers and jobs (PLAN §6)
-  WRITERS_MAX: intFrom(2, 1, 8),
-
-  // Journal retention (PLAN §6.4)
-  JOURNAL_RETENTION_DAYS: intFrom(30, 1, 3650),
-  JOURNAL_MAX_BYTES: intFrom(2 * 1024 ** 3, 1024 ** 2, Number.MAX_SAFE_INTEGER),
-
-  // MCP
-  MCP_EXPOSE_PER_OP_TOOLS: bool(false),
 
   // Auth (secrets; chunk 4 consumes them). Owner hash is set by `npm run setup:owner`.
   SESSION_SECRET: z.string().min(32),
@@ -157,8 +145,6 @@ export interface Config {
     /** A write tool without `project` is refused when more than one project is registered (default true). */
     readonly requireProjectForWrites: boolean;
     readonly baseUrl: string;
-    readonly readOnly: boolean;
-    readonly allowMemberAdmin: boolean;
     readonly tierLimits: Readonly<Record<TierId, number | null>>;
   };
   readonly governor: {
@@ -184,9 +170,6 @@ export interface Config {
     readonly writeSpacingMs: number;
     readonly writeSpacingStretchedMs: number;
   };
-  readonly writers: { readonly max: number };
-  readonly journal: { readonly retentionDays: number; readonly maxBytes: number };
-  readonly mcp: { readonly exposePerOpTools: boolean };
   readonly auth: {
     readonly sessionSecret: string;
     readonly jwtSigningKey: string;
@@ -431,8 +414,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       singleProjectForm: projects.singleProjectForm,
       requireProjectForWrites: e.REQUIRE_PROJECT_FOR_WRITES,
       baseUrl: e.LK_BASE_URL,
-      readOnly: e.LK_READ_ONLY,
-      allowMemberAdmin: e.LK_ALLOW_MEMBER_ADMIN,
       tierLimits: { ...DEFAULT_TIER_LIMITS, ...e.LK_TIER_LIMITS },
     },
     governor: {
@@ -442,9 +423,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       writeSpacingMs: e.WRITE_SPACING_MS,
       writeSpacingStretchedMs: e.WRITE_SPACING_STRETCHED_MS,
     },
-    writers: { max: e.WRITERS_MAX },
-    journal: { retentionDays: e.JOURNAL_RETENTION_DAYS, maxBytes: e.JOURNAL_MAX_BYTES },
-    mcp: { exposePerOpTools: e.MCP_EXPOSE_PER_OP_TOOLS },
     auth: {
       sessionSecret: e.SESSION_SECRET,
       jwtSigningKey: e.JWT_SIGNING_KEY,
@@ -476,7 +454,6 @@ export const MASTER_KEY_SHORT_WARNING =
   'SECRETS_MASTER_KEY is shorter than 32 characters, so the encrypted secret store is not used.';
 
 export * from './lk.js';
-export * from './jobs.js';
 export { AuthConfigError, loadAuthConfig, type AuthConfig } from './auth.js';
 export { defaultPolicySettings, loadPolicyConfig, PolicyConfigError, type PolicySettings } from './policy.js';
 export * from './tools.js';

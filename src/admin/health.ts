@@ -1,8 +1,11 @@
 /**
  * "Is LegendKeeper reachable, is the key's role right, is the plan paid?" for the Overview page. Two cached reads at
- * the dashboard's own priority (P0), at most once a minute however many dashboards are open.
+ * the dashboard's own priority (P0), at most once a minute however many dashboards are open. W7a.5 (ADR 0145): sent
+ * through the project's own client and governor (`callOp`), now that the job engine is gone.
  */
-import type { JobEngine } from '../jobs/index.js';
+import type { LkClient } from '../lk/index.js';
+import { callOp } from '../lk/lk-call.js';
+import { requireOperation } from '../lk/registry.js';
 
 export interface Health {
   readonly checkedAt: number;
@@ -17,10 +20,9 @@ export interface Health {
 const TTL_MS = 60_000;
 
 /** One cached check per project (v2 A1: each project has its own key, so its own answer). */
-export function createHealthCheck(engine: JobEngine, now: () => number) {
+export function createHealthCheck(clientOf: (projectId: string) => LkClient | undefined, now: () => number) {
   const cache = new Map<string, Health>();
   const inFlight = new Map<string, Promise<Health>>();
-  const origin = { kind: 'ui', tool: 'overview' } as const;
 
   const probe = async (project: string): Promise<Health> => {
     let reachable: boolean | null = null;
@@ -28,29 +30,46 @@ export function createHealthCheck(engine: JobEngine, now: () => number) {
     let keyRole: Health['keyRole'] = 'unknown';
     let plan: Health['plan'] = 'unknown';
     let note: string | null = null;
+    const prefix = `lkb.health.${now().toString(36)}`;
     try {
-      const p = await engine.run('getProject', {}, { origin, priority: 'P0', project });
+      const lk = clientOf(project);
+      if (!lk)
+        throw Object.assign(new Error('The project has no LegendKeeper client now.'), {
+          code: 'PROJECT_UNAVAILABLE',
+        });
+      const p = await callOp(
+        lk,
+        requireOperation('getProject'),
+        {},
+        { priority: 'P0', requestIdPrefix: prefix },
+      );
       reachable = true;
       plan = 'ok';
-      if (p.status === 'succeeded')
-        projectName = ((p.result as { name?: unknown })?.name as string | undefined) ?? null;
+      projectName = ((p as { name?: unknown } | undefined)?.name as string | undefined) ?? null;
       try {
-        const m = await engine.run('listMembers', {}, { origin, priority: 'P0', project });
-        if (m.status === 'succeeded') {
-          // LegendKeeper shows member emails to ADMIN keys only: the cheapest honest probe of the key's role.
-          const members = ((m.result as { data?: { email?: unknown }[] })?.data ?? []) as {
-            email?: unknown;
-          }[];
-          if (members.some((x) => typeof x.email === 'string')) keyRole = 'ADMIN';
-          else if (members.length > 0) keyRole = 'MEMBER';
-        }
+        const m = await callOp(
+          lk,
+          requireOperation('listMembers'),
+          {},
+          {
+            priority: 'P0',
+            requestIdPrefix: `${prefix}.m`,
+          },
+        );
+        // LegendKeeper shows member emails to ADMIN keys only: the cheapest honest probe of the key's role.
+        const members = ((m as { data?: { email?: unknown }[] } | undefined)?.data ?? []) as {
+          email?: unknown;
+        }[];
+        if (members.some((x) => typeof x.email === 'string')) keyRole = 'ADMIN';
+        else if (members.length > 0) keyRole = 'MEMBER';
       } catch (e) {
         const code = (e as { code?: string }).code;
         note = `The key’s role could not be checked${code ? ` (${code})` : ''}.`;
       }
     } catch (e) {
-      const lk = (e as { lk?: { code?: string; status?: number } }).lk;
-      const code = (e as { code?: string }).code;
+      // A LegendKeeper error carries its code and status itself (BridgeLkError).
+      const lk = e as { code?: string; status?: number };
+      const code = lk.code;
       if (code === 'PROJECT_UNAVAILABLE' || code === 'UNKNOWN_PROJECT') {
         note = (e as Error).message;
       } else if (lk?.code === 'PAID_PLAN_REQUIRED' || lk?.status === 402) {

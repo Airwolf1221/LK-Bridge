@@ -45,7 +45,7 @@ async function warningsAbout(secretStore?: 'required' | 'unused'): Promise<strin
     }),
     ...(secretStore ? { secretStore } : {}),
   });
-  await runtime.shutdown(100);
+  await runtime.shutdown();
   db.close();
   rmSync(dir, { recursive: true, force: true });
   return lines.filter((l) => l.includes('SECRETS_MASTER_KEY'));

@@ -3,13 +3,12 @@
  * OPS2: projects managed on the dashboard, at runtime, without a restart. A project is added by pasting its key (checked
  * with LegendKeeper first, confirmed, then stored encrypted and served by a new governor at once); a key is replaced only
  * by another key of the SAME LegendKeeper project, atomically, keeping the project's governor; a project is removed
- * (archived, its key deleted) only when nothing is pending, after "pause and drain". Governor isolation holds
+ * (archived, its key deleted) after "pause and drain". Governor isolation holds
  * throughout: one project's calls never reach another's LegendKeeper project.
  */
 import type { Client } from '@modelcontextprotocol/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { SYSTEM_PRINCIPAL } from '../../src/jobs/index.js';
-import { callOp } from '../../src/jobs/lk-call.js';
+import { callOp } from '../../src/lk/lk-call.js';
 import { getOperation } from '../../src/lk/registry.js';
 import { addProject, startManaged, type Managed } from './helpers.js';
 
@@ -203,36 +202,14 @@ describe('replacing a key', () => {
 });
 
 describe('removing a project', () => {
-  it('is refused while a proposal is open; pause and drain stops new work; then it is archived, key deleted', async () => {
-    // W7a.2 (ADR 0145): no agent tool proposes a LegendKeeper change now; an open proposal is put in its table.
-    const now = Date.now();
-    m.stack.db
-      .prepare(
-        `INSERT INTO proposals (id, project_id, principal_id, principal_label, profile, origin, job_kind, title,
-           priority, summary, state, created_at, updated_at, expires_at)
-         VALUES ('prop_gamma', 'lkp_gamma', 'pat_x', 'X', 'proposer', '{"kind":"mcp"}', 'single_op', 't', 'P1',
-           'Rename', 'pending', ?, ?, ?)`,
-      )
-      .run(now, now, now + 86_400_000);
-    expect((await project('gamma')).pending).toEqual({ jobs: 0, proposals: 1 });
-
-    expect((await m.reauth()).status).toBe(200);
-    const busy = await m.admin.post('/projects/gamma/remove', { confirm: true });
-    expect(busy.status).toBe(409);
-    expect(busy.json.error.code).toBe('PROJECT_BUSY');
-    expect(busy.json.error.pending).toEqual({ jobs: 0, proposals: 1 });
-
-    // Pause and drain: no new work for gamma (reads and writes), the other projects carry on.
+  it('pause and drain stops new work; then it is archived, key deleted', async () => {
+    // W7a.5 (ADR 0145): nothing is pending now (jobs and proposals went with the engine), so removal is never refused
+    // for it; pause and drain still comes first on the page. Pause and drain: no new work for gamma (reads and writes), the other projects carry on.
     const drain = await m.admin.put('/projects/gamma/draining', { value: true });
     expect(drain.status, drain.text).toBe(200);
     expect(drain.json.project.draining).toBe(true);
     expect(m.stack.runtime.projects.find('alpha')!.status).toBe('active');
 
-    // The owner decides the open proposal, then removal goes through.
-    const rej = await m.admin.post(`/proposals/prop_gamma/reject?project=gamma`, {
-      reason: 'removing',
-    });
-    expect(rej.status, rej.text).toBe(200);
     expect((await m.reauth()).status).toBe(200);
     const governor = m.stack.runtime.projects.client('lkp_gamma')!.governor;
     const removed = await m.admin.post('/projects/gamma/remove', { confirm: true });
@@ -243,9 +220,9 @@ describe('removing a project', () => {
     });
     expect(m.stack.runtime.projects.clients().some((c) => c.name === 'gamma')).toBe(false);
     expect(() => governor.snapshot()).not.toThrow(); // closed, its counts saved
-    // Agents can no longer use it; its history stays readable on the dashboard.
+    // Agents can no longer use it; its history (the tool calls) stays readable on the dashboard.
     expect(m.stack.runtime.selector.select('gamma', 'read')).toMatchObject({ ok: false });
-    const history = await m.admin.get('/jobs?project=gamma&view=history');
+    const history = await m.admin.get('/tool-calls?project=gamma');
     expect(history.status, history.text).toBe(200);
     const ro = await m.admin.put('/projects/gamma/read-only', { value: false, confirm: true });
     expect(ro.status).toBe(409);
@@ -271,36 +248,6 @@ describe('removing a project', () => {
     expect(back.confirm.status, back.confirm.text).toBe(200);
     expect(back.confirm.json.project).toMatchObject({ name: 'gamma', status: 'active' });
     // Its history is its own again.
-    expect((await m.admin.get('/jobs?project=gamma&view=history')).status).toBe(200);
-  });
-});
-
-describe('removing a project with a job in flight', () => {
-  it('is refused while a job runs, and allowed once it has finished', async () => {
-    const added = await addProject(m, 'delta', m.projects.delta!.keys[0]!);
-    expect(added.confirm.status, added.confirm.text).toBe(200);
-    const release = m.stack.hold((method, url) => method === 'POST' && url.includes('/resources'));
-    // W7a.2 (ADR 0145): the bridge's own work, as no agent tool writes to LegendKeeper now.
-    const pending = m.stack.runtime.engine.run(
-      'createResource',
-      { body: { name: 'Made in delta' } },
-      { project: 'lkp_delta', origin: { kind: 'ui', principal: SYSTEM_PRINCIPAL } },
-    );
-    const deadline = Date.now() + 4000;
-    while (((await project('delta')).pending as { jobs: number }).jobs === 0 && Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 20));
-    }
-    expect((await project('delta')).pending.jobs).toBe(1);
-    expect((await m.reauth()).status).toBe(200);
-    const busy = await m.admin.post('/projects/delta/remove', { confirm: true });
-    expect(busy.status).toBe(409);
-    expect(busy.json.error.pending).toEqual({ jobs: 1, proposals: 0 });
-    // Draining lets the running job finish.
-    expect((await m.admin.put('/projects/delta/draining', { value: true })).status).toBe(200);
-    release();
-    await pending;
-    const removed = await m.admin.post('/projects/delta/remove', { confirm: true });
-    expect(removed.status, removed.text).toBe(200);
-    expect(m.projects.delta!.model).toBeDefined();
+    expect((await m.admin.get('/tool-calls?project=gamma')).status).toBe(200);
   });
 });

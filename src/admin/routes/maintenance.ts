@@ -15,8 +15,8 @@ export const registerMaintenance: Register = (api, ctx) => {
 
   /**
    * The bridge database: the file's size, its free pages and auto-vacuum mode, the largest tables (the last measurement,
-   * `db:sizes`' view), each prune's last result, the last vacuum, the write journal's settings and size, and the
-   * retention settings. Cheap: nothing is scanned here (the measurement runs after the nightly prune, or on request).
+   * `db:sizes`' view), each prune's last result, the last vacuum and the
+   * retention settings (W7a.5, ADR 0145: the write journal went with the job engine). Cheap: nothing is scanned here (the measurement runs after the nightly prune, or on request).
    */
   api.get('/maintenance/database', () => {
     const u = maintenance.upkeep;
@@ -35,12 +35,7 @@ export const registerMaintenance: Register = (api, ctx) => {
         measuring: u.measuringNow,
         prunes: last.prunes,
         vacuum: last.vacuum,
-        journal: u.journalState(),
-        jobsWindow: u.journalWindowStart(),
-        settings: {
-          budgetSampleRetentionDays: u.settings.budgetSampleRetentionDays,
-          retagRunsKept: u.settings.retagRunsKept,
-        },
+        settings: { budgetSampleRetentionDays: u.settings.budgetSampleRetentionDays },
       },
     };
   });

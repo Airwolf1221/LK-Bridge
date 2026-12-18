@@ -11,7 +11,7 @@ import { DEFAULT_PAT_PROFILE, ensureProfile } from '../../src/policy/index.js';
 import type { MockRequest, MockResponse } from '../contract/mock-lk.js';
 import { LkModel } from '../jobs/lk-model.js';
 import { systemClock } from '../../src/lk/index.js';
-import { PROJECT, startAdminStack, type AdminStack } from './helpers.js';
+import { startAdminStack, type AdminStack } from './helpers.js';
 
 const model = new LkModel(() => systemClock.now());
 model.seedResource('res1', {
@@ -142,18 +142,13 @@ describe('only revoked connections', () => {
     reauth();
     const p = make('del history', 'write');
     const pat = s.services.pats.create({ name: 'History agent', profileId: p.id }).pat;
-    const origin = {
-      kind: 'mcp' as const,
-      client: 't',
-      tool: 'lk_api_write',
-      principal: s.policy.store.lookupPrincipal(pat.id)!.principal,
-    };
-    const run = await s.runtime.engine.run(
-      'updateResource',
-      { path: { resourceId: 'res1' }, body: { name: 'Kingdom, edited' } },
-      { project: PROJECT, origin },
-    );
-    expect(run.status).toBe('succeeded');
+    // W7a.5 (ADR 0145): the engine's journal and jobs went; a tool call is the history that names who acted.
+    s.db
+      .prepare(
+        `INSERT INTO tool_calls (at, principal_id, profile, tool, args, outcome, duration_ms)
+         VALUES (?, ?, 'del history', 'wiki_edit', '[]', 'success', 1)`,
+      )
+      .run(Date.now(), pat.id);
     expect((await revoke(pat.id)).status).toBe(200);
 
     const r = await del(p.id);
@@ -180,14 +175,10 @@ describe('only revoked connections', () => {
     expect(conn).toMatchObject({ profileId: p.id, profile: 'del history', active: false });
     expect(s.policy.store.lookupPrincipal(pat.id)?.principal.profile).toBe('del history');
 
-    // The journal and the jobs still show the label of who wrote.
-    const journal = (await s.get('/api/admin/journal')).json;
-    const entry = journal.entries.find((e: any) => e.principalId === pat.id);
-    expect(entry, JSON.stringify(journal.entries.slice(0, 2))).toBeTruthy();
-    expect(entry.profile).toBe('del history');
-    expect(journal.principals[pat.id].name).toBe('History agent');
-    const job = (await s.get('/api/admin/jobs')).json.jobs.find((j: any) => j.principalId === pat.id);
-    expect(job?.profile).toBe('del history');
+    // The tool calls still show the label of who acted.
+    const calls = (await s.get(`/api/admin/tool-calls?principalId=${pat.id}`)).json;
+    expect(calls.calls[0]).toMatchObject({ principalId: pat.id, profile: 'del history' });
+    expect(calls.principals[pat.id].name).toBe('History agent');
 
     // Removing the revoked connection afterwards keeps the profile's label in its tombstone.
     expect((await s.post(`/api/admin/clients/connections/${pat.id}/remove`, {})).status).toBe(200);

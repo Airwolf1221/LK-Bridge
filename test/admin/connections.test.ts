@@ -10,23 +10,14 @@ import type { ClientRecord } from '../../src/auth/store.js';
 import type { MockRequest, MockResponse } from '../contract/mock-lk.js';
 import { LkModel } from '../jobs/lk-model.js';
 import { systemClock } from '../../src/lk/index.js';
-import { PROJECT, startAdminStack, type AdminStack } from './helpers.js';
+import { startAdminStack, type AdminStack } from './helpers.js';
 
 const model = new LkModel(() => systemClock.now());
 model.seedResource('res1', {
   name: 'Kingdom',
   blocks: [{ kind: 'paragraph', content: [{ text: 'Hello' }] }],
 });
-let failCreates = false;
-const respond = (req: MockRequest): MockResponse | undefined => {
-  if (failCreates && req.method === 'POST' && /\/resources\/?$/.test(req.path)) {
-    return {
-      status: 400,
-      body: { message: 'Not allowed', code: 'VALIDATION_ERROR', requestId: 'req-x', errors: [] },
-    };
-  }
-  return model.respond(req);
-};
+const respond = (req: MockRequest): MockResponse | undefined => model.respond(req);
 
 let stack: AdminStack;
 beforeAll(async () => {
@@ -380,75 +371,31 @@ describe('stale connections', () => {
 });
 
 describe('history still names a removed connection', () => {
-  it('a journal entry, a proposal and an error by a removed principal keep their label, with the removed note, in the admin API and bridge_journal_lookup', async () => {
+  it('a tool call by a removed principal keeps its label, with the removed note, in the admin API', async () => {
+    // W7a.5 (ADR 0145): the journal, proposals, jobs and errors went with the engine; the Tool calls page names principals.
     const writer = profile('hist-write', 'write');
-    const proposer = profile('hist-propose', 'propose');
     const wPat = pat({ profileId: writer.id, name: 'ChatGPT' });
-    const pPat = pat({ profileId: proposer.id, name: 'Claude' });
-    const origin = (id: string) => ({
-      kind: 'mcp' as const,
-      client: 't',
-      tool: 'lk_api_write',
-      principal: stack.policy.store.lookupPrincipal(id)!.principal,
-    });
-    const run = (id: string, op: string, params: object) =>
-      stack.runtime.engine.run(op, params, { project: PROJECT, origin: origin(id) });
-    expect(
-      (await run(wPat, 'updateResource', { path: { resourceId: 'res1' }, body: { name: 'Kingdom 2' } }))
-        .status,
-    ).toBe('succeeded');
-    failCreates = true;
-    await run(wPat, 'createResource', { body: { name: 'Nope' } }).catch(() => undefined);
-    failCreates = false;
-    const captured = await run(pPat, 'updateResource', {
-      path: { resourceId: 'res1' },
-      body: { name: 'Kingdom 3' },
-    });
-    expect(captured.status).toBe('proposal_captured');
+    stack.db
+      .prepare(
+        `INSERT INTO tool_calls (at, principal_id, profile, tool, args, outcome, duration_ms)
+         VALUES (?, ?, 'hist-write', 'wiki_read', '[]', 'success', 1)`,
+      )
+      .run(Date.now(), wPat);
+    const calls = async () => (await stack.get(`/api/admin/tool-calls?principalId=${wPat}`)).json;
+    expect((await calls()).principals[wPat]).toMatchObject({ name: 'ChatGPT' }); // live: the label
 
-    const text = async (path: string) => JSON.stringify((await stack.get(path)).json);
-    const beforeRemoval = await text('/api/admin/journal');
-    expect(beforeRemoval).toContain('"name":"ChatGPT"'); // live: the label
-
-    for (const id of [wPat, pPat]) {
-      await revoke(id);
-      expect((await remove(id)).status).toBe(200);
-    }
-    const day = tombstone(wPat).removed_at;
-    const when = new Date(day).toLocaleDateString('en-GB', {
+    await revoke(wPat);
+    expect((await remove(wPat)).status).toBe(200);
+    const when = new Date(tombstone(wPat).removed_at).toLocaleDateString('en-GB', {
       day: 'numeric',
       month: 'short',
       year: 'numeric',
       timeZone: 'Europe/London',
     });
     expect(when).toMatch(/^\d{1,2} \w+ \d{4}$/);
-
-    const journal = (await stack.get('/api/admin/journal')).json;
-    const entry = journal.entries.find((e: any) => e.principalId === wPat);
-    expect(entry).toBeTruthy();
-    expect(journal.principals[wPat]).toMatchObject({ name: `ChatGPT (removed ${when})`, type: 'removed' });
-
-    const proposals = (await stack.get('/api/admin/proposals?group=pending')).json;
-    expect(proposals.proposals.find((p: any) => p.principalId === pPat)).toBeTruthy();
-    expect(proposals.principals[pPat].name).toBe(`Claude (removed ${when})`);
-    const detail = (
-      await stack.get(`/api/admin/proposals/${(captured as { proposalId: string }).proposalId}`)
-    ).json;
-    expect(detail.principals[pPat].name).toBe(`Claude (removed ${when})`);
-
-    const jobs = (await stack.get('/api/admin/jobs')).json;
-    expect(jobs.principals[wPat].name).toBe(`ChatGPT (removed ${when})`);
-
-    const groups = (await stack.get('/api/admin/errors')).json.groups;
-    const group = groups.find((g: any) => /createResource/.test(g.opId));
-    expect(group).toBeTruthy();
-    const occ = (
-      await stack.get(`/api/admin/errors/group?fingerprint=${encodeURIComponent(group.fingerprint)}`)
-    ).json;
-    expect(occ.occurrences.some((o: any) => o.principalId === wPat)).toBe(true);
-    expect(occ.principals[wPat].name).toBe(`ChatGPT (removed ${when})`);
-
-    // (bridge_journal_lookup, the MCP tool that showed the same, went in W7a.2, ADR 0145; the Journal page stays.)
+    const after = await calls();
+    expect(after.calls.some((c: any) => c.principalId === wPat)).toBe(true);
+    expect(after.principals[wPat]).toMatchObject({ name: `ChatGPT (removed ${when})`, type: 'removed' });
   });
 
   it('a principal with no tombstone (removed before this hotfix) reads "Removed connection", never a bare id; system reads "System"', () => {

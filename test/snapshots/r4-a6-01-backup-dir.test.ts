@@ -11,17 +11,16 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_SNAPSHOT_SETTINGS, loadToolsConfig } from '../../src/config/tools.js';
 import { registryEntry } from '../../src/config/registry.js';
-import { PUBLIC_URL } from '../tools/helpers.js';
-import { snapshotsWorld, type SnapshotsWorld } from './world.js';
+import { PUBLIC_URL, startStack, type Stack } from '../tools/helpers.js';
 
 vi.setConfig({ testTimeout: 120_000 });
 
-let w: SnapshotsWorld | undefined;
+let stack: Stack | undefined;
 const dirs: string[] = [];
 afterEach(async () => {
   vi.unstubAllEnvs();
-  await w?.close();
-  w = undefined;
+  await stack?.close();
+  stack = undefined;
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
@@ -52,10 +51,10 @@ describe('BACKUP_DIR', () => {
     writeFileSync(join(configured, 'nightly-20261126T023000Z.db.gz'), Buffer.alloc(120));
     writeFileSync(join(elsewhere, 'nightly-20261101T023000Z.db.gz'), Buffer.alloc(10));
     vi.stubEnv('BACKUP_DIR', elsewhere);
-    w = await snapshotsWorld({ snapshots: { backupDir: configured } });
-    const s = w.stack.services;
+    stack = await startStack({ tools: { snapshots: { dataDir: null, backupDir: configured } } });
+    const s = stack.services;
     const session = s.owner.createSession('127.0.0.1', 'vitest');
-    const res = await fetch(`${w.stack.base}/api/admin/offsite/backups`, {
+    const res = await fetch(`${stack.base}/api/admin/offsite/backups`, {
       headers: { cookie: `${s.owner.sessionCookie}=${session}`, origin: PUBLIC_URL },
     });
     expect(res.status).toBe(200);
