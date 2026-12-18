@@ -113,7 +113,12 @@ describe('LegendKeeper index pages', () => {
   it('about twenty documents, the index last, named “LegendKeeper index”, the address unchanged', () => {
     const page = entityPage(svc, W, x.mehrana, at());
     expect(page.documents).toHaveLength(20);
-    expect(page.documents.map((d) => d.name).slice(0, 2)).toEqual(['Biography', 'Personality']);
+    // R2.1 (ADR 0152): automatic order, A–Z (a Core document would come first), the routing index last.
+    const names = page.documents.map((d) => d.name);
+    expect(names[0]).toBe('Biography');
+    expect(names.slice(0, -1)).toEqual(
+      [...names.slice(0, -1)].sort(new Intl.Collator('en', { sensitivity: 'base', numeric: true }).compare),
+    );
     const last = page.documents.at(-1)!;
     expect(last).toMatchObject({ uid: many.index, name: 'LegendKeeper index', slug: 'index', routing: true });
     expect(page.documents.filter((d) => d.routing)).toHaveLength(1);

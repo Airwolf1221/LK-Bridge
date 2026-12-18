@@ -84,6 +84,7 @@ import { writtenDateSpec } from './written-dates.js';
 import { plainText, runsOf } from './content.js';
 import type { MarkdownContext } from './markdown.js';
 import type { Db } from '../db/open.js';
+import { inDocumentOrder, isManual } from './document-order.js';
 
 // ------------------------------------------------------------------------------------------------------ views
 
@@ -147,6 +148,11 @@ export interface EntityView {
    * routing for the old repository, not a factual owner, and enrichment will retire them.
    */
   readonly documents: readonly { uid: string; name: string; scope: readonly string[]; routing: boolean }[];
+  /**
+   * R2.1 (ADR 0152): whether the documents are in automatic order (a Core document first, then A–Z) or the order the
+   * owner arranged.
+   */
+  readonly documentOrder: 'automatic' | 'manual';
 }
 
 export interface AsOf {
@@ -896,19 +902,47 @@ export class WikiService {
         )
         .all(e.id)
         .map((r) => ({ uid: r.uid, ordinal: r.ordinal, name: r.display_name })),
-      documents: this.db
-        .prepare<[number], { uid: string; name: string; scope: string; routing: number }>(
-          `SELECT d.uid, d.name, d.scope, COALESCE(i.routing, 0) AS routing FROM documents d
-             LEFT JOIN import_documents i ON i.wiki_id = d.wiki_id AND i.document_uid = d.uid
-            WHERE d.entity_id = ? AND d.deleted = 0 ORDER BY COALESCE(i.routing, 0), d.id`,
-        )
-        .all(e.id)
-        .map((d) => ({
-          uid: d.uid,
-          name: d.name,
-          scope: JSON.parse(d.scope) as string[],
-          routing: d.routing === 1,
-        })),
+      // R2.1 (ADR 0152): in the entity's order (automatic, or the owner's), as the reader's tabs show them.
+      ...((o) => ({
+        documents: o.documents.map(({ version: _v, ...d }) => d),
+        documentOrder: o.order,
+      }))(this.documentsInOrder(e.id)),
+    };
+  }
+
+  /** R2.1 (ADR 0152, part 3): an entity's live documents in its order, and whether that order is the owner's. */
+  documentsInOrder(entityId: number): {
+    documents: { uid: string; name: string; scope: string[]; routing: boolean; version: number }[];
+    order: 'automatic' | 'manual';
+  } {
+    const rows = this.db
+      .prepare<
+        [number],
+        {
+          id: number;
+          uid: string;
+          name: string;
+          scope: string;
+          routing: number;
+          position: number | null;
+          version: number;
+        }
+      >(
+        `SELECT d.id, d.uid, d.name, d.scope, COALESCE(i.routing, 0) AS routing, d.position, d.version FROM documents d
+           LEFT JOIN import_documents i ON i.wiki_id = d.wiki_id AND i.document_uid = d.uid
+          WHERE d.entity_id = ? AND d.deleted = 0`,
+      )
+      .all(entityId)
+      .map((d) => ({ ...d, routing: d.routing === 1 }));
+    return {
+      documents: inDocumentOrder(rows).map((d) => ({
+        uid: d.uid,
+        name: d.name,
+        scope: JSON.parse(d.scope) as string[],
+        routing: d.routing,
+        version: d.version,
+      })),
+      order: isManual(rows) ? 'manual' : 'automatic',
     };
   }
 

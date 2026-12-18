@@ -1060,6 +1060,8 @@ export const retireSchema = z
       .regex(/^d_[0-9a-z]{16}$/)
       .optional(),
     summary: z.string().max(300).optional(),
+    /** R2.1 (ADR 0152): the version the reader read it at: refused, plainly, if it changed since. */
+    version: z.number().int().positive().optional(),
   })
   .strict();
 
@@ -1086,7 +1088,7 @@ export function retireDocument(
         ...(input.factsTo ? { facts: { to: input.factsTo } } : {}),
       },
     ],
-    {},
+    input.version ? { [`document:${input.document}`]: input.version } : {},
     input.summary?.trim() || `Retired “${p.document.name}” of ${p.document.entity.name} in the reader`,
   );
   return {

@@ -19,6 +19,8 @@ import { runsOf } from './content.js';
 import { IMPORTED_WITHOUT_DATES, type DateSpec } from './dates.js';
 import { portraitAt, type Moment } from './gallery.js';
 import { slugify } from './ids.js';
+import { imageUrlOf } from './images/store.js';
+import { thumbUrlOf } from './images/thumbs.js';
 import { writtenDateSpec } from './written-dates.js';
 import { readerHref, factStatus } from './render.js';
 import { nameStanding, type FactAt, type WikiService } from './service.js';
@@ -341,7 +343,11 @@ export interface EntityPage {
   readonly portrait: {
     readonly uid: string;
     readonly name: string;
+    /** The full-size file, as uploaded (R2.1, ADR 0152: the header's portrait links to it). */
     readonly src: string;
+    /** R2.1: the large version, shown in the header; and the image's own page. */
+    readonly large: string;
+    readonly href: string;
     readonly chosen?: true;
   } | null;
   readonly stub: boolean;
@@ -359,7 +365,18 @@ export interface EntityPage {
     life?: true;
     /** R1.1: its text's length in characters (the reader prefetches only documents below a limit). */
     chars: number;
+    /** R2.1 (ADR 0152): the version it was read at (the owner's rename, order and delete are made with it). */
+    version: number;
+    /** R2.1: the entity it belongs to (the open life's, or the page's own). */
+    entity: string;
+    /** R2.1: the addresses of its earlier names, so an old link still opens it after a rename. */
+    formerSlugs: readonly string[];
   }[];
+  /**
+   * R2.1 (ADR 0152, part 3): each document-holding entity's order (the page's own, and the open life's): automatic (a
+   * Core document first, then A–Z) or the owner's (manual, with Sort A–Z offered).
+   */
+  readonly documentOrder: Readonly<Record<string, 'automatic' | 'manual'>>;
   readonly generated: readonly {
     key: 'relationships' | 'timeline' | 'questions' | 'mentions' | 'gallery' | 'image';
     label: string;
@@ -524,18 +541,22 @@ export function entityPage(
   const person = view.person ? svc.store.entity(view.person.uid) : null;
   // R1.1: a person's page shows the open life's documents, then its own; a life read on its own (without `onPerson`)
   // keeps its own documents, else its person's.
-  const lifeDocs = first
-    ? svc.entity(slug, first.uid).documents.map((d) => ({ ...d, life: true as const }))
-    : [];
+  const lifeView = first ? svc.entity(slug, first.uid) : null;
+  const lifeDocs = lifeView ? lifeView.documents.map((d) => ({ ...d, life: true as const })) : [];
+  const personView = !first && !view.documents.length && person ? svc.entity(slug, person.uid) : null;
   const docsOf = first
     ? [...lifeDocs, ...view.documents]
-    : view.documents.length || !person
-      ? view.documents
-      : svc.entity(slug, person.uid).documents;
+    : personView
+      ? personView.documents
+      : view.documents;
   const chars = documentChars(
     svc,
     docsOf.map((d) => d.uid),
   );
+  // R2.1 (ADR 0152): whose order each group of tabs follows.
+  const documentOrder: Record<string, 'automatic' | 'manual'> = personView
+    ? { [personView.uid]: personView.documentOrder }
+    : { [view.uid]: view.documentOrder, ...(lifeView ? { [lifeView.uid]: lifeView.documentOrder } : {}) };
   const stub = svc.isStub(e.id);
 
   return {
@@ -587,8 +608,12 @@ export function entityPage(
       scope: d.scope,
       routing: d.routing,
       ...('life' in d && d.life ? { life: true as const } : {}),
-      chars: chars.get(d.uid) ?? 0,
+      chars: chars.get(d.uid)?.chars ?? 0,
+      version: chars.get(d.uid)?.version ?? 1,
+      entity: chars.get(d.uid)?.entity ?? view.uid,
+      formerSlugs: chars.get(d.uid)?.formerSlugs ?? [],
     })),
+    documentOrder,
     generated: [
       // W5a.2 (ADR 0134): an image's own page first (its facts, notes and links); every entity's Gallery.
       ...(e.type_key === 'image' ? [{ key: 'image' as const, label: 'Image' }] : []),
@@ -652,17 +677,48 @@ function lifeOf(
   }
 }
 
-/** R1.1: each document's text length in characters (blocks not deleted). */
-function documentChars(svc: WikiService, uids: readonly string[]): Map<string, number> {
-  const out = new Map<string, number>();
+/**
+ * R1.1: each document's text length in characters (blocks not deleted). R2.1 (ADR 0152): with its version, the entity
+ * it belongs to, and the addresses of the names it had before (from its history), so an old link still finds it.
+ */
+function documentChars(
+  svc: WikiService,
+  uids: readonly string[],
+): Map<string, { chars: number; version: number; entity: string; formerSlugs: string[] }> {
+  const out = new Map<string, { chars: number; version: number; entity: string; formerSlugs: string[] }>();
   if (!uids.length) return out;
   const rows = svc.db
-    .prepare<string[], { uid: string; chars: number | null }>(
-      `SELECT d.uid, (SELECT SUM(length(b.text)) FROM blocks b WHERE b.document_id = d.id AND b.deleted = 0) AS chars
-         FROM documents d WHERE d.uid IN (${uids.map(() => '?').join(', ')})`,
+    .prepare<
+      string[],
+      {
+        uid: string;
+        chars: number | null;
+        version: number;
+        entity: string;
+        name: string;
+        names: string | null;
+      }
+    >(
+      `SELECT d.uid, d.version, d.name, e.uid AS entity,
+              (SELECT SUM(length(b.text)) FROM blocks b WHERE b.document_id = d.id AND b.deleted = 0) AS chars,
+              (SELECT json_group_array(DISTINCT json_extract(c.before, '$.name')) FROM changes c
+                WHERE c.item_kind = 'document' AND c.item_id = d.id AND c.before IS NOT NULL) AS names
+         FROM documents d JOIN entities e ON e.id = d.entity_id WHERE d.uid IN (${uids.map(() => '?').join(', ')})`,
     )
     .all(...uids);
-  for (const r of rows) out.set(r.uid, r.chars ?? 0);
+  for (const r of rows) {
+    const now = slugify(r.name);
+    const former = (r.names ? (JSON.parse(r.names) as (string | null)[]) : [])
+      .filter((n): n is string => typeof n === 'string')
+      .map(slugify)
+      .filter((x) => x && x !== now);
+    out.set(r.uid, {
+      chars: r.chars ?? 0,
+      version: r.version,
+      entity: r.entity,
+      formerSlugs: [...new Set(former)],
+    });
+  }
   return out;
 }
 
@@ -766,7 +822,9 @@ function portraitOf(svc: WikiService, ids: readonly number[], q: Moment): Entity
   return {
     uid: r.uid,
     name: r.name,
-    src: `/wiki-images/${r.sha.slice(0, 2)}/${r.sha.slice(2, 4)}/${r.sha}.webp`,
+    src: imageUrlOf(r.sha),
+    large: thumbUrlOf(r.sha, 1280),
+    href: readerHref(svc.store.entity(r.id).slug),
     ...(r.chosen ? { chosen: true } : {}),
   };
 }
