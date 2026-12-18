@@ -173,7 +173,7 @@ describe('the filed case: Zhuang Fangyi’s names', () => {
     const again = run(w)!;
     expect(again.revisions).toEqual([]);
     expect(again['name.endedDayBefore']).toBe(0);
-    expect(UPGRADES.at(-1)).toBe(NAMES_ONE_AT_A_TIME);
+    expect(UPGRADES).toContain(NAMES_ONE_AT_A_TIME);
   });
 });
 

@@ -20,6 +20,36 @@ Your decisions of 18 December 2026 ([ADR 0151](adr/0151-r1-a-reader-thats-easier
 - **Nothing changes for agents.** No migration, no new setting.
 - **Deploy:** nothing to do.
 
+## Unreleased — W7a.4 The old checking and automation engines removed; four of their checks carried into the wiki
+
+The fourth step of retiring the LegendKeeper-era code ([ADR 0145](adr/0145-w7a-retiring-the-legendkeeper-era-code.md),
+"W7a.4, as built"). The engines that checked, tidied and automated LegendKeeper go. Four of their checks had nothing
+like them in the wiki, so, as you decided, they are carried over first, as live checks raising findings on the Wiki
+review page.
+
+- **New findings in the wiki:**
+  - **Retired descriptions**: a passage that still calls someone what you retired (“blonde” for Mehrana), kind `prose`.
+    The declarations you made are the ones the wiki already holds.
+  - **Births and deaths**: born after dying, two different births or deaths for one life, or a birth or death event
+    that disagrees with the life, kind `lifespan`.
+  - **Dates the calendar cannot read, and old-era dates** (1E to 4E) in current prose, and **design history** in
+    current canon (“superseded by the current canon”, a “Design provenance” heading): one finding per document, listing
+    its blocks and naming what was found, kind `prose`. They use `LEGACY_ERA_MAP` and the two current-canon pattern
+    lists on the Settings page; a change there applies at once.
+  - **Chapters out of order**: `wiki_chapter_save` notes a chapter dated before the one before it, after the one after
+    it, or outside its story's span. It never refuses: a story may tell things out of order.
+- **At start:** a once-only pass runs the four over the wiki as it is, so findings appear for what is already there.
+- **Removed:** the packs, the appraisal, the automation, the audits, the consistency and inconsistency checks, the
+  current-canon clean-up and its write-time lint, the mappings, the evaluation, the resume of stopped jobs (the Jobs
+  page's Resume card goes with it), the workstreams and the discovery services, and the code only they used. The tree,
+  the registry and the other pieces the job engine, the snapshots and the old Review still use go in W7a.5.
+- **21 settings retired** (the bulk bounds of the old set-up pages, the automation's caps and waits, the audits',
+  inconsistency sweeps' and clean-up's limits, the art call's limits, the chronology check's delay and prose threshold,
+  `CANON_ONLY_LINT` and the retired-term stoplist). The bridge **warns and starts as normal** if your env file or the
+  Settings page still has them; a value saved on the Settings page is kept, and ignored.
+- **Deploy:** nothing to do. No migration, nothing dropped from either database. You may comment out the retired
+  settings; the deploy does it for you.
+
 ## Unreleased — W7a.3 The importer, the shadow sync and the switch-over check removed
 
 The third step of retiring the LegendKeeper-era code ([ADR 0145](adr/0145-w7a-retiring-the-legendkeeper-era-code.md),

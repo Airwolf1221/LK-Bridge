@@ -1,55 +1,19 @@
 /**
  * I1.2 (ADR 0097): the defaults of the "current canon" settings, and the parsers that check them. Kept apart from
- * `./tools.ts` so the inconsistency and clean-up modules read the same defaults without importing the config loader.
+ * `./tools.ts` so the checks read the same defaults without importing the config loader.
  *
  * - `LEGACY_ERA_MAP`: the archive's era notation mapped to the calendar's ages. `1E=<3A` means 1E counts BACKWARDS from
  *   the start of 3A (1E N is the year N years before 3A 1, rendered in the age that holds it); `2E=3A` means 2E N is
  *   3A N. Entries are separated by `;` or `,`.
  * - `CLEANUP_HEADING_PATTERNS`, `CLEANUP_PHRASE_PATTERNS`: JSON arrays of regular expressions (matched without case).
  *   Phrases, never lone words: "the former Caliph" is in-world, "the former 3E 588 date" is design history.
- * - `RETIRED_TERM_STOPLIST`: terms too generic to retire (a sentence using them proves nothing).
+ *
+ * W7a.4 (ADR 0145): the inconsistency and clean-up engines have gone; the wiki's canon check (`src/wiki/checks/canon.ts`)
+ * reads these now. `RETIRED_TERM_STOPLIST` was retired with them.
  */
 
 /** The archive's eras, as the owner gave them (6 December 2026): 1E = the ages before 3A, counted backwards. */
 export const DEFAULT_LEGACY_ERA_MAP = '1E=<3A; 2E=3A; 3E=4A; 4E=5A';
-
-export const DEFAULT_RETIRED_TERM_STOPLIST: readonly string[] = [
-  'the',
-  'and',
-  'his',
-  'her',
-  'their',
-  'tall',
-  'short',
-  'young',
-  'old',
-  'good',
-  'bad',
-  'great',
-  'large',
-  'small',
-  'man',
-  'woman',
-  'person',
-  'king',
-  'queen',
-  'ruler',
-  'leader',
-  'warrior',
-  'hair',
-  'eyes',
-  'skin',
-  'face',
-  'body',
-  'name',
-  'title',
-  'born',
-  'died',
-  'dead',
-  'alive',
-  'human',
-  'married',
-];
 
 /**
  * Headings of provenance and former-history sections (design history, not the setting as it stands). Matched against
@@ -161,11 +125,6 @@ export const CLEANUP_DEFAULTS_GENERATIONS: Readonly<
     { id: 'c1.1', label: 'C1.1 (10 December 2026)', values: DEFAULT_CLEANUP_PHRASE_PATTERNS },
   ],
 };
-
-/** The retired-term stoplist's generations (unchanged since I1.2). */
-export const RETIRED_TERM_STOPLIST_GENERATIONS: readonly DefaultsGeneration[] = [
-  { id: 'i1.2', label: 'I1.2 (8 December 2026)', values: DEFAULT_RETIRED_TERM_STOPLIST },
-];
 
 /**
  * C1.1 (ADR 0099): words that are design history only outside an in-world context: "rewrite" and "pre-rewrite" (the

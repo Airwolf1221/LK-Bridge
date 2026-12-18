@@ -10,7 +10,6 @@ import {
   DEFAULT_CLEANUP_HEADING_PATTERNS,
   DEFAULT_CLEANUP_PHRASE_PATTERNS,
   DEFAULT_LEGACY_ERA_MAP,
-  DEFAULT_RETIRED_TERM_STOPLIST,
 } from '../../src/config/canon-defaults.js';
 import { EMPTY_LAYERED_TEXT, effectiveList } from '../../src/config/layered-lists.js';
 import { mcpOrigin, project, summarise } from '../../src/mcp/tools/shape.js';
@@ -35,20 +34,11 @@ describe('tools configuration', () => {
       snapshots: DEFAULT_SNAPSHOT_SETTINGS,
       // v3 F7b (ADR 0071, D6): the art cache, beside the database, 500 MB.
       artCache: { dir: null, maxBytes: 500 * 1024 * 1024 },
-      // v3 F6a.1 (ADR 0076 amendment 1, ADR 0061 amendment 1): the bulk accept's bound and the hang warnings.
-      reftypeBulkMax: 500,
-      indexClassifyBulkMax: 500,
-      nationSubindexBulkMax: 500,
+      // v3 F6a.1 (ADR 0061 amendment 1): the hang warnings.
       slowRequestWarnMs: 30_000,
       slowRequestRepeatMs: 60_000,
       eventLoopLagWarnMs: 2_000,
       memoryWarnFraction: 0.7,
-      // v3 F7d (ADR 0077, A1): one groups call's limits.
-      artCallMaxImages: 120,
-      // v3 F10 (ADR 0078): CHRONOLOGY_CHECK_DELAY_MS.
-      chronologyCheckDelayMs: 600000,
-      // v3 F14 (ADR 0084): CHRONOLOGY_PROSE_DURATION_MIN_YEARS.
-      chronologyProseDurationMinYears: 1000,
       // v3 F15 (ADR 0090)
       chronologyTableWarnBytes: 409_600,
       chronologyTableSplitBytes: 512_000,
@@ -58,25 +48,11 @@ describe('tools configuration', () => {
       deleteCopyMaxPages: 1000,
       lifecycleSetMaxPages: 100,
       assetUrlRelistMs: 300000,
-      automationBudgetMaxWaitSeconds: 600,
-      automationRunMaxMinutes: 120,
-      automationCapPerCode: 25,
-      automationCapPerRun: 100,
-      artCallMaxGroups: 40,
-      inconsistencyReportsPerRunMax: 20,
-      // I1.2 (ADR 0097): the deciding sweeps, the legacy era dates and the current-canon clean-up.
-      inconsistencyQuestionsPerRunMax: 10,
+      // I1.2 (ADR 0097): the legacy era dates and the current-canon patterns (W7a.4: the wiki's canon check).
       legacyEraMap: DEFAULT_LEGACY_ERA_MAP,
       // C1.2 (ADR 0100): layered over the defaults; nothing added or removed.
-      retiredTermStoplist: EMPTY_LAYERED_TEXT,
-      retiredTermMinLength: 4,
       cleanupHeadingPatterns: EMPTY_LAYERED_TEXT,
       cleanupPhrasePatterns: EMPTY_LAYERED_TEXT,
-      cleanupEditsPerRunMax: 30,
-      cleanupProposalsPerRunMax: 15,
-      cleanupSmallEditMaxWords: 60,
-      canonOnlyLint: 'warn',
-      inconsistencyCacheMaxPassages: 50000,
       // W5a.3 (ADR 0139): an agent's art import, per call.
       wikiArtImportMaxBytes: 64 * 1024 * 1024,
       // OPS5 (ADR 0148): the feedback log's export on Google Drive.
@@ -87,13 +63,9 @@ describe('tools configuration', () => {
       // W4b.2 (ADR 0121): the nightly sweep's cap.
       wikiSweepNightlyCap: 50,
       hiddenDocumentName: 'Hidden',
-      auditRecheckMaxPages: 25,
     });
     // …and the effective lists they read are the built-in defaults.
     const t = loadToolsConfig({});
-    expect(effectiveList('RETIRED_TERM_STOPLIST', t.retiredTermStoplist)).toEqual([
-      ...DEFAULT_RETIRED_TERM_STOPLIST,
-    ]);
     expect(effectiveList('CLEANUP_HEADING_PATTERNS', t.cleanupHeadingPatterns)).toEqual([
       ...DEFAULT_CLEANUP_HEADING_PATTERNS,
     ]);

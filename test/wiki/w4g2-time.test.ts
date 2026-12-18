@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import type { DatePoint, DateSpec } from '../../src/wiki/dates.js';
 import { cleanTextDate, writtenDateSpec } from '../../src/wiki/written-dates.js';
-import { timeOfDay, timeProblem } from '../../src/mcp/tools/timelines.js';
+import { timeOfDay, timeProblem } from '../../src/mcp/tools/calendar-date.js';
 import { CAL } from '../chronology/world.js';
 import { CALENDAR_SECONDS, runUpgrades } from '../../src/wiki/upgrades.js';
 import { freshWiki, WIKI } from './helpers.js';

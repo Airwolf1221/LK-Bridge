@@ -633,6 +633,7 @@ export class Fiction {
     if (plan) narrative.plan = plan.uid;
     if (gate?.state === 'open' && o.override) narrative.override = words(o.override).slice(0, 500);
     else delete narrative.override;
+    notes.push(...this.orderNotes(docs, o.number, o.date, o.story));
     const dateline = datelineOf(this.cal(), narrative)!;
     // The prose without the agent's own dateline; the dateline as its own first block.
     let prose = o.markdown.replace(/^\s+/, '');
@@ -690,6 +691,51 @@ export class Fiction {
       summary: `Chapter ${o.number} of “${o.story.narrative.title}”: ${existing ? 'revised' : 'saved'}${narrative.override ? ' (Drafting Gate overridden)' : ''}`,
       notes,
     };
+  }
+
+  /**
+   * W7a.4 (ADR 0145, decision 5, question 8; ported from the old narrative audit): a chapter dated certainly before the
+   * chapter before it, or certainly after the one after it, or outside its story's span. Notes on the save, never a
+   * refusal: a story may tell things out of order (a flashback), and the date is the agent's to correct.
+   */
+  private orderNotes(
+    docs: readonly NarrativeDoc[],
+    number: number,
+    date: DateSpec,
+    story: NarrativeDoc,
+  ): string[] {
+    const store = this.svc.store;
+    const range = (d: DateSpec | undefined) => {
+      if (!d) return null;
+      try {
+        return store.positionsOf(this.w.id, { start: null, end: null, value: d }).value;
+      } catch {
+        return null;
+      }
+    };
+    const own = range(date);
+    if (!own) return [];
+    const notes: string[] = [];
+    const chapter = (n: number) =>
+      docs.find((d) => d.narrative.role === 'chapter' && d.narrative.number === n) ?? null;
+    const before = chapter(number - 1);
+    const b = range(before?.narrative.date);
+    if (before && b && own.hi <= b.lo)
+      notes.push(
+        `Chapter ${number} is dated ${this.when(date)}, before Chapter ${number - 1} (${this.when(before.narrative.date)}). If it is not a flashback, correct the date.`,
+      );
+    const after = chapter(number + 1);
+    const a = range(after?.narrative.date);
+    if (after && a && a.hi <= own.lo)
+      notes.push(
+        `Chapter ${number} is dated ${this.when(date)}, after Chapter ${number + 1} (${this.when(after.narrative.date)}). If that is not a flashback, correct one of the dates.`,
+      );
+    const span = range(story.narrative.date);
+    if (span && (own.hi <= span.lo || own.lo >= span.hi))
+      notes.push(
+        `Chapter ${number} is dated ${this.when(date)}, outside its story’s span (${this.when(story.narrative.date)}): correct the chapter’s date, or the story’s span.`,
+      );
+    return notes;
   }
 
   /**

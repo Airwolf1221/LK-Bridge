@@ -1,0 +1,279 @@
+/**
+ * W7a.4 (ADR 0145, decision 5, gaps 3 and 4): current canon written as it stood before. Two checks of an entity's
+ * documents (never a governance document or fiction), each raising at most **one finding per document** (kind `prose`,
+ * on the entity, no item), listing the blocks and what it found in each, since the live wiki has many such passages:
+ *
+ * - **Dates** (gap 3, ported from the chronology's unreadable-date check and I1.2's legacy dates): a date written in
+ *   prose that the calendar refuses (“Camue 51st”, a day the month does not have), and a date in the archive's eras
+ *   (1E to 4E, `LEGACY_ERA_MAP`) with what it is in the calendar, converted by the calendar engine. The import
+ *   converted such dates in facts only.
+ * - **Design history** (gap 4, ported from the clean-up's detection): a heading matching `CLEANUP_HEADING_PATTERNS`
+ *   (“Design provenance”, “Former history”) or a sentence matching `CLEANUP_PHRASE_PATTERNS` (“superseded by the current
+ *   canon”, “the former 3E 588 date”). The clean-up's write-time lint is not ported (ADR 0145): this finds the same on
+ *   the next save.
+ *
+ * The patterns and the era map are the owner's settings (`WikiStore.canon`, from the bridge's live settings), with the
+ * built-in defaults where the wiki runs without the bridge.
+ */
+import {
+  DEFAULT_CLEANUP_HEADING_PATTERNS,
+  DEFAULT_CLEANUP_PHRASE_PATTERNS,
+  DEFAULT_LEGACY_ERA_MAP,
+  parseEraMapSafe,
+} from '../../config/canon-defaults.js';
+import { convertLegacy, findLegacyDates } from '../legacy-dates.js';
+import type { BlockContent } from '../content.js';
+import type { WikiStore } from '../store.js';
+import { cleanTextDate } from '../written-dates.js';
+import type { Found } from './findings.js';
+
+/** The owner's settings these checks read, each read when a check runs. */
+export interface CanonSettings {
+  readonly eraMap: () => string;
+  readonly headings: () => readonly string[];
+  readonly phrases: () => readonly string[];
+}
+
+/** The built-in defaults, where the wiki runs without the bridge's settings. */
+export const DEFAULT_CANON: CanonSettings = {
+  eraMap: () => DEFAULT_LEGACY_ERA_MAP,
+  headings: () => DEFAULT_CLEANUP_HEADING_PATTERNS,
+  phrases: () => DEFAULT_CLEANUP_PHRASE_PATTERNS,
+};
+
+/** The most passages a finding's text quotes (its details list them all). */
+const QUOTED = 6;
+
+interface Hit {
+  readonly block: string;
+  readonly text: string;
+  readonly note?: string;
+}
+
+/** The entities whose documents the blocks are in (an entity's documents are checked together). */
+export function entitiesOfBlocks(store: WikiStore, blocks: readonly number[]): Set<number> {
+  const out = new Set<number>();
+  const q = store.db.prepare<[number], { entity_id: number | null }>(
+    "SELECT d.entity_id FROM blocks b JOIN documents d ON d.id = b.document_id WHERE b.id = ? AND d.kind = 'entity'",
+  );
+  for (const id of blocks) {
+    const e = q.get(id)?.entity_id;
+    if (e != null) out.add(e);
+  }
+  return out;
+}
+
+/** The entities whose documents these are (a document retired, restored or renamed changes what is found). */
+export function entitiesOfDocuments(store: WikiStore, documents: readonly number[]): Set<number> {
+  const out = new Set<number>();
+  const q = store.db.prepare<[number], { entity_id: number | null }>(
+    "SELECT entity_id FROM documents WHERE id = ? AND kind = 'entity'",
+  );
+  for (const id of documents) {
+    const e = q.get(id)?.entity_id;
+    if (e != null) out.add(e);
+  }
+  return out;
+}
+
+/** Gaps 3 and 4 over every live document of each entity: the findings, and the entities examined (`entity:<id>`). */
+export function checkCanonDocuments(
+  store: WikiStore,
+  wikiId: number,
+  entities: Iterable<number>,
+  settings: CanonSettings = store.canon ?? DEFAULT_CANON,
+): { found: Found[]; examined: Set<string> } {
+  const found: Found[] = [];
+  const examined = new Set<string>();
+  const list = [...entities];
+  if (!list.length) return { found, examined };
+  const cal = store.calendar(wikiId);
+  const map = parseEraMapSafe(settings.eraMap()) ?? [];
+  const headings = compile(settings.headings());
+  const phrases = compile(settings.phrases());
+  const dateRe = proseDates(cal);
+  const days = monthDays(cal);
+  const docs = store.db.prepare<[number, number], { id: number; uid: string; name: string }>(
+    "SELECT id, uid, name FROM documents WHERE wiki_id = ? AND entity_id = ? AND kind = 'entity' AND deleted = 0 ORDER BY id",
+  );
+  const blocksOf = store.db.prepare<[number], { uid: string; content: string; text: string }>(
+    'SELECT uid, content, text FROM blocks WHERE document_id = ? AND deleted = 0 ORDER BY position',
+  );
+  for (const entity of list) {
+    examined.add(`entity:${entity}`);
+    let label: string;
+    try {
+      label = store.entity(entity).display_name;
+    } catch {
+      continue;
+    }
+    for (const doc of docs.all(wikiId, entity)) {
+      const dates: Hit[] = [];
+      const history: Hit[] = [];
+      for (const b of blocksOf.all(doc.id)) {
+        const content = JSON.parse(b.content) as BlockContent;
+        if (
+          content.type === 'code' ||
+          content.type === 'image' ||
+          content.type === 'rule' ||
+          content.type === 'map'
+        )
+          continue;
+        const text = b.text;
+        if (!text.trim()) continue;
+        // Gap 4: a heading of design history, or a phrase of it in a sentence.
+        if (content.type === 'heading') {
+          const re = headings.find((r) => r.test(text));
+          if (re) history.push({ block: b.uid, text: clip(text), note: 'heading' });
+        } else
+          for (const s of sentences(text)) {
+            const m = firstMatch(phrases, s);
+            if (m) history.push({ block: b.uid, text: clip(s), note: m });
+          }
+        // Gap 3: dates the calendar refuses, and dates in the archive's eras.
+        const legacy = findLegacyDates(text, map);
+        for (const x of legacy) {
+          const c = convertLegacy(cal.calendar, map, x);
+          const note = !c.ok
+            ? c.why
+            : c.converted
+              ? `in the calendar, ${c.converted.text}`
+              : `ambiguous: ${c.candidates.map((k) => k.text).join(' or ')}${c.overflow ? ` (or ${c.overflow.text})` : ''}`;
+          dates.push({ block: b.uid, text: x.text, note });
+        }
+        if (dateRe)
+          for (const m of text.matchAll(dateRe)) {
+            if (legacy.some((x) => m.index < x.end && x.start < m.index + m[0].length)) continue;
+            const why = refused(cal, m[0], days);
+            if (why) dates.push({ block: b.uid, text: m[0].trim(), note: why });
+          }
+      }
+      const where = `${label}’s ${doc.name}`;
+      if (dates.length)
+        found.push({
+          kind: 'prose',
+          key: `prose:${doc.uid}:dates`,
+          entity,
+          item: null,
+          text: `${where} writes ${count(dates.length, 'date')} the calendar cannot read as written: ${quote(dates)}. Write each as the calendar has it.`,
+          details: { document: doc.uid, check: 'dates', ...listed(dates) },
+        });
+      if (history.length)
+        found.push({
+          kind: 'prose',
+          key: `prose:${doc.uid}:design-history`,
+          entity,
+          item: null,
+          text: `${where} holds design history in current canon (${count(history.length, 'passage')}): ${quote(history)}. Current canon says how things stand, not how the design changed.`,
+          details: { document: doc.uid, check: 'design-history', ...listed(history) },
+        });
+    }
+  }
+  return { found, examined };
+}
+
+/** Why the calendar refuses a date written in prose, or null when it reads it (or it is only part of a date). */
+function refused(
+  cal: ReturnType<WikiStore['calendar']>,
+  written: string,
+  days: ReadonlyMap<string, number>,
+): string | null {
+  const text = written.trim();
+  const day = /^(\p{L}[\p{L}'’-]*(?:\s+\p{L}[\p{L}'’-]*)*)\s+(\d{1,2})(?:st|nd|rd|th)?\b/u.exec(text);
+  if (day) {
+    const most = days.get(day[1]!.toLowerCase());
+    if (most !== undefined && Number(day[2]) > most) return `${day[1]} has ${most} days`;
+    if (most !== undefined && Number(day[2]) < 1) return `there is no day 0`;
+  }
+  // A day of a month alone takes its year from the sentence: only a whole date is read here.
+  if (!/\d\s*$/u.test(text) || /^\p{L}[\p{L}'’-]*\s+\d{1,2}(?:st|nd|rd|th)?$/u.test(text)) return null;
+  if (cleanTextDate(cal, text)) return null;
+  // An Age's year past its last: “4A 1,300” where 4A has fewer years, or a year after the calendar's last.
+  const engine = cal.calendar.engine;
+  const ey = /(\S+)\s+(\d[\d,]*)\s*$/u.exec(text);
+  const era = ey ? engine.eras.find((e) => e.abbr === ey[1]) : undefined;
+  if (ey && era) {
+    if (Number(ey[2]!.replace(/,/g, '')) === 0 && !cal.definition.hasZeroYear) return 'there is no year 0';
+    try {
+      const [a, b] = engine.eraKcyRange(era);
+      const years = b - a + (engine.eras.indexOf(era) === engine.eras.length - 1 ? 1 : 0);
+      if (Number(ey[2]!.replace(/,/g, '')) > years)
+        return `${era.abbr} has ${years.toLocaleString('en-GB')} years`;
+    } catch {
+      // an Age the engine cannot measure: the plain reason below
+    }
+  }
+  return 'the calendar cannot read it';
+}
+
+/** The pattern of dates written in prose: a month and day, a month and year, or an Age and year. */
+function proseDates(cal: ReturnType<WikiStore['calendar']>): RegExp | null {
+  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const eras = cal.calendar.engine.eras.map((e) => esc(e.abbr)).filter(Boolean);
+  if (!eras.length) return null;
+  const era = `(?:${eras.join('|')})\\s+\\d[\\d,]*\\b`;
+  const months = cal.definition.months.map((m) => esc(m.name));
+  if (!months.length) return new RegExp(`\\b${era}`, 'gu');
+  const month = `(?:${months.join('|')})`;
+  const day = `\\d{1,2}(?:st|nd|rd|th)?\\b`;
+  return new RegExp(`\\b(?:${month}\\s+${day}(?:,?\\s*${era})?|${month},?\\s+${era}|${era})`, 'gu');
+}
+
+/** Each month's most days (a leap day counted), by its name in lower case. */
+function monthDays(cal: ReturnType<WikiStore['calendar']>): Map<string, number> {
+  const def = cal.definition;
+  const out = new Map<string, number>();
+  def.months.forEach((m, i) => {
+    const leap = (def.leapDays ?? []).filter((l) => l.month === i).length;
+    out.set(m.name.toLowerCase(), m.length + leap);
+  });
+  return out;
+}
+
+function compile(patterns: readonly string[]): RegExp[] {
+  const out: RegExp[] = [];
+  for (const p of patterns)
+    try {
+      out.push(new RegExp(p, 'iu'));
+    } catch {
+      // a pattern the owner saved that does not compile is refused on the Settings page; never here
+    }
+  return out;
+}
+
+function firstMatch(res: readonly RegExp[], s: string): string | null {
+  for (const re of res) {
+    const m = re.exec(s);
+    if (m) return m[0];
+  }
+  return null;
+}
+
+function sentences(text: string): string[] {
+  return text
+    .split(/(?<=[.!?…]["'”’)\]]*)\s+|\n+/u)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+const clip = (s: string) => (s.length > 160 ? `${s.slice(0, 157)}…` : s);
+const count = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+/** The most passages and blocks a finding's details list (a generated ledger can hold thousands). */
+const LISTED = 100;
+const listed = (hits: readonly Hit[]) => {
+  const blocks = [...new Set(hits.map((h) => h.block))];
+  return {
+    blocks: blocks.slice(0, LISTED),
+    found: hits.slice(0, LISTED),
+    total: hits.length,
+    ...(blocks.length > LISTED ? { blocksTotal: blocks.length } : {}),
+  };
+};
+
+function quote(hits: readonly Hit[]): string {
+  const shown = hits
+    .slice(0, QUOTED)
+    .map((h) => `“${h.text}”${h.note ? ` (${h.note})` : ''} in ${h.block}`)
+    .join('; ');
+  return hits.length > QUOTED ? `${shown}; and ${hits.length - QUOTED} more` : shown;
+}

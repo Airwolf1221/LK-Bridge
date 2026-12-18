@@ -98,13 +98,11 @@ describe('the dashboard', () => {
     expect((await stack.get('/api/admin/jobs/job_never')).status).toBe(404);
   });
 
-  it('says so too on a job control and on Resume, without a crash', async () => {
+  // W7a.4 (ADR 0145): Resume of a stopped job went with the resume engine.
+  it('says so too on a job control, without a crash', async () => {
     const cancel = await stack.post('/api/admin/jobs/job_old/cancel', {});
     expect(cancel.status).toBe(404);
     expect(errorOf(cancel.json).message).toBe(`No job job_old. ${archivedSentence('Job job_old')}`);
-    const resume = await stack.get('/api/admin/jobs/job_old/resume-stopped');
-    expect(resume.status).toBeLessThan(500);
-    expect(resume.text).toContain('LK_ARCHIVED');
   });
 });
 

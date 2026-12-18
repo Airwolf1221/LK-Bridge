@@ -15,6 +15,7 @@ import { ArtImports, DEFAULT_ART_LIMITS, type ArtImportLimits } from './images/a
 import { MapTiler, type TilingProgress } from './maps/tiles.js';
 import { MAP_IMPORT, runMapFindingsPass } from './maps/findings.js';
 import { onWikiChange } from './events.js';
+import type { CanonSettings } from './checks/canon.js';
 import { dirname, join } from 'node:path';
 
 export interface WikiRuntimeOptions {
@@ -36,6 +37,8 @@ export interface WikiRuntimeOptions {
    * WIKI_TRIAL_DB_PATH while the env file still names it), for the once-only pass that deletes it.
    */
   readonly retiredTrialPath?: string;
+  /** W7a.4 (ADR 0145): LEGACY_ERA_MAP and the clean-up patterns, read each time the canon checks run. */
+  readonly canon?: CanonSettings;
   /** W3b (ADR 0114): WIKI_MODE (default shadow). */
   readonly mode?: WikiMode;
   readonly now?: () => number;
@@ -59,6 +62,8 @@ export interface WikiRuntime {
   readonly assetHosts: readonly string[] | null;
   /** W3b (ADR 0114): who holds the canon (WIKI_MODE, read at start). */
   readonly mode: WikiMode;
+  /** W7a.4 (ADR 0145): the canon checks' settings, as given (null: the built-in defaults). */
+  readonly canon: CanonSettings | null;
   close(): Promise<void>;
 }
 
@@ -107,6 +112,7 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
   };
   return {
     wiki: () => current,
+    canon: o.canon ?? null,
     attach: (svc) => {
       unlisten?.();
       unlisten = null;
@@ -122,6 +128,8 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
           throw new WikiError('SHADOW_AFTER_PRIMARY', refused);
         }
       }
+      // W7a.4 (ADR 0145): the canon checks read the owner's settings (before the passes, which run them too).
+      if (o.canon) svc.store.canon = o.canon;
       // W4d.1 (ADR 0128): the upgrades not yet run (once each), and the checks run at every start.
       startupPasses(svc, o.log, o.retiredTrialPath ? { trialPath: o.retiredTrialPath } : {});
       // W4c.6 (ADR 0127): what migration 0017 carried forward, said once at start (the ADR's live counts).

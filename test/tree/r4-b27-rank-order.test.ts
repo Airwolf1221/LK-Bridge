@@ -2,14 +2,12 @@
  * R4 B27: LegendKeeper's sibling order, in one place (src/tree/rank.ts). Ranks compare by code units (digits, then upper
  * case, then lower case, position by position; never by locale), ties by id, no rank last. The live side (a parent's
  * children taken from a listing, which comes in id order, then put in this order: the audit fixes' `listChildren`, the
- * verify step's sibling list), the tree's SQL and the snapshot side (`childrenByRank`, what the audit judges) agree on
- * every case of one shared table (test/tree/rank-cases.ts).
+ * verify step's sibling list) and the tree's SQL agree on every case of one shared table (test/tree/rank-cases.ts).
+ * W7a.4 (ADR 0145): the snapshot side went with the audits.
  */
 import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
 import { compareCodeUnits, compareRank, inSiblingOrder, SIBLING_ORDER_SQL } from '../../src/tree/rank.js';
-import { childrenByRank } from '../../src/audits/snapshot-tree.js';
-import type { AuditModel } from '../../src/audits/reader.js';
 import { RANK_CASES, type RankCase } from './rank-cases.js';
 
 const ids = (xs: readonly { id: string }[]) => xs.map((x) => x.id);
@@ -30,15 +28,6 @@ function sql(c: RankCase): string[] {
   } finally {
     db.close();
   }
-}
-
-/** The snapshot side: the audit's model of the same pages, ordered as the audit orders them. */
-function snapshot(c: RankCase): string[] {
-  const pages = new Map(
-    c.siblings.map((s) => [s.id, { id: s.id, parentId: 'parent01', rank: s.rank }] as const),
-  );
-  const model = { pages } as unknown as AuditModel;
-  return ids(childrenByRank(model).get('parent01') ?? []);
 }
 
 /** What a locale sort would give (the mistake the table must catch). */
@@ -90,14 +79,13 @@ describe('compareRank: LegendKeeper’s sibling order', () => {
   });
 });
 
-describe('one table: the live side, the tree’s SQL and the snapshot side agree on every case', () => {
+describe('one table: the live side and the tree’s SQL agree on every case', () => {
   for (const c of RANK_CASES) {
     it(c.what, () => {
       // The table lists each case as a listing gives it: in id order.
       expect(ids(c.siblings)).toEqual([...ids(c.siblings)].sort(compareCodeUnits));
       expect(live(c)).toEqual(c.order);
       expect(sql(c)).toEqual(c.order);
-      expect(snapshot(c)).toEqual(c.order);
       if (c.localeWrong) expect(locale(c)).not.toEqual(c.order);
     });
   }

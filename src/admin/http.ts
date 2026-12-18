@@ -1,7 +1,6 @@
 import type { FastifyReply } from 'fastify';
 import { JobsError } from '../jobs/index.js';
 import { MaintenanceError } from '../maintenance/scheduler.js';
-import { MappingError } from '../mappings/types.js';
 import { PolicyError } from '../policy/index.js';
 import { AssetError } from '../assets/index.js';
 import { TreeError } from '../tree/index.js';
@@ -62,15 +61,6 @@ const MAINTENANCE_STATUS: Readonly<Record<string, number>> = {
   PROJECT_IS_SANDBOX: 409,
   // v3 F3.5 (ADR 0056): the block-id sweep without its sandbox PASS or the override.
   PREREQUISITE_MISSING: 409,
-};
-
-const MAPPING_STATUS: Readonly<Record<string, number>> = {
-  NOT_FOUND: 404,
-  INVALID_INPUT: 400,
-  INVALID_IMPORT: 400,
-  NAME_TAKEN: 409,
-  DUPLICATE_FIELD: 409,
-  NOT_OWNER: 403,
 };
 
 // v2 A2: repository tree errors are all "not now" conflicts.
@@ -166,14 +156,6 @@ export function describeError(err: unknown): { status: number; body: { error: Re
     return {
       status: MAINTENANCE_STATUS[err.code] ?? 400,
       body: { error: { code: err.code, message: err.message } },
-    };
-  }
-  if (err instanceof MappingError) {
-    return {
-      status: MAPPING_STATUS[err.code] ?? 400,
-      body: {
-        error: { code: err.code, message: err.message, ...(err.issues.length ? { issues: err.issues } : {}) },
-      },
     };
   }
   if (err instanceof JobsError) {

@@ -34,6 +34,7 @@ import {
 import { WikiError, type BlockState, type FactRow, type ItemKind, type WikiStore } from '../store.js';
 import { RETIRED_FINDING_REASON, type Found, type FindingKind } from './findings.js';
 import { nameOrder } from '../name-order.js';
+import { declarationsOf, retiredIn, type Declaration } from './retired.js';
 import {
   bareName,
   foldTypography,
@@ -432,6 +433,18 @@ export function checkLifeSpans(
       facts.add(id);
   const found: Found[] = [];
   const name = (id: number) => whoIs(store, id);
+  // W7a.4 (ADR 0145, gap 2): the lives whose births and deaths are compared with each other and with the events of them.
+  const lives = new Set<number>(subjects);
+  for (const id of facts) {
+    const f = store.fact(id);
+    if (f.deleted) continue;
+    if (f.property === 'born' || f.property === 'died') lives.add(f.subject_id);
+    if (f.property === 'participant' && (f.role === 'born' || f.role === 'died') && f.value_entity !== null)
+      lives.add(f.value_entity);
+  }
+  const bd = checkBirthsAndDeaths(store, wikiId, lives);
+  found.push(...bd.found);
+  for (const k of bd.examined) examined.add(k);
   for (const id of facts) {
     examined.add(`fact:${id}`);
     const f = store.fact(id);
@@ -496,6 +509,105 @@ export function checkLifeSpans(
       text: `${name(f.subject_id)}’s ${f.property} (from ${spansSay(store, wikiId, f.start_date)}) begins ${truthWords(j.truth)} ${when}.${j.bound.unresolved ? ` That date is unresolved (${j.bound.unresolved}).` : ''}`,
       details: { truth: j.truth, side: j.side, fact: f.uid, bound: j.bound.fact },
     });
+  }
+  return { found, examined };
+}
+
+const overlap = (a: Range, b: Range) => a.lo < b.hi && b.lo < a.hi;
+const rangeOf = (f: FactRow): Range | null =>
+  f.value_lo === null || f.value_hi === null || !known({ lo: f.value_lo, hi: f.value_hi })
+    ? null
+    : { lo: f.value_lo, hi: f.value_hi };
+
+/**
+ * W7a.4 (ADR 0145, decision 5, gap 2; ported from the old consistency engine): a life's births and deaths, which the
+ * life-span check takes as its bounds and so never judges. Raised (kind `lifespan`, on the fact):
+ *
+ * - a birth certainly after one of its deaths;
+ * - a second birth, or a second death that ends the life (one with no resuscitation), that cannot be the same date as
+ *   the first (two facts in one contest are the contest's, already before the owner);
+ * - an event in which the life takes part as `born` (or `died`) dated where none of its births (deaths) can be.
+ */
+export function checkBirthsAndDeaths(
+  store: WikiStore,
+  wikiId: number,
+  lives: ReadonlySet<number>,
+): { found: Found[]; examined: Set<string> } {
+  const db = store.db;
+  const found: Found[] = [];
+  const examined = new Set<string>();
+  const name = (id: number) => whoIs(store, id);
+  const say = (f: FactRow) => `${spansSay(store, wikiId, f.value_date)} (${f.uid})`;
+  const ofLife = db.prepare<[number], FactRow>(
+    "SELECT * FROM facts WHERE subject_id = ? AND property IN ('born', 'died') AND deleted = 0 ORDER BY value_lo, id",
+  );
+  const roles = db.prepare<[number], FactRow>(
+    "SELECT * FROM facts WHERE property = 'participant' AND value_entity = ? AND role IN ('born', 'died') AND deleted = 0",
+  );
+  const dateOf = db.prepare<[number], FactRow>(
+    "SELECT * FROM facts WHERE subject_id = ? AND property = 'date' AND deleted = 0 AND value_lo IS NOT NULL LIMIT 1",
+  );
+  for (const life of lives) {
+    const all = ofLife.all(life);
+    for (const f of all) examined.add(`fact:${f.id}`);
+    const births = all.filter((f) => f.property === 'born' && rangeOf(f));
+    const deaths = all.filter((f) => f.property === 'died' && rangeOf(f));
+    for (const b of births) {
+      const d = deaths.find((x) => rangeOf(b)!.lo >= rangeOf(x)!.hi);
+      if (!d) continue;
+      found.push({
+        kind: 'lifespan',
+        key: `lifespan:${b.uid}:after-death`,
+        entity: life,
+        item: { kind: 'fact', id: b.id },
+        text: `${name(life)} is born ${say(b)}, certainly after ${name(life)}’s death ${say(d)}.`,
+        details: { truth: 'false', side: 'after', fact: b.uid, bound: d.uid },
+      });
+    }
+    const second = (list: readonly FactRow[], what: 'birth' | 'death') => {
+      const first = list[0];
+      if (!first) return;
+      for (const f of list.slice(1)) {
+        if (overlap(rangeOf(first)!, rangeOf(f)!)) continue;
+        if (f.contest_id !== null && f.contest_id === first.contest_id) continue;
+        found.push({
+          kind: 'lifespan',
+          key: `lifespan:${f.uid}:second-${what}`,
+          entity: life,
+          item: { kind: 'fact', id: f.id },
+          text: `${name(life)} has two ${what}s that cannot be one date: ${say(first)} and ${say(f)}. One life is born once and dies once (a death with a resuscitation aside): retract one, or contest them.`,
+          details: { truth: 'false', side: what, fact: f.uid, bound: first.uid },
+        });
+      }
+    };
+    second(births, 'birth');
+    second(
+      deaths.filter((d) => d.end_date === null),
+      'death',
+    );
+    for (const p of roles.all(life)) {
+      examined.add(`fact:${p.id}`);
+      const date = dateOf.get(p.subject_id);
+      const own = p.role === 'born' ? births : deaths;
+      if (!date || !own.length) continue;
+      const r = participation(p, { lo: date.value_lo!, hi: date.value_hi! }).range;
+      if (!known(r) || own.some((f) => overlap(rangeOf(f)!, r))) continue;
+      const what = p.role === 'born' ? 'birth' : 'death';
+      found.push({
+        kind: 'lifespan',
+        key: `lifespan:${p.uid}:${what}-event`,
+        entity: life,
+        item: { kind: 'fact', id: p.id },
+        text: `${name(p.subject_id)} is ${name(life)}’s ${what} (${spansSay(store, wikiId, date.value_date)}), but ${name(life)}’s ${what} is ${own.map(say).join(' or ')}.`,
+        details: {
+          truth: 'false',
+          side: what,
+          fact: p.uid,
+          bound: own[0]!.uid,
+          event: store.uidOf('entity', p.subject_id),
+        },
+      });
+    }
   }
   return { found, examined };
 }
@@ -1096,7 +1208,7 @@ export function checkProse(
   store: WikiStore,
   wikiId: number,
   blocks: readonly number[],
-  o: { dictionary?: NameDictionary; vocabulary?: Vocabulary } = {},
+  o: { dictionary?: NameDictionary; vocabulary?: Vocabulary; declarations?: readonly Declaration[] } = {},
 ): { found: Found[]; examined: Set<string> } {
   const examined = new Set<string>(blocks.map((b) => `block:${b}`));
   const found: Found[] = [];
@@ -1148,6 +1260,17 @@ export function checkProse(
   const datesRe = proseDateRegex(store, wikiId);
   const eraYear = eraYearRegex(store, wikiId);
   const claims = new Set<string>();
+  const declarations = o.declarations ?? declarationsOf(store, wikiId, dict);
+  const ownerOf = new Map<number, ReadonlySet<number>>();
+  /** The entities whose page a document is (a person and its lives): a retirement statement there is the owner's own. */
+  const ownerSelves = (documentId: number): ReadonlySet<number> => {
+    let hit = ownerOf.get(documentId);
+    if (hit) return hit;
+    const e = store.document(documentId).entity_id;
+    hit = new Set(e === null ? [] : selves(store, e));
+    ownerOf.set(documentId, hit);
+    return hit;
+  };
   const owners = new Map<number, OwnNames | null>();
   for (const blockId of blocks) {
     const b = store.block(blockId);
@@ -1166,7 +1289,40 @@ export function checkProse(
       for (const s of proseSentences(store, run, datesRe)) {
         // W3b.2: a reference to an entity that stands for a value is that value, not a subject: a mention always; a name
         // in plain words only when the words are themselves one of the vocabulary's phrases (else they are just words).
-        const toks = withNameRefs(s.toks, dict, own).map((x): Tok => {
+        const named = withNameRefs(s.toks, dict, own);
+        // W7a.4 (ADR 0145, gap 1): the owner's retired descriptions said of their subjects.
+        for (const m of retiredIn(named, s.text, declarations, ownerSelves(b.document_id))) {
+          const d = m.declaration;
+          const name = whoIs(store, d.subject);
+          const now = d.replacement
+            ? ` (now: ${d.replacement})`
+            : d.explanation
+              ? ` (${clip(d.explanation)})`
+              : '';
+          const how =
+            m.kind === 'negated'
+              ? ' It is negated: check that the sentence still reads right.'
+              : m.kind === 'retirement'
+                ? ' The sentence says the description is retired: check whether this page should.'
+                : '';
+          found.push({
+            kind: 'prose',
+            key: `prose:${b.uid}:${store.uidOf('entity', d.subject)}:retired:${normName(m.term)}`,
+            entity: d.subject,
+            item: { kind: 'block', id: b.id },
+            text: `“${clip(s.text)}” describes ${name} as “${m.written}”, a retired description${now}.${how}`,
+            details: {
+              sentence: s.text,
+              block: b.uid,
+              retired: m.term,
+              written: m.written,
+              how: m.kind,
+              declaration: d.id,
+              ...(d.replacement ? { replacement: d.replacement } : {}),
+            },
+          });
+        }
+        const toks = named.map((x): Tok => {
           if (x.t !== 'ref') return x;
           const list = vocab.entities.get(x.entity);
           if (!list) return x;
