@@ -1612,7 +1612,7 @@ export function linkPreview(svc: WikiService, slug: string, ref: string, date: R
   const when = words(dates.find((d) => d.property === 'date'));
   const span =
     born && died ? `${born} – ${died}` : born ? `born ${born}` : died ? `died ${died}` : (when ?? null);
-  let q: Moment | null = null;
+  let q: Moment | null;
   try {
     q = svc.asOfRange(slug, date.spec);
   } catch {
