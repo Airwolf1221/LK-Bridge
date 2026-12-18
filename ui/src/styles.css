@@ -2788,12 +2788,22 @@ img.ProseMirror-separator {
 .image-stage-large img {
   max-height: 75vh;
 }
+/* R2.1 (ADR 0152): the notes layer catches no pointer outside the notes themselves, so a right-click on the picture
+   reaches the image (the browser's image menu); over the whole picture only while a note is drawn or dragged. */
 .image-notes {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   touch-action: none;
+  pointer-events: none;
+}
+.image-notes .image-note {
+  pointer-events: auto;
+}
+.image-drawing .image-notes,
+.image-dragging .image-notes {
+  pointer-events: auto;
 }
 .image-drawing .image-notes {
   cursor: crosshair;

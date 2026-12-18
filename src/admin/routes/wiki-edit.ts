@@ -53,6 +53,13 @@
  *   what is kept, for an index what is not otherwise reached); changes nothing.
  * - `POST edit/retire` `{document, redirect?, factsTo?, summary?}`: retired, as one owner revision (Revert restores it).
  *
+ * R2.1 (ADR 0152): the owner's controls for documents (src/wiki/owner-pages.ts), each one owner revision made with the
+ * versions read; 409 `CONFLICT` in plain words when something changed since.
+ *
+ * - `POST edit/document/rename` `{document, version, name}`: renamed (another document's name refused, saying so).
+ * - `POST edit/documents/order` `{entity, documents: [{uid, version}]} | {entity, automatic: true}`: arranged (manual
+ *   order), or Sort A–Z (automatic). `edit/retire` also takes `version`.
+ *
  * W5c.1 (ADR 0142): a map's scale.
  *
  * - `POST edit/map/scale` `{map, version, scale?: {a, b, distance, unit?} | {perPixel, unit?} | null, speeds?}`: the
@@ -131,6 +138,13 @@ import {
   makeTimeline,
   makeTimelineSchema,
 } from '../../wiki/timelines.js';
+import {
+  orderDocuments,
+  orderDocumentsSchema,
+  passageLinksTo,
+  renameDocument,
+  renameDocumentSchema,
+} from '../../wiki/owner-pages.js';
 import { factRef } from '../../wiki/render.js';
 import { WikiError } from '../../wiki/store.js';
 import { AdminHttpError } from '../http.js';
@@ -402,7 +416,7 @@ export const registerWikiEdit: Register = (api, ctx) => {
     const q = (req.query ?? {}) as Q & { document?: string; redirect?: string; factsTo?: string };
     const t = target(q);
     const b = body(
-      retireSchema.omit({ summary: true }),
+      retireSchema.omit({ summary: true, version: true }),
       {
         document: q.document?.trim(),
         ...(q.redirect?.trim() ? { redirect: q.redirect.trim() } : {}),
@@ -410,7 +424,11 @@ export const registerWikiEdit: Register = (api, ctx) => {
       },
       'The document',
     );
-    return run(() => t.svc.retirePreview(t.slug, b));
+    // R2.1 (ADR 0152): with the passages elsewhere that link into it, listed first in the Delete dialog.
+    return run(() => ({
+      ...t.svc.retirePreview(t.slug, b),
+      passageLinks: passageLinksTo(t.svc, t.slug, b.document),
+    }));
   });
 
   api.post('/wiki/edit/retire', (req) => {
@@ -418,6 +436,20 @@ export const registerWikiEdit: Register = (api, ctx) => {
     writable();
     const b = body(retireSchema, req.body, 'The retirement');
     return run(() => retireDocument(t.svc, t.slug, b));
+  });
+
+  api.post('/wiki/edit/document/rename', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable();
+    const b = body(renameDocumentSchema, req.body, 'The new name');
+    return run(() => renameDocument(t.svc, t.slug, b));
+  });
+
+  api.post('/wiki/edit/documents/order', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable();
+    const b = body(orderDocumentsSchema, req.body, 'The order');
+    return run(() => orderDocuments(t.svc, t.slug, b));
   });
 
   api.post('/wiki/edit/collection', (req) => {

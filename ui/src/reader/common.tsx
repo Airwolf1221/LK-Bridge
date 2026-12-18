@@ -99,7 +99,7 @@ export interface EntityPageData {
     chosen: boolean;
     names: EntityPageData['names'];
   } | null;
-  portrait: { uid: string; name: string; src: string; chosen?: true } | null;
+  portrait: { uid: string; name: string; src: string; large: string; href: string; chosen?: true } | null;
   stub: boolean;
   /** A LegendKeeper [INDEX] page's document is last, named "LegendKeeper index", `routing`. */
   /** R1.1: `life` marks the open life's own documents; `chars`, its text's length (prefetch stays under a limit). */

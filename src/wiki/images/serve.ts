@@ -25,6 +25,11 @@
  * W5c.1 (ADR 0142): `GET /wiki-images/tiles/<aa>/<bb>/<sha256>/<z>/<y>/<x>.webp`, a tile of a map's base image
  * (src/wiki/maps/tiles.ts), on the same terms. Tiles are cut in the background, never on a request: a tile not cut yet
  * is a 404, and the map page waits for its tiles (it shows their progress). The existing Caddy lines cover it unchanged.
+ *
+ * R2.1 (ADR 0152): the image itself (the first route) is the full-size file the owner uploaded, as WebP at its own
+ * resolution; it is sent `image/webp` with `Content-Disposition: inline`, so “Open image in new tab” shows it in the
+ * browser rather than downloading it (Caddy's file_server, in `caddy` mode, sends the type from the extension and no
+ * disposition, which browsers also show inline).
  */
 import { createReadStream, statSync } from 'node:fs';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -94,9 +99,11 @@ export function registerWikiImages(app: FastifyInstance, o: WikiImageServing): v
     const inm = req.headers['if-none-match'];
     if (typeof inm === 'string' && inm.split(',').some((t) => t.trim().replace(/^W\//, '') === etag))
       return reply.code(304).send();
+    // R2.1 (ADR 0152, part 1): shown in the browser at its stored resolution, never offered as a download.
     return reply
       .code(200)
       .type('image/webp')
+      .header('content-disposition', 'inline')
       .header('content-length', String(size))
       .send(createReadStream(path));
   };

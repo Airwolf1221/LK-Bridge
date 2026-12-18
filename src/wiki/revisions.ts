@@ -70,6 +70,7 @@ import {
 } from './timeline-store.js';
 import type { LaneSpec } from './timeline-lanes.js';
 import { merge3 } from './merge.js';
+import { inDocumentOrder } from './document-order.js';
 import {
   CERTAINTIES,
   FEATURE_TYPES,
@@ -274,6 +275,23 @@ export const opSchema = z.discriminatedUnion('op', [
       lives: z.array(ref).min(2).max(100),
     })
     .strict(),
+  /**
+   * R2.1 (ADR 0152, part 3): the order of an entity's documents. `documents` names every live document of the entity
+   * once, in the order wanted: the order becomes manual, exactly as given. `automatic` returns it to automatic order (a
+   * Core document first, then A–Z): Sort A–Z. One or the other. Each document's position is kept in its history, so
+   * Revert undoes it. Agents set an order only on the owner's instruction.
+   */
+  z
+    .object({
+      op: z.literal('order_documents'),
+      entity: ref,
+      documents: z.array(ref).min(1).max(500).optional(),
+      automatic: z.literal(true).optional(),
+    })
+    .strict()
+    .refine((o) => (o.documents === undefined) !== (o.automatic === undefined), {
+      message: 'give the documents in their order, or automatic: true (Sort A–Z), not both',
+    }),
   /**
    * Deletes an entity that has no documents (move or fold them first). Its own facts are retracted. Anything that refers
    * to it (mentions, facts, links, tags, questions, rulings) refuses the deletion, unless `redirect` names an entity:
@@ -1763,6 +1781,8 @@ function touchedBy(op: Op): [ItemKind, string][] {
       return [['entity', op.entity]];
     case 'order_lives':
       return [['entity', op.person], ...op.lives.map((l) => ['entity', l] as [ItemKind, string])];
+    case 'order_documents':
+      return (op.documents ?? []).map((d) => ['document', d] as [ItemKind, string]);
     case 'delete_entity':
       return op.redirect
         ? [
@@ -2081,6 +2101,8 @@ class Applier {
         return this.orderNames(o.entity, o.names, o.field ?? 'name');
       case 'order_lives':
         return this.orderLives(o.person, o.lives);
+      case 'order_documents':
+        return this.orderDocuments(o.entity, o.documents ?? null);
       case 'retype':
         return this.retype(o);
       case 'delete_entity':
@@ -2142,7 +2164,7 @@ class Applier {
             entity: e?.uid ?? null,
             ...(o.kind !== undefined ? { kind: o.kind } : {}),
             ...(o.folder ? { folder: o.folder } : {}),
-            ...(o.position !== undefined ? { position: o.position } : {}),
+            ...(o.position !== undefined ? { position: o.position } : e ? this.arrivingPosition(e.id) : {}),
             name: o.name,
             scope: o.scope ?? [],
             deleted: false,
@@ -3307,6 +3329,7 @@ class Applier {
       ...rest,
       entity: to.uid,
       name: this.arrivingName(d.name, to.id, owner?.display_name ?? 'the wiki'),
+      ...this.arrivingPosition(to.id, d.id),
     });
     for (const f of this.db
       .prepare<[number], FactRow>('SELECT * FROM facts WHERE document_id = ? AND deleted = 0')
@@ -3596,10 +3619,14 @@ class Applier {
       )
       .all(from.id);
     const folded = mode === 'fold' ? this.foldedNames(from, into, docs) : null;
+    // R2.1 (ADR 0152): into an entity in manual order they go at its end, in their own order; else no position.
+    let next = this.arrivingPosition(into.id).position;
     for (const d of docs) {
-      const st = this.store.documentState(d);
+      const { position: _p, ...st } = this.store.documentState(d);
+      void _p;
       this.store.writeDocument(this.wiki, this.rev, d.id, {
         ...st,
+        ...(next !== undefined ? { position: next++ } : {}),
         entity: into.uid,
         name: folded?.get(d.id) ?? this.arrivingName(d.name, into.id, from.display_name),
       });
@@ -4358,6 +4385,75 @@ class Applier {
   }
 
   /** W4g.2 (ADR 0138, FB-056): see the `order_lives` operation. */
+  /** R2.1 (ADR 0152, part 3): an entity's documents in the order given (manual), or back in automatic order. */
+  private orderDocuments(entity: string, documents: readonly string[] | null): void {
+    const e = this.store.entity(this.u(entity));
+    if (e.wiki_id !== this.wiki || e.deleted) throw new WikiError('NOT_FOUND', `No entity ${entity}.`);
+    const now = this.db
+      .prepare<[number], DocumentRow>(
+        'SELECT * FROM documents WHERE entity_id = ? AND deleted = 0 ORDER BY id',
+      )
+      .all(e.id);
+    if (documents === null) {
+      const placed = now.filter((d) => d.position !== null);
+      if (!placed.length)
+        throw new WikiError(
+          'INVALID',
+          `${e.display_name}’s documents are already in automatic order: nothing would change.`,
+        );
+      for (const d of placed) {
+        const { position: _p, ...rest } = this.store.documentState(d);
+        void _p;
+        this.store.writeDocument(this.wiki, this.rev, d.id, rest);
+      }
+      return;
+    }
+    const listed = inDocumentOrder(now)
+      .map((d) => `“${d.name}” ${d.uid}`)
+      .join(', ');
+    const given = documents.map((r) => this.store.document(this.u(r)));
+    const seen = new Set<number>();
+    for (const d of given) {
+      if (d.entity_id !== e.id || d.deleted)
+        throw new WikiError(
+          'INVALID',
+          `“${d.name}” (${d.uid}) is not a document of ${e.display_name} (its documents: ${listed}).`,
+        );
+      if (seen.has(d.id)) throw new WikiError('INVALID', `“${d.name}” (${d.uid}) is named twice.`);
+      seen.add(d.id);
+    }
+    if (given.length !== now.length)
+      throw new WikiError(
+        'INVALID',
+        `Name every document of ${e.display_name} once, in the order wanted (${now.length}: ${listed}); ${given.length} given.`,
+      );
+    if (given.every((d, i) => d.position === i + 1))
+      throw new WikiError(
+        'INVALID',
+        `${e.display_name}’s documents are already in that order: nothing would change.`,
+      );
+    for (const [i, d] of given.entries()) {
+      if (d.position === i + 1) continue;
+      this.store.writeDocument(this.wiki, this.rev, d.id, {
+        ...this.store.documentState(d),
+        position: i + 1,
+      });
+    }
+  }
+
+  /**
+   * R2.1 (ADR 0152, part 3): where a document arriving on an entity goes: at the end, when the entity's order is the
+   * owner's; with no position (automatic order) otherwise.
+   */
+  private arrivingPosition(entityId: number, except = -1): { position?: number } {
+    const r = this.db
+      .prepare<[number, number], { n: number; top: number | null }>(
+        'SELECT COUNT(position) AS n, MAX(position) AS top FROM documents WHERE entity_id = ? AND deleted = 0 AND id <> ?',
+      )
+      .get(entityId, except);
+    return r && r.n > 0 ? { position: (r.top ?? 0) + 1 } : {};
+  }
+
   private orderLives(person: string, lives: readonly string[]): void {
     const p = this.store.entity(this.u(person));
     if (p.wiki_id !== this.wiki || p.deleted) throw new WikiError('NOT_FOUND', `No entity ${person}.`);

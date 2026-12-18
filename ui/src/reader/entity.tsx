@@ -907,6 +907,58 @@ export function EntityView({ address, tab }: { address: string; tab: string | nu
   );
 }
 
+const Lightbox = lazy(() => import('./gallery').then((m) => ({ default: m.Lightbox })));
+
+/**
+ * R2.1 (ADR 0152, part 1): the header's portrait is a link to the full-size file: a click opens the viewer; a
+ * middle-click, a Ctrl- or ⌘-click or "Open link in new tab" opens the image as uploaded.
+ */
+function Portrait({ portrait: p }: { portrait: NonNullable<EntityPageData['portrait']> }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <figure className="portrait">
+      <a
+        href={p.src}
+        aria-label={`View ${p.name}`}
+        data-testid="portrait-link"
+        onClick={(e) => {
+          if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+          e.preventDefault();
+          setOpen(true);
+        }}
+      >
+        <img src={p.large} alt={p.name} loading="lazy" />
+      </a>
+      {open && (
+        <Suspense fallback={null}>
+          <Lightbox
+            images={[
+              {
+                uid: p.uid,
+                name: p.name,
+                href: p.href,
+                src: p.src,
+                thumb: p.large,
+                large: p.large,
+                width: 0,
+                height: 0,
+                authority: 'approved_reference',
+                life: null,
+                outfits: [],
+                periods: [],
+                applies: true,
+              },
+            ]}
+            index={0}
+            onIndex={() => undefined}
+            onClose={() => setOpen(false)}
+          />
+        </Suspense>
+      )}
+    </figure>
+  );
+}
+
 /**
  * R1.1 (ADR 0151): switching never jumps to the page's top. With the tab bar on screen, nothing scrolls; once it has
  * scrolled off, the page scrolls just enough to put it at the top (under the sticky header).
@@ -1128,11 +1180,7 @@ function EntityArticle({
             <Names page={page} />
             <Identity facts={page.identity} entity={page.uid} name={page.name.name} />
           </div>
-          {page.portrait && (
-            <figure className="portrait">
-              <img src={page.portrait.src} alt={page.portrait.name} loading="lazy" />
-            </figure>
-          )}
+          {page.portrait && <Portrait portrait={page.portrait} />}
         </header>
 
         {page.stub && (
