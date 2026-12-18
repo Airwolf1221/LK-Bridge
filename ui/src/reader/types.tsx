@@ -11,6 +11,7 @@ import { ErrorNote, Loading } from '../components';
 import { useReloadOn } from '../hooks';
 import { useProjectApi } from '../project';
 import { useReadApi, useTabTitle } from './common';
+import { EventCategories } from './categories';
 
 type Kind = 'text' | 'entity' | 'date' | 'number' | 'vocabulary' | 'recurring';
 const KINDS: readonly Kind[] = ['text', 'entity', 'date', 'number', 'vocabulary', 'recurring'];
@@ -112,6 +113,8 @@ export function TypesPage() {
           : 'The wiki is not writable here, so the types cannot be changed.'}
       </p>
       {writable && <AddType onDone={r.reload} />}
+      {/* R1.2 (ADR 0151): the event categories, a section of their own (categories.tsx). */}
+      <EventCategories event={types.find((t) => t.key === 'event')} writable={writable} onDone={r.reload} />
       {types.map((t) => (
         <TypeSection key={t.key} type={t} writable={writable} onDone={r.reload} />
       ))}

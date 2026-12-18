@@ -3864,3 +3864,80 @@ img.ProseMirror-separator {
     background: CanvasText;
   }
 }
+
+/* R1.2 (ADR 0151): the Types page's event categories, each previewed on both themes' cards. */
+.category-list {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0.6rem 0;
+}
+.category-row {
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  padding: 0.5rem 0.7rem;
+  background: var(--panel);
+}
+.category-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.3rem 0.8rem;
+}
+.category-actions {
+  margin-left: auto;
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  align-items: center;
+}
+.category-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.4rem;
+}
+.category-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.35rem 0.6rem;
+  border-radius: 0.4rem;
+  border: 1px solid #77746c;
+  min-width: 13rem;
+}
+.category-card-light {
+  color: #1d1d1b;
+}
+.category-card-dark {
+  color: #eceae4;
+}
+.category-dot {
+  width: 0.8rem;
+  height: 0.8rem;
+  border-radius: 50%;
+  flex: none;
+}
+.category-ratio {
+  margin-left: auto;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+.category-preview .note {
+  flex-basis: 100%;
+  margin: 0.2rem 0 0;
+}
+.category-colour {
+  display: inline-flex;
+  gap: 0.4rem;
+  align-items: center;
+}
+.category-colour input[type='color'] {
+  width: 2.4rem;
+  height: 2rem;
+  padding: 0.1rem;
+}
+.category-add {
+  border-top: 1px solid var(--line);
+  margin-top: 0.6rem;
+  padding-top: 0.6rem;
+}
