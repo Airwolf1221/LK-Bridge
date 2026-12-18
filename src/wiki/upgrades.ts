@@ -21,6 +21,7 @@ import { anchorTextIn, withoutAnchorText } from './content.js';
 import { MAP, VESSEL } from './types.js';
 import { PRONOUNS_FIELD } from './pronouns.js';
 import { convertTextOutfits } from './outfits.js';
+import { SEED_CHECKLISTS } from './checklists.js';
 import type { WikiService } from './service.js';
 import { rmSync, statSync } from 'node:fs';
 
@@ -1212,6 +1213,58 @@ export const DATES_RECHECKED: Upgrade = {
   },
 };
 
+/** E1 (ADR 0146): who seeded the checklists, as the revision's author. */
+export const CHECKLISTS_AUTHOR = 'bridge (e1-checklists-seeded)';
+
+/**
+ * E1 (ADR 0146): each type's enrichment checklist seeded from the owner's enrichment prompt (src/wiki/checklists.ts),
+ * one revision per wiki by the bridge, on Review with Revert. A type that already has a checklist keeps it; a type the
+ * wiki lacks is skipped (listed). Logs the types seeded, kept and absent, and the revisions.
+ */
+export const CHECKLISTS_SEEDED: Upgrade = {
+  name: 'e1-checklists-seeded',
+  words:
+    'each type’s enrichment checklist seeded from the owner’s enrichment prompt (one revision, revertible)',
+  run(svc) {
+    const t0 = performance.now();
+    const wikis = svc.db
+      .prepare<[], { id: number; slug: string }>('SELECT id, slug FROM wikis ORDER BY id')
+      .all();
+    let seeded = 0;
+    let kept = 0;
+    const absent = new Set<string>();
+    const revisions: string[] = [];
+    for (const w of wikis) {
+      const ops: { op: 'change_type'; type: string; checklist: string }[] = [];
+      for (const [type, checklist] of Object.entries(SEED_CHECKLISTS)) {
+        const def = svc.store.typeDef(w.id, type);
+        if (!def) absent.add(type);
+        else if (def.checklist) kept++;
+        else ops.push({ op: 'change_type', type, checklist });
+      }
+      if (!ops.length) continue;
+      const r = svc.edit(
+        w.slug,
+        {
+          author: CHECKLISTS_AUTHOR,
+          summary: `Enrichment checklists seeded from the owner’s enrichment prompt (E1, ADR 0146): ${ops.map((o) => o.type).join(', ')}`,
+        },
+        ops,
+      );
+      seeded += ops.length;
+      revisions.push(r.revision);
+    }
+    return {
+      wikis: wikis.length,
+      seeded,
+      kept,
+      absent: [...absent],
+      revisions,
+      ms: Math.round(performance.now() - t0),
+    };
+  },
+};
+
 export const UPGRADES: Upgrade[] = [
   SPANS_FROM_TIMELINE_RANGES,
   CONTESTS_RECALCULATED,
@@ -1244,6 +1297,7 @@ export const UPGRADES: Upgrade[] = [
   CANON_CHECKS,
   AUTOMATIC_DOCUMENT_ORDER,
   DATES_RECHECKED,
+  CHECKLISTS_SEEDED,
 ];
 
 /** Runs each upgrade the file has not had yet, in order, each in its own transaction; returns those run now. */

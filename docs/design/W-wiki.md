@@ -284,6 +284,11 @@ as the facts change. Collections replace navigation-only pages, and one only exi
 - The features stay simple: headings, paragraphs, lists, tables, quotes, emphasis, links, mentions, fact references and
   images.
 
+**F.** Enrichment checklists live in the bridge (the owner's brief, 18 December 2026; ADR 0146). Each type carries the
+owner's checklist, up to 1,200 characters, changed on the Types page or on the owner's ask as a revision with Revert.
+`wiki_guide` topic `enrichment` with a type gives it, then the type's fields as its definition says, so the list never
+falls behind the schema; the owner's prompt only points there.
+
 ### Maps, timelines and art (topic 7)
 
 #### Timelines are generated from event entities.

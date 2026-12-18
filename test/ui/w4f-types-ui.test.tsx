@@ -6,6 +6,7 @@
  * - Every type with its fields and the counts of what uses each; the tab says "Types · Arkona".
  * - A field added in place: one owner revision, shown at once.
  * - Removing a field facts use is refused in words, with the counts; nothing changes.
+ * - E1 (ADR 0146): a type's enrichment checklist written and changed in place, each one owner revision.
  * - Read only where the wiki is not writable.
  */
 import { screen, waitFor, within } from '@testing-library/react';
@@ -125,11 +126,50 @@ describe('the Types page', () => {
     expect(svc.store.typeDef(svc.wiki(W).id, 'character')!.fields.some((f) => f.key === used.key)).toBe(true);
   });
 
+  it('writes a type’s enrichment checklist in place, then changes it (E1, ADR 0146)', async () => {
+    const api = installApi(routes());
+    renderApp('/ui/w/types');
+    await screen.findByRole('heading', { level: 1, name: 'Types' });
+    expect(within(characterSection()).getByText(/No enrichment checklist/)).toBeTruthy();
+    await userEvent.click(within(characterSection()).getByRole('button', { name: 'Write a checklist' }));
+    const form = within(characterSection()).getByRole('form', {
+      name: 'The enrichment checklist of Character',
+    });
+    const box = within(form).getByLabelText(/^Enrichment checklist/);
+    expect(box.getAttribute('maxlength')).toBe('1200');
+    await userEvent.type(box, '- Names, dated.');
+    expect(within(form).getByText('15 of 1,200 characters')).toBeTruthy();
+    await userEvent.click(within(form).getByRole('button', { name: 'Save the checklist' }));
+    expect(
+      await within(characterSection()).findByText(
+        /Done: changes the type character: its enrichment checklist/,
+      ),
+    ).toBeTruthy();
+    expect(api.find('POST', '/wiki/types/change')[0]!.body).toEqual({
+      operation: { op: 'change_type', type: 'character', checklist: '- Names, dated.' },
+    });
+    expect(await within(characterSection()).findByText('- Names, dated.')).toBeTruthy();
+    expect(svc.store.typeDef(svc.wiki(W).id, 'character')!.checklist).toBe('- Names, dated.');
+
+    await userEvent.click(within(characterSection()).getByRole('button', { name: 'Edit the checklist' }));
+    const again = within(characterSection()).getByLabelText(/^Enrichment checklist/);
+    await userEvent.type(again, '\n- Lives, in order.');
+    await userEvent.click(within(characterSection()).getByRole('button', { name: 'Save the checklist' }));
+    await waitFor(() =>
+      expect(svc.store.typeDef(svc.wiki(W).id, 'character')!.checklist).toBe(
+        '- Names, dated.\n- Lives, in order.',
+      ),
+    );
+    const revs = svc.db.prepare("SELECT author FROM revisions WHERE summary LIKE 'Type change:%'").all();
+    expect(revs).toEqual([{ author: 'owner' }, { author: 'owner' }]);
+  });
+
   it('is read only where the wiki is not writable', async () => {
     installApi(routes(false));
     renderApp('/ui/w/types');
     expect(await screen.findByText(/the types cannot be changed/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Add a type' })).toBeNull();
     expect(screen.queryByRole('button', { name: /^Remove the field/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /checklist$/ })).toBeNull();
   });
 });

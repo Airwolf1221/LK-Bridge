@@ -52,8 +52,15 @@ export const typeDefinitionSchema = z
     exportLevels: z.record(z.string(), z.unknown()).optional(),
     /** W4f (ADR 0135): a line for agents saying what the type is for. */
     about: z.string().min(1).max(300).optional(),
+    /**
+     * E1 (ADR 0146): the owner's enrichment checklist for an entity of this type, what a full write-up of one covers
+     * (Markdown bullets welcome). `wiki_guide` topic `enrichment` with the type gives it, then the type's fields.
+     */
+    checklist: z.string().min(1).max(1200).optional(),
   })
   .strict();
+/** E1 (ADR 0146): the longest a type's enrichment checklist may be, in characters. */
+export const CHECKLIST_MAX = 1200;
 export type TypeDefinition = z.infer<typeof typeDefinitionSchema>;
 
 /** The name field every type has: names are facts with the dates they apply (design 1C). */

@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased — E1 Enrichment checklists in the bridge
+
+Your brief ([ADR 0146](adr/0146-e1-enrichment-checklists-in-the-bridge.md)). The checklists in your enrichment prompt
+move into the bridge, one per type, where they can grow and sit beside the fields they describe.
+
+- **Each type has a checklist** of up to 1,200 characters (Markdown bullets are fine). Change it on the Types page
+  (“Write a checklist” or “Edit the checklist” under each type), or ask an agent: it uses `wiki_type` `change_type` with
+  `checklist` and your words, and is refused without them. Each change is a revision on Review, with Revert.
+- **Agents read it with the type's fields:** `wiki_guide` topic `enrichment` with the subject's type gives your
+  checklist, then, from the type's definition, every field (what it holds, one at a time or many, the person's or one
+  life's, lifelong, and its line for agents), the lifecycle stages, and for a character a line on levels. A field you
+  add on the Types page shows there at once. A long type goes on over pages (`page: 2`).
+- **The topic without a type** is the order of work as before, with a first line pointing to the type's page.
+- **At start:** a once-only pass, `e1-checklists-seeded`, writes the checklists from your prompt (character, polity,
+  place, institution, event, relationship, ceremony, artefact, vessel, culture, religion, magic and species; your
+  wording, brought up to date with the schema) in one revision by the bridge, on Review and revertible. It logs
+  `{wikis, seeded, kept, absent, revisions, ms}`: expect 13 seeded, none kept, none absent.
+- **Your prompt can shrink** to: “call `wiki_guide` topic `enrichment` with the subject's type, and follow its checklist
+  and every field it lists”. Update it after this deploys.
+- **Deploy:** nothing to do. No migration, no re-import, no new setting.
+
 ## Unreleased — W7a.5 The job engine, the proposals, the old Review and the snapshot writer removed; dates read as prose writes them
 
 The fifth step of retiring the LegendKeeper-era code ([ADR 0145](adr/0145-w7a-retiring-the-legendkeeper-era-code.md),

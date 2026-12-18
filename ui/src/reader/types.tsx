@@ -2,7 +2,8 @@
  * W4f (ADR 0135): the reader's Types page, at `/w/types`. Every type of the wiki with its fields, and the counts of the
  * entities and facts using each. Where the wiki is writable the owner changes them in place: add a type, add a field
  * (one at a time), reword a label or a type's or field's line for agents, add vocabulary values, let an entity field
- * name more types, remove a field, convert a text field to entities (W4g.2: a preview first, every value mapped). Each
+ * name more types, remove a field, convert a text field to entities (W4g.2: a preview first, every value mapped), and
+ * write a type's enrichment checklist (E1, ADR 0146: up to 1,200 characters; agents read it with the type's fields). Each
  * change is one revision by the owner, on Review with Revert. A change that would
  * take away what facts use is refused in words, with the counts; a type change never deletes facts.
  */
@@ -35,6 +36,8 @@ interface TypeRow {
   key: string;
   label: string;
   about?: string;
+  /** E1 (ADR 0146): the owner's enrichment checklist. */
+  checklist?: string;
   lives: boolean;
   lifecycle: string[];
   entities: number;
@@ -45,6 +48,9 @@ interface TypesData {
   types: TypeRow[];
   writable: boolean;
 }
+
+/** E1 (ADR 0146): the longest a checklist may be (src/wiki/types.ts, CHECKLIST_MAX). */
+const CHECKLIST_MAX = 1200;
 
 const said = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const list = (s: string) =>
@@ -182,6 +188,7 @@ function TypeSection({
 }) {
   const [editing, setEditing] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [listing, setListing] = useState(false);
   const c = useTypeChange(onDone);
   return (
     <section className="types-type" aria-labelledby={`type-${t.key}`}>
@@ -194,10 +201,22 @@ function TypeSection({
         {t.lifecycle.length ? ` · stages: ${t.lifecycle.join(', ')}` : ''}
       </p>
       {t.about && <p>{t.about}</p>}
+      {t.checklist ? (
+        <details className="types-checklist">
+          <summary>Enrichment checklist</summary>
+          <p className="types-checklist-text">{t.checklist}</p>
+        </details>
+      ) : (
+        <p className="muted">No enrichment checklist: agents enriching one work from its fields alone.</p>
+      )}
       {writable && !editing && (
         <p>
           <button type="button" className="link-button" onClick={() => setEditing(true)}>
             Edit the type
+          </button>
+          {' · '}
+          <button type="button" className="link-button" onClick={() => setListing(true)}>
+            {t.checklist ? 'Edit the checklist' : 'Write a checklist'}
           </button>
           {' · '}
           <button type="button" className="link-button" onClick={() => setAdding(true)}>
@@ -206,6 +225,7 @@ function TypeSection({
         </p>
       )}
       {editing && <EditType type={t} change={c} onClose={() => setEditing(false)} />}
+      {listing && <EditChecklist type={t} change={c} onClose={() => setListing(false)} />}
       {adding && <AddField type={t} change={c} onClose={() => setAdding(false)} />}
       <Said said={c.said} />
       <table className="types-fields">
@@ -264,6 +284,51 @@ function EditType({
       <p>
         <button type="submit" disabled={c.busy}>
           Save
+        </button>{' '}
+        <button type="button" className="link-button" onClick={onClose}>
+          Cancel
+        </button>
+      </p>
+    </form>
+  );
+}
+
+/** E1 (ADR 0146): the type's enrichment checklist, whole; emptied, it is taken away. */
+function EditChecklist({
+  type: t,
+  change: c,
+  onClose,
+}: {
+  type: TypeRow;
+  change: ReturnType<typeof useTypeChange>;
+  onClose: () => void;
+}) {
+  const [text, setText] = useState(t.checklist ?? '');
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const ok = await c.send({ op: 'change_type', type: t.key, checklist: text.trim() });
+    if (ok) onClose();
+  };
+  return (
+    <form
+      className="types-form"
+      aria-label={`The enrichment checklist of ${t.label}`}
+      onSubmit={(e) => void submit(e)}
+    >
+      <Labelled label="Enrichment checklist (Markdown bullets welcome; empty takes it away)">
+        <textarea
+          value={text}
+          rows={10}
+          maxLength={CHECKLIST_MAX}
+          onChange={(e) => setText(e.target.value)}
+        />
+      </Labelled>
+      <p className="muted" aria-live="polite">
+        {text.length.toLocaleString('en-GB')} of {CHECKLIST_MAX.toLocaleString('en-GB')} characters
+      </p>
+      <p>
+        <button type="submit" disabled={c.busy || text.trim() === (t.checklist ?? '')}>
+          Save the checklist
         </button>{' '}
         <button type="button" className="link-button" onClick={onClose}>
           Cancel

@@ -3706,3 +3706,12 @@ img.ProseMirror-separator {
 .delete-words {
   font-weight: 600;
 }
+
+/* E1 (ADR 0146): a type's enrichment checklist on the Types page, its lines as written. */
+.types-checklist-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.types-form textarea {
+  width: 100%;
+}
