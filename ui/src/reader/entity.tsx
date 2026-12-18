@@ -1242,7 +1242,14 @@ function EntityArticle({
               label={`Options for ${page.name.name}`}
               className="entity-owner"
               testid="entity-menu"
-              items={[{ label: 'Delete…', danger: true, onChoose: () => setDeletingEntity(true), testid: 'entity-delete' }]}
+              items={[
+                {
+                  label: 'Delete…',
+                  danger: true,
+                  onChoose: () => setDeletingEntity(true),
+                  testid: 'entity-delete',
+                },
+              ]}
             />
           )}
         </header>

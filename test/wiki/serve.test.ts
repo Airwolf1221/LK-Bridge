@@ -52,6 +52,21 @@ describe('serving wiki images', () => {
     expect(again.status).toBe(304);
   });
 
+  it('opens the full-size file inline, at its uploaded resolution (R2.1, ADR 0152: “Full size” and a tile’s link)', async () => {
+    const big = await sharp({ create: { width: 2400, height: 1600, channels: 3, background: '#357' } })
+      .png()
+      .toBuffer();
+    const full = (await new WikiImageFiles(svc.db, imageDir).put(big)).sha256;
+    const r = await fetch(stack.base + imageUrlOf(full), { headers: { cookie: stack.cookie } });
+    expect(r.status).toBe(200);
+    expect(r.headers.get('content-type')).toBe('image/webp');
+    expect(r.headers.get('content-disposition')).toBe('inline');
+    const meta = await sharp(Buffer.from(await r.arrayBuffer())).metadata();
+    expect([meta.width, meta.height]).toEqual([2400, 1600]);
+    const anon = await fetch(stack.base + imageUrlOf(full));
+    expect(anon.status).toBe(401);
+  });
+
   it('refuses anyone without an owner session, and another site', async () => {
     const anon = await fetch(stack.base + imageUrlOf(sha));
     expect(anon.status).toBe(401);

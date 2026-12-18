@@ -115,8 +115,16 @@ describe('an entity’s Gallery tab', () => {
     expect(within(tab).getByTestId('gallery-unreviewed')).toHaveTextContent('Unreviewed (1)');
     expect(within(tab).getByTestId('gallery-unreviewed')).not.toHaveAttribute('open');
 
-    await user.click(approved.getByRole('button', { name: 'View Court dress' }));
+    // R2.1 (ADR 0152): a tile is a link to the full-size file; a modified click is the browser's (a new tab).
+    const court = approved.getByRole('link', { name: 'View Court dress' });
+    expect(court.getAttribute('href')).toMatch(/^\/wiki-images\/.+\.webp$/);
+    fireEvent.click(court, { ctrlKey: true });
+    expect(screen.queryByTestId('lightbox')).toBeNull();
+    await user.click(court);
     const box = await screen.findByTestId('lightbox');
+    expect(within(box).getByTestId('lightbox-full-size').getAttribute('href')).toBe(
+      court.getAttribute('href'),
+    );
     expect(box).toHaveAccessibleName('Court dress, 1 of 2');
     await user.keyboard('{ArrowRight}');
     await waitFor(() => expect(screen.getByTestId('lightbox')).toHaveAccessibleName('Travelling, 2 of 2'));

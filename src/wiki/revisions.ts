@@ -4735,7 +4735,7 @@ class Applier {
     const unlink = (run: Inline[]): Inline[] =>
       run.map((i) =>
         i.type === 'mention' && i.entity === e.uid
-          ? ({ type: 'text', text: i.words, ...(i.marks?.length ? { marks: [...i.marks] } : {}) } as Inline)
+          ? { type: 'text', text: i.words, ...(i.marks?.length ? { marks: [...i.marks] } : {}) }
           : i,
       );
     for (const r of this.db

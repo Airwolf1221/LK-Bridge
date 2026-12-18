@@ -45,7 +45,8 @@ export interface EntityDeletePreview {
   words: { plain: string; send: string | null; simple: string };
 }
 
-const n = (k: number, one: string, many = `${one}s`) => `${k.toLocaleString('en-GB')} ${k === 1 ? one : many}`;
+const n = (k: number, one: string, many = `${one}s`) =>
+  `${k.toLocaleString('en-GB')} ${k === 1 ? one : many}`;
 const href = (uid: string) => `/ui/w/${uid}`;
 
 function Group({ title, count, children }: { title: string; count: number; children: React.ReactNode }) {
@@ -174,15 +175,15 @@ export function DeleteEntityDialog({
                 <Group title="Mentions" count={r.mentions.reduce((k, m) => k + m.count, 0)}>
                   {r.mentions.map((m) => (
                     <li key={m.document.uid}>
-                      “{m.document.name}”{m.entity && <> of {m.entity.name}</>}:{' '}
-                      {n(m.count, 'mention')}
+                      “{m.document.name}”{m.entity && <> of {m.entity.name}</>}: {n(m.count, 'mention')}
                     </li>
                   ))}
                 </Group>
                 <Group title="Facts naming it" count={r.facts.reduce((k, f) => k + f.count, 0)}>
                   {r.facts.map((f) => (
                     <li key={`${f.subject.uid}:${f.property}`}>
-                      <WLink href={href(f.subject.uid)}>{f.subject.name}</WLink>: {f.property.replace(/_/g, ' ')}
+                      <WLink href={href(f.subject.uid)}>{f.subject.name}</WLink>:{' '}
+                      {f.property.replace(/_/g, ' ')}
                       {f.count > 1 && <span className="muted"> ×{f.count}</span>}
                     </li>
                   ))}
@@ -190,7 +191,8 @@ export function DeleteEntityDialog({
                 <Group title="Links" count={r.links.length}>
                   {r.links.map((l, i) => (
                     <li key={i}>
-                      {l.from.name} <span className="muted">({l.rel === 'depends_on' ? 'depends on' : 'related'})</span>
+                      {l.from.name}{' '}
+                      <span className="muted">({l.rel === 'depends_on' ? 'depends on' : 'related'})</span>
                     </li>
                   ))}
                 </Group>
@@ -255,8 +257,9 @@ export function DeleteEntityDialog({
                     Keep the words as plain text
                   </label>
                   <p className="muted small-text">
-                    Mentions become their own words, unlinked; facts naming it are withdrawn; links, collection
-                    entries and timeline lanes are removed; map features are unlinked; images no longer depict it.
+                    Mentions become their own words, unlinked; facts naming it are withdrawn; links,
+                    collection entries and timeline lanes are removed; map features are unlinked; images no
+                    longer depict it.
                   </p>
                   {choice === 'plain' && held > 0 && (
                     <p className="note note-bad small-text" role="alert">
@@ -290,7 +293,12 @@ export function DeleteEntityDialog({
           </p>
         )}
         <p className="row fact-actions">
-          <button type="submit" className="primary danger" disabled={busy || !ready} data-testid="delete-confirm">
+          <button
+            type="submit"
+            className="primary danger"
+            disabled={busy || !ready}
+            data-testid="delete-confirm"
+          >
             {busy ? 'Deleting…' : 'Delete'}
           </button>
           <button type="button" onClick={onClose} disabled={busy}>
