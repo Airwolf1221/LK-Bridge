@@ -54,6 +54,10 @@ export function operationWords(op: Op, say: OpNamer): string {
       return `puts ${say.entity(op.entity)}’s names in order, without dates: ${op.names.map((n) => (/^f_/.test(n) ? n : `“${n}”`)).join(', then ')}`;
     case 'order_lives':
       return `renumbers ${say.entity(op.person)}’s lives, earliest first: ${op.lives.map((l) => say.entity(l)).join(', then ')}`;
+    case 'order_documents':
+      return op.automatic
+        ? `returns ${say.entity(op.entity)}’s documents to automatic order (a Core document first, then A–Z)`
+        : `puts ${say.entity(op.entity)}’s documents in the order ${op.documents!.map((d) => say.document(d)).join(', then ')}`;
     case 'rename_entity':
       return op.retrospective
         ? `gives ${say.entity(op.entity)} the retrospective name “${op.name}” from a date`
@@ -67,7 +71,9 @@ export function operationWords(op: Op, say: OpNamer): string {
     case 'delete_entity':
       return op.redirect
         ? `deletes ${say.entity(op.entity)}; what refers to it, its uid and addresses will lead to ${say.entity(op.redirect)}`
-        : `deletes ${say.entity(op.entity)} (it has no documents and nothing refers to it)`;
+        : op.plain
+          ? `deletes ${say.entity(op.entity)}; what referred to it keeps its words, unlinked (facts naming it withdrawn, links and entries removed)`
+          : `deletes ${say.entity(op.entity)} (it has no documents and nothing refers to it)`;
     case 'set_fact':
       return op.fact
         ? `changes ${say.fact(op.fact)}${op.value ? ` to ${valueWords(op.value, say)}` : ''}${op.property ? ` (now ${op.property})` : ''}`

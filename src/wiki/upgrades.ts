@@ -1118,6 +1118,58 @@ export const CANON_CHECKS: Upgrade = {
   },
 };
 
+/**
+ * R2.1 (ADR 0152, part 3; the owner's decision of 18 December 2026): every entity starts in automatic document order (a
+ * Core document first, then A–Z). An entity's order is manual when one of its documents has a position; none should
+ * (only wiki-level documents have used positions), but any that do are cleared, one `order_documents automatic` per
+ * entity, in one revision per wiki by the bridge, on Review and revertible. Logs the entities and documents examined,
+ * the entities returned to automatic order and the revisions made. Every entity's tabs re-sort whether or not this finds
+ * anything: the order is worked out when read.
+ */
+export const AUTOMATIC_DOCUMENT_ORDER: Upgrade = {
+  name: 'r2-automatic-document-order',
+  words:
+    'every entity’s documents in automatic order (a Core document first, then A–Z); any stored positions cleared',
+  run(svc) {
+    let entities = 0;
+    let documents = 0;
+    let cleared = 0;
+    const revisions: string[] = [];
+    for (const w of svc.db
+      .prepare<[], { id: number; slug: string }>('SELECT id, slug FROM wikis ORDER BY id')
+      .all()) {
+      const c = svc.db
+        .prepare<[number], { e: number; d: number }>(
+          `SELECT COUNT(DISTINCT entity_id) AS e, COUNT(*) AS d FROM documents
+            WHERE wiki_id = ? AND entity_id IS NOT NULL AND deleted = 0`,
+        )
+        .get(w.id)!;
+      entities += c.e;
+      documents += c.d;
+      const placed = svc.db
+        .prepare<[number], { uid: string }>(
+          `SELECT DISTINCT e.uid FROM documents d JOIN entities e ON e.id = d.entity_id
+            WHERE d.wiki_id = ? AND d.entity_id IS NOT NULL AND d.deleted = 0 AND d.position IS NOT NULL AND e.deleted = 0
+            ORDER BY e.uid`,
+        )
+        .all(w.id)
+        .map((r) => r.uid);
+      if (!placed.length) continue;
+      const r = svc.edit(
+        w.slug,
+        {
+          author: 'bridge (r2-automatic-document-order)',
+          summary: `Automatic document order (R2.1, ADR 0152; the owner’s decision of 18 December 2026): ${placed.length} entit${placed.length === 1 ? 'y' : 'ies'} returned to a Core document first, then A–Z`,
+        },
+        placed.map((entity) => ({ op: 'order_documents' as const, entity, automatic: true as const })),
+      );
+      cleared += placed.length;
+      revisions.push(r.revision);
+    }
+    return { entities, documents, cleared, revisions };
+  },
+};
+
 /** W7a.5 (ADR 0145): the reason the dates findings the calendar now reads are resolved with. */
 export const DATES_RECHECK_REASON =
   'no longer found (W7a.5, ADR 0145): the calendar reads a month written with a comma (“Surion, 4A 565”) and a day written “17th of Surion, 5A 931”';
@@ -1190,6 +1242,7 @@ export const UPGRADES: Upgrade[] = [
   QUESTIONS_WITHDRAWN,
   NAMES_ONE_AT_A_TIME,
   CANON_CHECKS,
+  AUTOMATIC_DOCUMENT_ORDER,
   DATES_RECHECKED,
 ];
 

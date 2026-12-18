@@ -53,6 +53,17 @@
  *   what is kept, for an index what is not otherwise reached); changes nothing.
  * - `POST edit/retire` `{document, redirect?, factsTo?, summary?}`: retired, as one owner revision (Revert restores it).
  *
+ * R2.1 (ADR 0152): the owner's controls for documents (src/wiki/owner-pages.ts), each one owner revision made with the
+ * versions read; 409 `CONFLICT` in plain words when something changed since.
+ *
+ * - `POST edit/document/rename` `{document, version, name}`: renamed (another document's name refused, saying so).
+ * - `POST edit/documents/order` `{entity, documents: [{uid, version}]} | {entity, automatic: true}`: arranged (manual
+ *   order), or Sort A–Z (automatic). `edit/retire` also takes `version`.
+ * - `GET edit/entity/delete?entity=&to=`: what deleting an entity takes with it and what refers to it, grouped, with
+ *   what each choice would do in words; changes nothing.
+ * - `POST edit/entity/delete` `{entity, version, references?: send|plain, to?}`: one revision deleting it with its
+ *   documents, lives and (a map's) features; what refers to it sent to `to`, or left as plain words.
+ *
  * W5c.1 (ADR 0142): a map's scale.
  *
  * - `POST edit/map/scale` `{map, version, scale?: {a, b, distance, unit?} | {perPixel, unit?} | null, speeds?}`: the
@@ -67,9 +78,26 @@
  * - `POST edit/map/moment` `{map, from, at}`: a political layer copied to a new date.
  * - `POST edit/map/new` `{name, image, place?}`: a map of an image the wiki holds; its tiles are cut in the background.
  * - `POST edit/map/painted` `{map, version, image, name, start, end?}`: a painted political image with its period.
+ *
+ * R2.1 (ADR 0152, part 5): a map's art, each change one owner revision made with the map's version.
+ *
+ * - `GET edit/map/art?map=&image=&painted=`: what replacing the base image (or painted image `painted`) would do, and
+ *   a warning when the new image's shape differs.
+ * - `POST edit/map/art` `{map, version, image, painted?}`: replaces it; with a new base image the features are moved
+ *   with the frame.
+ * - `POST edit/map/painted/remove` `{map, version, painted}`: takes a painted image off the map (it stays in the
+ *   Gallery).
  */
 import * as z from 'zod';
-import { setMapScale, setScaleSchema } from '../../wiki/maps/owner.js';
+import {
+  mapArtPreview,
+  mapArtSchema,
+  removePainted,
+  removePaintedSchema,
+  replaceMapArt,
+  setMapScale,
+  setScaleSchema,
+} from '../../wiki/maps/owner.js';
 import {
   addPainted,
   addPaintedSchema,
@@ -131,6 +159,16 @@ import {
   makeTimeline,
   makeTimelineSchema,
 } from '../../wiki/timelines.js';
+import {
+  deleteEntityOwner,
+  deleteEntitySchema,
+  entityDeletePreview,
+  orderDocuments,
+  orderDocumentsSchema,
+  passageLinksTo,
+  renameDocument,
+  renameDocumentSchema,
+} from '../../wiki/owner-pages.js';
 import { factRef } from '../../wiki/render.js';
 import { WikiError } from '../../wiki/store.js';
 import { AdminHttpError } from '../http.js';
@@ -402,7 +440,7 @@ export const registerWikiEdit: Register = (api, ctx) => {
     const q = (req.query ?? {}) as Q & { document?: string; redirect?: string; factsTo?: string };
     const t = target(q);
     const b = body(
-      retireSchema.omit({ summary: true }),
+      retireSchema.omit({ summary: true, version: true }),
       {
         document: q.document?.trim(),
         ...(q.redirect?.trim() ? { redirect: q.redirect.trim() } : {}),
@@ -410,7 +448,11 @@ export const registerWikiEdit: Register = (api, ctx) => {
       },
       'The document',
     );
-    return run(() => t.svc.retirePreview(t.slug, b));
+    // R2.1 (ADR 0152): with the passages elsewhere that link into it, listed first in the Delete dialog.
+    return run(() => ({
+      ...t.svc.retirePreview(t.slug, b),
+      passageLinks: passageLinksTo(t.svc, t.slug, b.document),
+    }));
   });
 
   api.post('/wiki/edit/retire', (req) => {
@@ -418,6 +460,35 @@ export const registerWikiEdit: Register = (api, ctx) => {
     writable();
     const b = body(retireSchema, req.body, 'The retirement');
     return run(() => retireDocument(t.svc, t.slug, b));
+  });
+
+  api.post('/wiki/edit/document/rename', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable();
+    const b = body(renameDocumentSchema, req.body, 'The new name');
+    return run(() => renameDocument(t.svc, t.slug, b));
+  });
+
+  api.post('/wiki/edit/documents/order', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable();
+    const b = body(orderDocumentsSchema, req.body, 'The order');
+    return run(() => orderDocuments(t.svc, t.slug, b));
+  });
+
+  api.get('/wiki/edit/entity/delete', (req) => {
+    const q = (req.query ?? {}) as Q & { entity?: string; to?: string };
+    const t = target(q);
+    const ref = q.entity?.trim();
+    if (!ref) throw new AdminHttpError(400, 'INVALID', 'Name the entity.');
+    return run(() => entityDeletePreview(t.svc, t.slug, ref.slice(0, 300), q.to?.trim() || undefined));
+  });
+
+  api.post('/wiki/edit/entity/delete', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable();
+    const b = body(deleteEntitySchema, req.body, 'The deletion');
+    return run(() => deleteEntityOwner(t.svc, t.slug, b));
   });
 
   api.post('/wiki/edit/collection', (req) => {
@@ -509,5 +580,33 @@ export const registerWikiEdit: Register = (api, ctx) => {
     writable();
     const b = body(addPaintedSchema, req.body, 'The painted image');
     return run(() => addPainted(t.svc, t.slug, b));
+  });
+
+  api.get('/wiki/edit/map/art', (req) => {
+    const q = (req.query ?? {}) as Q & { map?: string; image?: string; painted?: string };
+    const t = target(q);
+    const map = q.map?.trim();
+    const image = q.image?.trim();
+    if (!map || !image) throw new AdminHttpError(400, 'INVALID', 'Name the map and the new image.');
+    const painted = q.painted === undefined || q.painted === '' ? undefined : Number(q.painted);
+    if (painted !== undefined && !(Number.isInteger(painted) && painted >= 0))
+      throw new AdminHttpError(400, 'INVALID', 'painted is the index of one of the map’s painted images.');
+    return run(() =>
+      mapArtPreview(t.svc, t.slug, { map: map.slice(0, 300), image: image.slice(0, 300), painted }),
+    );
+  });
+
+  api.post('/wiki/edit/map/art', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable();
+    const b = body(mapArtSchema, req.body, 'The new image');
+    return run(() => replaceMapArt(t.svc, t.slug, b));
+  });
+
+  api.post('/wiki/edit/map/painted/remove', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable();
+    const b = body(removePaintedSchema, req.body, 'The painted image');
+    return run(() => removePainted(t.svc, t.slug, b));
   });
 };

@@ -211,6 +211,79 @@ function TileImage({ t, size = 'thumb' }: { t: Tile; size?: 'thumb' | 'large' })
   );
 }
 
+/**
+ * R2.1 (ADR 0152, part 1): a picture shown at its full, uploaded size: the large version first (already cached, quick),
+ * replaced by the original once it has loaded, so the browser's own image menu (open in a new tab, save, copy) always
+ * gives the image as uploaded.
+ */
+export function FullImage({ src, large, alt }: { src: string; large: string; alt: string }) {
+  const [shown, setShown] = useState(large || src);
+  useEffect(() => {
+    setShown(large || src);
+    if (!large || large === src || typeof Image === 'undefined') {
+      setShown(src);
+      return;
+    }
+    let live = true;
+    const full = new Image();
+    full.onload = () => live && setShown(src);
+    full.src = src;
+    return () => {
+      live = false;
+      full.onload = null;
+    };
+  }, [src, large]);
+  return <img src={shown} alt={alt} data-full={src} decoding="async" />;
+}
+
+/** A plain left click (no modifier keys): the reader handles it; anything else is the browser's (a new tab, say). */
+export const plainClick = (e: MouseEvent<HTMLElement>): boolean =>
+  e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
+
+/**
+ * R2.1 (ADR 0152, part 1): a tile is a link to the full-size file: a click opens the viewer, while a middle-click, a
+ * Ctrl- or ⌘-click or the browser's “Open link in new tab” opens the image as uploaded.
+ */
+function TileLink({
+  t,
+  onOpen,
+  label,
+  className = 'tile-button',
+  pressed,
+}: {
+  t: Tile;
+  onOpen: (e: MouseEvent<HTMLElement>) => void;
+  label?: string;
+  className?: string;
+  pressed?: boolean;
+}) {
+  return (
+    <a
+      href={t.src}
+      className={className}
+      aria-label={label ?? `View ${t.name}`}
+      {...(pressed !== undefined ? { 'aria-pressed': pressed, role: 'button' } : {})}
+      data-testid="tile-link"
+      onClick={(e) => {
+        // A selectable tile keeps shift-click for selecting a range.
+        const range = pressed !== undefined && e.button === 0 && e.shiftKey && !e.metaKey && !e.ctrlKey;
+        if (!plainClick(e) && !range) return;
+        e.preventDefault();
+        onOpen(e);
+      }}
+      onKeyDown={(e) => {
+        // As a toggle button, Space selects too.
+        if (pressed !== undefined && e.key === ' ') {
+          e.preventDefault();
+          onOpen(e as unknown as MouseEvent<HTMLElement>);
+        }
+      }}
+    >
+      <TileImage t={t} />
+    </a>
+  );
+}
+
 function TileCaption({ t, life = true }: { t: Tile; life?: boolean }) {
   return (
     <figcaption className="small-text">
@@ -347,7 +420,7 @@ export function Lightbox({
     >
       <figure className="lightbox-figure">
         <div className="image-stage">
-          <img src={img.src} alt={img.name} />
+          <FullImage src={img.src} large={img.large} alt={img.name} />
           <svg className="image-notes" viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true">
             <NotesSvg notes={notes} />
           </svg>
@@ -358,7 +431,10 @@ export function Lightbox({
           <span className="muted">
             ({index + 1} of {images.length})
           </span>{' '}
-          <WLink href={`${img.href}/image`}>Open its page</WLink>
+          <WLink href={`${img.href}/image`}>Open its page</WLink>{' '}
+          <a href={img.src} target="_blank" rel="noopener" data-testid="lightbox-full-size">
+            Full size
+          </a>
           {notes.length > 0 && (
             <ul className="plain-list small-text lightbox-notes">
               {notes.map((n) => (
@@ -392,14 +468,7 @@ function TileGrid({ images, label }: { images: Tile[]; label: string }) {
         {images.map((t, i) => (
           <li key={t.uid}>
             <figure className="gallery-tile">
-              <button
-                type="button"
-                className="tile-button"
-                onClick={() => setOpen(i)}
-                aria-label={`View ${t.name}`}
-              >
-                <TileImage t={t} />
-              </button>
+              <TileLink t={t} onOpen={() => setOpen(i)} />
               <TileCaption t={t} />
             </figure>
           </li>
@@ -631,8 +700,16 @@ function NoteEditor({ page, writable }: { page: ImageData; writable: boolean }) 
 
   return (
     <div className="image-editor">
-      <div className={`image-stage image-stage-large ${drawing ? 'image-drawing' : ''}`}>
-        <img src={page.large} alt={page.name} />
+      <div
+        className={`image-stage image-stage-large ${drawing ? 'image-drawing' : ''} ${drag ? 'image-dragging' : ''}`}
+        onPointerDown={(e) => {
+          // R2.1 (ADR 0152): the notes layer catches nothing outside the notes, so a press on the picture itself
+          // (which a right-click also reaches, for the browser's image menu) clears the selection here.
+          if (writable && !drawing && e.button === 0 && !(e.target as Element).closest?.('.image-note'))
+            setSelected(null);
+        }}
+      >
+        <FullImage src={page.src} large={page.large} alt={page.name} />
         <svg
           ref={stage}
           className="image-notes"
@@ -1700,15 +1777,12 @@ export function GalleryPage() {
               {images.map((t, i) => (
                 <li key={t.uid}>
                   <figure className={`gallery-tile ${selected.includes(t.uid) ? 'tile-selected' : ''}`}>
-                    <button
-                      type="button"
-                      className="tile-button"
-                      aria-pressed={writable ? selected.includes(t.uid) : undefined}
-                      aria-label={writable ? `Select ${t.name}` : `View ${t.name}`}
-                      onClick={(e) => (writable ? pick(e, i) : setOpen(i))}
-                    >
-                      <TileImage t={t} />
-                    </button>
+                    <TileLink
+                      t={t}
+                      label={writable ? `Select ${t.name}` : `View ${t.name}`}
+                      {...(writable ? { pressed: selected.includes(t.uid) } : {})}
+                      onOpen={(e) => (writable ? pick(e, i) : setOpen(i))}
+                    />
                     <figcaption className="small-text">
                       <span className="gallery-name">{t.name}</span>{' '}
                       <span className="muted">· {AUTHORITIES.find((a) => a.key === t.authority)?.short}</span>{' '}

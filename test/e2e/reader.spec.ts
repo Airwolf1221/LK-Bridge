@@ -76,7 +76,9 @@ test('the reader: names, former names, tabs, mentions, the date, anchors, search
   await tabs.getByRole('tab', { name: /Personality/ }).click();
   await expect(page.getByTestId('wiki-document')).toContainText('She hums when thinking');
   await expect(page).toHaveURL(/\/ui\/w\/Mehrana%20al-Khalid\/personality/);
-  await page.keyboard.press('ArrowLeft');
+  // R2.1 (ADR 0152): tabs are A–Z after a Core document, so Personality is no longer beside Biography: Home goes to
+  // the first.
+  await page.keyboard.press('Home');
   await expect(tabs.getByRole('tab', { name: /Biography/ })).toHaveAttribute('aria-selected', 'true');
   await expect(tabs.getByRole('tab', { name: /Biography/ })).toBeFocused();
   const doc = page.getByTestId('wiki-document');
