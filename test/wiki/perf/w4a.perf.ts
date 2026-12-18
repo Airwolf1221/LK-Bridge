@@ -68,7 +68,8 @@ describe('the reading view', () => {
   it('an entity page’s data: under 100 ms', () => {
     const people = [...S.characters, ...S.places];
     const xs = sample(300, () => {
-      const p = entityPage(w, WIKI, pick(people), date);
+      // As the reader's route asks (R1.1, ADR 0151): a life's address opens its person's page.
+      const p = entityPage(w, WIKI, pick(people), date, { onPerson: true });
       expect(p.name.name.length).toBeGreaterThan(0);
     });
     budget('Reader: an entity page’s data', xs, 100);

@@ -5,8 +5,9 @@
  * answers from the service's own read methods (src/wiki/reader.ts).
  *
  * - `info`: the wiki read (its name), the date understood, whether the owner may edit it, the types.
- * - `entity?ref=`: an entity's page (an address, a former one, a name it has had, or a uid; a folded, merged or deleted
- *   uid lands on its target); `{ambiguous}` when a name means several.
+ * - `entity?ref=&life=`: an entity's page (an address, a former one, a name it has had, or a uid; a folded, merged or
+ *   deleted uid lands on its target); `{ambiguous}` when a name means several. R1.1 (ADR 0151): a life's address opens
+ *   its person's page on that life (`arrival.life`), and `life=` chooses a person's open life.
  * - `document?uid=`: a document's HTML (cached per version, its references filled in as they stand).
  * - `relationships|timeline|questions|mentions?ref=`: the generated tabs.
  * - `search?q=&type=`, `browse?type=&species=&culture=&lifeState=&memberOf=&hideStubs=1`, `geography?parent=`,
@@ -134,7 +135,7 @@ export const registerWikiRead: Register = (api, ctx) => {
     read(({ svc, slug, q }) => {
       const date = dateOf(svc, slug, q);
       try {
-        return { ...entityPage(svc, slug, needRef(q), date) };
+        return { ...entityPage(svc, slug, needRef(q), date, { onPerson: true, life: q.life ?? null }) };
       } catch (e) {
         if (e instanceof Ambiguous) return { date, ambiguous: { ref: e.ref, choices: e.choices } };
         throw e;

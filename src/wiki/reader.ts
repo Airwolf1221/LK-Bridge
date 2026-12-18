@@ -6,7 +6,9 @@
  * - `readDate`: the reader's one date, read in the world's calendar and said back as understood ("Isar 5A 910").
  * - `resolve`: what an address means: an entity by its address, a former address, a name it has had, or its uid; a
  *   folded, merged or deleted uid lands on its target, saying what happened.
- * - `entityPage`: the page's header, tabs and sidebar as of the date (its lives, the one the date falls in first).
+ * - `entityPage`: the page's header, tabs and sidebar as of the date (its lives, the one the date falls in first). R1.1
+ *   (ADR 0151): one page per person: with `onPerson`, a life's address opens its person's page on that life, and
+ *   `life` chooses the open life (its documents, identity facts and sidebar entries).
  * - The generated tabs (`relationshipsTab`, `timelineTab`, `questionsTab`, `mentionsTab`), `search`, `browse`,
  *   `geography`.
  */
@@ -63,6 +65,8 @@ export function readDate(svc: WikiService, slug: string, asked: string | undefin
 
 export interface Arrival {
   readonly uid: string;
+  /** R1.1 (ADR 0151): the address named this life of the person's page (the reader puts `?life=` in the address). */
+  readonly life?: string;
   /** How the address reached it, when it was not its current address or uid. */
   readonly via?:
     | { readonly kind: 'former'; readonly words: string; readonly formerly: string }
@@ -279,6 +283,10 @@ export interface ReaderLife {
   readonly ordinal: number;
   readonly name: string;
   readonly href: string;
+  /** R1.1 (ADR 0151): its own address (the person's page names it in `?life=`). */
+  readonly address: string;
+  /** R1.1: its dates in words for the life switcher ("Isar 5A 910 – 5A 931", "from 5A 910"), or null. */
+  readonly dates: string | null;
   /** The date falls within this life. */
   readonly current: boolean;
   readonly names: readonly { name: string; truth: string; reason?: string }[];
@@ -318,6 +326,17 @@ export interface EntityPage {
   readonly person: { readonly uid: string; readonly name: string; readonly href: string } | null;
   readonly identity: readonly ReaderFact[];
   readonly lives: readonly ReaderLife[];
+  /**
+   * R1.1 (ADR 0151): the open life of a person with lives (the one `life` chose, else the one the date falls in, else the
+   * first): its uid and address, whether it was chosen, and its names (to list and edit with the person's).
+   */
+  readonly openLife: {
+    readonly uid: string;
+    readonly address: string;
+    readonly name: string;
+    readonly chosen: boolean;
+    readonly names: EntityPage['names'];
+  } | null;
   /** W5a: `chosen` when the owner chose it as the main portrait (else the first approved reference applying then). */
   readonly portrait: {
     readonly uid: string;
@@ -336,6 +355,10 @@ export interface EntityPage {
     slug: string;
     scope: readonly string[];
     routing: boolean;
+    /** R1.1 (ADR 0151): the open life's own document (the person's come after them). */
+    life?: true;
+    /** R1.1: its text's length in characters (the reader prefetches only documents below a limit). */
+    chars: number;
   }[];
   readonly generated: readonly {
     key: 'relationships' | 'timeline' | 'questions' | 'mentions' | 'gallery' | 'image';
@@ -401,9 +424,36 @@ export function entityNameAsOf(svc: WikiService, slug: string, uid: string, date
   );
 }
 
-export function entityPage(svc: WikiService, slug: string, ref: string, date: ReaderDate): EntityPage {
+/**
+ * R1.1 (ADR 0151): how the reader opens a page. `onPerson`: a life's address opens its person's page on that life
+ * (`arrival.life` names it); `life`: the open life of a person's page (an address, name or uid of one of its lives;
+ * anything else is ignored and the default kept).
+ */
+export interface PageOptions {
+  readonly onPerson?: boolean;
+  readonly life?: string | null;
+}
+
+export function entityPage(
+  svc: WikiService,
+  slug: string,
+  ref: string,
+  date: ReaderDate,
+  opts: PageOptions = {},
+): EntityPage {
   const w = svc.wiki(slug);
-  const arrival = resolve(svc, slug, ref);
+  let arrival: Arrival = resolve(svc, slug, ref);
+  let lifeRef: string | null = opts.life?.trim() || null;
+  if (opts.onPerson) {
+    const reached = svc.store.entity(arrival.uid);
+    if (reached.person_id !== null) {
+      const person = svc.store.entity(reached.person_id);
+      if (!person.deleted) {
+        arrival = { ...arrival, uid: person.uid, life: reached.uid };
+        lifeRef = reached.uid;
+      }
+    }
+  }
   const view = svc.entity(slug, arrival.uid);
   const e = svc.store.entity(view.uid);
   const at = svc.asOf(slug, view.uid, date.spec);
@@ -442,6 +492,8 @@ export function entityPage(svc: WikiService, slug: string, ref: string, date: Re
         ordinal: l.ordinal,
         name: l.name,
         href: readerHref(row.slug),
+        address: row.slug,
+        dates: lifeDates(facts),
         current,
         names: l.facts
           .filter((f) => f.property === 'name')
@@ -456,18 +508,34 @@ export function entityPage(svc: WikiService, slug: string, ref: string, date: Re
     .sort((a, b) => Number(b.current) - Number(a.current) || a.ordinal - b.ordinal);
 
   const own = at.facts.map((f) => factWords(svc, w.id, f));
-  const first = lives[0];
+  // R1.1 (ADR 0151): the open life: the one asked for, else the one the date falls in (first in the list), else the first.
+  const asked = lifeRef ? lifeOf(svc, slug, lifeRef, lives) : undefined;
+  const first = asked ?? lives[0];
   const pool = [...own, ...(first ? first.facts : [])];
   const identity = pool.filter((f) => IDENTITY.includes(f.property)).sort(byIdentityOrder(IDENTITY));
-  const belongs = [...own, ...lives.flatMap((l) => (l === first ? l.facts : []))].filter((f) =>
-    BELONGING.includes(f.property),
-  );
+  // The open life's memberships and offices first, then the person's own.
+  const belongs = [...(first ? first.facts : []), ...own].filter((f) => BELONGING.includes(f.property));
   const shown = new Set([...identity, ...belongs].map((f) => f.fact));
-  const rest = own.filter((f) => !shown.has(f.fact) && !ELSEWHERE.has(f.property));
+  const rest = [...(first ? first.facts : []), ...own].filter(
+    (f) => !shown.has(f.fact) && !ELSEWHERE.has(f.property),
+  );
 
   const links = svc.links(slug, view.uid);
   const person = view.person ? svc.store.entity(view.person.uid) : null;
-  const docsOf = view.documents.length || !person ? view.documents : svc.entity(slug, person.uid).documents;
+  // R1.1: a person's page shows the open life's documents, then its own; a life read on its own (without `onPerson`)
+  // keeps its own documents, else its person's.
+  const lifeDocs = first
+    ? svc.entity(slug, first.uid).documents.map((d) => ({ ...d, life: true as const }))
+    : [];
+  const docsOf = first
+    ? [...lifeDocs, ...view.documents]
+    : view.documents.length || !person
+      ? view.documents
+      : svc.entity(slug, person.uid).documents;
+  const chars = documentChars(
+    svc,
+    docsOf.map((d) => d.uid),
+  );
   const stub = svc.isStub(e.id);
 
   return {
@@ -481,7 +549,7 @@ export function entityPage(svc: WikiService, slug: string, ref: string, date: Re
     typeLabel,
     // W4h (ADR 0147, FB-063): the same rule as wiki_entity (a person whose lives have all ended: the last one's).
     pronouns: pronounForms(
-      svc.pronounsAsOf(at, lives[0]?.current ? lives[0].uid : undefined).value,
+      svc.pronounsAsOf(at, asked ? asked.uid : lives[0]?.current ? lives[0].uid : undefined).value,
       svc.store.typeDef(w.id, e.type_key)?.incarnations === true || e.person_id !== null,
     ),
     name: { name: name.name, truth: name.truth, ...(name.reason ? { reason: name.reason } : {}) },
@@ -496,6 +564,19 @@ export function entityPage(svc: WikiService, slug: string, ref: string, date: Re
     person: person ? { uid: person.uid, name: person.display_name, href: readerHref(person.slug) } : null,
     identity,
     lives,
+    openLife: first
+      ? {
+          uid: first.uid,
+          address: first.address,
+          name: first.name,
+          chosen: asked !== undefined,
+          names: svc.entity(slug, first.uid).names.map((n) => ({
+            ...n,
+            start: shownDate(n.start),
+            end: shownDate(n.end),
+          })),
+        }
+      : null,
     // W5a (ADR 0133): the owner's main portrait holding at the date, else the first approved reference applying then.
     portrait: portraitOf(svc, [e.id, ...lives.map((l) => svc.store.entity(l.uid).id)], q),
     stub,
@@ -505,6 +586,8 @@ export function entityPage(svc: WikiService, slug: string, ref: string, date: Re
       slug: slugify(d.name),
       scope: d.scope,
       routing: d.routing,
+      ...('life' in d && d.life ? { life: true as const } : {}),
+      chars: chars.get(d.uid) ?? 0,
     })),
     generated: [
       // W5a.2 (ADR 0134): an image's own page first (its facts, notes and links); every entity's Gallery.
@@ -540,6 +623,47 @@ export function entityPage(svc: WikiService, slug: string, ref: string, date: Re
       facts: rest,
     },
   };
+}
+
+/** R1.1 (ADR 0151): a life's dates for the switcher, from its birth and death facts as the page words them. */
+function lifeDates(facts: readonly ReaderFact[]): string | null {
+  const born = facts.find((f) => f.property === 'born')?.value;
+  const died = facts.find((f) => f.property === 'died')?.value;
+  if (born && died) return `${born} – ${died}`;
+  if (born) return `from ${born}`;
+  if (died) return `until ${died}`;
+  return null;
+}
+
+/** R1.1: the life of the page's person that `ref` names (an address, a name or a uid), if it is one of `lives`. */
+function lifeOf(
+  svc: WikiService,
+  slug: string,
+  ref: string,
+  lives: readonly ReaderLife[],
+): ReaderLife | undefined {
+  const direct = lives.find((l) => l.uid === ref || l.address === ref);
+  if (direct) return direct;
+  try {
+    const uid = resolve(svc, slug, ref).uid;
+    return lives.find((l) => l.uid === uid);
+  } catch {
+    return undefined;
+  }
+}
+
+/** R1.1: each document's text length in characters (blocks not deleted). */
+function documentChars(svc: WikiService, uids: readonly string[]): Map<string, number> {
+  const out = new Map<string, number>();
+  if (!uids.length) return out;
+  const rows = svc.db
+    .prepare<string[], { uid: string; chars: number | null }>(
+      `SELECT d.uid, (SELECT SUM(length(b.text)) FROM blocks b WHERE b.document_id = d.id AND b.deleted = 0) AS chars
+         FROM documents d WHERE d.uid IN (${uids.map(() => '?').join(', ')})`,
+    )
+    .all(...uids);
+  for (const r of rows) out.set(r.uid, r.chars ?? 0);
+  return out;
 }
 
 export interface ParticipantSide {

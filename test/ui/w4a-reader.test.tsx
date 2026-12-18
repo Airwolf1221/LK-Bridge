@@ -81,7 +81,7 @@ const routes = () => ({
   'GET /wiki/read/entity': read((q) => {
     const d = date(q);
     try {
-      return { ...entityPage(svc, W, q.ref!, d) };
+      return { ...entityPage(svc, W, q.ref!, d, { onPerson: true, life: q.life ?? null }) };
     } catch (e) {
       if (e instanceof Ambiguous) return { date: d, ambiguous: { ref: e.ref, choices: e.choices } };
       throw e;
@@ -111,16 +111,18 @@ describe('the reader', () => {
     expect(screen.getByTestId('arrival')).toHaveTextContent(
       'Mehrana the Twice-Born was formerly Mehrana al-Khalid.',
     );
-    const identity = within(screen.getAllByTestId('identity')[0]!); // the header's (each life has its own)
+    // R1.1 (ADR 0151): the header shows the person's facts and the open life's identity facts (one list).
+    const identity = within(screen.getByTestId('identity'));
     expect(identity.getByText('Djinn')).toBeInTheDocument();
     expect(identity.getByText('deduction')).toBeInTheDocument();
     expect(identity.getByText(/no surname \(mononym\)/)).toBeInTheDocument();
-    // The life the date falls in comes first.
+    // The life the date falls in comes first, in the life switcher, open.
     const lives = within(screen.getByTestId('lives'));
-    expect(lives.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual([
-      'Mehrana · the date falls in this life',
-      'Mehrana al-Khalid',
+    expect(lives.getAllByRole('button').map((b) => b.textContent)).toEqual([
+      'Mehrana' + 'from 5A 906' + 'the date falls in this life',
+      'Mehrana al-Khalid' + '5A 880 – 5A 905',
     ]);
+    expect(lives.getAllByRole('button')[0]).toHaveAttribute('aria-pressed', 'true');
     expect(await screen.findByTestId('wiki-document')).toHaveTextContent('In her second life she is Djinn');
     expect(screen.getByTestId('date-said')).toHaveTextContent('Reading as of 5A 931 (the present)');
   });
@@ -239,10 +241,16 @@ describe('the reader', () => {
     ]);
     installApi(routes());
     renderApp(`/ui/w/${first}`);
-    // Never the name she lived under: the life keeps its own.
-    expect(await screen.findByTestId('entity-name')).toHaveTextContent(/^Mehrana al-Khalid$/);
+    // R1.1 (ADR 0151): a life's own address opens its person's page on that life (the address rewritten).
+    expect(await screen.findByTestId('entity-name')).toHaveTextContent('Mehrana the Twice-Born');
+    await waitFor(() =>
+      expect(new URLSearchParams(window.location.search).get('life')).toBe('mehrana-al-khalid-life-1'),
+    );
+    const open = within(screen.getByTestId('lives')).getByRole('button', { pressed: true });
+    expect(open).toHaveTextContent(/^Mehrana al-Khalid/);
+    // Never the name she lived under: the life keeps its own, listed under it.
     await user.click(await screen.findByRole('button', { name: /Every name they have had/ }));
-    const name = (await screen.findByText('Mehrana I')).closest('li')!;
+    const name = (await within(screen.getByTestId('life-names')).findByText('Mehrana I')).closest('li')!;
     expect(name).toHaveTextContent('later known as Mehrana I (in use from 5A 920)');
   });
 

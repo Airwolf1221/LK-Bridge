@@ -1820,6 +1820,310 @@ mark {
   }
 }
 
+/* ----- R1.1 (ADR 0151): a reader that's easier to use ----- */
+.reader-main-wide {
+  max-width: 96rem;
+}
+/* Three columns on wide screens: contents, document, sidebar. Prose keeps its measure (70ch); the room goes to the
+   columns, never to longer lines. */
+.entity-layout {
+  grid-template-columns: minmax(0, 1fr) 17rem;
+  gap: 1.75rem;
+}
+.entity-layout > .contents-column {
+  display: none;
+}
+.entity-layout-side-closed {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+@media (min-width: 1200px) {
+  .entity-layout {
+    grid-template-columns: 14rem minmax(0, 1fr) 17rem;
+  }
+  .entity-layout-side-closed {
+    grid-template-columns: 14rem minmax(0, 1fr) auto;
+  }
+  .entity-layout > .contents-column {
+    display: block;
+  }
+  .entity-layout .contents-drawer-wrap,
+  .reading-layout .contents-drawer-wrap {
+    display: none;
+  }
+}
+.reading-layout > .contents-column {
+  display: none;
+}
+@media (min-width: 1200px) {
+  .reading-layout {
+    display: grid;
+    grid-template-columns: 14rem minmax(0, 1fr);
+    gap: 1.75rem;
+    align-items: start;
+  }
+  .reading-layout > .contents-column {
+    display: block;
+  }
+}
+.reading-main {
+  min-width: 0;
+}
+
+/* The contents: a column that stays in view, its list scrolling inside it when long. */
+.contents-column {
+  position: sticky;
+  top: calc(var(--reader-header-h, 0px) + 0.75rem);
+  max-height: calc(100vh - var(--reader-header-h, 0px) - 1.5rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-size: 0.88rem;
+  padding-right: 0.25rem;
+}
+.contents-column-closed {
+  width: auto;
+}
+.contents-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.reader h2.contents-title {
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin: 0 0 0.3rem;
+}
+.contents-toggle {
+  font-size: 0.85rem;
+}
+.contents-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.contents-list li {
+  margin: 0;
+}
+.contents-list a {
+  display: block;
+  padding: 0.18rem 0.4rem;
+  border-left: 2px solid transparent;
+  color: var(--muted);
+  text-decoration: none;
+  line-height: 1.35;
+  border-radius: 0 4px 4px 0;
+}
+.contents-list a:hover {
+  color: var(--ink);
+  background: var(--panel-2);
+}
+.contents-list a.contents-on {
+  color: var(--ink);
+  border-left-color: var(--accent);
+  background: var(--panel);
+  font-weight: 600;
+}
+.contents-level-2 a {
+  padding-left: 1.1rem;
+}
+.contents-level-3 a {
+  padding-left: 1.8rem;
+  font-size: 0.84rem;
+}
+.contents-drawer-wrap {
+  margin: 0.2rem 0 0.4rem;
+}
+.contents-scrim {
+  position: fixed;
+  inset: 0;
+  background: rgb(0 0 0 / 0.35);
+  z-index: 40;
+}
+.contents-drawer {
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: min(22rem, 85vw);
+  overflow-y: auto;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+  padding: 1rem;
+  z-index: 41;
+  font-size: 0.95rem;
+}
+/* A section reached from the contents (or a link) sits under the sticky header, not behind it. */
+.wiki-prose [id^='b_'],
+[data-toc-level] {
+  scroll-margin-top: calc(var(--reader-header-h, 0px) + 0.75rem);
+}
+
+/* A document switching in place: the one before stays, gently dimmed, until the next is ready. */
+.panel-stale,
+.entity-stale .entity-side,
+.entity-stale .tab-panel {
+  opacity: 0.55;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .panel-stale,
+  .entity-stale .entity-side,
+  .entity-stale .tab-panel {
+    transition: opacity 0.15s ease 0.1s;
+  }
+}
+
+/* A person's lives, above the document tabs. */
+.life-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 0.4rem;
+  margin: 1.2rem 0 0;
+}
+.life-switcher-label {
+  align-self: center;
+  margin-right: 0.2rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.life-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.05rem;
+  text-align: left;
+  padding: 0.3rem 0.75rem;
+  border-radius: 8px;
+  min-height: 2.2rem;
+}
+.life-choice-on {
+  border-color: var(--accent);
+  box-shadow: inset 0 -3px 0 var(--accent);
+}
+.life-name {
+  font-weight: 600;
+}
+.life-dates,
+.life-now {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.tabs.tabs-wrap {
+  margin-top: 0.8rem;
+}
+.tab-life {
+  border-style: dashed;
+}
+.names-life {
+  margin: 0.3rem 0 0;
+}
+
+/* Notes behind a marker. */
+.note-marker-wrap {
+  position: relative;
+  display: inline;
+}
+.note-marker {
+  border: none;
+  background: none;
+  padding: 0 0.15rem;
+  min-height: 0;
+  font-size: 0.9em;
+  line-height: 1;
+  color: var(--muted);
+  vertical-align: baseline;
+}
+.note-marker:hover:not(:disabled) {
+  color: var(--ink);
+}
+.note-pop {
+  position: absolute;
+  left: 0;
+  top: 1.5em;
+  z-index: 20;
+  width: max-content;
+  max-width: min(22rem, 80vw);
+  padding: 0.45rem 0.6rem;
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.15);
+  font-size: 0.85rem;
+  font-style: normal;
+  line-height: 1.45;
+  white-space: normal;
+}
+.note-pop[hidden] {
+  display: none;
+}
+
+/* The sidebar: folding sections, compact one-line rows, tighter spacing. */
+.entity-side {
+  padding-left: 1rem;
+  font-size: 0.9rem;
+}
+.entity-side-closed {
+  border-left: none;
+  padding-left: 0;
+}
+.side-top {
+  display: flex;
+  justify-content: flex-end;
+  margin: 0 0 0.2rem;
+}
+.side-fold {
+  font-size: 0.82rem;
+}
+.entity-side .side-section h2 {
+  margin: 0.55rem 0 0.15rem;
+}
+.side-toggle {
+  border: none;
+  background: none;
+  padding: 0.1rem 0;
+  min-height: 0;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  text-transform: inherit;
+  letter-spacing: inherit;
+  display: flex;
+  gap: 0.35rem;
+  align-items: baseline;
+}
+.side-chevron {
+  width: 0.8rem;
+  display: inline-block;
+}
+.side-count {
+  font-weight: 400;
+}
+.side-rows > li {
+  margin: 0.12rem 0;
+  line-height: 1.4;
+}
+.side-add {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.35rem;
+}
+.side-add > *,
+.side-add button {
+  margin: 0;
+  text-align: left;
+}
+
+@media (max-width: 900px) {
+  .entity-layout-side-closed {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media (max-width: 900px) {
   .entity-layout {
     grid-template-columns: minmax(0, 1fr);

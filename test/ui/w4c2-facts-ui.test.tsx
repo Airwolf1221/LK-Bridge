@@ -90,7 +90,13 @@ const routes = () => ({
     ],
   }),
   'GET /wiki/read/entity': (c: Call) =>
-    answer(() => ({ wiki: 'live', ...entityPage(svc, W, query(c).ref!, readDate(svc, W, undefined)) })),
+    answer(() => ({
+      wiki: 'live',
+      ...entityPage(svc, W, query(c).ref!, readDate(svc, W, undefined), {
+        onPerson: true,
+        life: query(c).life ?? null,
+      }),
+    })),
   'GET /wiki/read/document': (c: Call) => answer(() => renderDocument(svc, W, query(c).uid!)),
   'GET /wiki/edit/document': (c: Call) =>
     answer(() => ({ ...editorDocument(svc, W, query(c).uid!), which: 'live', writable: true })),
@@ -130,9 +136,9 @@ const lastAuthor = () =>
 
 /** Opens the form of a life's fact whose value is shown as `value`. */
 async function openFact(value: string) {
-  // In the lives section (the header shows the current life's facts too).
-  const lives = await screen.findByTestId('lives', {}, { timeout: 5000 });
-  const shown = within(lives).getAllByText(value, { selector: 'span' })[0]!;
+  // R1.1 (ADR 0151): in the header, which shows the open life's identity facts.
+  const identity = await screen.findByTestId('identity', {}, { timeout: 5000 });
+  const shown = within(identity).getAllByText(value, { selector: 'span' })[0]!;
   const row = shown.closest('.fact-editable') as HTMLElement;
   fireEvent.click(within(row).getByRole('button', { name: /^Edit / }));
   return screen.findByTestId('fact-editor', {}, { timeout: 5000 });
@@ -167,7 +173,7 @@ describe('facts in place', () => {
     });
     expect(lastAuthor()).toBe('owner');
     expect(
-      await within(screen.getByTestId('lives')).findByText('Qoreshi of the Sands', { selector: 'span' }),
+      await within(screen.getByTestId('identity')).findByText('Qoreshi of the Sands', { selector: 'span' }),
     ).toBeInTheDocument();
   });
 
@@ -242,8 +248,10 @@ describe('facts in place', () => {
     renderApp('/ui/w/Mehrana%20al-Khalid');
     const form = await openFact('Mehrani');
     const fact = factOf(x.life2, 'culture');
+    // The form has read the fact (and its version) before the agent changes it.
+    const input = await within(form).findByRole('textbox', { name: 'Naming culture' });
+    await waitFor(() => expect(input).toHaveValue('Mehrani'));
     svc.edit(W, { author: 'mcp:chat/writer' }, [{ op: 'set_fact', fact, value: { text: 'Lanthi' } }]);
-    const input = within(form).getByRole('textbox', { name: 'Naming culture' });
     await user.clear(input);
     await user.type(input, 'Mine');
     await user.click(within(form).getByRole('button', { name: 'Save' }));
