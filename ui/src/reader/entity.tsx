@@ -182,6 +182,7 @@ export function DocumentView({
   placeholder?: string;
 }) {
   const isDescription = variant === 'description';
+  const { refresh } = useEdit();
   // R1.1 (ADR 0151): through the reader's cache: a document already read shows at once, with no request.
   const doc = useCachedRead<{ uid: string; name: string; scope: string[]; html: string; blocks: number }>(
     `document?uid=${encodeURIComponent(uid)}`,
@@ -322,6 +323,8 @@ export function DocumentView({
     if (saved) {
       dropReaderCache();
       doc.reload();
+      // R2.2 (ADR 0152): a description saved changes the page around it (no longer a stub): read it again too.
+      if (isDescription) refresh?.();
     }
     if (new URLSearchParams(window.location.search).has('edit')) {
       const q = new URLSearchParams(window.location.search);

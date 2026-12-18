@@ -56,9 +56,11 @@ test('the reader: names, former names, tabs, mentions, the date, anchors, search
   const problems = watch(page);
   await signIn(page, '/ui/w/Tarek%20Voss');
 
-  // By name: a stub, marked as such, made from its facts and the passages that mention it.
+  // By name: a stub, marked as such (R2.2, ADR 0152: the badge only; the notice is gone), made from its facts and the
+  // passages that mention it.
   await expect(heading(page)).toHaveText('Tarek Voss');
-  await expect(page.getByTestId('stub-note')).toContainText('is a stub');
+  await expect(page.locator('.entity-type')).toContainText('stub');
+  await expect(page.getByTestId('stub-note')).toHaveCount(0);
   await expect(page.getByTestId('mentions')).toContainText('to duel Tarek');
 
   // By a former name: it redirects and says so.
@@ -227,9 +229,10 @@ test('the reader’s first look: wrapping tabs, undated facts that read cleanly,
   await expect(tabs.getByRole('tab').first()).toHaveAttribute('aria-selected', 'true');
   await expect(tabs.getByRole('tab').first()).toHaveText('Biography');
   const docTabs = await tabs.getByRole('tab').allTextContents();
-  const generated = ['Gallery', 'Relationships', 'Lived timeline', 'Unresolved', 'Mentioned in'];
-  expect(docTabs.slice(-6)).toEqual(['LegendKeeper index', ...generated]);
-  expect(docTabs).toHaveLength(25);
+  // R2.2 (ADR 0152): only the generated tabs that hold something (no passage elsewhere mentions Mehrana).
+  const generated = ['Gallery', 'Relationships', 'Lived timeline', 'Unresolved'];
+  expect(docTabs.slice(-5)).toEqual(['LegendKeeper index', ...generated]);
+  expect(docTabs).toHaveLength(24);
   expect(docTabs).not.toContain('Index');
 
   // 2. A document tab shows only the document's name; its scope, in full, sits under the tab row.
@@ -390,7 +393,8 @@ test('the owner’s facts in place, and a new entity', async ({ page }) => {
   await make.getByRole('textbox', { name: 'Name', exact: true }).fill('Seren Vale');
   await make.getByRole('button', { name: 'Make it', exact: true }).click();
   await expect(heading(page)).toHaveText('Seren Vale');
-  await expect(page.getByTestId('stub-note')).toBeVisible();
+  // R2.2 (ADR 0152): where the stub notice was, the owner is offered a description.
+  await expect(page.getByTestId('add-description').first()).toBeVisible();
   expect(problems).toEqual([]);
 });
 
