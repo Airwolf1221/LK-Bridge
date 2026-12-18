@@ -676,3 +676,79 @@ shards whose test jobs took 3 min 57 s to 8 min 15 s (the run took 8 min 27 s). 
 other 42 areas 15.8 between them.
 
 Lines of TypeScript before W7a: `src/` 354,722 (the wiki 55,171), `ui/src` 55,482, `test/` 290,787.
+
+## The final inventory (amended 18 December 2026, after E1)
+
+W7a is complete: W7a.1 (#191), W7a.2 (#194), W7a.3 (#197), W7a.4 (#198) and W7a.5 (#200), with FB-072 (#193) and E1
+(#204, [ADR 0146](0146-e1-enrichment-checklists-in-the-bridge.md)) alongside. The figures compare `main` before W7a (the
+commit of CI run [50104130628](https://github.com/Airwolf1221/LK-Bridge/actions/runs/50104130628)) with E1's branch
+(CI run [50335363068](https://github.com/Airwolf1221/LK-Bridge/actions/runs/50335363068)). Every line count below is
+counted the same way, `.ts`, `.tsx` and `.mts` files, so the "before" differs by a few lines from decision 3's table. The
+"after" includes what landed alongside (W4h, W4i, R1.1, R1.2, R2.1, R2.2 and E1), so an area can be smaller by less
+than was removed from it.
+
+**Gone** (to 0 lines), by the pull request that removed it:
+
+| Area                                                                                                                            | Lines before | PR                  |
+| ------------------------------------------------------------------------------------------------------------------------------- | -----------: | ------------------- |
+| `src/packs`                                                                                                                     |       44,637 | W7a.4               |
+| `src/jobs`                                                                                                                      |       17,447 | W7a.5               |
+| `src/chronology`                                                                                                                |       15,444 | W7a.5               |
+| `src/audits`                                                                                                                    |       14,220 | W7a.4               |
+| `src/inconsistencies`, `src/consistency`, `src/cleanup`                                                                         |       16,018 | W7a.4               |
+| `src/review`                                                                                                                    |        7,330 | W7a.5               |
+| `src/appraisal`, `src/automation`                                                                                               |       11,953 | W7a.4               |
+| `src/markdown`, `src/text`, `src/pages`                                                                                         |        9,028 | W7a.5               |
+| `src/lifecycle`, `src/facts`, `src/registry`, `src/mappings`, `src/tree`, `src/blockids`, `src/assets`, `src/art`               |       26,221 | W7a.4 and W7a.5     |
+| `src/maps`                                                                                                                      |        2,367 | W7a.5               |
+| `src/narrative`, `src/lmr`, `src/evaluation`, `src/resume`, `src/workstreams`, `src/discover`, `src/resources`, `src/documents` |        5,982 | W7a.2, W7a.4, W7a.5 |
+
+**Kept and reduced** (before → after):
+
+| Area                                           | Before |  After | What went                                                                                              |
+| ---------------------------------------------- | -----: | -----: | ------------------------------------------------------------------------------------------------------ |
+| `src/wiki`                                     | 55,163 | 47,822 | the importer, map import, shadow sync and switch-over (W7a.3); features added since                    |
+| `src/mcp`                                      | 39,528 |  7,894 | about 100 LegendKeeper-era tools and their helpers (W7a.2, W7a.5)                                      |
+| `src/snapshots`                                | 10,935 |    758 | the writer, diff, restore and delete copies (W7a.5); the store's reader stays for W7b                  |
+| `src/admin`                                    | 13,656 |  6,212 | 26 LegendKeeper-era route files and parts of six more (W7a.2); jobs and proposals (W7a.5)              |
+| `src/images`                                   |  6,344 |  2,421 | the staging service, asset upload and download (W7a.4, W7a.5)                                          |
+| `src/policy`                                   |  5,427 |  1,593 | proposals, approval and the write gate (W7a.5)                                                         |
+| `src/config`                                   |  5,512 |  4,687 | the retired settings (warned of, never fatal)                                                          |
+| `src/maintenance`                              |  3,044 |  1,966 | the LegendKeeper jobs and the job engine's (W7a.2, W7a.5)                                              |
+| `src/runtime.ts`, `server.ts`, `background.ts` |  3,528 |  1,581 | their wiring of removed areas                                                                          |
+| `src/lk`                                       | 19,667 | 19,737 | nothing: it gained `lk-call.ts` from `src/jobs`                                                        |
+| the rest                                       | 21,263 | 21,653 | `src/auth`, `secrets`, `calendar`, `projects`, `db`, `offsite`, `observability`, `toolcalls`, `public` |
+
+**Kept for W6** (the sync): `src/lk` (the LegendKeeper client, the governor and its rate limits), the key store's
+`LK_API_KEY` and the projects' key probe (`src/lk/lk-call.ts`), and, for its tests, the mock LegendKeeper
+(`test/contract/mock-lk.ts`) and the harness made from the old jobs helpers (`test/support/lk-harness.ts`).
+
+**What W7b will remove** (once W6 has said what it needs): the governor's budgets and pacing and their settings; the
+Budgets page, `budget-sampler` and the prune of its samples; `src/db/lk-archive.ts` (OPS4's one-off command); the
+snapshot store's reader (`src/snapshots/manifest.ts`, `page-index.ts`), `SNAPSHOT_DIR`, `BACKUP_DIR` and the off-site
+copy's snapshot mirror; the tool-call log's LegendKeeper budget probe; the per-project settings only removed code read
+(W7a.5, amendment 6); and the tables W7a left unused (decision 7), which W7b decides whether to drop.
+
+**Figures:**
+
+| Measure                                   |      Before W7a |           After |
+| ----------------------------------------- | --------------: | --------------: |
+| `src/` lines                              |         354,714 |         116,324 |
+| `ui/src` lines                            |          55,482 |          33,610 |
+| `test/` lines                             |         290,418 |          91,874 |
+| test files on disk (`*.test.ts`, `.tsx`)  |           1,098 |             364 |
+| test files and tests CI ran               |   1,063 / 9,207 |     371 / 3,218 |
+| test time, summed over files              |        76.6 min |         8.9 min |
+| a test shard's job                        | 3 m 57 – 8 m 15 | 18 s – 1 m 20 s |
+| `static` (typecheck, lint, format, build) |          6 m 34 |          1 m 49 |
+| of it, the build                          |            27 s |             7 s |
+| `perf` (the wiki's budgets)               |          6 m 39 |          6 m 59 |
+| `e2e` (the browser tests)                 |          1 m 51 |          2 m 12 |
+| the whole run                             |          8 m 27 |   7 m 20 (perf) |
+
+The whole run is now as long as its `perf` job, the wiki's performance budgets, which W7a did not touch. `test/` by
+area, in minutes of test time after: `unit` 2.0, `offsite` 1.6, `wiki` 1.3 (140 files), `ui` 1.1, `auth` 0.6, `review`
+0.4, the other areas 1.9 between them. 38 test areas went whole (among them `packs`, `jobs`, `chronology`, `audits`,
+`snapshots-scale`, `sandbox` and `sandbox-mock`, and the stage folders `f6b` to `f15`). The shard timings
+(`test/ci-timings.json`) are refreshed from run 50335363068, so the nine shards plan at about 64 to 93 seconds each.
+The deploy was not timed from here; it builds the same code, whose build on CI went from 27 to 7 seconds.
