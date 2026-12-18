@@ -171,3 +171,30 @@ test('an entity deleted with its words kept as plain text, then reverted on Wiki
   await expect(page.getByTestId('wiki-document').getByRole('link', { name: /Tarek/ }).first()).toBeVisible();
   expect(problems).toEqual([]);
 });
+
+test('a map’s owner menu: the art dialog and the delete dialog (nothing saved)', async ({ page }) => {
+  const problems = watch(page);
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await signIn(page, '/ui/w/maps');
+  await page.getByRole('link', { name: 'The Salahad' }).click();
+  await page.getByTestId('map-menu').click();
+  await expect(page.getByRole('menuitem', { name: 'Base image…' })).toBeVisible();
+  await shoot(page, 'map-menu-wide');
+  await page.getByTestId('map-art').click();
+  const art = page.getByTestId('map-art-dialog');
+  await expect(art.getByRole('heading', { name: /Replace the base image of The Salahad/ })).toBeVisible();
+  await shoot(page, 'map-art-wide');
+  await art.getByRole('button', { name: 'Cancel' }).click();
+  await expect(art).toHaveCount(0);
+  // Focus returns to the menu's button.
+  await expect(page.getByTestId('map-menu')).toBeFocused();
+  await page.getByTestId('map-menu').click();
+  await page.getByTestId('map-delete').click();
+  const del = page.getByTestId('delete-entity-dialog');
+  await expect(del.getByTestId('delete-goes')).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await shoot(page, 'map-delete-narrow');
+  await page.keyboard.press('Escape');
+  await expect(del).toHaveCount(0);
+  expect(problems).toEqual([]);
+});

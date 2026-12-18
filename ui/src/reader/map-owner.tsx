@@ -271,6 +271,11 @@ function ArtDialog({
     <Dialog label={`Replace ${what}`} onClose={onClose} testid="map-art-dialog" wide>
       <form onSubmit={(e) => void submit(e)}>
         <h3>Replace {what}</h3>
+        <p className="muted small-text">
+          {painted === undefined
+            ? 'The features stay over the same part of the picture; if the new image is a different shape, you’ll be told before saving. The old image stays in the Gallery.'
+            : 'It keeps its title and period, and the features do not move. The old image stays in the Gallery.'}
+        </p>
         <EntityPicker
           label="The new image (from the Gallery)"
           types={['image']}

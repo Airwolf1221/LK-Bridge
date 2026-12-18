@@ -143,7 +143,8 @@ export function OwnerMenu({
               className={it.danger ? 'owner-menu-danger' : ''}
               data-testid={it.testid}
               onClick={() => {
-                close(false);
+                // Focus back on the ⋯ button first, so a dialog the item opens returns it there when it closes.
+                close();
                 it.onChoose();
               }}
             >
