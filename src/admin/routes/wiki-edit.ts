@@ -165,6 +165,8 @@ import {
   entityDeletePreview,
   orderDocuments,
   orderDocumentsSchema,
+  newDescription,
+  newDescriptionSchema,
   passageLinksTo,
   renameDocument,
   renameDocumentSchema,
@@ -460,6 +462,14 @@ export const registerWikiEdit: Register = (api, ctx) => {
     writable();
     const b = body(retireSchema, req.body, 'The retirement');
     return run(() => retireDocument(t.svc, t.slug, b));
+  });
+
+  // R2.2 (ADR 0152, part 6): the entity's description to edit (made, as a revision, when it has none).
+  api.post('/wiki/edit/description', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable();
+    const b = body(newDescriptionSchema, req.body, 'The entity');
+    return run(() => newDescription(t.svc, t.slug, b));
   });
 
   api.post('/wiki/edit/document/rename', (req) => {

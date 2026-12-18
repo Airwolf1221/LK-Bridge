@@ -153,6 +153,32 @@ export interface EntityView {
    * owner arranged.
    */
   readonly documentOrder: 'automatic' | 'manual';
+  /**
+   * R2.2 (ADR 0152): its description (one to three sentences, at most 1,000 characters), a document of its own kind
+   * kept out of `documents`; its blocks are passages like any other (edit them with wiki_edit). Null when it has none.
+   */
+  readonly description: DescriptionView | null;
+}
+
+/** R2.2 (ADR 0152): an entity's description: its document, its passages and its words. */
+export interface DescriptionView {
+  readonly document: string;
+  readonly version: number;
+  readonly blocks: readonly { uid: string; version: number; text: string }[];
+  /** Its words, the passages joined (mentions as their words). */
+  readonly text: string;
+}
+
+/** R2.2: a description's words cut at the end of a sentence at or before `max` characters (else at a word, with “…”). */
+export function shortDescription(text: string, max = 200): string {
+  const t = text.replace(/\s+/gu, ' ').trim();
+  if (t.length <= max) return t;
+  const head = t.slice(0, max + 1);
+  const ends = [...head.matchAll(/[.!?…](?:["”’)\]]*)(?=\s|$)/gu)].map((m) => (m.index ?? 0) + m[0].length);
+  const end = ends.filter((i) => i <= max).at(-1);
+  if (end !== undefined && end >= 40) return t.slice(0, end);
+  const cut = t.slice(0, max).replace(/\s+\S*$/u, '');
+  return `${cut}…`;
 }
 
 export interface AsOf {
@@ -907,7 +933,52 @@ export class WikiService {
         documents: o.documents.map(({ version: _v, ...d }) => d),
         documentOrder: o.order,
       }))(this.documentsInOrder(e.id)),
+      description: this.descriptionOf(e.id),
     };
+  }
+
+  /** R2.2 (ADR 0152): an entity's description, or null when it has none (or an empty one). */
+  descriptionOf(entityId: number): DescriptionView | null {
+    const d = this.db
+      .prepare<[number], { id: number; uid: string; version: number }>(
+        "SELECT id, uid, version FROM documents WHERE entity_id = ? AND kind = 'description' AND deleted = 0",
+      )
+      .get(entityId);
+    if (!d) return null;
+    const blocks = this.db
+      .prepare<[number], { uid: string; version: number; text: string }>(
+        'SELECT uid, version, text FROM blocks WHERE document_id = ? AND deleted = 0 ORDER BY position',
+      )
+      .all(d.id);
+    const text = blocks
+      .map((b) => b.text.trim())
+      .filter(Boolean)
+      .join(' ');
+    if (!text) return null;
+    return { document: d.uid, version: d.version, blocks, text };
+  }
+
+  /** R2.2: the short descriptions of several entities at once (by id), cut at a sentence's end; for lists and search. */
+  shortDescriptions(entityIds: readonly number[], max = 200): Map<number, string> {
+    const out = new Map<number, string>();
+    const ids = [...new Set(entityIds)];
+    for (let i = 0; i < ids.length; i += 500) {
+      const part = ids.slice(i, i + 500);
+      const rows = this.db
+        .prepare<number[], { entity_id: number; text: string }>(
+          `SELECT d.entity_id, b.text FROM documents d JOIN blocks b ON b.document_id = d.id AND b.deleted = 0
+            WHERE d.kind = 'description' AND d.deleted = 0 AND d.entity_id IN (${part.map(() => '?').join(', ')})
+            ORDER BY d.entity_id, b.position`,
+        )
+        .all(...part);
+      const all = new Map<number, string[]>();
+      for (const r of rows) all.set(r.entity_id, [...(all.get(r.entity_id) ?? []), r.text.trim()]);
+      for (const [id, texts] of all) {
+        const t = texts.filter(Boolean).join(' ');
+        if (t) out.set(id, shortDescription(t, max));
+      }
+    }
+    return out;
   }
 
   /** R2.1 (ADR 0152, part 3): an entity's live documents in its order, and whether that order is the owner's. */
@@ -930,7 +1001,7 @@ export class WikiService {
       >(
         `SELECT d.id, d.uid, d.name, d.scope, COALESCE(i.routing, 0) AS routing, d.position, d.version FROM documents d
            LEFT JOIN import_documents i ON i.wiki_id = d.wiki_id AND i.document_uid = d.uid
-          WHERE d.entity_id = ? AND d.deleted = 0`,
+          WHERE d.entity_id = ? AND d.deleted = 0 AND d.kind = 'entity'`,
       )
       .all(entityId)
       .map((d) => ({ ...d, routing: d.routing === 1 }));
@@ -952,7 +1023,8 @@ export class WikiService {
     name: string;
     /** Null for a wiki-level (governance, guide, narrative) document. */
     entity: string | null;
-    kind: 'entity' | WikiDocumentKind;
+    /** R2.2: `description` for an entity's description. */
+    kind: 'entity' | 'description' | WikiDocumentKind;
     /** A wiki-level document's place (W2a.2): the indexes it sat under. */
     folder: string;
     /** W4b.1 (ADR 0120): a narrative document's fields; a wiki-level document the wiki superseded. */
@@ -1440,11 +1512,13 @@ export class WikiService {
    */
   isStub(entityId: number): boolean {
     return !this.db
-      .prepare<[number, number], { x: number }>(
+      .prepare<[number, number, number], { x: number }>(
+        // R2.2 (ADR 0152): its own documents count too (a life's description makes it no stub), and its person's.
         `SELECT 1 AS x FROM documents d JOIN blocks b ON b.document_id = d.id
-          WHERE d.entity_id = COALESCE((SELECT person_id FROM entities WHERE id = ?), ?) AND d.deleted = 0 AND b.deleted = 0 LIMIT 1`,
+          WHERE d.entity_id IN (?, COALESCE((SELECT person_id FROM entities WHERE id = ?), ?))
+            AND d.deleted = 0 AND b.deleted = 0 LIMIT 1`,
       )
-      .get(entityId, entityId);
+      .get(entityId, entityId, entityId);
   }
 
   /**
@@ -1455,7 +1529,11 @@ export class WikiService {
     wiki: string,
     type: string,
     o: { limit?: number; after?: string; stubs?: boolean } = {},
-  ): { entities: { uid: string; name: string; stub?: true }[]; total: number; next: string | null } {
+  ): {
+    entities: { uid: string; name: string; stub?: true; description?: string }[];
+    total: number;
+    next: string | null;
+  } {
     const w = this.wiki(wiki);
     if (!this.store.typeDef(w.id, type))
       throw new WikiError('NOT_FOUND', `No type “${type}” in this wiki; wiki_guide topic types lists them.`);
@@ -1470,11 +1548,14 @@ export class WikiService {
       .filter((r) => o.stubs !== false || !r.stub);
     const from = o.after ? rows.findIndex((r) => r.uid === o.after) + 1 : 0;
     const page = rows.slice(from, from + limit);
+    // R2.2 (ADR 0152, part 6): each one's description, short.
+    const short = this.shortDescriptions(page.map((r) => r.id));
     return {
       entities: page.map((r) => ({
         uid: r.uid,
         name: r.display_name,
         ...(r.stub ? { stub: true as const } : {}),
+        ...(short.has(r.id) ? { description: short.get(r.id)! } : {}),
       })),
       total: rows.length,
       next: from + limit < rows.length ? page[page.length - 1]!.uid : null,
@@ -3225,7 +3306,7 @@ export class WikiService {
         const id = c.item_id;
         const docs = this.db
           .prepare<[number], { n: number }>(
-            'SELECT COUNT(*) AS n FROM documents WHERE entity_id = ? AND deleted = 0',
+            "SELECT COUNT(*) AS n FROM documents WHERE entity_id = ? AND deleted = 0 AND kind = 'entity'",
           )
           .get(id)!.n;
         const qs = this.db

@@ -15,7 +15,7 @@ import { mapRuns, type BlockContent } from './content.js';
 import { applyOwner } from './owner-facts.js';
 import type { ApplyResult } from './revisions.js';
 import type { WikiService } from './service.js';
-import { WikiError } from './store.js';
+import { DESCRIPTION_KIND, DESCRIPTION_NAME, WikiError } from './store.js';
 
 const DOC = /^d_[0-9a-z]{16}$/;
 const ENTITY = /^e_[0-9a-z]{16}$/;
@@ -87,7 +87,7 @@ export function renameDocument(
     throw new WikiError('INVALID', `It is already called “${name}”: nothing would change.`);
   const clash = svc.db
     .prepare<[number, number], { name: string }>(
-      'SELECT name FROM documents WHERE entity_id = ? AND deleted = 0 AND id <> ?',
+      "SELECT name FROM documents WHERE entity_id = ? AND deleted = 0 AND kind = 'entity' AND id <> ?",
     )
     .all(d.entity.id, d.id)
     .find((o) => normName(o.name) === normName(name));
@@ -602,4 +602,41 @@ export function deleteEntityOwner(
     `${words.replace(/\.$/, '')} (in the reader)`,
   );
   return { ...saved(r, `Deleted ${e.display_name}`), words };
+}
+
+// ------------------------------------------------------------------------------------------------ descriptions
+
+/** R2.2 (ADR 0152, part 6): the owner's “Add a description”. */
+export const newDescriptionSchema = z.object({ entity: z.string().regex(ENTITY) }).strict();
+
+/**
+ * R2.2: the entity's description to edit: the one it has (even empty), else a new one made as a revision (with one empty
+ * passage, as a new document is), which the reader then opens in its editor. Its words are written as any document's.
+ */
+export function newDescription(
+  svc: WikiService,
+  slug: string,
+  input: z.infer<typeof newDescriptionSchema>,
+): { document: string; made: boolean; revision?: string; message?: string } {
+  const w = svc.wiki(slug);
+  const e = svc.store.entity(input.entity);
+  if (e.deleted || e.wiki_id !== w.id) throw new WikiError('NOT_FOUND', 'That entity is not in this wiki.');
+  const had = svc.db
+    .prepare<[number], { uid: string }>(
+      `SELECT uid FROM documents WHERE entity_id = ? AND kind = '${DESCRIPTION_KIND}' AND deleted = 0`,
+    )
+    .get(e.id);
+  if (had) return { document: had.uid, made: false };
+  const r = applyOwnerPlain(
+    svc,
+    slug,
+    [
+      { op: 'create_document', ref: '$d', entity: e.uid, name: DESCRIPTION_NAME, description: true },
+      { op: 'insert_block', document: '$d', content: { type: 'paragraph', content: [] } },
+    ],
+    {},
+    `Made a description of ${e.display_name} in the reader`,
+  );
+  const s = saved(r, `A description of ${e.display_name} was made`);
+  return { document: r.refs.$d!, made: true, revision: s.revision, message: s.message };
 }

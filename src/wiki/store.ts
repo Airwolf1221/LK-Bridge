@@ -150,11 +150,20 @@ export interface EntityState {
 export const WIKI_DOCUMENT_KINDS = ['governance', 'guide', 'narrative'] as const;
 export type WikiDocumentKind = (typeof WIKI_DOCUMENT_KINDS)[number];
 
+/**
+ * R2.2 (ADR 0152): an entity's description, a document of its own kind (one per entity, named “Description”): prose
+ * with mentions, live checks and history like any document, kept out of the tab bar and the documents' order, at most
+ * {@link DESCRIPTION_MAX_CHARS} characters.
+ */
+export const DESCRIPTION_KIND = 'description' as const;
+export const DESCRIPTION_NAME = 'Description';
+export const DESCRIPTION_MAX_CHARS = 1000;
+
 export interface DocumentState {
   /** The entity it belongs to; null for a wiki-level document (governance, guide, narrative: W2a, W2a.2). */
   readonly entity: string | null;
-  /** W2a: the kind of a wiki-level document; absent for an entity's own. */
-  readonly kind?: WikiDocumentKind;
+  /** W2a: the kind of a wiki-level document; R2.2: `description` for an entity's description; absent for a tab. */
+  readonly kind?: WikiDocumentKind | typeof DESCRIPTION_KIND;
   /** W2a.2: a wiki-level document's place (the indexes it sat under) and order; absent when none. */
   readonly folder?: string;
   readonly position?: number;
@@ -271,7 +280,7 @@ export interface DocumentRow {
   readonly uid: string;
   readonly wiki_id: number;
   readonly entity_id: number | null;
-  readonly kind: 'entity' | WikiDocumentKind;
+  readonly kind: 'entity' | typeof DESCRIPTION_KIND | WikiDocumentKind;
   readonly name: string;
   readonly scope: string;
   readonly folder: string;
@@ -1139,7 +1148,8 @@ export class WikiStore {
   }
 
   writeDocument(wikiId: number, rev: number, id: number | null, s: DocumentState, uid?: string): DocumentRow {
-    const wikiLevel = s.kind !== undefined;
+    const description = s.kind === DESCRIPTION_KIND;
+    const wikiLevel = s.kind !== undefined && !description;
     if (wikiLevel !== (s.entity === null))
       throw new WikiError(
         'INVALID',
@@ -1170,11 +1180,23 @@ export class WikiStore {
     const folder = s.folder ?? '';
     const prev = id !== null ? this.document(id) : null;
     const before = prev ? this.documentState(prev) : null;
-    if (!s.deleted) {
+    if (description && !s.deleted) {
+      const other = this.db
+        .prepare<[number, number], { id: number }>(
+          "SELECT id FROM documents WHERE entity_id = ? AND kind = 'description' AND deleted = 0 AND id != ?",
+        )
+        .get(entity!.id, prev?.id ?? -1);
+      if (other)
+        throw new WikiError(
+          'INVALID',
+          `${entity!.display_name} already has a description: edit it rather than making another.`,
+        );
+    }
+    if (!s.deleted && !description) {
       const clash = entity
         ? this.db
             .prepare<[number, string, number], { id: number }>(
-              'SELECT id FROM documents WHERE entity_id = ? AND name = ? AND deleted = 0 AND id != ?',
+              "SELECT id FROM documents WHERE entity_id = ? AND kind = 'entity' AND name = ? AND deleted = 0 AND id != ?",
             )
             .get(entity.id, s.name, prev?.id ?? -1)
         : this.db

@@ -487,7 +487,7 @@ export function wikiTools(
     name: 'wiki_search',
     title: 'Search the wiki (read-only)',
     access: 'read',
-    description: `Full-text search of the wiki: passages (each with its block and document), facts, and documents whose scope holds the words, every name an entity has ever had included (earlier ones marked formerly, retrospective ones marked so). With \`type\` and no text: every entity of that type, by name, paged (\`after\` the last uid), for a pass through a type.${SHADOW} Cost: none.`,
+    description: `Full-text search of the wiki: passages (each with its block and document), facts, and documents whose scope holds the words, every name an entity has ever had included (earlier ones marked formerly, retrospective ones marked so). With \`type\` and no text: every entity of that type, by name, paged (\`after\` the last uid), for a pass through a type. Each result carries its entity's description, short, when it has one.${SHADOW} Cost: none.`,
     inputSchema: z.object({
       text: z
         .string()
@@ -530,11 +530,24 @@ export function wikiTools(
           limit: a.limit ?? 20,
           ...(a.stubs === false ? { stubs: false } : {}),
         });
+        // R2.2 (ADR 0152, part 8): each result carries its entity's description, short.
+        const uids = [
+          ...new Set(
+            [...r.blocks.map((b) => b.entity), ...r.facts.map((f) => f.subject)].filter((u) => u !== null),
+          ),
+        ];
+        const idOf = new Map(uids.map((u) => [u, svc.store.entity(u).id]));
+        const short = svc.shortDescriptions([...idOf.values()], 160);
+        const described = (u: string | null) => {
+          const d = u === null ? undefined : short.get(idOf.get(u)!);
+          return d ? { description: d } : {};
+        };
         return {
-          passages: r.blocks,
+          passages: r.blocks.map((b) => ({ ...b, ...described(b.entity) })),
           facts: r.facts.map((f) => ({
             entity: f.subject,
             entityName: f.entityName,
+            ...described(f.subject),
             ...factLine(f),
             ...(f.formerly ? { formerly: true } : {}),
             ...(f.alsoKnownAs ? { alsoKnownAs: true } : {}),
