@@ -826,6 +826,9 @@ export function FactForm({ target, onDone }: { target: FactTarget; onDone: (save
   const [fields, setFields] = useState<Fields | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const existing = 'fact' in target ? target.fact : null;
+  // R1.1 (ADR 0151): read once for each target (its value, not the object a parent makes afresh at each render: a
+  // re-render of the page must never read the fact again under the owner's typing).
+  const targetKey = JSON.stringify(target);
 
   useEffect(() => {
     let live = true;
@@ -839,7 +842,8 @@ export function FactForm({ target, onDone }: { target: FactTarget; onDone: (save
     return () => {
       live = false;
     };
-  }, [api, existing, target]);
+    // `targetKey` stands for `target`.
+  }, [api, existing, targetKey]);
 
   if (loadError)
     return (

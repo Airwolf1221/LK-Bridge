@@ -3,8 +3,8 @@
  * parameters (`wiki` and `asOf`, carried from page to page so a shared link keeps them), links that keep them, and how a
  * fact's truth is said.
  */
-import type { MouseEvent, ReactNode } from 'react';
-import { createContext, useCallback, useContext, useEffect } from 'react';
+import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent, ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useState } from 'react';
 import { BASE, useRoute } from '../router';
 import { useScopedApi } from '../project';
 import type { Resource } from '../hooks';
@@ -37,6 +37,8 @@ export interface EntityPageData {
   date: ReaderDate;
   arrival: {
     uid: string;
+    /** R1.1 (ADR 0151): the address named this life of the person's page (the reader rewrites it to `?life=`). */
+    life?: string;
     via?: {
       kind: 'former' | 'folded' | 'merged' | 'deleted';
       words: string;
@@ -81,14 +83,35 @@ export interface EntityPageData {
     ordinal: number;
     name: string;
     href: string;
+    /** R1.1: its own address, for `?life=`. */
+    address: string;
+    /** R1.1: its dates in words ("5A 880 – 5A 905"), or null. */
+    dates: string | null;
     current: boolean;
     names: { name: string; truth: string; reason?: string }[];
     facts: ReaderFact[];
   }[];
+  /** R1.1 (ADR 0151): the open life of a person with lives, and its names. */
+  openLife: {
+    uid: string;
+    address: string;
+    name: string;
+    chosen: boolean;
+    names: EntityPageData['names'];
+  } | null;
   portrait: { uid: string; name: string; src: string; chosen?: true } | null;
   stub: boolean;
   /** A LegendKeeper [INDEX] page's document is last, named "LegendKeeper index", `routing`. */
-  documents: { uid: string; name: string; slug: string; scope: string[]; routing: boolean }[];
+  /** R1.1: `life` marks the open life's own documents; `chars`, its text's length (prefetch stays under a limit). */
+  documents: {
+    uid: string;
+    name: string;
+    slug: string;
+    scope: string[];
+    routing: boolean;
+    life?: true;
+    chars: number;
+  }[];
   generated: {
     key: 'relationships' | 'timeline' | 'questions' | 'mentions' | 'gallery' | 'image';
     label: string;
@@ -197,20 +220,70 @@ export function innerOf(href: string): { path: string; hash: string } {
   return { path: path.replace(/\?.*$/, ''), hash: h };
 }
 
+/**
+ * R1.1 (ADR 0151): how a move within the reader scrolls. `top` (the default, a new page): to the page's top. `keep`: not
+ * at all (a tab or life switched in place, whose own rule puts the tab bar in view). `replace` also replaces the
+ * address rather than adding to the history (a life's own address rewritten to its person's).
+ */
+export interface GoOptions {
+  readonly scroll?: 'top' | 'keep';
+  readonly replace?: boolean;
+}
+
 /** Goes to a reader address, keeping the wiki and the date. */
-export function useGo(): (href: string, extra?: Record<string, string>) => void {
+export function useGo(): (href: string, extra?: Record<string, string>, opts?: GoOptions) => void {
   const { navigate } = useRoute();
   const p = useReaderParams();
   return useCallback(
-    (href: string, extra: Record<string, string> = {}) => {
+    (href: string, extra: Record<string, string> = {}, opts: GoOptions = {}) => {
       const { path, hash } = innerOf(href);
-      navigate(`${path}${paramsOf(p, extra)}${hash ? `#${hash}` : ''}`);
+      navigate(`${path}${paramsOf(p, extra)}${hash ? `#${hash}` : ''}`, { replace: opts.replace === true });
       // The router does not report a new hash: a document showing the block hears it from this event.
       window.dispatchEvent(new Event('wiki-hash'));
-      if (!hash) window.scrollTo?.(0, 0);
+      if (!hash && opts.scroll !== 'keep') window.scrollTo?.(0, 0);
     },
     [navigate, p],
   );
+}
+
+// --------------------------------------------------------------------------------------------- remembered choices
+
+/**
+ * R1.1 (ADR 0151): the browser's storage, only for remembering per-browser choices (collapsed sections, the contents
+ * column, timeline filters). Every read and write is wrapped: storage that is full, refused or missing changes nothing.
+ */
+export const remembered = {
+  get<T>(key: string, fallback: T): T {
+    try {
+      const raw = window.localStorage?.getItem(`lkb.reader.${key}`);
+      return raw === null || raw === undefined ? fallback : (JSON.parse(raw) as T);
+    } catch {
+      return fallback;
+    }
+  },
+  set(key: string, value: unknown): void {
+    try {
+      window.localStorage?.setItem(`lkb.reader.${key}`, JSON.stringify(value));
+    } catch {
+      // Remembering is a courtesy: nothing depends on it.
+    }
+  },
+};
+
+/** A remembered boolean (a section open or closed), with its setter. */
+export function useRemembered(key: string, fallback: boolean): [boolean, (v: boolean) => void] {
+  const [v, setV] = useState(() => {
+    const got = remembered.get<unknown>(key, fallback);
+    return typeof got === 'boolean' ? got : fallback;
+  });
+  const set = useCallback(
+    (next: boolean) => {
+      setV(next);
+      remembered.set(key, next);
+    },
+    [key],
+  );
+  return [v, set];
 }
 
 /** A link to a reader address (server `/ui/w/…` or inner `/w/…`) that keeps the wiki and the date. */
@@ -250,12 +323,23 @@ export function WLink({
 // --------------------------------------------------------------------------------------------- truth in words
 
 /** How sure a fact is, as a label (nothing for plain established truth: nothing is rounded into certainty). */
-export function Truth({ truth, reason, status }: { truth: string; reason?: string; status?: string }) {
+export function Truth({
+  truth,
+  reason,
+  status,
+  quiet = false,
+}: {
+  truth: string;
+  reason?: string;
+  status?: string;
+  /** R1.1 (ADR 0151): the label alone ("possibly"); its reason goes behind the fact's note marker. */
+  quiet?: boolean;
+}) {
   const parts: ReactNode[] = [];
   if (truth === 'possibly')
     parts.push(
       <span key="t" className="truth truth-possibly" title={reason}>
-        possibly{reason ? `: ${reason}` : ''}
+        possibly{reason && !quiet ? `: ${reason}` : ''}
       </span>,
     );
   else if (truth === 'unresolved' || truth === 'contested')
@@ -294,9 +378,73 @@ export function UndatedNote({ show }: { show: boolean }) {
   ) : null;
 }
 
-/** A fact's value (linked when it is an entity), its dates (only when it has some) and its truth. */
-export function FactValue({ f, dates = true }: { f: ReaderFact; dates?: boolean }) {
+/**
+ * R1.1 (ADR 0151): a note kept behind a small marker (ⓘ). A click or tap shows it (and hides it again); on a desktop,
+ * hovering previews it. Escape hides it. The note is the marker's description for a screen reader either way.
+ */
+export function NoteMarker({ note, label = 'Note' }: { note: string; label?: string }) {
+  const [pinned, setPinned] = useState(false);
+  const [hover, setHover] = useState(false);
+  const id = useId();
+  const open = pinned || hover;
+  const hoverable = () => window.matchMedia?.('(hover: hover)').matches === true;
+  return (
+    <span className="note-marker-wrap">
+      <button
+        type="button"
+        className="note-marker"
+        aria-label={label}
+        aria-expanded={pinned}
+        aria-describedby={id}
+        data-testid="note-marker"
+        onClick={(e) => {
+          e.stopPropagation();
+          setPinned(!pinned);
+        }}
+        onKeyDown={(e: ReactKeyboardEvent) => {
+          if (e.key === 'Escape' && open) {
+            e.stopPropagation();
+            setPinned(false);
+            setHover(false);
+          }
+        }}
+        onMouseEnter={() => hoverable() && setHover(true)}
+        onMouseLeave={() => setHover(false)}
+      >
+        ⓘ
+      </button>
+      <span
+        id={id}
+        role="note"
+        className={`note-pop${open ? ' note-pop-open' : ''}`}
+        data-testid="fact-note"
+        hidden={!open}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {note}
+      </span>
+    </span>
+  );
+}
+
+/**
+ * A fact's value (linked when it is an entity), its dates (only when it has some) and its truth. R1.1 (ADR 0151): its
+ * note (and a "possibly"'s reason) sits behind a marker, so a row reads "Member of: Zhen Lineage · from Surion 33rd, 4A
+ * 317"; a standing label ("possibly", "unresolved", "contested") stays. `notes` shows the note in full, as before.
+ */
+export function FactValue({
+  f,
+  dates = true,
+  notes = false,
+}: {
+  f: ReaderFact;
+  dates?: boolean;
+  notes?: boolean;
+}) {
   const when = dates ? dateWords(f.start, f.end) : '';
+  const hidden = [f.truth === 'possibly' && f.reason ? `Possibly: ${f.reason}` : '', f.note ?? '']
+    .filter(Boolean)
+    .join(' — ');
   return (
     <>
       {f.entity ? <WLink href={f.entity.href}>{f.value}</WLink> : <span>{f.value}</span>}
@@ -305,8 +453,16 @@ export function FactValue({ f, dates = true }: { f: ReaderFact; dates?: boolean 
         truth={f.truth}
         {...(f.reason ? { reason: f.reason } : {})}
         {...(f.status ? { status: f.status } : {})}
+        quiet={!notes}
       />
-      {f.note && <span className="muted small-text fact-note"> · {f.note}</span>}
+      {notes
+        ? f.note && <span className="muted small-text fact-note"> · {f.note}</span>
+        : hidden && (
+            <>
+              {' '}
+              <NoteMarker note={hidden} label={`Note on ${f.label.toLowerCase()}: ${f.value}`} />
+            </>
+          )}
     </>
   );
 }

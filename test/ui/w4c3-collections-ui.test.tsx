@@ -134,6 +134,8 @@ describe('collections in the reader', () => {
     installApi(routes());
     renderApp('/ui/w/Mehrana%20al-Khalid');
     await screen.findByTestId('entity-name');
+    // R1.1 (ADR 0151): the sidebar's Add section starts folded (only the first two sections are open).
+    await user.click(screen.getByRole('button', { name: 'Add', expanded: false }));
     await user.click(screen.getByRole('button', { name: 'Add to collection' }));
     const panel = within(await screen.findByTestId('add-to-collection'));
     await user.type(await panel.findByLabelText(/Note/), 'The other side');

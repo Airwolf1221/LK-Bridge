@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased — R1.1 A reader that's easier to use
+
+Your decisions of 18 December 2026 ([ADR 0151](adr/0151-r1-a-reader-thats-easier-to-use.md)).
+
+- **Documents switch like tabs.** Moving from a character's core to her biography, or to Relationships, keeps the
+  header and sidebar where they are and never jumps to the top. A document you've opened, or that the reader has fetched
+  quietly in the background, appears at once; one it hasn't yet keeps the previous one on screen, dimmed, until it
+  arrives. Back returns to the previous document. Anything saved, by you or an agent, is read afresh.
+- **One page per person.** Mehrana, Tamamo and anyone with lives have a single page: a switcher above the tabs lists each
+  life with its dates, the one your date falls in first. Switching changes the life's facts, documents and memberships in
+  place. The address names the life (`?life=…`); an old link to a life opens the person's page on that life.
+- **Contents.** On a wide screen a column on the left lists the open document's headings, three levels deep, highlights
+  the one you're reading, and takes you to any of them; it folds away, and remembers. On a phone or narrow window a
+  “Contents” button opens the same list. Wiki documents and stories have it too.
+- **A quieter sidebar.** Notes are hidden behind ⓘ (click or tap to read, hover to preview); labels such as “possibly”
+  and “deduction” stay. Every section folds, with a count, and remembers how you left it; the first two start open. The
+  whole sidebar can be hidden. Wide screens get three columns.
+- **Nothing changes for agents.** No migration, no new setting.
+- **Deploy:** nothing to do.
+
 ## Unreleased — W7a.4 The old checking and automation engines removed; four of their checks carried into the wiki
 
 The fourth step of retiring the LegendKeeper-era code ([ADR 0145](adr/0145-w7a-retiring-the-legendkeeper-era-code.md),

@@ -43,6 +43,12 @@ async function signIn(page: Page, path: string) {
 
 const heading = (page: Page) => page.getByTestId('entity-name');
 
+/** R1.1 (ADR 0151): opens every folded section of the entity page's sidebar. */
+async function openSidebar(page: Page) {
+  const folded = page.locator('.entity-side .side-toggle[aria-expanded="false"]');
+  while ((await folded.count()) > 0) await folded.first().click();
+}
+
 test('the reader: names, former names, tabs, mentions, the date, anchors, search and the tab’s title', async ({
   page,
   browser,
@@ -121,9 +127,10 @@ test('the reader: names, former names, tabs, mentions, the date, anchors, search
   await expect(page).toHaveURL(/asOf=5A(\+|%20)890/);
   await expect(page.getByTestId('identity').first()).toContainText('Human');
   await expect(page.getByText('Shown as written')).toBeVisible();
-  // A link followed from here keeps the date.
-  await page.getByRole('link', { name: 'Mehrana al-Khalid', exact: true }).first().click();
+  // A life switched from here keeps the date (R1.1, ADR 0151: in place, the life named in the address).
+  await page.getByTestId('lives').getByRole('button', { pressed: false }).click();
   await expect(page).toHaveURL(/asOf=5A(\+|%20)890/);
+  await expect(page).toHaveURL(/life=/);
   await page.goBack();
   // A date it cannot read: a clear message, and the page stays as it was.
   await page.getByLabel('As of').fill('nonsense');
@@ -238,6 +245,7 @@ test('the reader’s first look: wrapping tabs, undated facts that read cleanly,
   await expectWrapping(page);
 
   // 4. Undated facts: no “unknown”, no “imported without dates” on each fact, no bracketed dates; said once under a list.
+  await openSidebar(page);
   const side = page.getByRole('complementary', { name: 'About it' });
   await expect(side).toContainText('Order of the Veil');
   await expect(side).toContainText('Kingdom of Ashar · from 5A 912');
@@ -350,7 +358,8 @@ test('the owner’s editor: click a passage, type, save, done', async ({ page })
 test('the owner’s facts in place, and a new entity', async ({ page }) => {
   const problems = watch(page);
   await signIn(page, '/ui/w/Mehrana%20al-Khalid');
-  const lives = page.getByTestId('lives');
+  // R1.1 (ADR 0151): the header shows the open life's identity facts.
+  const lives = page.getByTestId('identity');
   await expect(lives).toContainText('Mehrani');
   const row = lives.locator('.fact-editable', { hasText: 'Mehrani' }).first();
   await row.getByRole('button', { name: /^Edit / }).click();
@@ -401,6 +410,7 @@ test('the owner’s collections: a saved search, a list from an entity’s page'
 
   await page.goto('/ui/w/Tarek%20Voss');
   await expect(heading(page)).toHaveText('Tarek Voss');
+  await openSidebar(page);
   await page.getByRole('button', { name: 'Add to collection' }).click();
   const add = page.getByTestId('add-to-collection');
   await add.getByRole('button', { name: 'A new list with Tarek Voss' }).click();
@@ -529,12 +539,12 @@ test('a section edited in place deep in a long document; every panel inside the 
   page.on('dialog', (d) => void d.accept());
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/ui/w/Mehrana%20al-Khalid');
-  const row = page.getByTestId('lives').locator('.fact-editable', { hasText: 'Mehrani' }).first();
+  const row = page.getByTestId('identity').locator('.fact-editable', { hasText: 'Mehrani' }).first();
   await expect(row).toBeVisible();
   const rowTop = (await row.boundingBox())!.y + (await page.evaluate(() => window.scrollY));
   await page.evaluate((y) => window.scrollTo(0, y), rowTop - 800 + 40);
   await row.getByRole('button', { name: /^Edit / }).click();
-  // Taller than the window here (the lives column is narrow): its start comes into view, below the header.
+  // Taller than the window here: its start comes into view, below the header.
   const form = page.getByTestId('fact-editor');
   await expect(form).toBeVisible();
   const headerFoot = (await page.locator('.reader-header').boundingBox())!.height;

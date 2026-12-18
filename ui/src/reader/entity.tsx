@@ -6,6 +6,7 @@
 import {
   Fragment,
   lazy,
+  type ReactNode,
   useCallback,
   useLayoutEffect,
   useMemo,
@@ -21,6 +22,7 @@ import { laneFromParam, type LaneSpec } from '../../../src/wiki/timeline-lanes';
 import { Badge, Empty, ErrorNote, Loading } from '../components';
 import {
   FactValue,
+  NoteMarker,
   Truth,
   UndatedNote,
   WLink,
@@ -36,6 +38,25 @@ import {
   type ReaderFact,
 } from './common';
 import { AddToCollection } from './collections';
+import {
+  cached,
+  dropReaderCache,
+  prefetch,
+  PREFETCH_MAX_CHARS,
+  seedReaderCache,
+  useCachedRead,
+  useReadPath,
+} from './cache';
+import {
+  ContentsColumn,
+  ContentsDrawer,
+  headerBottom,
+  useActiveSection,
+  useContents,
+  WithContents,
+} from './contents';
+import { SwitchingPanel, usePanelReady, usePanelShown } from './panel';
+import { SideSection, useSidebarOpen } from './side';
 import { MapsSection } from './maps';
 import { draftsOf } from '../editor/drafts';
 import { passagesInPage, sectionOf, type SectionInfo } from '../editor/sections';
@@ -97,9 +118,12 @@ interface TimelineSlot {
 const TimelineBlock = lazy(() => import('./timeline').then((m) => ({ default: m.TimelineBlock })));
 
 export function DocumentView({ uid, showWritten = true }: { uid: string; showWritten?: boolean }) {
-  const doc = useReadApi<{ uid: string; name: string; scope: string[]; html: string; blocks: number }>(
+  // R1.1 (ADR 0151): through the reader's cache: a document already read shows at once, with no request.
+  const doc = useCachedRead<{ uid: string; name: string; scope: string[]; html: string; blocks: number }>(
     `document?uid=${encodeURIComponent(uid)}`,
   );
+  const shown = usePanelShown();
+  usePanelReady(doc.data !== undefined || doc.error !== undefined);
   const { asOf } = useReaderParams();
   const info = useReaderInfo();
   const box = useRef<HTMLDivElement>(null);
@@ -138,8 +162,9 @@ export function DocumentView({ uid, showWritten = true }: { uid: string; showWri
     const el = root.querySelector<HTMLElement>(`[id="${id}"]`);
     if (!el) return;
     el.classList.add('wiki-highlight');
-    el.scrollIntoView?.({ block: 'center' });
-  }, [html, hash, editing]);
+    // R1.1: a document read behind the one shown scrolls to its block once it is on screen.
+    if (shown) el.scrollIntoView?.({ block: 'center' });
+  }, [html, hash, editing, shown]);
 
   /** Hides the passages the section editor stands in for (and shows again those it no longer does). */
   const hide = useCallback((uids: readonly string[]) => {
@@ -218,7 +243,11 @@ export function DocumentView({ uid, showWritten = true }: { uid: string; showWri
   const close = (saved: boolean) => {
     setEditing(null);
     setFrozen(null);
-    if (saved) doc.reload();
+    // R1.1: a save drops what the reader had kept (the document and anything showing it), then reads it afresh.
+    if (saved) {
+      dropReaderCache();
+      doc.reload();
+    }
     if (new URLSearchParams(window.location.search).has('edit')) {
       const q = new URLSearchParams(window.location.search);
       q.delete('edit');
@@ -376,13 +405,47 @@ function Identity({ facts, entity, name }: { facts: ReaderFact[]; entity: string
 
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
+function NameRows({ names }: { names: EntityPageData['names'] }) {
+  const ordered = names.some((n) => n.after !== undefined);
+  return (
+    <ul className="names-list" data-testid="names-list">
+      {names.map((n, i) => (
+        <li key={`${n.name}-${i}`}>
+          <EditableFact fact={n.fact} label={`the name ${n.name}`}>
+            {n.retrospective && <span className="muted small-text">later known as </span>}
+            {n.alsoKnownAs && <span className="muted small-text">also known as </span>}
+            <strong>{n.name}</strong>{' '}
+            <span className="muted small-text">
+              {n.retrospective
+                ? n.start
+                  ? `(in use from ${n.start})`
+                  : ''
+                : // W4f (ADR 0135, FB-028): in an order of names, each says what it came after (no date
+                  // claimed); the earlier ones read formerly.
+                  ordered && !n.alsoKnownAs
+                  ? [dateWords(n.start, n.end), n.after ? `after ${n.after}` : 'first']
+                      .filter(Boolean)
+                      .join(' · ')
+                  : dateWords(n.start, n.end) || 'undated'}
+              {n.current ? ' · current' : ordered && !n.alsoKnownAs ? ' · formerly' : ''}
+            </span>
+          </EditableFact>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function Names({ page }: { page: EntityPageData }) {
   const [open, setOpen] = useState(false);
   const { writable } = useEdit();
-  const earlier = page.names.filter((n) => n.name !== page.name.name || !n.current);
+  // R1.1 (ADR 0151): a person's page lists the open life's names too, under the life's own heading.
+  const life = page.lives.length > 1 ? page.openLife : null;
+  const lifeNames = life?.names ?? [];
+  const all = [...page.names, ...lifeNames];
+  const earlier = all.filter((n) => n.name !== page.name.name || !n.current);
   // W4f (ADR 0135): spoken of with its pronouns (a person's recorded ones; they/their when none are; it/its otherwise).
   const p = page.pronouns ?? { subject: 'it', possessive: 'its', has: 'has' };
-  const ordered = page.names.some((n) => n.after !== undefined);
   if (earlier.length === 0 && !writable) return null;
   return (
     <div className="names">
@@ -391,41 +454,24 @@ function Names({ page }: { page: EntityPageData }) {
           ? `Hide ${p.possessive} names`
           : earlier.length === 0
             ? `${capital(p.possessive)} names`
-            : `Every name ${p.subject} ${p.has} had (${page.names.length})`}
+            : `Every name ${p.subject} ${p.has} had (${all.length})`}
       </button>
       {open && (
         <>
-          <ul className="names-list" data-testid="names-list">
-            {page.names.map((n, i) => (
-              <li key={`${n.name}-${i}`}>
-                <EditableFact fact={n.fact} label={`the name ${n.name}`}>
-                  {n.retrospective && <span className="muted small-text">later known as </span>}
-                  {n.alsoKnownAs && <span className="muted small-text">also known as </span>}
-                  <strong>{n.name}</strong>{' '}
-                  <span className="muted small-text">
-                    {n.retrospective
-                      ? n.start
-                        ? `(in use from ${n.start})`
-                        : ''
-                      : // W4f (ADR 0135, FB-028): in an order of names, each says what it came after (no date
-                        // claimed); the earlier ones read formerly.
-                        ordered && !n.alsoKnownAs
-                        ? [dateWords(n.start, n.end), n.after ? `after ${n.after}` : 'first']
-                            .filter(Boolean)
-                            .join(' · ')
-                        : dateWords(n.start, n.end) || 'undated'}
-                    {n.current ? ' · current' : ordered && !n.alsoKnownAs ? ' · formerly' : ''}
-                  </span>
-                </EditableFact>
-              </li>
-            ))}
-          </ul>
+          <NameRows names={page.names} />
           <AddName
             entity={page.uid}
             name={page.name.name}
             possessive={p.possessive}
             undated={page.type === 'image'}
           />
+          {life && (
+            <div className="names-life" data-testid="life-names">
+              <p className="small-text muted">In the life {life.name}:</p>
+              {lifeNames.length > 0 && <NameRows names={lifeNames} />}
+              <AddName entity={life.uid} name={life.name} possessive={p.possessive} />
+            </div>
+          )}
         </>
       )}
     </div>
@@ -479,7 +525,8 @@ function useTabEdit(reload: () => void) {
 }
 
 function RelationshipsTab({ uid }: { uid: string }) {
-  const r = useReadApi<Relationships>(`relationships?ref=${uid}`);
+  const r = useCachedRead<Relationships>(`relationships?ref=${uid}`);
+  usePanelReady(r.data !== undefined || r.error !== undefined);
   const edit = useTabEdit(r.reload);
   if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
@@ -515,7 +562,15 @@ function RelationshipsTab({ uid }: { uid: string }) {
                         truth={p.truth}
                         {...(p.reason ? { reason: p.reason } : {})}
                         {...(p.status ? { status: p.status } : {})}
+                        quiet
                       />
+                      {/* R1.1 (ADR 0151): a "possibly"'s reason behind the marker, as the sidebar's notes are. */}
+                      {p.truth === 'possibly' && p.reason && (
+                        <>
+                          {' '}
+                          <NoteMarker note={`Possibly: ${p.reason}`} label={`Note on the phase ${p.phase}`} />
+                        </>
+                      )}
                     </EditableFact>
                   </li>
                 ))}
@@ -627,10 +682,11 @@ interface UnresolvedPoint {
  * then settled with what settled them), and apart from them the questions waiting for the owner.
  */
 function QuestionsTab({ uid }: { uid: string }) {
-  const r = useReadApi<{
+  const r = useCachedRead<{
     points: UnresolvedPoint[];
     questions: { question: string; kind: string; text: string; point?: string; retired?: true }[];
   }>(`questions?ref=${uid}`);
+  usePanelReady(r.data !== undefined || r.error !== undefined);
   if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   const points = r.data.points ?? [];
@@ -733,7 +789,8 @@ interface Mentions {
 
 export function MentionsTab({ uid }: { uid: string }) {
   const [limit, setLimit] = useState(50);
-  const r = useReadApi<Mentions>(`mentions?ref=${uid}&limit=${limit}`);
+  const r = useCachedRead<Mentions>(`mentions?ref=${uid}&limit=${limit}`);
+  usePanelReady(r.data !== undefined || r.error !== undefined);
   if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   if (r.data.total === 0) return <Empty>No passage elsewhere mentions it yet.</Empty>;
@@ -768,30 +825,66 @@ export function MentionsTab({ uid }: { uid: string }) {
 
 // --------------------------------------------------------------------------------------------- the page
 
-type Tab = { key: string; label: string; scope?: string[]; routing?: boolean };
+type Tab = { key: string; label: string; scope?: string[]; routing?: boolean; life?: boolean };
+
+/** The generated tabs that say when they are ready (the rest show at once, with their own loading line). */
+const WAITING_TABS = new Set(['relationships', 'questions', 'mentions']);
+
+/** The address's query, but for the date (the reader carries that itself), to keep across a rewrite. */
+function queryBesidesDate(): Record<string, string> {
+  const q = new URLSearchParams(window.location.search);
+  q.delete('asOf');
+  return Object.fromEntries(q);
+}
 
 export function EntityView({ address, tab }: { address: string; tab: string | null }) {
-  const r = useReadApi<EntityPageData | Ambiguity>(`entity?ref=${encodeURIComponent(address)}`);
+  const { query } = useRoute();
+  const life = query.get('life');
+  // R1.1 (ADR 0151): read through the reader's cache: a life already read switches at once; otherwise the page shown
+  // stays (dimmed) until the life arrives. The header, tabs and sidebar stay mounted either way.
+  const r = useCachedRead<EntityPageData | Ambiguity>(
+    `entity?ref=${encodeURIComponent(address)}`,
+    life ? { life } : {},
+  );
   // W4f (ADR 0135): the tab names the entity as of the reader's date (never the open document).
   useTabTitle(r.data ? ('ambiguous' in r.data ? r.data.ambiguous.ref : r.data.name.name) : undefined);
   const go = useGo();
   const info = useReaderInfo();
+  const pathOf = useReadPath();
   const [said, setSaid] = useState<Saved | null>(null);
   const reload = r.reload;
-  // W4c.2: a save reloads the page and says what it made; a closed form changes nothing.
+  // W4c.2: a save reloads the page and says what it made; a closed form changes nothing. R1.1: and drops what the
+  // reader had kept (any of it may show what changed).
   const edit = useMemo(
     () => ({
       writable: info?.writable === true,
       saved: (s: Saved | null) => {
         if (!s) return;
         setSaid(s);
+        dropReaderCache();
         reload();
       },
     }),
     [info?.writable, reload],
   );
-  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
-  if (!r.data) return <Loading />;
+  const page = r.data && !('ambiguous' in r.data) ? r.data : null;
+  // R1.1: a life's own address opens its person's page on that life: the address is rewritten (replaced, so Back
+  // skips it), and the answer kept for the person's address, so nothing is read twice.
+  const toPerson = page && !r.stale && page.arrival.life ? page : null;
+  useEffect(() => {
+    if (!toPerson) return;
+    const lifeAddress = toPerson.openLife?.address ?? toPerson.arrival.life!;
+    const canonical = pathOf(`entity?ref=${encodeURIComponent(toPerson.address)}`, { life: lifeAddress });
+    if (canonical) seedReaderCache(canonical, { ...toPerson, arrival: { uid: toPerson.uid } });
+    const hash = window.location.hash;
+    go(
+      `/w/${encodeURIComponent(toPerson.address)}${tab ? `/${encodeURIComponent(tab)}` : ''}${hash}`,
+      { ...queryBesidesDate(), life: lifeAddress },
+      { scroll: 'keep', replace: true },
+    );
+  }, [toPerson, tab, go, pathOf]);
+  if (r.error && !r.data) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (!r.data || toPerson) return <Loading />;
   if ('ambiguous' in r.data)
     return (
       <article>
@@ -808,8 +901,71 @@ export function EntityView({ address, tab }: { address: string; tab: string | nu
   return (
     <EditContext.Provider value={edit}>
       {said && <SavedNote saved={said} onClose={() => setSaid(null)} />}
-      <EntityArticle page={r.data} address={address} tab={tab} go={go} />
+      {r.error && <ErrorNote error={r.error} onRetry={r.reload} />}
+      <EntityArticle page={r.data} address={address} tab={tab} go={go} stale={r.stale} />
     </EditContext.Provider>
+  );
+}
+
+/**
+ * R1.1 (ADR 0151): switching never jumps to the page's top. With the tab bar on screen, nothing scrolls; once it has
+ * scrolled off, the page scrolls just enough to put it at the top (under the sticky header).
+ */
+function keepTabBarInView(bar: HTMLElement | null): void {
+  if (!bar) return;
+  const line = headerBottom();
+  const top = bar.getBoundingClientRect().top;
+  if (top < line) window.scrollBy?.(0, top - line - 8);
+}
+
+/** R1.1 (ADR 0151): a person's lives, above the document tabs: each by its name and dates; the open one pressed. */
+function LifeSwitcher({
+  page,
+  onSwitch,
+}: {
+  page: EntityPageData;
+  onSwitch: (life: EntityPageData['lives'][number]) => void;
+}) {
+  const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const open = page.openLife?.uid;
+  const onKey = (e: KeyboardEvent<HTMLButtonElement>, i: number) => {
+    const n = page.lives.length;
+    const to =
+      e.key === 'ArrowRight' || e.key === 'ArrowDown'
+        ? (i + 1) % n
+        : e.key === 'ArrowLeft' || e.key === 'ArrowUp'
+          ? (i - 1 + n) % n
+          : e.key === 'Home'
+            ? 0
+            : e.key === 'End'
+              ? n - 1
+              : -1;
+    if (to < 0) return;
+    e.preventDefault();
+    refs.current[to]?.focus();
+  };
+  return (
+    <div className="life-switcher" role="group" aria-label="Lives" data-testid="lives">
+      <span className="life-switcher-label muted small-text">Lives</span>
+      {page.lives.map((l, i) => (
+        <button
+          key={l.uid}
+          ref={(el) => {
+            refs.current[i] = el;
+          }}
+          type="button"
+          className={`life-choice${l.uid === open ? ' life-choice-on' : ''}`}
+          aria-pressed={l.uid === open}
+          onClick={() => l.uid !== open && onSwitch(l)}
+          onKeyDown={(e) => onKey(e, i)}
+          data-testid="life-choice"
+        >
+          <span className="life-name">{l.name}</span>
+          {l.dates && <span className="life-dates">{l.dates}</span>}
+          {l.current && <span className="life-now">the date falls in this life</span>}
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -818,15 +974,25 @@ function EntityArticle({
   address,
   tab,
   go,
+  stale,
 }: {
   page: EntityPageData;
   /** The address as written (a former name stays in the address, so the page and its note stay as they are). */
   address: string;
   tab: string | null;
   go: ReturnType<typeof useGo>;
+  /** The previous life's page, still shown while the life switched to is read. */
+  stale: boolean;
 }) {
+  const { query } = useRoute();
   const tabs: Tab[] = [
-    ...page.documents.map((d) => ({ key: d.uid, label: d.name, scope: d.scope, routing: d.routing })),
+    ...page.documents.map((d) => ({
+      key: d.uid,
+      label: d.name,
+      scope: d.scope,
+      routing: d.routing,
+      ...(d.life ? { life: true } : {}),
+    })),
     ...page.generated.map((g) => ({ key: g.key, label: g.label })),
   ];
   const wanted = tab
@@ -843,10 +1009,27 @@ function EntityArticle({
         : tabs[0]) ??
     tabs[0]!;
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const tabBar = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  const lifeQuery = query.get('life');
+  const carry = lifeQuery ? { life: lifeQuery } : {};
+  const slugOf = (t: Tab) => page.documents.find((d) => d.uid === t.key)?.slug ?? t.key;
+  // R1.1 (ADR 0151): a tab switches in place: the address changes (Back returns to the previous one), the page does
+  // not jump.
   const select = (t: Tab, focus = false) => {
-    const doc = page.documents.find((d) => d.uid === t.key);
-    go(`/w/${encodeURIComponent(address)}/${doc ? doc.slug : t.key}`);
+    keepTabBarInView(tabBar.current);
+    go(`/w/${encodeURIComponent(address)}/${slugOf(t)}`, carry, { scroll: 'keep' });
     if (focus) refs.current[tabs.indexOf(t)]?.focus();
+  };
+  const switchLife = (l: EntityPageData['lives'][number]) => {
+    keepTabBarInView(tabBar.current);
+    go(
+      `/w/${encodeURIComponent(address)}${tab ? `/${encodeURIComponent(tab)}` : ''}`,
+      { life: l.address },
+      {
+        scroll: 'keep',
+      },
+    );
   };
   const onKey = (e: KeyboardEvent<HTMLButtonElement>, i: number) => {
     const n = tabs.length;
@@ -864,11 +1047,41 @@ function EntityArticle({
     e.preventDefault();
     select(tabs[to]!, true);
   };
-  const info = useReaderInfo();
   const via = page.arrival.via;
-  const current_life = page.lives[0];
+
+  // R1.1: once the open view has drawn, the page's other documents (then its other lives) are read quietly, a couple
+  // at a time, so most switches are instant. Documents over the limit load when opened.
+  const pathOf = useReadPath();
+  const [drawn, setDrawn] = useState(false);
+  const onShown = useCallback(() => setDrawn(true), []);
+  const lifeKey = page.openLife?.uid ?? '';
+  useEffect(() => {
+    if (!drawn || stale) return;
+    const t = setTimeout(() => {
+      const paths: (string | null)[] = [];
+      // The page as the address will name it when the open life is chosen again.
+      if (page.openLife && !lifeQuery) seedReaderCacheFrom(pathOf, page, page.openLife.address);
+      for (const d of page.documents)
+        if (d.chars <= PREFETCH_MAX_CHARS) paths.push(pathOf(`document?uid=${encodeURIComponent(d.uid)}`));
+      for (const l of page.lives)
+        if (l.uid !== page.openLife?.uid)
+          paths.push(pathOf(`entity?ref=${encodeURIComponent(address)}`, { life: l.address }));
+      prefetch(paths.filter((p): p is string => p !== null));
+    }, 150);
+    return () => clearTimeout(t);
+    // Once for each page, life and date drawn.
+  }, [drawn, stale, page.uid, lifeKey, pathOf]);
+
+  const contents = useContents(panel, current.key);
+  const active = useActiveSection(contents);
+  const [sideOpen, setSideOpen] = useSidebarOpen();
+
   return (
-    <div className="entity-layout">
+    <div
+      className={`entity-layout${sideOpen ? '' : ' entity-layout-side-closed'}${stale ? ' entity-stale' : ''}`}
+      aria-busy={stale || undefined}
+    >
+      <ContentsColumn entries={contents} active={active} />
       <article className="entity-main">
         {via && (
           <p className="note note-info arrival" role="note" data-testid="arrival">
@@ -922,26 +1135,6 @@ function EntityArticle({
           )}
         </header>
 
-        {page.lives.length > 1 && (
-          <section className="lives" aria-label="Lives" data-testid="lives">
-            <h2>Lives</h2>
-            <div className="lives-grid">
-              {page.lives.map((l) => (
-                <div key={l.uid} className={`life ${l === current_life && l.current ? 'life-current' : ''}`}>
-                  <h3>
-                    <WLink href={l.href}>{l.name}</WLink>
-                    {l.current && <span className="muted small-text"> · the date falls in this life</span>}
-                  </h3>
-                  {l.names.length > 1 && (
-                    <p className="small-text muted">Names: {l.names.map((n) => n.name).join(', ')}</p>
-                  )}
-                  <Identity facts={l.facts} entity={l.uid} name={l.name} />
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
-
         {page.stub && (
           <p className="note" data-testid="stub-note">
             {page.name.name} is a stub: no document of {page.pronouns?.possessive ?? 'its'} own yet. This page
@@ -950,7 +1143,14 @@ function EntityArticle({
           </p>
         )}
 
-        <div className="tabs tabs-wrap" role="tablist" aria-label={`${page.name.name}: documents and views`}>
+        {page.lives.length > 1 && <LifeSwitcher page={page} onSwitch={switchLife} />}
+
+        <div
+          ref={tabBar}
+          className="tabs tabs-wrap"
+          role="tablist"
+          aria-label={`${page.name.name}: documents and views`}
+        >
           {tabs.map((t, i) => (
             <Fragment key={t.key}>
               {/* The generated tabs start a row of their own; each row wraps onto more lines, never sideways. */}
@@ -965,7 +1165,7 @@ function EntityArticle({
                 aria-selected={t === current}
                 aria-controls="tab-panel"
                 tabIndex={t === current ? 0 : -1}
-                className={`tab ${t === current ? 'tab-current' : ''} ${t.routing ? 'tab-routing' : ''}`}
+                className={`tab ${t === current ? 'tab-current' : ''} ${t.routing ? 'tab-routing' : ''} ${t.life ? 'tab-life' : ''}`}
                 onClick={() => select(t)}
                 onKeyDown={(e) => onKey(e, i)}
               >
@@ -975,7 +1175,7 @@ function EntityArticle({
           ))}
           <AddDocument
             entity={page.uid}
-            onMade={(doc) => go(`/w/${encodeURIComponent(address)}/${doc}`, { edit: doc })}
+            onMade={(doc) => go(`/w/${encodeURIComponent(address)}/${doc}`, { ...carry, edit: doc })}
           />
         </div>
         {/* The active document's scope, in full, wrapping like body text (not inside its tab). */}
@@ -997,179 +1197,282 @@ function EntityArticle({
             onRetired={(entity) => go(`/w/${encodeURIComponent(entity)}`)}
           />
         )}
+        <ContentsDrawer entries={contents} active={active} />
         <section
+          ref={panel}
           id="tab-panel"
           role="tabpanel"
           aria-labelledby={`tab-${current.key}`}
           className="tab-panel"
           tabIndex={0}
         >
-          {current.key === 'relationships' ? (
-            <RelationshipsTab uid={page.uid} />
-          ) : current.key === 'timeline' ? (
-            <TimelineTab uid={page.uid} name={page.name.name} address={page.address} />
-          ) : current.key === 'questions' ? (
-            <QuestionsTab uid={page.uid} />
-          ) : current.key === 'mentions' ? (
-            <MentionsTab uid={page.uid} />
-          ) : current.key === 'gallery' ? (
-            <Suspense fallback={<Loading />}>
-              <GalleryTab uid={page.uid} />
-            </Suspense>
-          ) : current.key === 'image' ? (
-            <Suspense fallback={<Loading />}>
-              <ImageTab uid={page.uid} />
-            </Suspense>
-          ) : (
-            <DocumentView key={current.key} uid={current.key} />
-          )}
+          <SwitchingPanel
+            panelKey={current.key}
+            waits={WAITING_TABS.has(current.key) || page.documents.some((d) => d.uid === current.key)}
+            onShown={onShown}
+          >
+            {current.key === 'relationships' ? (
+              <RelationshipsTab uid={page.uid} />
+            ) : current.key === 'timeline' ? (
+              <TimelineTab uid={page.uid} name={page.name.name} address={page.address} />
+            ) : current.key === 'questions' ? (
+              <QuestionsTab uid={page.uid} />
+            ) : current.key === 'mentions' ? (
+              <MentionsTab uid={page.uid} />
+            ) : current.key === 'gallery' ? (
+              <Suspense fallback={<Loading />}>
+                <GalleryTab uid={page.uid} />
+              </Suspense>
+            ) : current.key === 'image' ? (
+              <Suspense fallback={<Loading />}>
+                <ImageTab uid={page.uid} />
+              </Suspense>
+            ) : (
+              <DocumentView uid={current.key} />
+            )}
+          </SwitchingPanel>
         </section>
       </article>
 
-      <aside className="entity-side" aria-label="About it">
-        {page.sidebar.belongs.length > 0 && (
-          <section>
-            <h2>Memberships and offices</h2>
-            <ul className="plain-list">
-              {page.sidebar.belongs.map((f) => (
-                <li key={f.fact}>
-                  <EditableFact fact={f.fact} label={`${page.name.name}’s ${f.label.toLowerCase()}`}>
-                    <span className="muted small-text">{f.label}: </span>
-                    <FactValue f={f} />
-                  </EditableFact>
-                </li>
-              ))}
-            </ul>
-            <UndatedNote show={page.sidebar.belongs.some((f) => f.importedUndated)} />
-          </section>
-        )}
-        {page.sidebar.containedIn.length > 0 && (
-          <section>
-            <h2>Within</h2>
-            <ul className="plain-list">
-              {page.sidebar.containedIn.map((c) => (
-                <li key={c.uid}>
-                  <EditableFact fact={c.fact} label={`where ${page.name.name} is`}>
-                    <WLink href={c.href}>{c.name}</WLink>
-                    <Truth truth={c.truth} {...(c.status ? { status: c.status } : {})} />
-                  </EditableFact>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-        <MapsSection entity={page.uid} name={page.name.name} />
-        {page.sidebar.facts.length > 0 && (
-          <section>
-            <h2>Facts</h2>
-            <ul className="plain-list">
-              {page.sidebar.facts.map((f) => (
-                <li key={f.fact}>
-                  <EditableFact fact={f.fact} label={`${page.name.name}’s ${f.label.toLowerCase()}`}>
-                    <span className="muted small-text">{f.label}: </span>
-                    <FactValue f={f} />
-                  </EditableFact>
-                </li>
-              ))}
-            </ul>
-            <UndatedNote show={page.sidebar.facts.some((f) => f.importedUndated)} />
-          </section>
-        )}
-        {(page.sidebar.participants?.length ?? 0) > 0 && (
-          <section>
-            <h2>Participants</h2>
-            {page.sidebar.participants!.map((g, i) => (
-              <div key={i}>
-                {page.sidebar.participants!.length > 1 || g.side ? (
-                  <h3 className="small-text">
-                    {g.side ? (
-                      g.side.href ? (
-                        <WLink href={g.side.href}>{g.side.name}</WLink>
-                      ) : (
-                        g.side.name
-                      )
-                    ) : (
-                      'No side given'
-                    )}
-                  </h3>
-                ) : null}
-                <ul className="plain-list">
-                  {g.participants.map((p) => (
-                    <li key={p.fact}>
-                      <WLink href={p.href}>{p.name}</WLink>
-                      {p.role && <span className="muted small-text"> · {p.role.replace(/_/g, ' ')}</span>}
-                      {p.truth !== 'true' && (
-                        <span className="muted small-text" title={p.reason}>
-                          {' '}
-                          ({p.truth})
-                        </span>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
-          </section>
-        )}
-        {page.sidebar.links.length > 0 && (
-          <section>
-            <h2>Dependencies and related sources</h2>
-            <ul className="plain-list">
-              {page.sidebar.links.map((l, i) => (
-                <li key={i}>
-                  <span className="muted small-text">
-                    {l.direction === 'incoming' ? `${l.rel} (from)` : l.rel}:{' '}
-                  </span>
-                  <WLink href={l.href}>{l.name}</WLink>
-                  {l.document && l.document !== l.name && (
-                    <span className="muted small-text"> · {l.document}</span>
-                  )}
-                  {l.link && (
-                    <>
-                      {' '}
-                      <RemoveLink entity={page.uid} link={l.link} name={l.name} />
-                    </>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-        {info?.writable && (
-          <section data-testid="sidebar-add">
-            <h2>Add</h2>
-            <AddFact target={{ entity: page.uid, title: `Add a fact to ${page.name.name}` }}>
-              A fact (membership, office, where it is, …)
-            </AddFact>
-            <AddLink entity={page.uid} />
-            <AddToCollection entity={page.uid} name={page.name.name} />
-            <Suspense fallback={null}>
-              <AddToTimeline entity={page.uid} name={page.name.name} />
-            </Suspense>
-          </section>
-        )}
-        {page.sidebar.tags.length > 0 && (
-          <section>
-            <h2>Tags</h2>
-            <p className="tags">
-              {page.sidebar.tags.map((t) => (
-                <Badge key={t}>{t}</Badge>
-              ))}
-            </p>
-          </section>
-        )}
-        {page.sidebar.workstreams.length > 0 && (
-          <section>
-            <h2>Workstreams</h2>
-            <ul className="plain-list">
-              {page.sidebar.workstreams.map((w) => (
-                <li key={w.uid}>{w.title}</li>
-              ))}
-            </ul>
-          </section>
-        )}
-      </aside>
+      <Sidebar page={page} open={sideOpen} setOpen={setSideOpen} />
     </div>
+  );
+}
+
+/** Seeds the cache with the page as the address names it once its open life is chosen (`?life=`). */
+function seedReaderCacheFrom(
+  pathOf: ReturnType<typeof useReadPath>,
+  page: EntityPageData,
+  life: string,
+): void {
+  const p = pathOf(`entity?ref=${encodeURIComponent(page.address)}`, { life });
+  if (p && cached(p) === undefined) seedReaderCache(p, { ...page, arrival: { uid: page.uid } });
+}
+
+/**
+ * R1.1 (ADR 0151): the sidebar, quieter: facts show their value, link and dates (notes behind a marker), and every
+ * section folds with a count in its heading, remembered per browser, the first two open by default. The whole sidebar
+ * folds away too, giving the document the width.
+ */
+function Sidebar({
+  page,
+  open,
+  setOpen,
+}: {
+  page: EntityPageData;
+  open: boolean;
+  setOpen: (v: boolean) => void;
+}) {
+  const info = useReaderInfo();
+  const name = page.name.name;
+  if (!open)
+    return (
+      <aside className="entity-side entity-side-closed" aria-label="About it">
+        <button
+          type="button"
+          className="small link-button side-fold"
+          aria-expanded={false}
+          onClick={() => setOpen(true)}
+          data-testid="sidebar-show"
+        >
+          Show the sidebar
+        </button>
+      </aside>
+    );
+  const deps = page.sidebar.links.filter((l) => l.rel === 'Depends on');
+  const related = page.sidebar.links.filter((l) => l.rel !== 'Depends on');
+  const linkRows = (ls: typeof page.sidebar.links) => (
+    <ul className="plain-list side-rows">
+      {ls.map((l, i) => (
+        <li key={i}>
+          {l.direction === 'incoming' && <span className="muted small-text">(from) </span>}
+          <WLink href={l.href}>{l.name}</WLink>
+          {l.document && l.document !== l.name && <span className="muted small-text"> · {l.document}</span>}
+          {l.link && (
+            <>
+              {' '}
+              <RemoveLink entity={page.uid} link={l.link} name={l.name} />
+            </>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+  const factRows = (facts: readonly ReaderFact[]) => (
+    <ul className="plain-list side-rows">
+      {facts.map((f) => (
+        <li key={f.fact}>
+          <EditableFact fact={f.fact} label={`${name}’s ${f.label.toLowerCase()}`}>
+            <span className="muted small-text">{f.label}: </span>
+            <FactValue f={f} />
+          </EditableFact>
+        </li>
+      ))}
+    </ul>
+  );
+  // The sections present, in order; the first two start open.
+  const sections: { id: string; title: string; count?: number; body: ReactNode }[] = [];
+  if (page.sidebar.belongs.length)
+    sections.push({
+      id: 'belongs',
+      title: 'Memberships and offices',
+      count: page.sidebar.belongs.length,
+      body: (
+        <>
+          {factRows(page.sidebar.belongs)}
+          <UndatedNote show={page.sidebar.belongs.some((f) => f.importedUndated)} />
+        </>
+      ),
+    });
+  if (page.sidebar.containedIn.length)
+    sections.push({
+      id: 'within',
+      title: 'Within',
+      count: page.sidebar.containedIn.length,
+      body: (
+        <ul className="plain-list side-rows">
+          {page.sidebar.containedIn.map((c) => (
+            <li key={c.uid}>
+              <EditableFact fact={c.fact} label={`where ${name} is`}>
+                <WLink href={c.href}>{c.name}</WLink>
+                <Truth truth={c.truth} {...(c.status ? { status: c.status } : {})} />
+              </EditableFact>
+            </li>
+          ))}
+        </ul>
+      ),
+    });
+  const mapsAt = sections.length;
+  const after: typeof sections = [];
+  if (page.sidebar.facts.length)
+    after.push({
+      id: 'facts',
+      title: 'Facts',
+      count: page.sidebar.facts.length,
+      body: (
+        <>
+          {factRows(page.sidebar.facts)}
+          <UndatedNote show={page.sidebar.facts.some((f) => f.importedUndated)} />
+        </>
+      ),
+    });
+  const participants = page.sidebar.participants ?? [];
+  if (participants.length)
+    after.push({
+      id: 'participants',
+      title: 'Participants',
+      count: participants.reduce((n, g) => n + g.participants.length, 0),
+      body: participants.map((g, i) => (
+        <div key={i}>
+          {participants.length > 1 || g.side ? (
+            <h3 className="small-text">
+              {g.side ? (
+                g.side.href ? (
+                  <WLink href={g.side.href}>{g.side.name}</WLink>
+                ) : (
+                  g.side.name
+                )
+              ) : (
+                'No side given'
+              )}
+            </h3>
+          ) : null}
+          <ul className="plain-list side-rows">
+            {g.participants.map((p) => (
+              <li key={p.fact}>
+                <WLink href={p.href}>{p.name}</WLink>
+                {p.role && <span className="muted small-text"> · {p.role.replace(/_/g, ' ')}</span>}
+                {p.truth !== 'true' && (
+                  <Truth truth={p.truth} {...(p.reason ? { reason: p.reason } : {})} quiet />
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )),
+    });
+  if (deps.length)
+    after.push({ id: 'dependencies', title: 'Dependencies', count: deps.length, body: linkRows(deps) });
+  if (related.length)
+    after.push({ id: 'related', title: 'Related sources', count: related.length, body: linkRows(related) });
+  if (info?.writable)
+    after.push({
+      id: 'add',
+      title: 'Add',
+      body: (
+        <div className="side-add" data-testid="sidebar-add">
+          <AddFact target={{ entity: page.uid, title: `Add a fact to ${name}` }}>
+            A fact (membership, office, where it is, …)
+          </AddFact>
+          {page.openLife && (
+            <AddFact
+              target={{ entity: page.openLife.uid, title: `Add a fact to the life ${page.openLife.name}` }}
+            >
+              A fact of this life ({page.openLife.name})
+            </AddFact>
+          )}
+          <AddLink entity={page.uid} />
+          <AddToCollection entity={page.uid} name={name} />
+          <Suspense fallback={null}>
+            <AddToTimeline entity={page.uid} name={name} />
+          </Suspense>
+        </div>
+      ),
+    });
+  if (page.sidebar.tags.length)
+    after.push({
+      id: 'tags',
+      title: 'Tags',
+      count: page.sidebar.tags.length,
+      body: (
+        <p className="tags">
+          {page.sidebar.tags.map((t) => (
+            <Badge key={t}>{t}</Badge>
+          ))}
+        </p>
+      ),
+    });
+  if (page.sidebar.workstreams.length)
+    after.push({
+      id: 'workstreams',
+      title: 'Workstreams',
+      count: page.sidebar.workstreams.length,
+      body: (
+        <ul className="plain-list side-rows">
+          {page.sidebar.workstreams.map((w) => (
+            <li key={w.uid}>{w.title}</li>
+          ))}
+        </ul>
+      ),
+    });
+  const section = (s: (typeof sections)[number], index: number) => (
+    <SideSection
+      key={s.id}
+      id={s.id}
+      title={s.title}
+      {...(s.count !== undefined ? { count: s.count } : {})}
+      index={index}
+    >
+      {s.body}
+    </SideSection>
+  );
+  return (
+    <aside className="entity-side" aria-label="About it" data-testid="entity-side">
+      <div className="side-top">
+        <button
+          type="button"
+          className="small link-button side-fold"
+          aria-expanded={true}
+          onClick={() => setOpen(false)}
+          data-testid="sidebar-hide"
+        >
+          Hide the sidebar
+        </button>
+      </div>
+      {sections.map((s, i) => section(s, i))}
+      <MapsSection entity={page.uid} name={name} index={mapsAt} />
+      {after.map((s, i) => section(s, mapsAt + i))}
+    </aside>
   );
 }
 
@@ -1193,27 +1496,30 @@ export function WikiDocumentView({ uid }: { uid: string }) {
   useTabTitle(r.data ? (r.data.entityName ?? r.data.narrative?.story?.title ?? r.data.name) : undefined);
   if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
+  // R1.1 (ADR 0151): its contents beside it.
   return (
-    <article>
-      <p className="entity-type">
-        {r.data.entityAddress ? (
-          <WLink href={`/w/${r.data.entityAddress}`}>Back to its entity</WLink>
-        ) : r.data.narrative?.story ? (
-          <WLink href={`/w/story/${r.data.narrative.story.uid}`}>{r.data.narrative.story.title}</WLink>
-        ) : (
-          `${r.data.kind}${r.data.folder ? ` · ${r.data.folder}` : ''}`
-        )}
-      </p>
-      <h1>{r.data.name}</h1>
-      {r.data.superseded && (
-        <p className="note" role="note" data-testid="superseded">
-          Superseded: {r.data.superseded.note}
-          {r.data.superseded.tools.length > 0 &&
-            ` It names old tools: ${r.data.superseded.tools.join(', ')}.`}
+    <WithContents contentsKey={uid}>
+      <article>
+        <p className="entity-type">
+          {r.data.entityAddress ? (
+            <WLink href={`/w/${r.data.entityAddress}`}>Back to its entity</WLink>
+          ) : r.data.narrative?.story ? (
+            <WLink href={`/w/story/${r.data.narrative.story.uid}`}>{r.data.narrative.story.title}</WLink>
+          ) : (
+            `${r.data.kind}${r.data.folder ? ` · ${r.data.folder}` : ''}`
+          )}
         </p>
-      )}
-      <DocumentView uid={uid} showWritten={false} />
-    </article>
+        <h1>{r.data.name}</h1>
+        {r.data.superseded && (
+          <p className="note" role="note" data-testid="superseded">
+            Superseded: {r.data.superseded.note}
+            {r.data.superseded.tools.length > 0 &&
+              ` It names old tools: ${r.data.superseded.tools.join(', ')}.`}
+          </p>
+        )}
+        <DocumentView uid={uid} showWritten={false} />
+      </article>
+    </WithContents>
   );
 }
 

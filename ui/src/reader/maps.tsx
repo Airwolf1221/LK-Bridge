@@ -8,6 +8,7 @@
 import { lazy, Suspense, useState } from 'react';
 import { Loading } from '../components';
 import { useReadApi, useReaderInfo, useTabTitle, WLink, type ReaderDate } from './common';
+import { SideSection } from './side';
 
 /** The viewer and its drawing, in their own chunk: no other page loads them. */
 export const MapViewer = lazy(() => import('./map-viewer').then((m) => ({ default: m.MapViewer })));
@@ -105,13 +106,14 @@ interface MapsOf {
 }
 
 /** The entity sidebar's Maps section (nothing when it is on no map). */
-export function MapsSection({ entity, name }: { entity: string; name: string }) {
+export function MapsSection({ entity, name, index }: { entity: string; name: string; index: number }) {
   const r = useReadApi<MapsOf>('maps-of', { ref: entity });
   const d = r.data;
   if (!d || (d.own.length === 0 && d.shownOn.length === 0)) return null;
+  const count = d.own.length + d.shownOn.filter((m) => !d.own.some((o) => o.uid === m.uid)).length;
+  // R1.1 (ADR 0151): a folding section of the sidebar, counted.
   return (
-    <section data-testid="sidebar-maps">
-      <h2>Maps</h2>
+    <SideSection id="maps" title="Maps" count={count} index={index} testId="sidebar-maps">
       <ul className="plain-list">
         {d.own.map((m) => (
           <li key={m.uid}>
@@ -136,6 +138,6 @@ export function MapsSection({ entity, name }: { entity: string; name: string }) 
             );
           })}
       </ul>
-    </section>
+    </SideSection>
   );
 }

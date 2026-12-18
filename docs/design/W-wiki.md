@@ -210,6 +210,16 @@ as the facts change. Collections replace navigation-only pages, and one only exi
 - Tabs: one for each document, plus generated tabs for the Gallery, Relationships, the lived timeline and open
   questions.
 - Sidebar: memberships, offices held, dependencies, and the workstreams active on the entity.
+- A person's lives share the person's page (the owner's decision, 18 December 2026; ADR 0151). A switcher above the
+  tabs lists each life by name and dates, the life the reader's date falls in first; the open life's identity facts
+  join the person's in the header, its memberships and offices come first in the sidebar, and its documents first in the
+  tabs. A life's own address opens the person's page on that life.
+- Moving between documents, generated tabs and lives is like moving between tabs: the page stays where it is and
+  nothing is rebuilt (18 December 2026; ADR 0151).
+- A table of contents of the open document sits on the left on a wide screen, and opens as a drawer on a narrow one (18
+  December 2026; ADR 0151).
+- The sidebar is quiet: a fact's note waits behind a marker, every section folds with its count, and the sidebar itself
+  can fold away (18 December 2026; ADR 0151).
 
 **E.** Finding things.
 

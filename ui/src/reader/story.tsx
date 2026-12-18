@@ -4,6 +4,7 @@
  */
 import { Badge, Empty, ErrorNote, Loading } from '../components';
 import { WLink, useReadApi, useTabTitle } from './common';
+import { WithContents } from './contents';
 
 interface StoryData {
   story: { uid: string; title: string; continuity: string; span?: string; status?: string };
@@ -30,7 +31,13 @@ function ChapterRows({ chapters }: { chapters: StoryData['chapters'] }) {
   return (
     <ol className="plain-list story-chapters">
       {chapters.map((c) => (
-        <li key={c.number} data-testid={`chapter-${c.number}`}>
+        <li
+          key={c.number}
+          id={`chapter-${c.number}`}
+          data-testid={`chapter-${c.number}`}
+          data-toc-level="2"
+          data-toc-label={`Chapter ${c.number}${c.title ? `: ${c.title}` : ''}`}
+        >
           <strong>
             Chapter {c.number}
             {c.title ? `: ${c.title}` : ''}
@@ -75,40 +82,45 @@ export function StoryView({ uid }: { uid: string }) {
   if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   const { story, acts, chapters, hasActs } = r.data;
+  // R1.1 (ADR 0151): its contents beside it: the acts, and each chapter.
   return (
-    <article>
-      <p className="entity-type">
-        <WLink href="/w/documents">Stories</WLink> · {story.continuity}
-      </p>
-      <h1>{story.title}</h1>
-      <p className="muted small-text">
-        {story.span ? `${story.span} · ` : ''}
-        <WLink href={`/w/doc/${story.uid}`}>Story Map</WLink>
-        {story.status ? ` · ${story.status}` : ''}. Fiction: never canon evidence.
-      </p>
-      {hasActs ? (
-        acts.map((a) => (
-          <section key={a.uid}>
-            <h2>
-              Act {a.act}
-              {a.title ? `: ${a.title}` : ''}
+    <WithContents contentsKey={uid}>
+      <article>
+        <p className="entity-type">
+          <WLink href="/w/documents">Stories</WLink> · {story.continuity}
+        </p>
+        <h1>{story.title}</h1>
+        <p className="muted small-text">
+          {story.span ? `${story.span} · ` : ''}
+          <WLink href={`/w/doc/${story.uid}`}>Story Map</WLink>
+          {story.status ? ` · ${story.status}` : ''}. Fiction: never canon evidence.
+        </p>
+        {hasActs ? (
+          acts.map((a) => (
+            <section key={a.uid}>
+              <h2 id={`act-${a.act}`} data-toc-level="1">
+                Act {a.act}
+                {a.title ? `: ${a.title}` : ''}
+              </h2>
+              <p className="muted small-text">
+                <WLink href={`/w/doc/${a.uid}`}>{a.name}</WLink>
+                {a.span ? ` · ${a.span}` : ''}
+              </p>
+              <ChapterRows chapters={chapters.filter((c) => c.act === a.act)} />
+            </section>
+          ))
+        ) : (
+          <ChapterRows chapters={chapters} />
+        )}
+        {hasActs && chapters.some((c) => c.act === undefined) && (
+          <section>
+            <h2 id="act-none" data-toc-level="1">
+              Not in an act
             </h2>
-            <p className="muted small-text">
-              <WLink href={`/w/doc/${a.uid}`}>{a.name}</WLink>
-              {a.span ? ` · ${a.span}` : ''}
-            </p>
-            <ChapterRows chapters={chapters.filter((c) => c.act === a.act)} />
+            <ChapterRows chapters={chapters.filter((c) => c.act === undefined)} />
           </section>
-        ))
-      ) : (
-        <ChapterRows chapters={chapters} />
-      )}
-      {hasActs && chapters.some((c) => c.act === undefined) && (
-        <section>
-          <h2>Not in an act</h2>
-          <ChapterRows chapters={chapters.filter((c) => c.act === undefined)} />
-        </section>
-      )}
-    </article>
+        )}
+      </article>
+    </WithContents>
   );
 }
