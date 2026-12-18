@@ -21,6 +21,7 @@
  * the field is added to `incarnation` too (and taken from it only when no other type with lives still has it).
  */
 import * as z from 'zod';
+import { checkColour, HEX } from './categories.js';
 import { canonical, WikiError, type WikiStore } from './store.js';
 import {
   commonFields,
@@ -35,6 +36,8 @@ const key = z
   .regex(/^[a-z][a-z0-9_]*$/, 'a key: lower-case letters, digits and _, starting with a letter');
 const label = z.string().min(1).max(80);
 const about = z.string().min(1).max(300);
+/** R1.2 (ADR 0151): a vocabulary's colours by value, `#rrggbb`. */
+const colours = z.record(z.string().min(1).max(60), z.string().toLowerCase().regex(HEX, 'a colour: #rrggbb'));
 
 /** The value kinds as agents and the owner say them (`vocabulary` is stored as `enum`). */
 // W4g.2 (ADR 0138): `recurring`, a date that comes round again.
@@ -51,6 +54,8 @@ export const typeFieldInputSchema = z
     types: z.array(z.string().min(1)).min(1).max(20).optional(),
     /** A vocabulary field: its values. */
     values: z.array(z.string().min(1).max(60)).min(1).max(60).optional(),
+    /** R1.2 (ADR 0151): a vocabulary field's colours by value (the event categories'). */
+    colours: colours.optional(),
     /** A type with lives: whether a fact of it belongs to the person or to one life. */
     level: z.enum(['person', 'life']).optional(),
     /** It holds one value at a time (a second that overlaps is warned of); many when absent. */
@@ -86,6 +91,10 @@ export const changeFieldSchema = z
     about: about.optional(),
     addValues: z.array(z.string().min(1).max(60)).min(1).max(60).optional(),
     removeValues: z.array(z.string().min(1)).min(1).optional(),
+    /** R1.2 (ADR 0151): colours set by value (a vocabulary's; each value one it has, or one added here). */
+    colours: colours.optional(),
+    /** R1.2: the vocabulary's values in a new order (every value, once). */
+    order: z.array(z.string().min(1)).min(1).max(60).optional(),
     addTypes: z.array(z.string().min(1)).min(1).optional(),
     removeTypes: z.array(z.string().min(1)).min(1).optional(),
     value: z.enum(FIELD_KINDS).optional(),
@@ -353,6 +362,7 @@ function fieldFrom(
     throw new WikiError('INVALID', `The field ${f.key} is a vocabulary: give its values.`);
   if (f.value !== 'vocabulary' && f.values)
     throw new WikiError('INVALID', `Only a vocabulary field has values; ${f.key} holds ${f.value}.`);
+  if (f.colours) checkColours(f.key, f.values ?? [], f.colours);
   if (f.value !== 'entity' && f.types)
     throw new WikiError('INVALID', `Only an entity field names types; ${f.key} holds ${f.value}.`);
   if (lives && !f.level)
@@ -370,12 +380,26 @@ function fieldFrom(
     label: f.label,
     value: stored(f.value),
     ...(f.values ? { values: [...new Set(f.values)] } : {}),
+    ...(f.colours ? { colours: f.colours } : {}),
     ...(f.types ? { entityTypes: [...new Set(f.types)] } : {}),
     ...(f.level ? { level: f.level === 'life' ? 'incarnation' : 'person' } : {}),
     ...(f.single !== undefined ? { single: f.single } : {}),
     ...(f.lifelong ? { lifelong: true } : {}),
     about: f.about,
   });
+}
+
+/**
+ * R1.2 (ADR 0151): colours given by value: each value one the vocabulary has, each colour readable on a card in both
+ * themes, with its chip's text (src/wiki/categories.ts).
+ */
+function checkColours(field: string, values: readonly string[], given: Readonly<Record<string, string>>): void {
+  for (const [v, c] of Object.entries(given)) {
+    if (!values.includes(v))
+      throw new WikiError('INVALID', `“${v}” is not a value of ${field} (its values: ${values.join(', ')}).`);
+    const k = checkColour(c);
+    if (!k.ok) throw new WikiError('INVALID', `The colour ${c} for “${v}” is ${k.why}.`);
+  }
 }
 
 /** The type's own field or one every type has (name, main portrait). */
@@ -533,7 +557,7 @@ function changed(
   op: z.infer<typeof changeFieldSchema>,
 ): FieldDef {
   const value = op.value ? stored(op.value) : old.value;
-  if (op.addValues || op.removeValues) {
+  if (op.addValues || op.removeValues || op.colours || op.order) {
     if (value !== 'enum')
       throw new WikiError(
         'INVALID',
@@ -548,6 +572,27 @@ function changed(
     values = [...values, ...(op.addValues ?? []).filter((v) => !values!.includes(v))];
     if (op.removeValues) values = values.filter((v) => !op.removeValues!.includes(v));
     if (values.length === 0) throw new WikiError('INVALID', `A vocabulary keeps at least one value.`);
+    if (op.order) {
+      const given = op.order;
+      const same = given.length === values.length && new Set(given).size === given.length;
+      if (!same || values.some((v) => !given.includes(v)))
+        throw new WikiError(
+          'INVALID',
+          `A new order names every value of ${old.key} once (its values: ${values.join(', ')}).`,
+        );
+      values = [...given];
+    }
+  }
+  // R1.2 (ADR 0151): colours follow their values; a value removed takes its colour with it.
+  let colourMap: Record<string, string> | undefined = old.colours ? { ...old.colours } : undefined;
+  if (op.colours) {
+    checkColours(old.key, values ?? [], op.colours);
+    colourMap = { ...(colourMap ?? {}), ...op.colours };
+  }
+  if (colourMap && values) {
+    const kept = values;
+    colourMap = Object.fromEntries(Object.entries(colourMap).filter(([v]) => kept.includes(v)));
+    if (Object.keys(colourMap).length === 0) colourMap = undefined;
   }
   let entityTypes = value === 'entity' ? old.entityTypes : undefined;
   if (op.addTypes && entityTypes) entityTypes = [...new Set([...entityTypes, ...op.addTypes])];
@@ -557,7 +602,7 @@ function changed(
     if (entityTypes.length === 0)
       throw new WikiError('INVALID', `${old.key} must still name at least one type.`);
   }
-  const { values: _v, entityTypes: _t, lifelong: _l, ...rest } = old;
+  const { values: _v, entityTypes: _t, lifelong: _l, colours: _c, ...rest } = old;
   const lifelong = op.lifelong ?? old.lifelong;
   return fieldSchema.parse({
     ...rest,
@@ -567,6 +612,7 @@ function changed(
     ...(op.about ? { about: op.about } : {}),
     ...(op.single !== undefined ? { single: op.single } : {}),
     ...(values ? { values } : {}),
+    ...(colourMap && value === 'enum' ? { colours: colourMap } : {}),
     ...(entityTypes ? { entityTypes } : {}),
   });
 }
@@ -716,6 +762,11 @@ export function typeDiffWords(
     const goneV = (b.values ?? []).filter((v) => !(f.values ?? []).includes(v));
     if (addV.length) parts.push(`values added: ${addV.join(', ')}`);
     if (goneV.length) parts.push(`values removed: ${goneV.join(', ')}`);
+    const kept = (f.values ?? []).filter((v) => (b.values ?? []).includes(v));
+    if (kept.join('\n') !== (b.values ?? []).filter((v) => kept.includes(v)).join('\n'))
+      parts.push(`values in the order ${(f.values ?? []).join(', ')}`);
+    const recoloured = Object.entries(f.colours ?? {}).filter(([v, c]) => (b.colours ?? {})[v] !== c);
+    if (recoloured.length) parts.push(`colours ${recoloured.map(([v, c]) => `${v} ${c}`).join(', ')}`);
     const addT = (f.entityTypes ?? []).filter((v) => !(b.entityTypes ?? []).includes(v));
     const goneT = (b.entityTypes ?? []).filter((v) => !(f.entityTypes ?? []).includes(v));
     if (addT.length && b.entityTypes) parts.push(`may name ${addT.join(', ')} too`);
@@ -752,7 +803,7 @@ export function typeOpWords(op: TypeOp): string {
     case 'add_field':
       return `adds the field ${op.field.key} “${op.field.label}” (${op.field.value}${op.field.level ? `, of ${op.field.level === 'life' ? 'one life' : 'the person'}` : ''}) to ${op.type}`;
     case 'change_field':
-      return `changes the field ${op.type}.${op.field}${op.addValues ? `: values ${op.addValues.join(', ')} added` : ''}${op.addTypes ? `: may name ${op.addTypes.join(', ')}` : ''}${op.label ? `: “${op.label}”` : ''}${op.lifelong === true ? ': lifelong' : op.lifelong === false ? ': no longer lifelong' : ''}`;
+      return `changes the field ${op.type}.${op.field}${op.addValues ? `: values ${op.addValues.join(', ')} added` : ''}${op.removeValues ? `: values ${op.removeValues.join(', ')} removed` : ''}${op.order ? `: values in the order ${op.order.join(', ')}` : ''}${op.colours ? `: colours ${Object.entries(op.colours).map(([v, c]) => `${v} ${c}`).join(', ')}` : ''}${op.addTypes ? `: may name ${op.addTypes.join(', ')}` : ''}${op.label ? `: “${op.label}”` : ''}${op.lifelong === true ? ': lifelong' : op.lifelong === false ? ': no longer lifelong' : ''}`;
     case 'remove_field':
       return `removes the field ${op.field} from ${op.type}`;
     case 'change_type':
@@ -771,6 +822,8 @@ export interface TypeFieldRow {
   readonly label: string;
   readonly kind: FieldKind;
   readonly values?: readonly string[];
+  /** R1.2 (ADR 0151): a vocabulary's colours by value. */
+  readonly colours?: Readonly<Record<string, string>>;
   readonly types?: readonly string[];
   /** For a type with lives: where a fact of it belongs. */
   readonly level?: 'person' | 'life' | 'either';
@@ -778,6 +831,8 @@ export interface TypeFieldRow {
   /** W4g (ADR 0138): it holds for the subject's whole life. */
   readonly lifelong: boolean;
   readonly about?: string;
+  /** R1.2 (ADR 0151): a vocabulary's facts by value (a value no fact uses: absent). */
+  readonly valueUses?: Readonly<Record<string, number>>;
   /** How many facts use it, and on how many entities (for a life-level field: on the lives). */
   readonly facts: number;
   readonly entities: number;
@@ -833,6 +888,18 @@ export function typesPage(
     )
     .all(wikiId))
     onLives.set(`${r.t}:${r.p}`, { facts: r.n, entities: r.e });
+  // R1.2: a vocabulary's facts by value, by the subject's type.
+  const byValue = new Map<string, Record<string, number>>();
+  for (const r of store.db
+    .prepare<[number], { t: string; p: string; v: string; n: number }>(
+      `SELECT e.type_key AS t, f.property AS p, f.value_text AS v, COUNT(*) AS n FROM facts f
+         JOIN entities e ON e.id = f.subject_id AND e.deleted = 0
+        WHERE f.wiki_id = ? AND f.deleted = 0 AND f.value_kind = 'enum' GROUP BY e.type_key, f.property, f.value_text`,
+    )
+    .all(wikiId)) {
+    const k = `${r.t}:${r.p}`;
+    byValue.set(k, { ...(byValue.get(k) ?? {}), [r.v]: r.n });
+  }
   return store.typeKeys(wikiId).flatMap((key) => {
     const def = store.typeDef(wikiId, key);
     if (!def) return [];
@@ -848,6 +915,10 @@ export function typesPage(
         label: f.label,
         kind: kindWords(f.value),
         ...(f.values ? { values: f.values } : {}),
+        ...(f.colours ? { colours: f.colours } : {}),
+        ...(f.value === 'enum' && byValue.has(`${key}:${f.key}`)
+          ? { valueUses: byValue.get(`${key}:${f.key}`)! }
+          : {}),
         ...(f.entityTypes ? { types: f.entityTypes } : {}),
         ...(lives
           ? {

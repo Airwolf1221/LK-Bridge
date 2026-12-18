@@ -46,6 +46,13 @@ export {
 
 /** A row with more marks than this in the range comes as bins. */
 export const MAX_ROW_MARKS = 300;
+/**
+ * R1.2 (ADR 0151): the list (`list`) takes every mark of a row up to this many (the reader draws only those in view),
+ * and bins past it as the chart does.
+ */
+export const LIST_MAX_MARKS = 20_000;
+/** R1.2: the undated items the list takes from a row. */
+const LIST_MAX_UNDATED = 1_000;
 /** The most members a collection's or a saved query's lane shows (one row each). */
 export const MAX_MEMBERS = 100;
 /** The most lanes one timeline has. */
@@ -141,6 +148,8 @@ export interface Mark {
   readonly href?: string;
   /** Which life, for a person's lane. */
   readonly life?: string;
+  /** R1.2 (ADR 0151): an event's category (absent: uncategorised). */
+  readonly category?: string;
   /** Where it sorts (its earliest place; the keyboard visits marks in this order). */
   readonly sort: number;
 }
@@ -160,6 +169,8 @@ export interface Undated {
   readonly fact?: string;
   readonly href?: string;
   readonly reason: string;
+  /** R1.2 (ADR 0151): an undated event's category. */
+  readonly category?: string;
 }
 
 export interface Row {
@@ -282,6 +293,22 @@ interface Ctx {
   readonly range: Range;
   readonly scale: AgeScale;
   readonly width: number;
+  /** R1.2: an event's category by its id (absent: none), read once per event. */
+  readonly category: (eventId: number) => string | undefined;
+  /** R1.2: every row on and no bins (the list), up to {@link LIST_MAX_MARKS} marks a row. */
+  readonly list: boolean;
+}
+
+/** R1.2 (ADR 0151): an event's category, the latest of its category facts not retracted. */
+function categoryReader(svc: WikiService): (eventId: number) => string | undefined {
+  const q = svc.db.prepare<[number], { v: string | null }>(
+    "SELECT value_text AS v FROM facts WHERE subject_id = ? AND property = 'category' AND deleted = 0 ORDER BY id DESC LIMIT 1",
+  );
+  const seen = new Map<number, string | undefined>();
+  return (id) => {
+    if (!seen.has(id)) seen.set(id, q.get(id)?.v ?? undefined);
+    return seen.get(id);
+  };
 }
 
 const finite = (n: number) => n !== POS_MIN && n !== POS_MAX && Number.isFinite(n);
@@ -741,10 +768,12 @@ function eventMarks(
     const href = readerHref(r.slug);
     const side =
       r.side_entity !== null ? nameOfEntity(c, r.side_entity).display_name : (r.side_text ?? undefined);
+    const category = c.category(r.eid);
     const extra = {
       ...(r.role ? { role: r.role } : {}),
       ...(side ? { side } : {}),
       ...(r.via !== self ? { life: c.svc.store.entity(r.via).display_name } : {}),
+      ...(category ? { category } : {}),
     };
     if (r.did === null) {
       if (seen.has(r.euid)) return;
@@ -765,6 +794,7 @@ function eventMarks(
         fact: d.uid,
         href,
         reason: spec ? `${c.say.date(spec)}: it cannot be placed` : 'it has no date',
+        ...(category ? { category } : {}),
       });
       return;
     }
@@ -1028,11 +1058,11 @@ function finish(c: Ctx, d: Draft): Row {
     key: d.key,
     label: d.label,
     total: marks.length,
-    undated: d.undated.slice(0, MAX_UNDATED),
+    undated: d.undated.slice(0, c.list ? LIST_MAX_UNDATED : MAX_UNDATED),
     undatedTotal: d.undated.length,
     ...(d.member ? { member: d.member } : {}),
   };
-  if (marks.length > MAX_ROW_MARKS) {
+  if (marks.length > (c.list ? LIST_MAX_MARKS : MAX_ROW_MARKS)) {
     const items = marks.map((m) => {
       const e = extentOf(m.shape);
       return { lo: e.lo, hi: e.hi, name: m.label };
@@ -1125,8 +1155,9 @@ function entityLane(c: Ctx, spec: Extract<LaneSpec, { kind: 'entity' }>): Lane {
     href: readerHref(e.slug),
     type,
     bands,
+    // R1.2: the list takes every row (its filters are the reader's), the chart the rows switched on.
     rows: drafts
-      .filter((d) => switched(type, d, spec.rows) && (d.marks.length || d.undated.length))
+      .filter((d) => (c.list || switched(type, d, spec.rows)) && (d.marks.length || d.undated.length))
       .map((d) => finish(c, d)),
     switches: switchesOf(type, drafts, spec.rows),
     extent: extentOfDrafts(drafts.filter((d) => switched(type, d, spec.rows))),
@@ -1304,7 +1335,7 @@ function allLane(c: Ctx, spec: Extract<LaneSpec, { kind: 'all' }>): Lane {
   };
   const row: Draft = { id: 'events', key: 'events', label: 'Events', marks: [], undated: [] };
   let out: Row;
-  if (total > MAX_ROW_MARKS) {
+  if (total > (c.list ? LIST_MAX_MARKS : MAX_ROW_MARKS)) {
     const items = c.svc.db
       .prepare(
         `SELECT d.value_lo AS lo, d.value_hi AS hi, ev.display_name AS name ${base} AND ${inRangeSql} ORDER BY d.value_lo`,
@@ -1330,7 +1361,9 @@ function allLane(c: Ctx, spec: Extract<LaneSpec, { kind: 'all' }>): Lane {
       const spec2 = JSON.parse(d.value_date!) as DateSpec;
       const shape = momentShape(c, spec2, d.value_lo, d.value_hi);
       if (!shape) continue;
+      const category = c.category(ev.id);
       row.marks.push({
+        ...(category ? { category } : {}),
         id: d.uid,
         kind: 'event',
         label: ev.display_name,
@@ -1363,15 +1396,19 @@ function allLane(c: Ctx, spec: Extract<LaneSpec, { kind: 'all' }>): Lane {
   const undated = (
     c.svc.db
       .prepare(
-        `SELECT ev.uid, ev.display_name AS name, ev.slug ${undatedWhere} ORDER BY ev.display_name COLLATE NOCASE LIMIT ${MAX_UNDATED}`,
+        `SELECT ev.id, ev.uid, ev.display_name AS name, ev.slug ${undatedWhere} ORDER BY ev.display_name COLLATE NOCASE LIMIT ${c.list ? LIST_MAX_UNDATED : MAX_UNDATED}`,
       )
-      .all(uParams) as { uid: string; name: string; slug: string }[]
-  ).map((r) => ({
-    label: r.name,
-    entity: r.uid,
-    href: readerHref(r.slug),
-    reason: 'it has no date that can be placed',
-  }));
+      .all(uParams) as { id: number; uid: string; name: string; slug: string }[]
+  ).map((r) => {
+    const category = c.category(r.id);
+    return {
+      label: r.name,
+      entity: r.uid,
+      href: readerHref(r.slug),
+      reason: 'it has no date that can be placed',
+      ...(category ? { category } : {}),
+    };
+  });
   return {
     param: laneParam(spec),
     spec,
@@ -1465,6 +1502,11 @@ export interface TimelineRequest {
   readonly width?: number;
   /** The reader's date: a saved query's members are those as of it. */
   readonly asOf: ReaderDate;
+  /**
+   * R1.2 (ADR 0151): for the list: every row of an entity's lane (on or off: the reader filters), and every mark of a
+   * row up to {@link LIST_MAX_MARKS} rather than bins. The marks themselves are the same.
+   */
+  readonly list?: boolean;
 }
 
 export interface TimelineView {
@@ -1499,6 +1541,8 @@ export function timelineView(svc: WikiService, slug: string, r: TimelineRequest)
     range,
     scale,
     width: Math.max(100, Math.min(4000, r.width ?? 1200)),
+    category: categoryReader(svc),
+    list: r.list === true,
   };
   const lanes = r.lanes.map((l) => {
     switch (l.kind) {
@@ -1711,6 +1755,8 @@ export interface TimelineItem {
   readonly role?: string;
   readonly side?: string;
   readonly life?: string;
+  /** R1.2 (ADR 0151): an event's category. */
+  readonly category?: string;
 }
 
 /** Every mark of the lanes, flattened in lane order then date order (bins said as counts), for paging. */
@@ -1740,6 +1786,7 @@ export function timelineItems(v: TimelineView): { items: TimelineItem[]; binned:
           ...(m.role ? { role: m.role } : {}),
           ...(m.side ? { side: m.side } : {}),
           ...(m.life ? { life: m.life } : {}),
+          ...(m.category ? { category: m.category } : {}),
         });
     }
   return { items, binned, undated };
