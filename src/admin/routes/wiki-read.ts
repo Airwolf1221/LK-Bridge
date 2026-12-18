@@ -35,6 +35,7 @@ import {
   browse,
   entityNameAsOf,
   entityPage,
+  linkPreview,
   geography,
   mentionsTab,
   questionsTab,
@@ -181,6 +182,12 @@ export const registerWikiRead: Register = (api, ctx) => {
         ...(row.superseded ? { superseded: JSON.parse(row.superseded) as unknown } : {}),
       };
     }),
+  );
+
+  // R2.2 (ADR 0152, part 6): a link's preview card (name, type, span, portrait and description).
+  api.get(
+    '/wiki/read/preview',
+    read(({ svc, slug, q }) => linkPreview(svc, slug, needRef(q), dateOf(svc, slug, q))),
   );
 
   api.get(

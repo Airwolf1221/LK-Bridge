@@ -164,7 +164,7 @@ export function wikiTools(
     name: 'wiki_entity',
     title: 'An entity in the wiki (read-only)',
     access: 'read',
-    description: `An entity in the wiki, found by uid, address or any name it has ever had (a former name is labelled). Its type, names with dates, documents with scopes (routing: old [INDEX] page, no owner; last), key facts as of a date (default: the present) with each one's truth and reason (asOf adds nameAsOf, the name it lived under then), a person’s pronouns (null: none recorded; past its last life, that life’s: pronounsFrom), relationships, typed links (Dependencies, Related Sources), free tags, its unresolved points (open, then settled) and, apart, open questions naming it or its points. A shared name returns the matches, labelled by type with address: ask again by uid or address. An exact name wins; names only beginning with it are also. A folded, merged or deleted uid says what became of it.${SHADOW} Cost: none.`,
+    description: `An entity, found by uid, address or any name it has ever had (a former name is labelled): type, names with dates, its description (null: none), documents with scopes in the page's order (documentOrder; routing: an old [INDEX] page, last), facts as of a date (default the present) with each one's truth and reason (asOf adds nameAsOf), a person’s pronouns (null: none recorded; past its last life, that life’s: pronounsFrom), relationships, typed links, tags, its unresolved points and, apart, open questions naming it. A shared name returns the matches by type with address: ask again by uid or address. An exact name wins; names only beginning with it are also. A folded, merged or deleted uid says what became of it.${SHADOW} Cost: none.`,
     inputSchema: z.object({
       entity: ref('Entity uid (e_…), address or any name, current or former.'),
       asOf: dateArg,
@@ -305,7 +305,18 @@ export function wikiTools(
           ...(e.incarnations.length ? { incarnations: e.incarnations } : {}),
           // W4a.1: a document made from a LegendKeeper [INDEX] page comes last and is marked routing: it was routing for the
           // old repository, not a factual owner, and enrichment will retire it.
+          // R2.2 (ADR 0152, part 8): what it is in a sentence or three (null: none yet; wiki_guide topic descriptions),
+          // with its document and blocks to edit; then its documents in the page's order (automatic: Core first, then
+          // A–Z; manual: the owner's).
+          description: e.description
+            ? {
+                text: e.description.text,
+                document: e.description.document,
+                blocks: e.description.blocks.map((b) => ({ block: b.uid, version: b.version, text: b.text })),
+              }
+            : null,
           documents: e.documents.map((d) => (d.routing ? { ...d, note: ROUTING_NOTE } : d)),
+          documentOrder: e.documentOrder,
           asOf: at.date.text,
           facts: at.facts.filter((f) => f.property !== 'name').map(factLine),
           ...(at.incarnations.length
@@ -487,7 +498,7 @@ export function wikiTools(
     name: 'wiki_search',
     title: 'Search the wiki (read-only)',
     access: 'read',
-    description: `Full-text search of the wiki: passages (each with its block and document), facts, and documents whose scope holds the words, every name an entity has ever had included (earlier ones marked formerly, retrospective ones marked so). With \`type\` and no text: every entity of that type, by name, paged (\`after\` the last uid), for a pass through a type.${SHADOW} Cost: none.`,
+    description: `Full-text search of the wiki: passages (each with its block and document), facts, and documents whose scope holds the words, every name an entity has ever had included (earlier ones marked formerly, retrospective ones marked so). With \`type\` and no text: every entity of that type, by name, paged (\`after\` the last uid), for a pass through a type. Each result carries its entity's description, short, when it has one.${SHADOW} Cost: none.`,
     inputSchema: z.object({
       text: z
         .string()
@@ -530,11 +541,24 @@ export function wikiTools(
           limit: a.limit ?? 20,
           ...(a.stubs === false ? { stubs: false } : {}),
         });
+        // R2.2 (ADR 0152, part 8): each result carries its entity's description, short.
+        const uids = [
+          ...new Set(
+            [...r.blocks.map((b) => b.entity), ...r.facts.map((f) => f.subject)].filter((u) => u !== null),
+          ),
+        ];
+        const idOf = new Map(uids.map((u) => [u, svc.store.entity(u).id]));
+        const short = svc.shortDescriptions([...idOf.values()], 160);
+        const described = (u: string | null) => {
+          const d = u === null ? undefined : short.get(idOf.get(u)!);
+          return d ? { description: d } : {};
+        };
         return {
-          passages: r.blocks,
+          passages: r.blocks.map((b) => ({ ...b, ...described(b.entity) })),
           facts: r.facts.map((f) => ({
             entity: f.subject,
             entityName: f.entityName,
+            ...described(f.subject),
             ...factLine(f),
             ...(f.formerly ? { formerly: true } : {}),
             ...(f.alsoKnownAs ? { alsoKnownAs: true } : {}),

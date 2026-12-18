@@ -83,7 +83,7 @@ it('adds the history’s indexes to a wiki as Arkona holds it, and the renamed p
   const findingsBefore = findingsSql();
 
   const r = runMigrations(db, wikiMigrationsDir());
-  expect(r.applied).toEqual([expect.stringMatching(/^0028/)]);
+  expect(r.applied).toEqual([expect.stringMatching(/^0028/), expect.stringMatching(/^0035/)]);
   for (const [t, rows] of Object.entries(kept)) expect(all(t), t).toEqual(rows);
   expect(findingsSql()).toBe(findingsBefore);
   expect(

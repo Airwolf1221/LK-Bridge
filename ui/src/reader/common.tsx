@@ -118,6 +118,18 @@ export interface EntityPageData {
   }[];
   /** R2.1: each document-holding entity's order on this page. */
   documentOrder: Record<string, 'automatic' | 'manual'>;
+  /**
+   * R2.2 (ADR 0152, part 6): the descriptions at the top: the page entity's, then the open life's; each there even
+   * without words (`document` null before one is made), so the owner can add one.
+   */
+  descriptions?: {
+    entity: string;
+    name: string;
+    life?: true;
+    document: string | null;
+    version: number;
+    text: string;
+  }[];
   generated: {
     key: 'relationships' | 'timeline' | 'questions' | 'mentions' | 'gallery' | 'image';
     label: string;
@@ -484,3 +496,12 @@ export const TYPE_NAMES: Record<string, string> = {
   artefact: 'Artefacts',
   image: 'Images',
 };
+
+/** R2.2 (ADR 0152, part 6): an entity's description in a list or search result: one muted line, cut at a sentence. */
+export function DescriptionLine({ text }: { text: string }) {
+  return (
+    <span className="description-line muted small-text" data-testid="description-line">
+      {text}
+    </span>
+  );
+}

@@ -23,8 +23,8 @@ import { imageUrlOf } from './images/store.js';
 import { thumbUrlOf } from './images/thumbs.js';
 import { writtenDateSpec } from './written-dates.js';
 import { readerHref, factStatus } from './render.js';
-import { nameStanding, type FactAt, type WikiService } from './service.js';
-import { NOT_WITHDRAWN, WikiError, type EntityRow } from './store.js';
+import { nameStanding, shortDescription, type FactAt, type WikiService } from './service.js';
+import { DESCRIPTION_KIND, NOT_WITHDRAWN, WikiError, type EntityRow } from './store.js';
 
 // ------------------------------------------------------------------------------------------------ the date
 
@@ -377,6 +377,11 @@ export interface EntityPage {
    * Core document first, then A–Z) or the owner's (manual, with Sort A–Z offered).
    */
   readonly documentOrder: Readonly<Record<string, 'automatic' | 'manual'>>;
+  /**
+   * R2.2 (ADR 0152, part 6): the descriptions shown at the top: the page entity's, then the open life's. Each is there
+   * even without words (so the owner can add one); readers see only those with words.
+   */
+  readonly descriptions: readonly PageDescription[];
   readonly generated: readonly {
     key: 'relationships' | 'timeline' | 'questions' | 'mentions' | 'gallery' | 'image';
     label: string;
@@ -614,15 +619,8 @@ export function entityPage(
       formerSlugs: chars.get(d.uid)?.formerSlugs ?? [],
     })),
     documentOrder,
-    generated: [
-      // W5a.2 (ADR 0134): an image's own page first (its facts, notes and links); every entity's Gallery.
-      ...(e.type_key === 'image' ? [{ key: 'image' as const, label: 'Image' }] : []),
-      { key: 'gallery' as const, label: 'Gallery' },
-      ...(e.type_key === 'relationship' ? [] : [{ key: 'relationships' as const, label: 'Relationships' }]),
-      { key: 'timeline' as const, label: 'Lived timeline' },
-      { key: 'questions' as const, label: 'Unresolved' },
-      { key: 'mentions' as const, label: 'Mentioned in' },
-    ],
+    generated: generatedTabs(svc, w.id, e, at.relationships.length > 0),
+    descriptions: [describedAs(svc, view.uid, false), ...(first ? [describedAs(svc, first.uid, true)] : [])],
     sidebar: {
       belongs,
       containedIn: containedIn(svc, w.id, e.id, q),
@@ -647,6 +645,107 @@ export function entityPage(
       participants: participantsBySide(svc, w.id, e.id, q),
       facts: rest,
     },
+  };
+}
+
+/**
+ * R2.2 (ADR 0152, part 7): the generated tabs that hold something, each worked out with one indexed look (`EXISTS`),
+ * so a small page shows no empty tab. An image's own page always shows; Gallery when an image depicts it (or a life);
+ * Relationships when one holds at the date; Lived timeline when it (or a life) took part in an event or has a birth,
+ * death or date; Unresolved when a point or an open question is about it; Mentioned in when a passage elsewhere names
+ * it.
+ */
+export function generatedTabs(
+  svc: WikiService,
+  wikiId: number,
+  e: EntityRow,
+  hasRelationships: boolean,
+): EntityPage['generated'] {
+  const ids = selfAndLives(svc, e.id);
+  const m = ids.map(() => '?').join(', ');
+  const any = (sql: string, ...params: (number | string)[]) =>
+    svc.db
+      .prepare<(number | string)[], { x: number }>(`SELECT 1 AS x WHERE EXISTS (${sql})`)
+      .get(...params) !== undefined;
+  const gallery = any(
+    `SELECT 1 FROM facts d JOIN entities i ON i.id = d.subject_id
+      WHERE d.property = 'depicts' AND d.deleted = 0 AND d.value_entity IN (${m}) AND i.deleted = 0`,
+    ...ids,
+  );
+  const timeline =
+    any(
+      `SELECT 1 FROM facts p JOIN entities ev ON ev.id = p.subject_id
+        WHERE p.property = 'participant' AND p.deleted = 0 AND p.value_entity IN (${m})
+          AND ev.type_key = 'event' AND ev.deleted = 0`,
+      ...ids,
+    ) ||
+    any(
+      `SELECT 1 FROM facts WHERE subject_id IN (${m}) AND property IN ('born', 'died', 'date') AND deleted = 0`,
+      ...ids,
+    );
+  const questions =
+    any(`SELECT 1 FROM points WHERE entity_id IN (${m}) AND state <> 'withdrawn'`, ...ids) ||
+    any(
+      `SELECT 1 FROM questions q
+        WHERE q.wiki_id = ? AND q.state = 'open' AND q.became_point IS NULL AND ${NOT_WITHDRAWN} AND (
+              q.id IN (SELECT question_id FROM question_items WHERE item_kind = 'entity' AND item_id IN (${m}))
+           OR q.id IN (SELECT qi.question_id FROM question_items qi JOIN facts f ON f.id = qi.item_id
+                        WHERE qi.item_kind = 'fact' AND f.subject_id IN (${m}))
+           OR q.id IN (SELECT qi.question_id FROM question_items qi JOIN blocks b ON b.id = qi.item_id
+                         JOIN documents d ON d.id = b.document_id WHERE qi.item_kind = 'block' AND d.entity_id IN (${m})))`,
+      wikiId,
+      ...ids,
+      ...ids,
+      ...ids,
+    );
+  const mentions = any(
+    `SELECT 1 FROM refs r JOIN blocks b ON b.id = r.from_id JOIN documents d ON d.id = b.document_id
+      WHERE r.from_kind = 'block' AND r.to_kind = 'entity' AND r.rel = 'mention' AND r.to_id IN (${m})
+        AND b.deleted = 0 AND d.deleted = 0 AND (d.entity_id IS NULL OR d.entity_id NOT IN (${m}))`,
+    ...ids,
+    ...ids,
+  );
+  return [
+    // W5a.2 (ADR 0134): an image's own page first (its facts, notes and links).
+    ...(e.type_key === 'image' ? [{ key: 'image' as const, label: 'Image' }] : []),
+    ...(gallery ? [{ key: 'gallery' as const, label: 'Gallery' }] : []),
+    ...(e.type_key !== 'relationship' && hasRelationships
+      ? [{ key: 'relationships' as const, label: 'Relationships' }]
+      : []),
+    ...(timeline ? [{ key: 'timeline' as const, label: 'Lived timeline' }] : []),
+    ...(questions ? [{ key: 'questions' as const, label: 'Unresolved' }] : []),
+    ...(mentions ? [{ key: 'mentions' as const, label: 'Mentioned in' }] : []),
+  ];
+}
+
+/** R2.2 (ADR 0152, part 6): an entity's description as the page shows it (its document, even empty, to edit). */
+export interface PageDescription {
+  /** Whose: the page's entity, or the open life (`life`). */
+  readonly entity: string;
+  readonly name: string;
+  readonly life?: true;
+  /** Its document (null before one is made), with the version read. */
+  readonly document: string | null;
+  readonly version: number;
+  /** Its words (empty when it has none). */
+  readonly text: string;
+}
+
+function describedAs(svc: WikiService, uid: string, life: boolean): PageDescription {
+  const e = svc.store.entity(uid);
+  const doc = svc.db
+    .prepare<[number], { uid: string; version: number }>(
+      `SELECT uid, version FROM documents WHERE entity_id = ? AND kind = '${DESCRIPTION_KIND}' AND deleted = 0`,
+    )
+    .get(e.id);
+  const d = svc.descriptionOf(e.id);
+  return {
+    entity: uid,
+    name: e.display_name,
+    ...(life ? { life: true as const } : {}),
+    document: doc?.uid ?? null,
+    version: doc?.version ?? 0,
+    text: d?.text ?? '',
   };
 }
 
@@ -1208,10 +1307,14 @@ export function search(
     .slice(0, limit)
     .map((b) => {
       const owner = b.entity ? svc.store.entity(b.entity) : null;
+      // R2.2 (ADR 0152): a description's passage opens its entity's page, where the description stands at the top.
+      const described = owner !== null && svc.store.document(b.document).kind === DESCRIPTION_KIND;
       return {
         ...b,
         href: owner
-          ? `${readerHref(owner.slug)}/${b.document}#${b.block}`
+          ? described
+            ? `${readerHref(owner.slug)}#${b.block}`
+            : `${readerHref(owner.slug)}/${b.document}#${b.block}`
           : `/ui/w/doc/${b.document}#${b.block}`,
       };
     });
@@ -1239,8 +1342,15 @@ export function search(
         ...f,
         href: `/ui/w/map/${f.map}?feature=${f.feature}`,
       }));
+  // R2.2 (ADR 0152, part 6): each name's description, short, as a muted line.
+  const listed = [...names.values()].slice(0, limit);
+  const ids = new Map(listed.map((n) => [n.uid, svc.store.entity(n.uid).id]));
+  const short = svc.shortDescriptions([...ids.values()]);
   return {
-    names: [...names.values()].slice(0, limit),
+    names: listed.map((n) => {
+      const d = short.get(ids.get(n.uid)!);
+      return d ? { ...n, description: d } : n;
+    }),
     passages,
     facts,
     ...(features.length ? { features } : {}),
@@ -1316,8 +1426,10 @@ export function browse(svc: WikiService, slug: string, date: ReaderDate, f: Brow
     where.push('e.uid IN (SELECT value FROM json_each(@uids))');
     params.uids = JSON.stringify(f.uids);
   }
+  // R2.2 (ADR 0152): an empty description (made, not yet written) leaves it a stub.
   const stubSql = `NOT EXISTS (SELECT 1 FROM documents d JOIN blocks b ON b.document_id = d.id
-                     WHERE d.entity_id = e.id AND d.deleted = 0 AND b.deleted = 0)`;
+                     WHERE d.entity_id = e.id AND d.deleted = 0 AND b.deleted = 0
+                       AND (d.kind <> 'description' OR b.text <> ''))`;
   if (f.hideStubs) where.push(`NOT ${stubSql}`);
   const sql = `FROM entities e WHERE ${where.join(' AND ')}`;
   const total = svc.db.prepare(`SELECT COUNT(*) AS n ${sql}`).get(params) as { n: number };
@@ -1325,10 +1437,12 @@ export function browse(svc: WikiService, slug: string, date: ReaderDate, f: Brow
   const limit = Math.min(500, Math.max(1, f.limit ?? 100));
   const rows = svc.db
     .prepare(
-      `SELECT e.uid, e.display_name AS name, e.type_key AS type, e.slug, ${stubSql} AS stub ${sql}
+      `SELECT e.id, e.uid, e.display_name AS name, e.type_key AS type, e.slug, ${stubSql} AS stub ${sql}
         ORDER BY e.display_name COLLATE NOCASE LIMIT ${limit} OFFSET ${offset}`,
     )
-    .all(params) as { uid: string; name: string; type: string; slug: string; stub: number }[];
+    .all(params) as { id: number; uid: string; name: string; type: string; slug: string; stub: number }[];
+  // R2.2 (ADR 0152, part 6): each one's description, short, as a muted line.
+  const short = svc.shortDescriptions(rows.map((r) => r.id));
   // The values there are to filter by (for the type chosen, or every type).
   const facet = (property: string) =>
     svc.db
@@ -1362,6 +1476,7 @@ export function browse(svc: WikiService, slug: string, date: ReaderDate, f: Brow
       type: r.type,
       href: readerHref(r.slug),
       stub: r.stub === 1,
+      ...(short.has(r.id) ? { description: short.get(r.id)! } : {}),
     })),
     facets: {
       species: facet('species'),
@@ -1407,6 +1522,8 @@ export function headerAt(svc: WikiService, slug: string, uid: string, date: Read
     href: readerHref(e.slug),
     stub: svc.isStub(e.id),
     identity: pool.filter((f) => IDENTITY.includes(f.property)).sort(byIdentityOrder(IDENTITY)),
+    // R2.2 (ADR 0152, part 6): its description, short, as a muted line.
+    description: svc.shortDescriptions([e.id]).get(e.id) ?? null,
   };
 }
 
@@ -1451,5 +1568,66 @@ export function geography(svc: WikiService, slug: string, date: ReaderDate, pare
       href: readerHref(r.slug),
       children: (kids.get({ ...params, parent: r.id }) as { n: number }).n,
     })),
+  };
+}
+
+/**
+ * R2.2 (ADR 0152, part 6): what a link's preview card shows: its name, type, span (a birth and death, or an event's
+ * date), portrait thumbnail at the date and its description, short (a life without one: its person's).
+ */
+export interface LinkPreview {
+  readonly uid: string;
+  readonly name: string;
+  readonly type: string;
+  readonly typeLabel: string;
+  readonly span: string | null;
+  readonly portrait: { readonly src: string; readonly name: string } | null;
+  readonly description: string | null;
+}
+
+export function linkPreview(svc: WikiService, slug: string, ref: string, date: ReaderDate): LinkPreview {
+  const w = svc.wiki(slug);
+  const e = svc.store.follow(svc.store.entity(resolve(svc, slug, ref).uid));
+  if (e.deleted) throw new WikiError('NOT_FOUND', 'That entity is no longer in the wiki.');
+  const ids = selfAndLives(svc, e.id);
+  const say = describer(svc.store, w.id);
+  const marks = ids.map(() => '?').join(', ');
+  const dates = svc.db
+    .prepare<number[], { property: string; value_date: string; lo: number | null; hi: number | null }>(
+      `SELECT property, value_date, value_lo AS lo, value_hi AS hi FROM facts
+        WHERE subject_id IN (${marks}) AND property IN ('born', 'died', 'date') AND deleted = 0
+          AND value_date IS NOT NULL ORDER BY value_lo`,
+    )
+    .all(...ids);
+  const words = (r: (typeof dates)[number] | undefined) => {
+    if (!r) return null;
+    try {
+      return say.date(JSON.parse(r.value_date) as DateSpec);
+    } catch {
+      return null;
+    }
+  };
+  const born = words(dates.find((d) => d.property === 'born'));
+  const died = words([...dates].reverse().find((d) => d.property === 'died'));
+  const when = words(dates.find((d) => d.property === 'date'));
+  const span =
+    born && died ? `${born} – ${died}` : born ? `born ${born}` : died ? `died ${died}` : (when ?? null);
+  let q: Moment | null;
+  try {
+    q = svc.asOfRange(slug, date.spec);
+  } catch {
+    q = null;
+  }
+  const p = q ? portraitAt(svc, ids, q) : null;
+  const text =
+    svc.descriptionOf(e.id)?.text ?? (e.person_id !== null ? svc.descriptionOf(e.person_id)?.text : null);
+  return {
+    uid: e.uid,
+    name: e.display_name,
+    type: e.type_key,
+    typeLabel: svc.store.typeDef(w.id, e.type_key)?.label ?? e.type_key,
+    span,
+    portrait: p ? { src: thumbUrlOf(p.sha, 320), name: p.name } : null,
+    description: text ? shortDescription(text, 300) : null,
   };
 }

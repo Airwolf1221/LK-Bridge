@@ -157,6 +157,9 @@ import {
   newTouched,
   WikiError,
   WIKI_DOCUMENT_KINDS,
+  DESCRIPTION_KIND,
+  DESCRIPTION_MAX_CHARS,
+  DESCRIPTION_NAME,
   type BlockState,
   type DocumentRow,
   type EntityRow,
@@ -590,13 +593,25 @@ export const opSchema = z.discriminatedUnion('op', [
       narrative: narrativeSchema.optional(),
       /** W4b.1: a wiki-level document superseded by the wiki. */
       superseded: supersededSchema.optional(),
+      /**
+       * R2.2 (ADR 0152): the entity's description (one per entity, at most 1,000 characters, named “Description”
+       * whatever `name` says), kept out of the tab bar; its blocks are written with insert_block and edit_block.
+       */
+      description: z.literal(true).optional(),
       uid: uidOf('d'),
     })
     .strict()
     .refine((o) => (o.kind !== undefined) === (o.entity === undefined), {
       message:
         'a document names its entity, unless it is a governance, guide or narrative document (which belongs to the wiki)',
-    }),
+    })
+    .refine(
+      (o) =>
+        !o.description || (o.position === undefined && !o.narrative && !o.superseded && !o.scope?.length),
+      {
+        message: 'a description has no position, scope or narrative fields',
+      },
+    ),
   /** W2a: a document's name or scope changed, or the document deleted (its blocks stay, with their history). */
   z
     .object({
@@ -1413,6 +1428,8 @@ export class Revisions {
         'NOT_HOUSEKEEPING',
         'This revision is not housekeeping: housekeeping changes only formatting, whitespace, link targets and spelling, never a mention, fact, number, date or name, and adds, deletes or moves no block.',
       );
+    // R2.2 (ADR 0152): a description's length, checked on every revision (live checks or not).
+    this.descriptionsFit(rev.id);
     // W3b (ADR 0114): the live checks, once per revision, in this transaction.
     const live =
       this.store.liveChecks && rev.author !== UNCHECKED_AUTHOR
@@ -1469,6 +1486,35 @@ export class Revisions {
       wikiChanged({ wiki: this.slugOf(rev.wiki_id), change: revert ? 'reverted' : 'applied', revision: uid });
     }
     return result;
+  }
+
+  /**
+   * R2.2 (ADR 0152): a description is one to three sentences, at most {@link DESCRIPTION_MAX_CHARS} characters; a
+   * longer one is refused, saying so (nothing is applied).
+   */
+  private descriptionsFit(revisionId: number): void {
+    const docs = new Map(
+      this.db
+        .prepare<[number], { id: number; entity_id: number }>(
+          `SELECT DISTINCT d.id, d.entity_id FROM changes c JOIN blocks b ON b.id = c.item_id
+             JOIN documents d ON d.id = b.document_id
+            WHERE c.revision_id = ? AND c.item_kind = 'block' AND d.kind = 'description' AND d.deleted = 0`,
+        )
+        .all(revisionId)
+        .map((d) => [d.id, d.entity_id]),
+    );
+    for (const [doc, entity] of docs) {
+      const chars = this.db
+        .prepare<[number], { text: string }>('SELECT text FROM blocks WHERE document_id = ? AND deleted = 0')
+        .all(doc)
+        .reduce((n, b) => n + [...b.text].length, 0);
+      if (chars > DESCRIPTION_MAX_CHARS)
+        throw new WikiError(
+          'INVALID',
+          `${this.store.entity(entity).display_name}’s description is ${chars.toLocaleString('en-GB')} characters: a description is one to three sentences, at most ${DESCRIPTION_MAX_CHARS.toLocaleString('en-GB')} characters. Shorten it (nothing was saved).`,
+          { chars, max: DESCRIPTION_MAX_CHARS },
+        );
+    }
   }
 
   /** A wiki's slug by its key. */
@@ -2179,16 +2225,24 @@ class Applier {
       case 'create_document': {
         const e = o.entity !== undefined ? this.store.entity(this.u(o.entity)) : null;
         this.fresh('document', o.uid);
+        if (o.description && e && (e.deleted || e.wiki_id !== this.wiki))
+          throw new WikiError('NOT_FOUND', `No entity ${o.entity}.`);
         const d = this.store.writeDocument(
           this.wiki,
           this.rev,
           null,
           {
             entity: e?.uid ?? null,
-            ...(o.kind !== undefined ? { kind: o.kind } : {}),
+            ...(o.description ? { kind: DESCRIPTION_KIND } : o.kind !== undefined ? { kind: o.kind } : {}),
             ...(o.folder ? { folder: o.folder } : {}),
-            ...(o.position !== undefined ? { position: o.position } : e ? this.arrivingPosition(e.id) : {}),
-            name: o.name,
+            ...(o.description
+              ? {}
+              : o.position !== undefined
+                ? { position: o.position }
+                : e
+                  ? this.arrivingPosition(e.id)
+                  : {}),
+            name: o.description ? DESCRIPTION_NAME : o.name,
             scope: o.scope ?? [],
             deleted: false,
             ...(o.narrative ? { narrative: o.narrative } : {}),
@@ -3306,7 +3360,9 @@ class Applier {
   private arrivingName(name: string, entityId: number, fromName: string): string {
     const taken = new Set(
       this.db
-        .prepare<[number], { name: string }>('SELECT name FROM documents WHERE entity_id = ? AND deleted = 0')
+        .prepare<[number], { name: string }>(
+          "SELECT name FROM documents WHERE entity_id = ? AND deleted = 0 AND kind = 'entity'",
+        )
         .all(entityId)
         .map((r) => r.name.toLowerCase()),
     );
@@ -3344,6 +3400,11 @@ class Applier {
     if (to.wiki_id !== this.wiki || to.deleted) throw new WikiError('NOT_FOUND', `No entity ${toUid}.`);
     if (d.entity_id === to.id)
       throw new WikiError('INVALID', `${d.name} already belongs to ${to.display_name}.`);
+    if (d.kind === DESCRIPTION_KIND)
+      throw new WikiError(
+        'INVALID',
+        `A description belongs to its entity: write ${to.display_name}’s own (a description is not moved).`,
+      );
     const owner = d.entity_id !== null ? this.store.entity(d.entity_id) : null;
     const state = this.store.documentState(d);
     const { kind: _k, folder: _f, position: _p, ...rest } = state;
@@ -3419,10 +3480,13 @@ class Applier {
           { facts: misfits },
         );
     }
+    // R2.2 (ADR 0152): an entity's description. Redirected away, it is retired; merged or folded, it moves to the
+    // entity that remains unless that has one of its own (then it is retired: Revert brings it back).
+    if (mode === 'redirect' || this.descriptionOf(into.id)) this.retireDescriptionOf(from.id);
     if (mode === 'redirect') {
       const docs = this.db
         .prepare<[number], { name: string }>(
-          'SELECT name FROM documents WHERE entity_id = ? AND deleted = 0 ORDER BY name',
+          "SELECT name FROM documents WHERE entity_id = ? AND deleted = 0 AND kind = 'entity' ORDER BY name",
         )
         .all(from.id);
       if (docs.length)
@@ -3645,6 +3709,13 @@ class Applier {
     // R2.1 (ADR 0152): into an entity in manual order they go at its end, in their own order; else no position.
     let next = this.arrivingPosition(into.id).position;
     for (const d of docs) {
+      if (d.kind === DESCRIPTION_KIND) {
+        this.store.writeDocument(this.wiki, this.rev, d.id, {
+          ...this.store.documentState(d),
+          entity: into.uid,
+        });
+        continue;
+      }
       const { position: _p, ...st } = this.store.documentState(d);
       void _p;
       this.store.writeDocument(this.wiki, this.rev, d.id, {
@@ -3719,7 +3790,9 @@ class Applier {
     const title = distinguishingTitle(from.display_name, [into.display_name, ...intoNames]);
     const taken = new Set(
       this.db
-        .prepare<[number], { name: string }>('SELECT name FROM documents WHERE entity_id = ? AND deleted = 0')
+        .prepare<[number], { name: string }>(
+          "SELECT name FROM documents WHERE entity_id = ? AND deleted = 0 AND kind = 'entity'",
+        )
         .all(into.id)
         .map((r) => r.name.toLowerCase()),
     );
@@ -4414,7 +4487,7 @@ class Applier {
     if (e.wiki_id !== this.wiki || e.deleted) throw new WikiError('NOT_FOUND', `No entity ${entity}.`);
     const now = this.db
       .prepare<[number], DocumentRow>(
-        'SELECT * FROM documents WHERE entity_id = ? AND deleted = 0 ORDER BY id',
+        "SELECT * FROM documents WHERE entity_id = ? AND deleted = 0 AND kind = 'entity' ORDER BY id",
       )
       .all(e.id);
     if (documents === null) {
@@ -4468,10 +4541,25 @@ class Applier {
    * R2.1 (ADR 0152, part 3): where a document arriving on an entity goes: at the end, when the entity's order is the
    * owner's; with no position (automatic order) otherwise.
    */
+  /** R2.2 (ADR 0152): an entity's live description document, if it has one. */
+  private descriptionOf(entityId: number): DocumentRow | undefined {
+    return this.db
+      .prepare<[number], DocumentRow>(
+        "SELECT * FROM documents WHERE entity_id = ? AND kind = 'description' AND deleted = 0",
+      )
+      .get(entityId);
+  }
+
+  /** R2.2: retires an entity's description (its references lifted, as any document retired), if it has one. */
+  private retireDescriptionOf(entityId: number): void {
+    const d = this.descriptionOf(entityId);
+    if (d) this.retireDocument({ op: 'retire_document', document: d.uid });
+  }
+
   private arrivingPosition(entityId: number, except = -1): { position?: number } {
     const r = this.db
       .prepare<[number, number], { n: number; top: number | null }>(
-        'SELECT COUNT(position) AS n, MAX(position) AS top FROM documents WHERE entity_id = ? AND deleted = 0 AND id <> ?',
+        "SELECT COUNT(position) AS n, MAX(position) AS top FROM documents WHERE entity_id = ? AND deleted = 0 AND kind = 'entity' AND id <> ?",
       )
       .get(entityId, except);
     return r && r.n > 0 ? { position: (r.top ?? 0) + 1 } : {};
@@ -4606,10 +4694,12 @@ class Applier {
   private deleteEntity(entity: string) {
     const e = this.store.entity(this.u(entity));
     if (e.wiki_id !== this.wiki || e.deleted) throw new WikiError('NOT_FOUND', `No entity ${e.uid}.`);
+    // R2.2 (ADR 0152): its description goes with it (retired: Revert brings it back).
+    this.retireDescriptionOf(e.id);
     const count = (sql: string, ...p: number[]) => this.db.prepare<number[], { n: number }>(sql).get(...p)!.n;
     const docs = this.db
       .prepare<[number], { name: string }>(
-        'SELECT name FROM documents WHERE entity_id = ? AND deleted = 0 ORDER BY name',
+        "SELECT name FROM documents WHERE entity_id = ? AND deleted = 0 AND kind = 'entity' ORDER BY name",
       )
       .all(e.id);
     if (docs.length)
@@ -4682,9 +4772,11 @@ class Applier {
   private deleteEntityPlain(entity: string): void {
     const e = this.store.entity(this.u(entity));
     if (e.wiki_id !== this.wiki || e.deleted) throw new WikiError('NOT_FOUND', `No entity ${e.uid}.`);
+    // R2.2 (ADR 0152): its description goes with it (retired: Revert brings it back).
+    this.retireDescriptionOf(e.id);
     const docs = this.db
       .prepare<[number], { name: string }>(
-        'SELECT name FROM documents WHERE entity_id = ? AND deleted = 0 ORDER BY name',
+        "SELECT name FROM documents WHERE entity_id = ? AND deleted = 0 AND kind = 'entity' ORDER BY name",
       )
       .all(e.id);
     if (docs.length)

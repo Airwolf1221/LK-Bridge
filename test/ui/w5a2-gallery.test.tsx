@@ -151,7 +151,8 @@ describe('an image’s page', () => {
     const api = installApi(routes());
     renderApp(`/ui/w/${art1}`);
     const page = await screen.findByTestId('image-tab');
-    expect(screen.getByRole('tab', { name: 'Image' })).toHaveAttribute('aria-selected', 'true');
+    // R2.2 (ADR 0152, part 7): its only view is a headed section, with no tab bar.
+    expect(screen.getByTestId('single-section')).toHaveTextContent('Image');
     expect(within(page).getByTestId('image-documents')).toHaveTextContent('Character Art');
     await user.click(
       within(within(page).getByTestId('note-list')).getByRole('button', { name: 'A jade clasp' }),

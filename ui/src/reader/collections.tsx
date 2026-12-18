@@ -12,7 +12,7 @@ import { useMemo, useState, type FormEvent } from 'react';
 import { ApiError } from '../api';
 import { Empty, ErrorNote, Loading } from '../components';
 import { useProjectApi } from '../project';
-import { TYPE_NAMES, useGo, useReadApi, useReaderInfo, useTabTitle, WLink } from './common';
+import { DescriptionLine, TYPE_NAMES, useGo, useReadApi, useReaderInfo, useTabTitle, WLink } from './common';
 
 // ------------------------------------------------------------------------------------------------- shapes
 
@@ -44,6 +44,8 @@ interface Member {
   href: string;
   stub: boolean;
   identity: { fact: string; label: string; value: string }[];
+  /** R2.2 (ADR 0152): its description, short. */
+  description?: string | null;
   note?: string;
   listed?: string;
 }
@@ -482,6 +484,7 @@ export function CollectionView({ uid }: { uid: string }) {
                     {m.stub ? ' · stub' : ''}
                   </span>
                 </div>
+                {m.description && <DescriptionLine text={m.description} />}
                 {m.identity.length > 0 && (
                   <div className="member-facts small-text">
                     {m.identity.map((f) => `${f.label}: ${f.value}`).join(' · ')}

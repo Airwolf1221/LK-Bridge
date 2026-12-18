@@ -278,9 +278,10 @@ describe('new pages', () => {
     const close = await within(form).findByTestId('close-names', {}, { timeout: 3000 });
     expect(close).toHaveTextContent(/Is this the same as one of these\?/);
     await user.click(within(form).getByRole('button', { name: /It’s a different one: make it/ }));
-    expect(await screen.findByTestId('stub-note', {}, { timeout: 5000 })).toHaveTextContent(
-      /Mehrana is a stub/,
-    );
+    // R2.2 (ADR 0152): the stub notice is gone; the owner is offered a description where it stood.
+    const adds = await screen.findAllByTestId('add-description', {}, { timeout: 5000 });
+    expect(adds[0]).toHaveTextContent(/^Add a description$/);
+    expect(screen.queryByTestId('stub-note')).toBeNull();
     expect(lastAuthor()).toBe('owner');
   });
 

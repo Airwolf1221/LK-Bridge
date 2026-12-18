@@ -21,6 +21,8 @@ export interface EditState {
   writable: boolean;
   /** A form saved (the page reloads and says so) or closed (`null`). */
   saved: (s: Saved | null) => void;
+  /** R2.2 (ADR 0152): reads the page again without saying anything (an import from Add). */
+  refresh?: () => void;
 }
 
 export const EditContext = createContext<EditState>({ writable: false, saved: () => undefined });
@@ -206,7 +208,16 @@ export function RemoveLink(props: {
 }
 
 /** "New document" on an entity: made, then opened in the editor. */
-export function AddDocument({ entity, onMade }: { entity: string; onMade: (document: string) => void }) {
+export function AddDocument({
+  entity,
+  onMade,
+  inAdd = false,
+}: {
+  entity: string;
+  onMade: (document: string) => void;
+  /** R2.2 (ADR 0152, part 7): in the sidebar's Add (“A document”), where the page has no tab bar. */
+  inAdd?: boolean;
+}) {
   const { writable, saved } = useEdit();
   const [open, setOpen] = useState(false);
   if (!writable) return null;
@@ -225,11 +236,11 @@ export function AddDocument({ entity, onMade }: { entity: string; onMade: (docum
   ) : (
     <button
       type="button"
-      className="tab tab-new"
+      className={inAdd ? 'link-button small-text' : 'tab tab-new'}
       onClick={() => setOpen(true)}
-      data-testid="new-document-button"
+      data-testid={inAdd ? 'add-document' : 'new-document-button'}
     >
-      + New document
+      {inAdd ? 'A document' : '+ New document'}
     </button>
   );
 }

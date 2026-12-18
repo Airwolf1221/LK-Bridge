@@ -180,7 +180,7 @@ Results are short (the revision, its changes in words, the uids it created) and 
 | `wiki_workstream` | A workstream opened, a decision recorded, or shown; W5a: closed with a hand-off summary (it then takes no new revision) or reopened.                                                                                                                                                                                    |
 | `wiki_ask`        | A question for the owner (at most 200 characters; sides at most 80 each; context at most 300).                                                                                                                                                                                                                          |
 | `wiki_ruling`     | The owner's ruling in this conversation, in their words, with its scope.                                                                                                                                                                                                                                                |
-| `wiki_guide`      | The short wiki guide, by topic: finding, markdown, names, revisions, operations, structure, canon, findings, workstreams, enrichment (E1, ADR 0146: with `type`, that type's checklist and every field from its definition, `page` for a long one) (read scope; W4f: no `trial` topic).                                 |
+| `wiki_guide`      | The short wiki guide, by topic: finding, markdown, names, revisions, operations, structure, canon, findings, workstreams, enrichment (E1, ADR 0146: with `type`, that type's checklist and every field from its definition, `page` for a long one), descriptions (R2.2) (read scope; W4f: no `trial` topic).            |
 | `wiki_type`       | W4f: a type changed on the owner's ask only (`ownerWords`): `add_type`, `add_field`, `change_field`, `remove_field`, `change_type` (E1: `checklist`, the type's enrichment checklist, up to 1,200 characters); one revision, revertible exactly; `settles: "FB-…"` settles a schema request.                            |
 | `wiki_map`        | W5c.2 (ADR 0143): maps as of a date, without geometry: `read`, `where`, `at`, `held`, `distance` (straight or along a path; travel in the world's days and hours at the owner's speeds); and a feature's `link`, `date` (period, certainty, meaning) and `rename`, each a revision. Drawing is the owner's and refused. |
 
@@ -195,6 +195,14 @@ when the live checks found something; with none it is Verified. W3b.2: a rehome 
 `toLink`, the mentions of the entity it left whose words name the new one and the unlinked text naming it (the preview
 too); a preview's `dependsOnIt` counts typed links (`typedLinks`); `wiki_entity` resolves an exact name over names that
 only begin with it (those come back as `also`) and, on a folded, merged or deleted uid, says what became of it.
+
+R2.2 ([ADR 0152](adr/0152-r2-the-owners-controls-and-small-pages.md)): `wiki_entity` returns `description` (`text`,
+`document`, its `blocks` with versions; null for none) and `documentOrder`, the documents listed in the page's order;
+`wiki_search` results carry the entity's `description`, cut at a sentence (160 characters). `wiki_create` takes
+`description`; `wiki_edit` takes `description` (an entity) with the whole text, made when there is none, and
+`documentOrder {entity, documents | automatic}`, on the owner's instruction only; `wiki_delete` takes `plainText`
+(references kept as plain words; not with `redirect`), only when the owner said so. A description is at most 1,000
+characters (`INVALID` beyond).
 
 W4f ([ADR 0135](adr/0135-w4f-the-dashboard-and-reader-tidied-for-primary.md)): `wiki_entity` returns a person's or
 life's `pronouns` as of the date (null: none recorded; the field `pronouns` is dated, on the life, recorded where the

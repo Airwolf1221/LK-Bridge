@@ -3707,6 +3707,90 @@ img.ProseMirror-separator {
   font-weight: 600;
 }
 
+/* R2.2 (ADR 0152): descriptions at the top of a page, small pages, and a link's preview card. */
+.entity-descriptions {
+  margin: 0.4rem 0 0.9rem;
+}
+.entity-description .wiki-description {
+  font-size: 1.05rem;
+  line-height: 1.55;
+}
+.entity-description .wiki-description > :first-child {
+  margin-top: 0;
+}
+.entity-description .wiki-description > :last-child {
+  margin-bottom: 0;
+}
+.entity-description-life {
+  margin-top: 0.6rem;
+  padding-left: 0.75rem;
+  border-left: 2px solid var(--line);
+}
+.entity-description-whose {
+  margin: 0 0 0.15rem;
+}
+.add-description {
+  margin: 0.3rem 0 0.8rem;
+}
+.single-section-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.8rem 0 0.4rem;
+  border-bottom: 1px solid var(--line);
+}
+.single-section-head h2 {
+  margin: 0 0 0.3rem;
+  font-size: 1.2rem;
+}
+.description-line {
+  display: block;
+  max-width: 48rem;
+}
+.link-preview {
+  position: absolute;
+  z-index: 60;
+  display: flex;
+  gap: 0.7rem;
+  max-width: calc(100vw - 16px);
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.22);
+  pointer-events: auto;
+}
+.link-preview-portrait {
+  flex: none;
+  width: 64px;
+  height: 80px;
+  object-fit: cover;
+  border-radius: calc(var(--radius) / 2);
+}
+.link-preview-text {
+  min-width: 0;
+}
+.link-preview-name {
+  margin: 0;
+  font-weight: 600;
+}
+.link-preview-meta,
+.link-preview-description {
+  margin: 0.15rem 0 0;
+}
+.link-preview-description {
+  display: -webkit-box;
+  -webkit-line-clamp: 5;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+@media (hover: none), (pointer: coarse) {
+  .link-preview {
+    display: none;
+  }
+}
+
 /* ---------------------------------------------------------------------------------------------------------------
  * R1.2 (ADR 0151): the vertical timeline. The line, a marker per item, the date and the gap in the margin, a card per
  * item with its track's chip (an event category's colour, its text black or white as reads; a fact's kind outlined).

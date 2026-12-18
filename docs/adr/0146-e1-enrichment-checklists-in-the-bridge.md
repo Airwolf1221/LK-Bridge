@@ -53,10 +53,10 @@ says so); a field's line is never split. Every type of the fixture world, with t
 character page, the longest, is 3,242 characters. On the live wiki, where the owner has given more fields their
 `about` lines, the character page may go on to a second.
 
-**Without a type** the topic keeps its present text (the order of work), with one line added at its head: “For a
-subject’s own checklist, call this topic with its type.” To keep it under 1,600, two sentences are shortened, without
-changing what they say (the retiring of an index, and “The whole wiki is enriched nightly by wiki_sweep (topic
-nightly).”).
+**Without a type** the topic keeps its present text (the order of work), with one line added at its end: “For a
+subject’s own checklist, call this topic with its type.” To keep it under 1,600 (with R2.2's descriptions first in the
+order), three sentences are shortened without changing what they say: the order of two events' dates, the retiring of
+an index, and “The whole wiki is enriched nightly by wiki_sweep (topic nightly).”
 
 ### 3. Seeded once from the owner's prompt
 

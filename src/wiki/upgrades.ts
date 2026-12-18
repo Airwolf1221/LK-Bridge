@@ -1106,7 +1106,7 @@ export const CANON_CHECKS: Upgrade = {
       found.push(...checkBirthsAndDeaths(svc.store, w.id, new Set(ids)).found);
       const owners = db
         .prepare<[number], { id: number }>(
-          "SELECT DISTINCT entity_id AS id FROM documents WHERE wiki_id = ? AND kind = 'entity' AND deleted = 0 AND entity_id IS NOT NULL",
+          "SELECT DISTINCT entity_id AS id FROM documents WHERE wiki_id = ? AND kind IN ('entity', 'description') AND deleted = 0 AND entity_id IS NOT NULL",
         )
         .all(w.id)
         .map((r) => r.id);

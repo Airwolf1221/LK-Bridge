@@ -57,7 +57,7 @@ interface Hit {
 export function entitiesOfBlocks(store: WikiStore, blocks: readonly number[]): Set<number> {
   const out = new Set<number>();
   const q = store.db.prepare<[number], { entity_id: number | null }>(
-    "SELECT d.entity_id FROM blocks b JOIN documents d ON d.id = b.document_id WHERE b.id = ? AND d.kind = 'entity'",
+    "SELECT d.entity_id FROM blocks b JOIN documents d ON d.id = b.document_id WHERE b.id = ? AND d.kind IN ('entity', 'description')",
   );
   for (const id of blocks) {
     const e = q.get(id)?.entity_id;
@@ -70,7 +70,7 @@ export function entitiesOfBlocks(store: WikiStore, blocks: readonly number[]): S
 export function entitiesOfDocuments(store: WikiStore, documents: readonly number[]): Set<number> {
   const out = new Set<number>();
   const q = store.db.prepare<[number], { entity_id: number | null }>(
-    "SELECT entity_id FROM documents WHERE id = ? AND kind = 'entity'",
+    "SELECT entity_id FROM documents WHERE id = ? AND kind IN ('entity', 'description')",
   );
   for (const id of documents) {
     const e = q.get(id)?.entity_id;
@@ -97,7 +97,7 @@ export function checkCanonDocuments(
   const dateRe = proseDates(cal);
   const days = monthDays(cal);
   const docs = store.db.prepare<[number, number], { id: number; uid: string; name: string }>(
-    "SELECT id, uid, name FROM documents WHERE wiki_id = ? AND entity_id = ? AND kind = 'entity' AND deleted = 0 ORDER BY id",
+    "SELECT id, uid, name FROM documents WHERE wiki_id = ? AND entity_id = ? AND kind IN ('entity', 'description') AND deleted = 0 ORDER BY id",
   );
   const blocksOf = store.db.prepare<[number], { uid: string; content: string; text: string }>(
     'SELECT uid, content, text FROM blocks WHERE document_id = ? AND deleted = 0 ORDER BY position',
