@@ -17,6 +17,7 @@ import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadEffectiveConfiguration } from '../../src/config/effective.js';
 import { loadToolsConfig } from '../../src/config/tools.js';
+import { convertImage } from '../../src/images/convert.js';
 import { runMigrations } from '../../src/db/migrate.js';
 import { openDatabase } from '../../src/db/open.js';
 import { NOT_UNDER_SYSTEMD, RESTART_EXIT_CODE } from '../../src/admin/restart.js';
@@ -66,7 +67,7 @@ describe('the Settings page’s model, on the real bridge', () => {
       editedOn: 'projects',
       managedAt: { href: '/ui/projects' },
     });
-    expect(entry(v, 'IMAGE_STAGING_MAX_DAYS').projectSetting).toBe('imageStagingMaxDays');
+    // (IMAGE_STAGING_MAX_DAYS, which named this project setting, was retired in W7a.5, ADR 0145.)
     expect(v.pendingRestart).toBe(0);
   });
 
@@ -147,20 +148,28 @@ describe('the Settings page’s model, on the real bridge', () => {
 
   it('`now`: an image limit and a timeout change behaviour at once; reset puts them back', async () => {
     const images = s.runtime.images;
+    // W7a.5: the image service no longer converts; the wiki's image tools read these limits live (wiki-image.ts).
+    const live = () => ({
+      maxBytes: images.settings.upload.maxBytes,
+      maxPixels: images.settings.images.maxPixels,
+      maxFrames: images.settings.images.maxFrames,
+      timeoutMs: images.settings.images.convertTimeoutMs,
+    });
+    const convert = (bytes: Uint8Array) => convertImage(bytes, live());
     const big = await sharp({ create: { width: 50, height: 50, channels: 3, background: '#808080' } })
       .png()
       .toBuffer();
-    await expect(images.convert(big)).resolves.toBeTruthy();
-    await expect(images.convert(fixture('animated.gif'))).resolves.toBeTruthy();
+    await expect(convert(big)).resolves.toBeTruthy();
+    await expect(convert(fixture('animated.gif'))).resolves.toBeTruthy();
     expect((await put(s, 'IMAGE_MAX_PIXELS', { value: 2000 })).status).toBe(200);
     expect((await put(s, 'IMAGE_MAX_FRAMES', { value: 2 })).status).toBe(200);
     // No restart: the very next conversion uses the new limits.
-    await expect(images.convert(big)).rejects.toThrow(/at most 2,000 are accepted/);
-    await expect(images.convert(fixture('animated.gif'))).rejects.toThrow(/at most 2 are accepted/);
+    await expect(convert(big)).rejects.toThrow(/at most 2,000 are accepted/);
+    await expect(convert(fixture('animated.gif'))).rejects.toThrow(/at most 2 are accepted/);
     // A timeout: the conversion deadline each conversion is given, and the URL fetch deadline the tools read.
-    expect(images.limits().timeoutMs).toBe(60_000);
+    expect(live().timeoutMs).toBe(60_000);
     expect((await put(s, 'IMAGE_CONVERT_TIMEOUT_MS', { amount: 5, unit: 'seconds' })).status).toBe(200);
-    expect(images.limits().timeoutMs).toBe(5_000);
+    expect(live().timeoutMs).toBe(5_000);
     expect((await put(s, 'UPLOAD_FETCH_TIMEOUT_MS', { value: 3000 })).status).toBe(200);
     expect(images.settings.upload.fetchTimeoutMs).toBe(3000);
     // (The Staging page that read IMAGE_STAGING_REPORT_DAYS live went in W7a.2, ADR 0145.)
@@ -171,9 +180,9 @@ describe('the Settings page’s model, on the real bridge', () => {
       'UPLOAD_FETCH_TIMEOUT_MS',
     ])
       await reset(s, k);
-    await expect(images.convert(big)).resolves.toBeTruthy();
-    await expect(images.convert(fixture('animated.gif'))).resolves.toBeTruthy();
-    expect(images.limits().timeoutMs).toBe(60_000);
+    await expect(convert(big)).resolves.toBeTruthy();
+    await expect(convert(fixture('animated.gif'))).resolves.toBeTruthy();
+    expect(live().timeoutMs).toBe(60_000);
     const v = await config(s);
     expect(entry(v, 'IMAGE_MAX_FRAMES')).toMatchObject({ value: 200, source: 'environment', running: 200 });
   });
@@ -187,7 +196,7 @@ describe('the Settings page’s model, on the real bridge', () => {
       pendingRestart: true,
     });
     expect(s.runtime.images.settings.upload.maxBytes).toBe(before);
-    await put(s, 'POLICY_PROPOSAL_EXPIRY_DAYS', { value: 7 });
+    await put(s, 'BUDGET_SAMPLE_RETENTION_DAYS', { value: 21 });
     const v = await config(s);
     expect(v.pendingRestart).toBe(2);
     expect(
@@ -195,10 +204,10 @@ describe('the Settings page’s model, on the real bridge', () => {
         .filter((e: any) => e.pendingRestart)
         .map((e: any) => e.key)
         .sort(),
-    ).toEqual(['POLICY_PROPOSAL_EXPIRY_DAYS', 'UPLOAD_MAX_BYTES']);
+    ).toEqual(['BUDGET_SAMPLE_RETENTION_DAYS', 'UPLOAD_MAX_BYTES']);
     // Resetting to the value it started with: nothing pending.
     await reset(s, 'UPLOAD_MAX_BYTES');
-    await reset(s, 'POLICY_PROPOSAL_EXPIRY_DAYS');
+    await reset(s, 'BUDGET_SAMPLE_RETENTION_DAYS');
     expect((await config(s)).pendingRestart).toBe(0);
   });
 
@@ -289,9 +298,17 @@ describe('the six settings that existed before F8', () => {
   afterAll(async () => s?.close());
 
   it('keep their stored values, applied as before, and show them as dashboard values', async () => {
-    expect(s.runtime.config.mcp.exposePerOpTools).toBe(true);
-    expect(s.runtime.config.lk.allowMemberAdmin).toBe(true);
-    expect(s.runtime.config.journal).toEqual({ retentionDays: 12, maxBytes: 3 * 1024 ** 3 });
+    // W7a.5: three of the six went with the engine; their stored values stay, read by nothing.
+    const kept = s.db
+      .prepare(
+        "SELECT key FROM runtime_settings WHERE key IN ('dash.expose_per_op_tools', 'dash.allow_member_admin', 'dash.journal_retention') ORDER BY key",
+      )
+      .all();
+    expect(kept).toEqual([
+      { key: 'dash.allow_member_admin' },
+      { key: 'dash.expose_per_op_tools' },
+      { key: 'dash.journal_retention' },
+    ]);
     expect(s.runtime.config.lk.tierLimits['write-min']).toBe(100);
     expect(s.runtime.projects.clients()[0]!.client.governor.settings.reserveFloors).toMatchObject({
       P1: 0.2,
@@ -300,10 +317,6 @@ describe('the six settings that existed before F8', () => {
     });
     const v = await config(s);
     const want: Record<string, unknown> = {
-      MCP_EXPOSE_PER_OP_TOOLS: true,
-      LK_ALLOW_MEMBER_ADMIN: true,
-      JOURNAL_RETENTION_DAYS: 12,
-      JOURNAL_MAX_BYTES: 3 * 1024 ** 3,
       LK_TIER_LIMITS: { 'write-min': 100 },
       CONTACT_EMAIL: 'owner@example.test',
       RESERVE_FLOOR_INTERACTIVE: 0.2,
@@ -319,29 +332,19 @@ describe('the six settings that existed before F8', () => {
       });
     // The old route still reads them.
     const old = (await s.get('/api/admin/settings')).json.settings;
-    expect(old.exposePerOpTools).toMatchObject({ stored: true, running: true, pendingRestart: false });
+    expect(old.exposePerOpTools).toBeUndefined();
+    for (const k of [
+      'MCP_EXPOSE_PER_OP_TOOLS',
+      'LK_ALLOW_MEMBER_ADMIN',
+      'JOURNAL_RETENTION_DAYS',
+      'JOURNAL_MAX_BYTES',
+    ])
+      expect(entry(v, k), k).toBeUndefined();
     expect(old.contactEmail.stored).toBe('owner@example.test');
   });
 
   it('are edited through their own actions, under their own keys and audit lines', async () => {
-    const r = await put(s, 'MCP_EXPOSE_PER_OP_TOOLS', { value: false });
-    expect(r.json.entry).toMatchObject({ value: false, running: true, pendingRestart: true });
-    expect(
-      s.db.prepare("SELECT value FROM runtime_settings WHERE key = 'dash.expose_per_op_tools'").get(),
-    ).toEqual({
-      value: 'false',
-    });
-    expect(s.audit('settings.expose_per_op_tools')[0]).toBeTruthy();
-    await put(s, 'JOURNAL_RETENTION_DAYS', { value: 40 });
-    expect(
-      JSON.parse(
-        (
-          s.db.prepare("SELECT value FROM runtime_settings WHERE key = 'dash.journal_retention'").get() as {
-            value: string;
-          }
-        ).value,
-      ),
-    ).toEqual({ retentionDays: 40, maxBytes: 3 * 1024 ** 3 });
+    expect((await put(s, 'MCP_EXPOSE_PER_OP_TOOLS', { value: false })).status).toBe(404);
     // v3 F9 (ADR 0074): the bulk floor, in the Governor and budgets group: unset it follows the maintenance floor
     // (0.6 here, below its 70% default, so 70%); set, it applies at once and is stored with the others.
     const gov = () => s.runtime.projects.clients()[0]!.client.governor.settings.reserveFloors;
@@ -363,20 +366,6 @@ describe('the six settings that existed before F8', () => {
     // A reserve floor: applies at once (the governor), stored as the trio.
     await put(s, 'RESERVE_FLOOR_JOB', { amount: 40, unit: '%' });
     expect(s.runtime.projects.clients()[0]!.client.governor.settings.reserveFloors.P2).toBe(0.4);
-    // Read-only and writers: the engine's controls.
-    await put(s, 'WRITERS_MAX', { value: 3 });
-    expect(s.runtime.engine.queries.controls().writersMax).toBe(3);
-    expect(entry(await config(s), 'WRITERS_MAX')).toMatchObject({ value: 3, source: 'dashboard' });
-    await reset(s, 'WRITERS_MAX');
-    expect(entry(await config(s), 'WRITERS_MAX')).toMatchObject({
-      value: 2,
-      source: 'default',
-      dashboard: null,
-    });
-    await put(s, 'LK_READ_ONLY', { value: true });
-    expect(s.runtime.engine.queries.controls().readOnly).toBe(true);
-    await reset(s, 'LK_READ_ONLY');
-    expect(s.runtime.engine.queries.controls().readOnlyOverride).toBeNull();
     // Tier limits as JSON; the contact email; their resets clear the stored value.
     await put(s, 'LK_TIER_LIMITS', { value: '{"write-min":90}' });
     expect(entry(await config(s), 'LK_TIER_LIMITS')).toMatchObject({ dashboard: { 'write-min': 90 } });
@@ -408,7 +397,8 @@ describe('precedence where the configuration is loaded (server.ts)', () => {
     expect(loaded.bundle.toolsSettings.images.maxFrames).toBe(200); // environment
     expect(loaded.bundle.toolsSettings.images.maxPixels).toBe(100_000_000); // default
     row.run('dash.cfg.IMAGE_MAX_FRAMES', '120');
-    row.run('dash.cfg.POLICY_PROPOSAL_EXPIRY_DAYS', '3');
+    row.run('dash.cfg.UPLOAD_MAX_BYTES', '3000000');
+    row.run('dash.cfg.POLICY_PROPOSAL_EXPIRY_DAYS', '3'); // retired in W7a.5: kept, never applied
     row.run('dash.cfg.DB_PATH', JSON.stringify('/tmp/elsewhere.db')); // bootstrap: never applied
     row.run('dash.cfg.SESSION_SECRET', JSON.stringify('x'.repeat(40))); // secret: never applied
     row.run('dash.cfg.NOT_A_SETTING', '1');
@@ -416,12 +406,12 @@ describe('precedence where the configuration is loaded (server.ts)', () => {
     row.run('dash.cfg.AUTH_REFRESH_FAMILY_MAX_SECONDS', '7300');
     loaded = loadEffectiveConfiguration({ ...env, AUTH_REFRESH_TOKEN_TTL_SECONDS: '8000' }, db);
     expect(loaded.bundle.toolsSettings.images.maxFrames).toBe(120); // dashboard
-    expect(loaded.bundle.policySettings.proposalExpiryMs).toBe(3 * 86_400_000);
+    expect(loaded.bundle.toolsSettings.upload.maxBytes).toBe(3_000_000);
     expect(loaded.bundle.config.server.dbPath).toBe('./data/bridge.db');
     expect(loaded.bundle.config.auth.sessionSecret).toBe(env.SESSION_SECRET);
     expect(loaded.dropped).toEqual(['AUTH_REFRESH_FAMILY_MAX_SECONDS']);
     expect(loaded.bundle.authConfig.ttl.refreshFamilyMaxSeconds).toBe(90 * 86400);
-    expect([...loaded.applied].sort()).toEqual(['IMAGE_MAX_FRAMES', 'POLICY_PROPOSAL_EXPIRY_DAYS']);
+    expect([...loaded.applied].sort()).toEqual(['IMAGE_MAX_FRAMES', 'UPLOAD_MAX_BYTES']);
     db.close();
   });
 });

@@ -10,7 +10,6 @@ import { adminGuard, sessionTokenOf } from './guard.js';
 import { createHealthCheck } from './health.js';
 import { AdminHttpError, describeError } from './http.js';
 import { registerBudgets } from './routes/budgets.js';
-import { registerJobs } from './routes/jobs.js';
 import { registerMaintenance } from './routes/maintenance.js';
 import { registerOverview } from './routes/overview.js';
 import { registerPolicy } from './routes/policy.js';
@@ -30,18 +29,17 @@ import { CALLBACK_PATH, OffsiteError } from '../offsite/service.js';
 import type { RouteContext } from './routes/util.js';
 import { StreamHub } from './stream.js';
 import { registerPublicPages } from '../public/pages.js';
-import { frozenAdminWrite, frozenNotice, primarySinceOf } from '../wiki/freeze.js';
 import { registerUi } from './ui.js';
 import type { AdminDeps } from './types.js';
 
 export async function adminPlugin(app: FastifyInstance, deps: AdminDeps): Promise<void> {
-  const { engine, projects } = deps.runtime;
+  const { projects } = deps.runtime;
   const now = deps.now ?? Date.now;
   if (!app.hasDecorator('parseCookie')) await app.register(fastifyCookie);
 
-  const hub = new StreamHub(engine, projects, deps.settings, now);
+  const hub = new StreamHub(deps.runtime.policy.store, projects, deps.settings, now);
   const actions = createAdminActions(deps);
-  const health = createHealthCheck(engine, now);
+  const health = createHealthCheck((id) => projects.anyClient(id), now);
   const ctx: RouteContext = {
     deps,
     actions,
@@ -86,22 +84,7 @@ export async function adminPlugin(app: FastifyInstance, deps: AdminDeps): Promis
   await app.register(
     (api, _opts, done) => {
       api.addHook('onRequest', adminGuard(deps.services));
-      // W4b.2 (ADR 0121): in primary LegendKeeper is frozen: the dashboard's LegendKeeper-era actions are refused (the
-      // pages still read their history).
-      api.addHook('onRequest', async (req, reply) => {
-        if (deps.runtime.config.wiki.mode !== 'primary') return;
-        const path = req.url.split('?')[0]!.replace(/^\/api\/admin/, '');
-        if (!frozenAdminWrite(req.method, path)) return;
-        await reply
-          .code(409)
-          .type('application/json; charset=utf-8')
-          .send({
-            error: {
-              code: 'LK_FROZEN',
-              message: frozenNotice(primarySinceOf(deps.runtime.wiki?.wiki()?.db)),
-            },
-          });
-      });
+      // (W4b.2's refusal of the LegendKeeper-era actions in primary went in W7a.5, ADR 0145: none is left.)
       api.setErrorHandler((err, _req, reply) => {
         const { status, body } = describeError(err);
         if (status >= 500) api.log.error({ err }, 'admin request failed');
@@ -115,7 +98,6 @@ export async function adminPlugin(app: FastifyInstance, deps: AdminDeps): Promis
       );
 
       registerOverview(api, ctx);
-      registerJobs(api, ctx);
       registerBudgets(api, ctx);
       registerPolicy(api, ctx);
       registerSettings(api, ctx);

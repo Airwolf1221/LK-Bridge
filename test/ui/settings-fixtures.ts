@@ -134,28 +134,6 @@ export const configView = (over: Record<string, unknown> = {}) => ({
 });
 
 export const settingsView = () => ({
-  readOnly: { effective: true, override: null, environment: true, appliesAt: 'immediately' },
-  exposePerOpTools: {
-    running: false,
-    stored: null,
-    environment: false,
-    pendingRestart: false,
-    appliesAt: 'restart',
-  },
-  memberAdmin: {
-    running: false,
-    stored: null,
-    environment: false,
-    pendingRestart: false,
-    appliesAt: 'restart',
-  },
-  journalRetention: {
-    running: { retentionDays: 30, maxBytes: 2 * 1024 ** 3 },
-    stored: null,
-    environment: { retentionDays: 30, maxBytes: 2 * 1024 ** 3 },
-    pendingRestart: false,
-    appliesAt: 'restart',
-  },
   tierLimits: {
     running: { 'write-min': 120 },
     stored: null,
@@ -165,5 +143,5 @@ export const settingsView = () => ({
     appliesAt: 'restart',
   },
   contactEmail: { stored: null, appliesAt: 'immediately' },
-  writersMax: 2,
+  reserveFloors: { appliesAt: 'immediately' },
 });

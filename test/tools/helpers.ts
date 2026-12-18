@@ -124,7 +124,6 @@ export async function startStack(o: StackOptions = {}): Promise<Stack> {
     LK_API_KEY: API_KEY,
     LK_PROJECT_ID: PROJECT,
     LK_BASE_URL: lkUrl,
-    LK_READ_ONLY: 'false',
     WRITE_SPACING_MS: '0',
     WRITE_SPACING_STRETCHED_MS: '0',
     // v3 F9 (ADR 0074): the bulk passes (full snapshots, tree builds) at the pace P3 had before F9 (50% of each tier),
@@ -240,7 +239,7 @@ export async function startStack(o: StackOptions = {}): Promise<Stack> {
     },
     async close() {
       for (const c of clients) await c.close().catch(() => undefined);
-      await live.runtime.shutdown(500);
+      await live.runtime.shutdown();
       await live.app.close();
       live.db.close();
       await mock.stop();

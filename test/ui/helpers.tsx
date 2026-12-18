@@ -419,21 +419,6 @@ export const connections = [
 
 export const baseRoutes = (): Routes => ({
   'GET /projects': projectsJson(),
-  // The selected project's counts by state; `byProject` holds every project's pending count.
-  'GET /proposals/counts': (c: Call) => {
-    const name = projectOf(c) ?? 'baisheng';
-    return name === 'test'
-      ? {
-          project: { id: OTHER_PROJECT_ID, name },
-          counts: { pending: 5 },
-          byProject: { baisheng: 2, test: 5 },
-        }
-      : {
-          project: { id: PROJECT_ID, name },
-          counts: { pending: 2, conflicted: 1 },
-          byProject: { baisheng: 2, test: 5 },
-        };
-  },
   // v3 F3.4 (ADR 0055): the Review badge (direct writes not reviewed yet).
   'GET /review/counts': { unreviewed: 0, byProject: {} },
   // C1.2 (ADR 0100): the Settings badge (settings whose built-in defaults changed since the owner looked).

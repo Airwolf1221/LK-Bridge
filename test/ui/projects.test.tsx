@@ -13,9 +13,7 @@ import {
   PROJECT_ID,
   baseRoutes,
   budgetEvent,
-  controls,
   installApi,
-  job,
   openStream,
   otherProject,
   project,
@@ -24,7 +22,6 @@ import {
   renderApp,
   snapshot,
   useDom,
-  type Call,
 } from './helpers';
 
 useDom();
@@ -55,11 +52,7 @@ function overview(over: Record<string, unknown> = {}) {
       plan: 'ok',
       note: null,
     },
-    controls: controls(),
-    activeJobs: { total: 0, running: 0, queued: 0, waiting: 0, paused: 0, uncertain: 0 },
-    errorsLastHour: { count: 0, capped: false },
-    pendingProposals: 2,
-    writes: { state: 'running', perMinute: 12 },
+    writes: { perMinute: 12 },
     budget: {
       queues: snap.queues,
       gauges: ['write-min', 'key-min', 'key-hour', 'project-hour'].map(
@@ -70,57 +63,48 @@ function overview(over: Record<string, unknown> = {}) {
   };
 }
 
-/** Each project has its own jobs: the handler answers by the `project` parameter. */
-const jobsByProject = (c: Call) => ({
-  jobs:
-    projectOf(c) === 'test'
-      ? [job({ id: 'job_t', projectId: OTHER_PROJECT_ID, title: 'Sandbox clean-up' })]
-      : [job()],
-  hasMore: false,
-});
-
 describe('the project switcher', () => {
-  it('starts on the default project, scopes the Jobs requests to it, and re-fetches when another is chosen', async () => {
-    const api = installApi({ ...baseRoutes(), 'GET /jobs': jobsByProject });
+  // W7a.5 (ADR 0145): the Jobs, Errors, Journal, Writers and Proposals pages went with the engine; the Overview is the
+  // project-scoped page these use.
+  it('starts on the default project, scopes the Overview’s requests to it, and re-fetches when another is chosen', async () => {
+    const api = installApi({ ...baseRoutes(), 'GET /overview': overview() });
     const user = userEvent.setup();
-    renderApp('/ui/jobs');
-    await screen.findByRole('row', { name: /Rewrite the Kingdom page/ });
+    renderApp('/ui');
     const select = await switcher();
+    await waitFor(() => expect(api.find('GET', '/overview').length).toBeGreaterThan(0));
     expect(select).toHaveValue('baisheng');
     expect(within(select).getByRole('option', { name: 'baisheng (default)' })).toBeInTheDocument();
     expect(within(select).getByRole('option', { name: 'test' })).toBeInTheDocument();
-    expect(screen.getByTestId('page-project')).toHaveTextContent('Project: baisheng');
-    // Every request for jobs names the project; none went out before the project was known.
-    expect(api.find('GET', '/jobs').length).toBeGreaterThan(0);
-    expect(api.find('GET', '/jobs').map(projectOf)).toEqual(api.find('GET', '/jobs').map(() => 'baisheng'));
+    // Every request for the overview names the project.
+    expect(api.find('GET', '/overview').map(projectOf)).toEqual(
+      api.find('GET', '/overview').map(() => 'baisheng'),
+    );
 
-    const before = api.find('GET', '/jobs').length;
+    const before = api.find('GET', '/overview').length;
     await user.selectOptions(select, 'test');
-    expect(await screen.findByRole('row', { name: /Sandbox clean-up/ })).toBeInTheDocument();
-    expect(screen.queryByRole('row', { name: /Rewrite the Kingdom page/ })).toBeNull();
-    expect(api.find('GET', '/jobs').length).toBeGreaterThan(before);
-    expect(projectOf(api.find('GET', '/jobs').at(-1)!)).toBe('test');
-    expect(screen.getByTestId('page-project')).toHaveTextContent('Project: test');
+    await waitFor(() => expect(api.find('GET', '/overview').length).toBeGreaterThan(before));
+    expect(projectOf(api.find('GET', '/overview').at(-1)!)).toBe('test');
     expect(window.localStorage.getItem('lkb-project')).toBe('test'); // remembered in this browser
   });
 
   it('uses the project remembered in this browser', async () => {
     window.localStorage.setItem('lkb-project', 'test');
-    const api = installApi({ ...baseRoutes(), 'GET /errors': { groups: [] } });
-    renderApp('/ui/errors');
-    expect(await screen.findByText('No open errors. Good.')).toBeInTheDocument();
+    const api = installApi({ ...baseRoutes(), 'GET /overview': overview() });
+    renderApp('/ui');
     expect(await switcher()).toHaveValue('test');
-    expect(api.find('GET', '/errors').map(projectOf)).toEqual(api.find('GET', '/errors').map(() => 'test'));
-    expect(screen.getByTestId('page-project')).toHaveTextContent('Project: test');
+    await waitFor(() => expect(api.find('GET', '/overview').length).toBeGreaterThan(0));
+    expect(api.find('GET', '/overview').map(projectOf)).toEqual(
+      api.find('GET', '/overview').map(() => 'test'),
+    );
   });
 
   it('falls back to the default project when the remembered one is no longer known', async () => {
     window.localStorage.setItem('lkb-project', 'retired');
-    const api = installApi({ ...baseRoutes(), 'GET /errors': { groups: [] } });
-    renderApp('/ui/errors');
-    await screen.findByText('No open errors. Good.');
+    const api = installApi({ ...baseRoutes(), 'GET /overview': overview() });
+    renderApp('/ui');
     expect(await switcher()).toHaveValue('baisheng');
-    expect(projectOf(api.find('GET', '/errors').at(-1)!)).toBe('baisheng');
+    await waitFor(() => expect(api.find('GET', '/overview').length).toBeGreaterThan(0));
+    expect(projectOf(api.find('GET', '/overview').at(-1)!)).toBe('baisheng');
   });
 
   it('cannot choose a project whose key has not proved its id yet, and says when the chosen one is stopped', async () => {
@@ -139,79 +123,15 @@ describe('the project switcher', () => {
           keyValid: null,
         }),
       ]),
-      'GET /errors': { groups: [] },
+      'GET /overview': overview(),
     });
-    renderApp('/ui/errors');
+    renderApp('/ui');
     const select = await switcher();
     expect(within(select).getByRole('option', { name: /^arkona/ })).toBeDisabled();
     expect(within(select).getByRole('option', { name: 'test · stopped' })).toBeEnabled();
     expect(
       await screen.findByText('This project is stopped: LegendKeeper refused the key (401).'),
     ).toBeInTheDocument();
-  });
-
-  const writersJson = {
-    writers: { max: 2, busy: 0, slots: [], waiting: [] },
-    locks: [],
-    controls: controls(),
-    jobs: {},
-    writesPerMinute: 0,
-    writeMinuteLimit: 120,
-    writeSpacingMs: 500,
-  };
-
-  it.each([
-    ['/ui/errors', 'GET /errors', { groups: [] }],
-    ['/ui/journal', 'GET /journal', { entries: [], hasMore: false, nextBefore: null }],
-    ['/ui/proposals', 'GET /proposals', { proposals: [], hasMore: false }],
-    ['/ui', 'GET /overview', overview()],
-    ['/ui/writers', 'GET /writers', writersJson],
-  ] as const)('scopes %s to the chosen project', async (path, route, body) => {
-    window.localStorage.setItem('lkb-project', 'test');
-    const api = installApi({ ...baseRoutes(), [route]: body });
-    renderApp(path);
-    const routePath = route.slice('GET '.length);
-    await waitFor(() => expect(api.find('GET', routePath).length).toBeGreaterThan(0));
-    expect(api.find('GET', routePath).map(projectOf)).toEqual(api.find('GET', routePath).map(() => 'test'));
-  });
-
-  it('ignores live job events from another project', async () => {
-    const api = installApi({ ...baseRoutes(), 'GET /jobs': { jobs: [], hasMore: false } });
-    renderApp('/ui/jobs');
-    await screen.findByText('Nothing is running or waiting.');
-    const stream = await openStream();
-    await waitFor(() => expect(api.find('GET', '/jobs').length).toBeGreaterThanOrEqual(2));
-    act(() =>
-      stream.emit('job', {
-        type: 'created',
-        job: job({ id: 'elsewhere', projectId: OTHER_PROJECT_ID, title: 'In the sandbox' }),
-      }),
-    );
-    act(() =>
-      stream.emit('job', {
-        type: 'created',
-        job: job({ id: 'here', projectId: PROJECT_ID, title: 'In Baisheng' }),
-      }),
-    );
-    expect(await screen.findByRole('row', { name: /In Baisheng/ })).toBeInTheDocument();
-    expect(screen.queryByRole('row', { name: /In the sandbox/ })).toBeNull();
-  });
-
-  it('counts the chosen project’s pending proposals on the badge, and names the other projects’ pending ones', async () => {
-    installApi({ ...baseRoutes(), 'GET /overview': overview() });
-    const user = userEvent.setup();
-    renderApp('/ui');
-    await screen.findByRole('heading', { level: 1, name: 'Overview' });
-    await waitFor(() =>
-      // W4f (ADR 0135): Proposals are in the LegendKeeper group, closed here.
-      expect(within(nav()).getByRole('link', { name: /^Proposals/, hidden: true })).toHaveTextContent('2'),
-    );
-    expect(screen.getByTestId('pending-elsewhere')).toHaveTextContent('test 5');
-    await user.selectOptions(await switcher(), 'test');
-    await waitFor(() =>
-      expect(within(nav()).getByRole('link', { name: /^Proposals/, hidden: true })).toHaveTextContent('5'),
-    );
-    expect(screen.getByTestId('pending-elsewhere')).toHaveTextContent('baisheng 2');
   });
 });
 
@@ -475,110 +395,10 @@ describe('Overview, every project’s status', () => {
     expect(within(panel).getByRole('link', { name: 'Projects' })).toHaveAttribute('href', '/ui/projects');
   });
 
-  it('says when the project has no budget, and when its own read-only flag is on', async () => {
-    installApi({
-      ...baseRoutes(),
-      'GET /overview': overview({
-        budget: null,
-        controls: controls({
-          readOnly: true,
-          project: { id: PROJECT_ID, name: 'baisheng', readOnly: true, available: true },
-        }),
-      }),
-    });
+  it('says when the project has no budget', async () => {
+    installApi({ ...baseRoutes(), 'GET /overview': overview({ budget: null }) });
     renderApp('/ui');
     await screen.findByRole('heading', { level: 1, name: 'Overview' });
     expect(screen.getByRole('region', { name: 'Request budget' })).toHaveTextContent(/No budget to show/);
-    const writing = screen.getByRole('region', { name: 'Writing' });
-    expect(within(writing).getByText('on: nothing is written')).toBeInTheDocument();
-    expect(writing).toHaveTextContent('This project’s own read-only flag is on');
-  });
-});
-
-describe('Concurrent Writers, shared by every project', () => {
-  it('names each busy slot’s and lock’s project, and links to a job in its own project', async () => {
-    const api = installApi({
-      ...baseRoutes(),
-      'GET /writers': {
-        project: { id: PROJECT_ID, name: 'baisheng' },
-        writers: {
-          max: 2,
-          busy: 1,
-          slots: [
-            {
-              slot: 1,
-              state: 'busy',
-              projectId: OTHER_PROJECT_ID,
-              jobId: 'job_t',
-              stepNo: 2,
-              opId: 'replaceDocumentBlocks',
-              profile: 'Claude Code',
-              documentId: 'doc_9',
-              since: Date.now() - 1000,
-            },
-            { slot: 2, state: 'idle' },
-          ],
-          waiting: [{ projectId: PROJECT_ID, jobId: 'job_1', stepNo: 1, opId: 'updateResource' }],
-        },
-        locks: [
-          {
-            key: `${OTHER_PROJECT_ID}:doc:doc_9`,
-            holder: { jobId: 'job_t', stepNo: 2, since: Date.now() - 1000 },
-            waiting: [],
-          },
-        ],
-        controls: controls(),
-        jobs: {
-          job_t: {
-            title: 'Sandbox clean-up',
-            status: 'running',
-            profile: 'Claude Code',
-            principalId: 'p',
-            project: 'test',
-          },
-          job_1: {
-            title: 'Rewrite the Kingdom page',
-            status: 'queued',
-            profile: 'Claude',
-            principalId: 'q',
-            project: 'baisheng',
-          },
-        },
-        writesPerMinute: 4,
-        writeMinuteLimit: 120,
-        writeSpacingMs: 500,
-      },
-    });
-    renderApp('/ui/writers');
-    await screen.findByRole('heading', { level: 1, name: 'Concurrent Writers' });
-    expect(projectOf(api.find('GET', '/writers')[0]!)).toBe('baisheng'); // the budget figures' project
-    const slot = document.querySelector<HTMLElement>('[data-slot="1"]')!;
-    expect(slot).toHaveTextContent('Projecttest');
-    expect(within(slot).getByRole('link', { name: 'Sandbox clean-up' })).toHaveAttribute(
-      'href',
-      '/ui/jobs/job_t?project=test',
-    );
-    expect(screen.getByText(/project baisheng/)).toBeInTheDocument(); // the step waiting for a slot
-    const lockRow = within(screen.getByRole('region', { name: /Held locks/ })).getByRole('row', {
-      name: /doc:doc_9/,
-    });
-    expect(lockRow).toHaveTextContent('test');
-  });
-
-  it('opens a job of another project in that project', async () => {
-    const api = installApi({
-      ...baseRoutes(),
-      'GET /jobs/job_t': {
-        job: {
-          ...job({ id: 'job_t', projectId: OTHER_PROJECT_ID, title: 'Sandbox clean-up' }),
-          steps: [],
-          artifacts: [],
-        },
-      },
-    });
-    renderApp('/ui/jobs/job_t?project=test');
-    expect(await screen.findByRole('heading', { level: 1, name: 'Sandbox clean-up' })).toBeInTheDocument();
-    expect(projectOf(api.find('GET', '/jobs/job_t')[0]!)).toBe('test');
-    expect(screen.getByTestId('page-project')).toHaveTextContent('Project: test');
   });
 });

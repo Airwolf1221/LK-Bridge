@@ -4,17 +4,12 @@
  *
  * - **No backlog.** A job's next run is always computed from "now", never from the slot it missed. After a restart a
  *   job that is overdue runs once (trigger `catch-up`), however many slots passed.
- * - **P3, system principal.** Whatever LegendKeeper work a job does goes through `engine.run` at priority P3 with the
- *   `system` principal and an origin naming the job, so the governor's P3 floor applies. A job that calls LegendKeeper
- *   also waits while P1 or P2 work is queued (the governor already puts P3 behind them; this keeps even the bookkeeping
- *   read-ahead quiet).
- * - **Skips are recorded.** A job that writes to LegendKeeper is skipped, with the reason, under read-only mode or a
- *   writes pause (or while draining); the run history shows it.
- * - **Every run is a P3 job on the Jobs page** when its record policy says so (see `MaintenanceJobDef.record`).
+ * - **Gives way.** A job marked `usesLk` waits while P1 or P2 work is queued at the governor.
+ * - **W7a.5 (ADR 0145).** The job engine is gone: no job calls LegendKeeper through it, the writes controls (read-only,
+ *   pause, drain) no longer exist to skip under, and a run is recorded in the run history only.
  */
 import { loggedTask } from './task-log.js';
 import type { Db } from '../db/open.js';
-import { SYSTEM_PRINCIPAL, type JobEngine, type JobOrigin, type OpParams } from '../jobs/index.js';
 import type { Clock } from '../lk/index.js';
 import type { ProjectsRuntime } from '../projects/registry.js';
 import type { TimerHandle } from '../lk/governor/clock.js';
@@ -55,7 +50,6 @@ export class MaintenanceError extends Error {
 
 export interface SchedulerOptions {
   readonly db: Db;
-  readonly engine: JobEngine;
   /** Every project's governor (P1/P2 queues) and which projects are served (per-project jobs run once for each). */
   readonly projects: ProjectsRuntime;
   readonly clock: Clock;
@@ -479,30 +473,6 @@ export class MaintenanceScheduler {
     }
   }
 
-  private origin(def: MaintenanceJobDef): JobOrigin {
-    return {
-      kind: 'maintenance',
-      client: 'maintenance',
-      tool: def.id,
-      detail: def.name,
-      principal: SYSTEM_PRINCIPAL,
-    };
-  }
-
-  /** Why a job that writes (or calls LegendKeeper) must not run now in `projectId` (or bridge-wide), or null. */
-  private blockedReason(def: MaintenanceJobDef, projectId: string | null): string | null {
-    if (!def.writes && !def.usesLk) return null;
-    const c = this.o.engine.queries.controls(projectId ?? undefined);
-    if (def.writes) {
-      if (c.readOnly) {
-        return c.project?.readOnly ? 'Skipped: the project is read-only.' : 'Skipped: read-only mode is on.';
-      }
-      if (c.writesPaused) return 'Skipped: writes are paused.';
-    }
-    if (c.draining) return 'Skipped: the bridge is draining.';
-    return null;
-  }
-
   /** P3 yields to P1 and P2 work: of its own project, or (bridge-wide) of any project. */
   private busy(def: MaintenanceJobDef, projectId: string | null): boolean {
     if (!def.usesLk) return false;
@@ -568,16 +538,11 @@ export class MaintenanceScheduler {
     const started = clock.now();
     const projectId = project?.id ?? null;
 
-    const blocked = this.blockedReason(def, projectId);
-    if (blocked) {
-      return this.finish(def, trig, started, 'skipped', blocked, null, projectId, reschedule);
-    }
     this.running.add(id);
     this.runningTarget.set(id, projectId);
     this.store.update(id, { runningSince: started }, started);
     let outcome: RunOutcome = 'succeeded';
     let detail: string;
-    let changed = false;
     try {
       const ctx: MaintenanceContext = {
         jobId: id,
@@ -585,19 +550,6 @@ export class MaintenanceScheduler {
         now: started,
         db: this.o.db,
         project,
-        run: (op: string, params: OpParams = {}) => {
-          if (project === null) {
-            return Promise.reject(
-              new Error(`${def.name} is bridge-wide (scope "bridge") and cannot call LegendKeeper`),
-            );
-          }
-          return this.o.engine.run(op, params, {
-            project: project.id,
-            origin: this.origin(def),
-            priority: 'P3',
-            title: `Maintenance: ${def.name}`,
-          });
-        },
       };
       // CR-2026-11-R3 (R3-65): every run's start and finish in the log, with the memory; a job that runs more often than
       // once a minute (the budget sampler) only when memory moved or it failed.
@@ -611,7 +563,6 @@ export class MaintenanceScheduler {
         { quiet: sched.kind === 'interval' && sched.everySeconds < 60 },
       );
       detail = result.summary;
-      changed = result.changed === true;
       if (result.skipped === true) outcome = 'skipped';
     } catch (e) {
       outcome = 'failed';
@@ -621,32 +572,7 @@ export class MaintenanceScheduler {
       this.runningTarget.delete(id);
     }
 
-    let engineJobId: string | null = null;
-    // v2 A1: a per-project run is recorded as a job of its project. A bridge-wide run belongs to no project's job list:
-    // its record is the run history on the Maintenance page.
-    if (
-      project !== null &&
-      outcome !== 'skipped' &&
-      (def.record === 'always' || outcome === 'failed' || changed)
-    ) {
-      try {
-        engineJobId = this.o.engine.recordResult({
-          project: project.id,
-          opId: `maintenance:${id}`,
-          params: {},
-          value: { job: id, outcome, summary: detail, trigger: trig },
-          origin: this.origin(def),
-          title: `Maintenance: ${def.name}`,
-          priority: 'P3',
-          ...(outcome === 'failed'
-            ? { failure: { code: 'MAINTENANCE_FAILED', message: detail ?? 'failed' } }
-            : {}),
-        }).jobId;
-      } catch (e) {
-        this.o.log?.warn({ err: e, job: id }, 'could not record a maintenance run as a job');
-      }
-    }
-    return this.finish(def, trig, started, outcome, detail, engineJobId, projectId, reschedule);
+    return this.finish(def, trig, started, outcome, detail, null, projectId, reschedule);
   }
 
   /** Records the run and schedules the next one from now (never from a missed slot). */

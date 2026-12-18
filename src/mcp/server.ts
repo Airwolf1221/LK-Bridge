@@ -3,7 +3,7 @@ import { McpServer, type CallToolResult, type McpServerFactory } from '@modelcon
 import type { FastifyBaseLogger } from 'fastify';
 import * as z from 'zod';
 import type { CallerIdentity } from '../auth/bearer.js';
-import type { Principal } from '../jobs/types.js';
+import type { Principal } from '../policy/principal.js';
 import {
   stampResult,
   toolsVersionOf,

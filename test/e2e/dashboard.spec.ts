@@ -1,7 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
 const PORT = Number(process.env.E2E_PORT ?? 8799);
-const CONTROL = `http://127.0.0.1:${PORT + 1}`;
 const PASSWORD = 'e2e-password-not-a-secret';
 
 /** Records anything the browser's Content-Security-Policy refuses, and any uncaught page error. */
@@ -71,13 +70,8 @@ test('signs in, comes back to where it was going, and every page renders under t
 
   for (const [name, heading] of [
     ['Overview', 'Overview'],
-    ['Jobs', 'Jobs'],
-    ['Errors', 'Errors'],
     ['Audit log', 'Audit log'],
-    ['Concurrent Writers', 'Concurrent Writers'],
-    ['Proposals', 'Proposals'],
     ['Clients & Access', 'Clients & Access'],
-    ['Journal', 'Journal'],
     ['Settings', 'Settings'],
     ['Maintenance Jobs', 'Maintenance Jobs'],
     ['Projects', 'Projects'],
@@ -124,60 +118,11 @@ test('OPS2: the Account page asks for the password again, then draws the authent
   expect(problems.filter((p) => !expected(p))).toEqual([]);
 });
 
-test('a job runs while the Jobs, Budgets and Writers pages update live', async ({ page, request }) => {
+test('a token is shown once, after the step-up', async ({ page }) => {
   const problems = watch(page);
-  await signIn(page, '/ui/jobs');
-  await expect(page.getByRole('heading', { name: 'Jobs' })).toBeVisible();
-
-  const started = await request.get(`${CONTROL}/job?steps=5&title=Live%20E2E%20job`);
-  const { jobId } = (await started.json()) as { jobId: string };
-  expect(jobId).toBeTruthy();
-
-  // Jobs: the row appears by itself and its progress moves.
-  const row = page.locator(`tr[data-job="${jobId}"]`);
-  await expect(row).toBeVisible();
-  await expect(row).toContainText('Live E2E job');
-  await expect(row.getByText(/[1-4] \/ 5 steps/)).toBeVisible({ timeout: 15_000 });
-
-  // Writers: a slot is busy with the job while it runs.
-  await goTo(page, 'Concurrent Writers', true);
-  await expect(page.locator('[data-slot][data-state="busy"]')).toBeVisible({ timeout: 10_000 });
-  await expect(page.locator('[data-slot][data-state="busy"]')).toContainText('replaceDocumentBlocks');
-  await expect(page.getByTestId('writes-per-minute')).not.toHaveText('0', { timeout: 10_000 });
-
-  // WRITERS_MAX changes without a restart (a setting: ADR 0081, no step-up).
-  await page.getByLabel('Writer slots').selectOption('3');
-  await page.getByRole('button', { name: 'Apply' }).click();
-  await expect(page.getByRole('dialog', { name: 'Confirm it’s you' })).toHaveCount(0);
-  await expect(page.locator('[data-slot]')).toHaveCount(3);
-
-  // Budgets: the writes gauge has moved.
-  await goTo(page, 'Request Budgets', true);
-  const gauge = page.locator('[data-tier="write-min"] .gauge-figure');
-  await expect(gauge).not.toContainText(/^0 \//, { timeout: 10_000 });
-
-  // The job finishes; it moves to history.
-  await goTo(page, 'Jobs', true);
-  await page.getByRole('button', { name: 'History' }).click();
-  await expect(page.locator(`tr[data-job="${jobId}"]`)).toContainText('Succeeded', { timeout: 30_000 });
-  expect(problems).toEqual([]); // no 403: nothing asked for the step-up
-});
-
-test('reviews a proposal as a readable diff and approves it; a token is shown once', async ({
-  page,
-  request,
-}) => {
-  const problems = watch(page);
-  const { proposalId } = (await (
-    await request.get(`${CONTROL}/proposal?text=A%20brand%20new%20opening`)
-  ).json()) as { proposalId: string };
-  await signIn(page, '/ui/proposals');
-  const row = page.locator(`tr[data-proposal="${proposalId}"]`);
-  await expect(row).toContainText('Scribe');
-
-  // A token is a credential: it asks for the step-up (ADR 0081). Approving the proposal below (an lk_api_write document
-  // replace that drops the page's block) never does, whatever it holds (ADR 0081).
-  await goTo(page, 'Clients & Access', true);
+  // A token is a credential: it asks for the step-up (ADR 0081). (W7a.5, ADR 0145: the proposal this once approved went
+  // with the job engine.)
+  await signIn(page, '/ui/clients');
   await page.getByLabel('Name', { exact: true }).fill('Playwright laptop');
   await page.getByRole('button', { name: 'Create token' }).click();
   await stepUp(page); // ADR 0081: a token is a key
@@ -188,17 +133,6 @@ test('reviews a proposal as a readable diff and approves it; a token is shown on
   await page.reload();
   expect(await page.content()).not.toContain(token);
 
-  await goTo(page, /^Proposals/);
-  await row.getByRole('button', { name: 'Review' }).click();
-  const diff = page.getByRole('group', { name: /Changes to/ });
-  await expect(diff.locator('[data-kind="add"]').first()).toContainText('A brand new opening');
-  await expect(diff.locator('[data-kind="del"]').first()).toBeVisible();
-  await page.getByRole('button', { name: 'Approve', exact: true }).click();
-  await page.getByRole('alertdialog').getByRole('button', { name: 'Approve' }).click();
-  await page.getByRole('button', { name: 'History' }).click();
-  await expect(page.locator(`tr[data-proposal="${proposalId}"]`)).toContainText(/Execut/, {
-    timeout: 15_000,
-  });
   const expected = stepUpRefusal('POST', /\/api\/admin\/clients\/pats/);
   expect(problems.filter((p) => /HTTP 403/.test(p))).toHaveLength(1);
   expect(problems.filter((p) => !expected(p))).toEqual([]);
@@ -226,8 +160,8 @@ test('ADR 0062: a link from another site opens the dashboard signed in (the Stri
   page,
 }) => {
   const problems = watch(page);
-  await signIn(page, '/ui/jobs');
-  await expect(page.getByRole('heading', { name: 'Jobs' })).toBeVisible();
+  await signIn(page, '/ui/maintenance');
+  await expect(page.getByRole('heading', { name: 'Maintenance Jobs' })).toBeVisible();
   const cookie = (await page.context().cookies()).find((c) => /lkb_session$/.test(c.name));
   expect(cookie?.sameSite).toBe('Strict');
   expect(cookie?.httpOnly).toBe(true);
@@ -253,43 +187,6 @@ test('ADR 0062: a link from another site opens the dashboard signed in (the Stri
   expect(arrivals).toHaveLength(2);
   expect(problems).toEqual([]);
 });
-
-test('v3 F5a: the Proposals page filters, selects and rejects in bulk with one confirmation (no step-up)', async ({
-  page,
-  request,
-}) => {
-  const problems = watch(page);
-  const ids: string[] = [];
-  for (const text of ['Bulk one', 'Bulk two'])
-    ids.push(
-      (
-        (await (await request.get(`${CONTROL}/proposal?text=${encodeURIComponent(text)}`)).json()) as {
-          proposalId: string;
-        }
-      ).proposalId,
-    );
-  await signIn(page, '/ui/proposals');
-  const filters = page.getByRole('search', { name: 'Filter proposals' });
-  await expect(filters).toBeVisible();
-  await filters.getByLabel('Age').selectOption('');
-  for (const id of ids) await expect(page.locator(`tr[data-proposal="${id}"]`)).toBeVisible();
-  // Keyboard: tick each with the space bar.
-  for (const id of ids) {
-    await page.locator(`tr[data-proposal="${id}"]`).getByRole('checkbox').focus();
-    await page.keyboard.press('Space');
-  }
-  const bar = page.getByRole('group', { name: 'Bulk actions' });
-  await expect(bar).toContainText('2 selected');
-  await bar.getByRole('button', { name: 'Reject selected' }).click();
-  await page.getByRole('alertdialog').getByRole('button', { name: 'Reject all' }).click();
-  await expect(page.getByRole('region', { name: 'Bulk results' })).toContainText('Rejected');
-  for (const id of ids) await expect(page.locator(`tr[data-proposal="${id}"]`)).toHaveCount(0);
-  // Rejecting is a brake: no step-up was asked.
-  expect(problems.filter((p) => /HTTP 403/.test(p))).toEqual([]);
-  expect(problems).toEqual([]);
-});
-
-// ============================================================================================ v3 F5b (ADR 0068)
 
 test('v3 F8: every setting by group; an edit and a reset (no step-up); search; a bootstrap setting read-only', async ({
   page,

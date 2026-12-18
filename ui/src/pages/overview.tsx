@@ -178,7 +178,7 @@ function WikiCard({ wiki }: { wiki: NonNullable<Overview['wiki']> }) {
 export function OverviewPage() {
   const { selected } = useProject();
   const o = useScopedApi<Overview>('/overview');
-  useProjectReloadOn(['job', 'controls', 'error', 'proposal', 'project', 'wiki'], o.reload, 600);
+  useProjectReloadOn(['project', 'wiki'], o.reload, 600);
   const live = useLiveBudget();
   const now = useNow();
 
@@ -191,7 +191,6 @@ export function OverviewPage() {
   const waits = live?.snapshot.waits ?? budget?.waits;
   const perMinute = live?.writesPerMinute ?? d.writes.perMinute;
   const h = d.health;
-  const own = d.controls.project;
 
   return (
     <>
@@ -242,88 +241,13 @@ export function OverviewPage() {
           <h2 id="mode-h">Writing</h2>
           <div className="stack">
             <div className="row">
-              <span>Read-only mode</span>
-              {d.controls.readOnly ? (
-                <Badge tone="warn">on: nothing is written</Badge>
-              ) : (
-                <Badge tone="ok">off</Badge>
-              )}
-            </div>
-            {own?.readOnly && (
-              <p className="muted small-text">
-                This project’s own read-only flag is on (<Link to="/projects">Projects</Link>).
-              </p>
-            )}
-            {own && !own.available && (
-              <p className="note note-warn small-text">
-                This project is not served now: nothing is sent to it.
-              </p>
-            )}
-            <div className="row">
-              <span>Writes</span>
-              {d.writes.state === 'running' && <Badge tone="ok">running</Badge>}
-              {d.writes.state === 'paused' && <Badge tone="warn">paused</Badge>}
-              {d.writes.state === 'draining' && <Badge tone="warn">draining</Badge>}
-            </div>
-            <div className="row">
               <span>Writes in the last minute</span>
               <strong>{fmtInt(perMinute)}</strong>
             </div>
             <p className="small-text">
-              <Link to="/writers">Concurrent writers</Link> · <Link to="/settings">Settings</Link>
+              <Link to="/budgets">Request budgets</Link> · <Link to="/settings">Settings</Link>
             </p>
           </div>
-        </section>
-
-        <section className="card" aria-labelledby="counts-h">
-          <h2 id="counts-h">Activity</h2>
-          <div className="row row-between">
-            <div className="stat">
-              <span className="stat-value">{d.activeJobs.total}</span>
-              <span className="stat-label">
-                <Link to="/jobs">active jobs</Link>
-              </span>
-            </div>
-            <div className="stat">
-              <span className="stat-value">
-                {d.errorsLastHour.count}
-                {d.errorsLastHour.capped ? '+' : ''}
-              </span>
-              <span className="stat-label">
-                <Link to="/errors">errors in the last hour</Link>
-              </span>
-            </div>
-            {/* v3 F5a (ADR 0067, H10): shown only when there is one (an unknown outcome is rare). */}
-            {d.unknownWrites && d.unknownWrites.pending + d.unknownWrites.unresolved > 0 && (
-              <div className="stat">
-                <span className="stat-value">{d.unknownWrites.pending + d.unknownWrites.unresolved}</span>
-                <span className="stat-label">
-                  <Link to="/journal?outcome=unknown">
-                    writes with an unknown outcome
-                    {d.unknownWrites.unresolved > 0
-                      ? ` (${d.unknownWrites.unresolved} for you to check)`
-                      : ''}
-                  </Link>
-                </span>
-              </div>
-            )}
-            <div className="stat">
-              <span className="stat-value">{d.pendingProposals}</span>
-              <span className="stat-label">
-                <Link to="/proposals">pending proposals</Link>
-              </span>
-            </div>
-          </div>
-          <p className="muted small-text">
-            {d.activeJobs.running} running · {d.activeJobs.queued} queued · {d.activeJobs.waiting} waiting ·{' '}
-            {d.activeJobs.paused} paused
-            {d.activeJobs.uncertain > 0 && (
-              <>
-                {' '}
-                · <Badge tone="bad">{d.activeJobs.uncertain} uncertain</Badge>
-              </>
-            )}
-          </p>
         </section>
       </div>
 

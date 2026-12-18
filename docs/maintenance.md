@@ -5,6 +5,14 @@ A registry of scheduled housekeeping jobs, a scheduler that keeps its state in S
 `ui/src/pages/maintenance.tsx`, migration `src/db/migrations/0400_maintenance_mappings.sql`. Tests: `test/maintenance/`,
 `test/ui/maintenance.test.tsx`. Interpretation choices are in [ADR 0016](adr/0016-maintenance-and-mappings-choices.md).
 
+> **W7a (ADR 0145, 18 December 2026).** Four jobs remain: `budget-sampler`, `connection-removal`, `sqlite-optimise` and
+> `database-prune`, whose prune is now the budget samples alone (then the vacuum and the measurement). Every other job
+> below went with the LegendKeeper-era code it ran ([ADR 0145](adr/0145-w7a-retiring-the-legendkeeper-era-code.md)):
+> the tree, asset, link, chronology, audit, snapshot, block-id and automation jobs in W7a.2 to W7a.4; `journal-prune`,
+> `proposal-expiry`, `proposal-prune`, `snapshot-prune` and `snapshot-verify` with the job engine, the proposals and the
+> snapshot writer in W7a.5. Their run records stay in the database; their settings are retired and warn. The sections
+> below describe them as they were.
+
 ## Sandbox projects (P1)
 
 A project marked as a sandbox (the test world) is kept in the background ([ADR 0095](adr/0095-p1-test-world-background-sandbox.md)):

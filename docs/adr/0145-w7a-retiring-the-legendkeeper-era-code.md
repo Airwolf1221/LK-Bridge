@@ -589,6 +589,78 @@ out of order).
 **Figures** (lines of TypeScript; W7a.3's branch against this pull request): `src/` 317,997 → 204,251 (the wiki
 44,358 → 45,435); `ui/src` 34,932 → 34,794; `test/` 151,336 → 122,495; test files 583 → 483.
 
+## W7a.5, as built (amended 18 December 2026)
+
+The job engine, the proposals, the old Review and the snapshot writer, and with them every area W7a.4 deferred. The
+wiki's tests, tools, routes and pages keep their behaviour but for the dates fixes below; `IMPORT_VERSION` stays, and
+no migration file or table goes (the tables the removed code wrote stay, unused, for W7b).
+
+**Moved, then the rest removed.** Before the engine went, what outlives it moved: `src/jobs/text-change.ts` to
+`src/wiki/text-change.ts`; `src/pages/diff.ts` to `src/wiki/markdown-diff.ts` (with the dashboard's renderer to
+`ui/src/markdown-diff.tsx`); `src/jobs/lk-call.ts` to `src/lk/lk-call.ts`; `src/art/view/derive.ts` to
+`src/wiki/images/derive.ts`; the `Principal` type to `src/policy/principal.ts`; and the budget samples' two queries to
+`src/maintenance/budget-samples.ts`, for the sampler and the Budgets page. Then `src/jobs`, `src/review`, the policy's
+proposals and write gate (`approval`, `proposals`, `page-scope`, `page-summary`, `op-names`), the snapshot writer (all of
+`src/snapshots` but `manifest.ts` and `page-index.ts`, the store's reader, kept for W7b), and the deferred areas: the
+tree, registry, lifecycle, facts, chronology, assets, art, Markdown, text, pages, LMR, `src/maps`, resources, documents,
+block ids and narrative; the image download and archive files only the engine used; the MCP tool modules for
+discovery, the schemas and the upload step; the admin's jobs routes and the proposal routes in `policy.ts`; and the
+dashboard's Errors, Journal, Jobs, Proposals and Writers pages. 183 files in `src/` removed, three moved; `src/` is 89,752 lines shorter.
+
+**Maintenance and projects without the engine.** Four jobs remain: `budget-sampler`, `connection-removal`,
+`sqlite-optimise` and `database-prune`, whose prune is the budget samples alone. `journal-prune`, `proposal-expiry`,
+`proposal-prune`, `snapshot-prune` and `snapshot-verify` went; their rows in the scheduler's table stay, and asking for
+one by id is refused as unknown. A project's removal is no longer gated on pending work (there is none: no job or
+proposal can be pending); pause and drain still comes first on the Projects page. The overview, the dashboard's event
+stream and the Settings page read no engine.
+
+**Amendments** (owner's decisions and what the removal found):
+
+1. The Writers page goes with the engine it sized.
+2. `REQUIRE_PROJECT_FOR_WRITES` moves from the jobs group to `general` on the Settings page.
+3. The `lkEra` / `LkFrozen` wrapper on the dashboard goes: no page it wrapped is left.
+4. `frozenAdminWrite`, `FROZEN_ADMIN_WRITES` and the admin plugin's `409 LK_FROZEN` hook go: no LegendKeeper-era admin
+   action is left for them to refuse. `frozenNotice` stays, for `bridge_info` and the dashboard.
+5. The `gen:confusables` script goes with `src/text`, and its check leaves `npm run ci`.
+6. Left for later: the per-project setting definitions only the removed code read (`src/projects/settings.ts`: the
+   `tree*`, `lmr*` and `check*` keys, `lifecycle`, `canonicalRules`, `assetRefreshEnabled`, `imageStagingFolder`,
+   `imageStagingMaxDays`) are still defined and shown on the Projects page; their saved values are untouched. A later
+   change retires them as the bridge-wide ones were.
+
+**The retired settings**, listed in `src/config/retired.ts` and on a `# @retired W7a.5 …` line in
+`deploy/env.template`, 33 of them: `LK_READ_ONLY`, `WRITERS_MAX`, `LK_ALLOW_MEMBER_ADMIN`, `POLICY_PROPOSAL_EXPIRY_DAYS`, `POLICY_EXPIRY_SWEEP_SECONDS`, `POLICY_PROPOSAL_RETENTION_DAYS`, `RETAG_RUNS_KEPT`, `HIDDEN_DOCUMENT_NAME`, `MCP_EXPOSE_PER_OP_TOOLS`, `MCP_RESULT_MAX_CHARS`, `SNAPSHOT_MIN_FREE_GB`, `SNAPSHOT_KEEP_FULL_DAYS`, `SNAPSHOT_KEEP_WEEKLY`, `SNAPSHOT_KEEP_DAYS`, `SNAPSHOT_SOFT_DELETE_DAYS`, `DELETE_COPY_RETENTION_DAYS`, `DELETE_COPY_MAX_PAGES`, `LIFECYCLE_SET_MAX_PAGES`, `JOURNAL_RETENTION_DAYS`, `JOURNAL_MAX_BYTES`, `CHRONOLOGY_TABLE_WARN_BYTES`, `CHRONOLOGY_TABLE_SPLIT_BYTES`, `CHRONOLOGY_SPLIT_TARGET_BYTES`, `CHRONOLOGY_SPLIT_TARGET_ROWS`, `ART_CACHE_DIR`, `ART_CACHE_MAX_MB`, `IMAGE_CONVERT_CONCURRENCY`, `IMAGE_STAGED_MAX_BYTES`, `IMAGE_STAGING_REPORT_DAYS`, `IMAGE_STAGING_MAX_DAYS`, `IMAGE_STAGING_MIN_FREE_GB`, `ASSET_BYTES_RETENTION_DAYS`, `ASSET_URL_RELIST_MS`. They warn and never fail; values saved for
+them stay in `runtime_settings` (`jobs.read_only_override` and `jobs.writers_max` among them). `UPLOAD_PUT_TIMEOUT_MS`
+stays: the wiki's art import reads it (`putTimeoutMs`). `RETAG_RUNS_KEPT` (kept by W7a.4 for the database prune) went
+once the prune lost its retag runs.
+
+**The dates fixes** (the owner's, from W7a.4's dates check on the live wiki):
+
+1. A date past an Age's end now says what `calendar_date` says: “Surion 21st, 1A 50,000” is “after 1A ends on Surion
+   20th, 1A 50,000: that day is Surion 21st, 2A 1” (the Age's last year can be partial; the old wording, “1A has 49,999
+   years”, miscounted it). In the last, open Age a date past the present is “after the wiki’s present (5A 931)”. Both
+   stay findings. The calendar's refusal (`DATE_OUTSIDE_ERA`) now carries the date's first minute, its detail and the
+   Age's last day, from which the reason is written.
+2. The calendar's reader takes a date as prose writes it, as the calendar's own form: a month with a comma before its
+   year (“Surion, 4A 565”, “Frostmoot, 4A 663”: all 16 open such findings on the live wiki were this case) and a day
+   written “17th of Surion, 5A 931”, with or without its weekday first (“Naelia, 17th of Surion, 5A 931”; a weekday that
+   is not that day's is refused). So `calendar_date`, the dates check and every other reader accept them. A once-only
+   pass, `w7a5-dates-recheck`, checks every open dates finding again: those that named only such dates are resolved
+   (never dismissed), those still found take the new wording, and it logs how many closed.
+
+**Tests.** A shared harness for what still talks to LegendKeeper (`test/support/lk-harness.ts`). 144 test files deleted
+with what they tested (125 test files and 19 worlds and helpers: `test/jobs`, `review`, `tree`, `markdown`,
+`snapshots`, `assets`, `registry`, `facts`, `pages`, `chronology`, `lifecycle`, `resources`, `lmr`, the UI tests of the
+pages that went, and the stage folders' cases of the engine), among them five for a reason worth recording:
+`test/f9/classification.test.ts` (no bulk or routine caller is left to classify), `test/unit/migration-5500.test.ts`
+(it needed `TreeStore`), `test/images/redirect.test.ts` (`images/download` went), and
+`review/r3-shutdown/restart.test.ts` and `review/r3-fixes/check-patience.test.ts` (engine only). 57 adapted (47 test
+files and 10 helpers: the settings, overview, stream, sessions, maintenance, scheduler, projects and connections tests
+among them, now on the tool-call log and the wiki's events where they read the engine's). The dates fixes extend
+`test/wiki/w7a4-canon-documents.test.ts`; the once-only pass has its own, `test/wiki/w7a5-dates-recheck.test.ts`.
+
+**Figures** (lines of TypeScript; `main` with W7a.4 against this pull request): `src/` 204,251 → 114,499 (the wiki
+45,435 → 46,114); `ui/src` 34,794 → 30,795; `test/` 122,457 → 89,665; test files 488 → 364.
+
 ## CI before W7a
 
 Recorded before anything was removed, from CI run

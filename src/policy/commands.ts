@@ -4,12 +4,9 @@
  * and emits a `policy` event, and NONE of this is reachable from MCP: no MCP tool imports this module
  * (test/policy/no-agent-escalation.test.ts enumerates every registered tool and checks).
  */
-import { withArchivedNote } from '../db/lk-archive-record.js';
 import type { AuthStore } from '../auth/store.js';
-import type { JobOrigin } from '../jobs/types.js';
 import type { ConnectionManager } from './connections.js';
 import { PolicyError } from './errors.js';
-import type { ProposalDetail, ProposalService } from './proposals.js';
 import {
   AUTO_REMOVE_DAYS_KEY,
   STALE_AFTER_DAYS_KEY,
@@ -24,26 +21,12 @@ import {
   type OwnerActor,
   type Profile,
   type ProfileKind,
-  type ProposalFilter,
-  type ProposalView,
   type Scope,
 } from './types.js';
 
 export interface ProfileSummary extends Profile {
   /** Active grants and PATs using the profile. */
   readonly connections: number;
-}
-
-export interface BulkResult {
-  readonly id: string;
-  readonly ok: boolean;
-  readonly state?: string;
-  /**
-   * The proposal was passed over by design, not refused for a fault: a canonical proposal in the ordinary bulk Approve
-   * (it needs "accept as canon"). The result still has `ok: false` and the reason in `error`.
-   */
-  readonly skipped?: boolean;
-  readonly error?: { readonly code: string; readonly message: string };
 }
 
 export interface OwnerCommands {
@@ -83,37 +66,6 @@ export interface OwnerCommands {
   /** Days of disuse after which an active connection is "stale" (0 = never; default 14). */
   getStaleAfterDays(actor: OwnerActor): number;
   setStaleAfterDays(actor: OwnerActor, days: number): number;
-  /** v2 A1: `filter.project` is one project's id or `ALL_PROJECTS`. */
-  listProposals(actor: OwnerActor, filter: ProposalFilter): ProposalView[];
-  getProposal(actor: OwnerActor, id: string): ProposalDetail;
-  /** v3 F3d (ADR 0058): `items`, a selection of a proposal made of items (closed: its dependencies selected too). */
-  approve(
-    actor: OwnerActor,
-    id: string,
-    opts?: { readonly items?: readonly string[] },
-  ): Promise<ProposalView>;
-  /** v2 C2a: "Approve and accept as canon", the only approval of a proposal flagged requiresCanonicalApproval. */
-  approveAsCanon(
-    actor: OwnerActor,
-    id: string,
-    opts?: { readonly items?: readonly string[] },
-  ): Promise<ProposalView>;
-  /** v3 F3d (ADR 0058): "propose these again": a new proposal of the items left out of an approved one. */
-  reproposeOmitted(
-    actor: OwnerActor,
-    id: string,
-    origin: JobOrigin,
-  ): Promise<{ readonly proposalId: string; readonly summary: string | null }>;
-  reject(actor: OwnerActor, id: string, reason?: string): ProposalView;
-  /** Ordinary approval for each id. A canonical proposal is skipped (`skipped: true`), and stays pending. */
-  bulkApprove(actor: OwnerActor, ids: readonly string[]): Promise<BulkResult[]>;
-  /**
-   * "Accept selected as canon": `approveAsCanon` for each id, one at a time, in order. An ordinary proposal is refused
-   * (`NOT_CANONICAL`, "ordinary proposal; use Approve") and stays pending. Each accepted one is audited on its own as
-   * `proposal.approve_as_canon`, with `bulk: true`.
-   */
-  bulkApproveAsCanon(actor: OwnerActor, ids: readonly string[]): Promise<BulkResult[]>;
-  bulkReject(actor: OwnerActor, ids: readonly string[], reason?: string): BulkResult[];
   listAudit(
     actor: OwnerActor,
     filter?: { limit?: number; before?: number; beforeId?: number; action?: string },
@@ -122,7 +74,6 @@ export interface OwnerCommands {
 
 export interface OwnerCommandDeps {
   readonly store: PolicyStore;
-  readonly proposals: ProposalService;
   readonly authStore: AuthStore;
   readonly connections: ConnectionManager;
 }
@@ -138,13 +89,8 @@ function validDays(days: unknown): number {
   return days;
 }
 
-const errorOf = (e: unknown) =>
-  e instanceof PolicyError
-    ? { code: e.code, message: e.message }
-    : { code: 'ERROR', message: e instanceof Error ? e.message : String(e) };
-
 export function createOwnerCommands(d: OwnerCommandDeps): OwnerCommands {
-  const { store, proposals } = d;
+  const { store } = d;
   const nowSec = () => Math.floor(store.now() / 1000);
 
   const connection = (id: string): ConnectionView => {
@@ -153,25 +99,6 @@ export function createOwnerCommands(d: OwnerCommandDeps): OwnerCommands {
     return c;
   };
 
-  /**
-   * v3 F5a (ADR 0067, H4): a bulk decision never touches a proposal whose job is running (approved, executing): it is
-   * passed over, and listed with why, before anything is tried.
-   */
-  const runningRefusal = (id: string): BulkResult | null => {
-    const st = proposals.state(id);
-    return st === 'approved' || st === 'executing'
-      ? {
-          id,
-          ok: false,
-          skipped: true,
-          state: st,
-          error: {
-            code: 'PROPOSAL_RUNNING',
-            message: 'its job is running: it was decided already and is left alone',
-          },
-        }
-      : null;
-  };
   const commands: OwnerCommands = {
     listProfiles(actor) {
       assertOwner(actor);
@@ -329,117 +256,6 @@ export function createOwnerCommands(d: OwnerCommandDeps): OwnerCommands {
       store.writeSetting(STALE_AFTER_DAYS_KEY, validDays(days), 'owner');
       store.audit('owner', 'policy.set_stale_after_days', STALE_AFTER_DAYS_KEY, { days: before }, { days });
       return days;
-    },
-
-    listProposals(actor, filter) {
-      assertOwner(actor);
-      return proposals.list(filter);
-    },
-
-    getProposal(actor, id) {
-      assertOwner(actor);
-      const p = proposals.detail(id);
-      if (!p)
-        // OPS4 (ADR 0137): a proposal moved to the LegendKeeper-era archive says where it went.
-        throw new PolicyError(
-          'PROPOSAL_NOT_FOUND',
-          withArchivedNote(store.db, 'proposal', id, `Proposal ${id}`, `No proposal ${id}`),
-        );
-      return p;
-    },
-
-    approve(actor, id, opts) {
-      assertOwner(actor);
-      return proposals.approve(actor, id, opts?.items ? { items: opts.items } : {});
-    },
-
-    approveAsCanon(actor, id, opts) {
-      assertOwner(actor);
-      return proposals.approveAsCanon(actor, id, opts?.items ? { items: opts.items } : {});
-    },
-
-    reproposeOmitted(actor, id, origin) {
-      assertOwner(actor);
-      return proposals.reproposeOmitted(actor, id, origin);
-    },
-
-    reject(actor, id, reason) {
-      assertOwner(actor);
-      return proposals.reject(actor, id, reason);
-    },
-
-    async bulkApprove(actor, ids) {
-      assertOwner(actor);
-      const out: BulkResult[] = [];
-      // One at a time, in order: each approval re-reads its targets, and an earlier one may change a later one's.
-      for (const id of new Set(ids)) {
-        const running = runningRefusal(id);
-        if (running) {
-          out.push(running);
-          continue;
-        }
-        try {
-          const p = await proposals.approve(actor, id);
-          out.push({ id, ok: p.state === 'executing' || p.state === 'executed', state: p.state });
-        } catch (e) {
-          const skipped = e instanceof PolicyError && e.code === 'CANONICAL_APPROVAL_REQUIRED';
-          out.push({
-            id,
-            ok: false,
-            ...(skipped ? { skipped: true } : {}),
-            state: proposals.state(id) ?? 'unknown',
-            error: errorOf(e),
-          });
-        }
-      }
-      return out;
-    },
-
-    async bulkApproveAsCanon(actor, ids) {
-      assertOwner(actor);
-      const out: BulkResult[] = [];
-      // One at a time, in order, exactly like bulkApprove: each approval re-reads its targets, and an earlier one may
-      // change a later one's. The two kinds of approval stay distinct: an ordinary proposal is refused here.
-      for (const id of new Set(ids)) {
-        const running = runningRefusal(id);
-        if (running) {
-          out.push(running);
-          continue;
-        }
-        try {
-          const p = await proposals.approveAsCanon(actor, id, { bulk: true });
-          out.push({ id, ok: p.state === 'executing' || p.state === 'executed', state: p.state });
-        } catch (e) {
-          const ordinary = e instanceof PolicyError && e.code === 'NOT_CANONICAL';
-          out.push({
-            id,
-            ok: false,
-            state: proposals.state(id) ?? 'unknown',
-            error: ordinary
-              ? { code: 'NOT_CANONICAL', message: 'ordinary proposal; use Approve' }
-              : errorOf(e),
-          });
-        }
-      }
-      return out;
-    },
-
-    bulkReject(actor, ids, reason) {
-      assertOwner(actor);
-      const out: BulkResult[] = [];
-      for (const id of new Set(ids)) {
-        const running = runningRefusal(id);
-        if (running) {
-          out.push(running);
-          continue;
-        }
-        try {
-          out.push({ id, ok: true, state: proposals.reject(actor, id, reason).state });
-        } catch (e) {
-          out.push({ id, ok: false, state: proposals.state(id) ?? 'unknown', error: errorOf(e) });
-        }
-      }
-      return out;
     },
 
     listAudit(actor, filter = {}) {

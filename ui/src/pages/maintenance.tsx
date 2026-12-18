@@ -610,38 +610,12 @@ interface DatabaseData {
   measuring: boolean;
   prunes: Record<string, PruneResult | null>;
   vacuum: { at: number; summary: string; releasedBytes: number } | null;
-  journal: {
-    retentionDays: number;
-    maxBytes: number;
-    entries: number;
-    bytes: number;
-    oldestAt: number | null;
-  };
-  jobsWindow: { cutoff: number; by: 'age' | 'size' };
-  settings: { budgetSampleRetentionDays: number; retagRunsKept: number };
+  settings: { budgetSampleRetentionDays: number };
 }
 
 const PRUNE_LABELS: Record<string, string> = {
   'budget-samples': 'Budget samples',
-  'job-payloads': 'Finished jobs’ payloads',
-  'retag-pages': 'Retag audit runs’ pages',
-  journal: 'Write journal',
 };
-
-const KEPT_LABELS: Record<string, string> = {
-  uncertain: 'with an uncertain step',
-  resumable: 'that can be resumed',
-  unreviewed: 'not yet reviewed',
-  inJournal: 'still in the journal',
-  wrote: 'that wrote (Revert and Review read them)',
-  activeBatch: 'named by a live batch',
-  openReconciliation: 'named by an open reconciliation',
-};
-const keptWords = (kept: Record<string, number>) =>
-  Object.entries(kept)
-    .filter(([k, n]) => n > 0 && k in KEPT_LABELS)
-    .map(([k, n]) => `${n.toLocaleString('en-GB')} ${KEPT_LABELS[k]}`)
-    .join(', ');
 
 function DatabaseCard({ now }: { now: number }) {
   const d = useApi<{ database: DatabaseData | null }>('/maintenance/database');
@@ -739,7 +713,6 @@ function DatabaseCard({ now }: { now: number }) {
                     )
                     .join('; ')}
                   ; {fmtBytes(p.freedBytes)} of the file freed.
-                  {keptWords(p.kept) && <span className="muted small-text"> Kept: {keptWords(p.kept)}.</span>}
                 </>
               ) : (
                 <span className="muted">not run yet</span>
@@ -759,21 +732,6 @@ function DatabaseCard({ now }: { now: number }) {
       <h3>Retention</h3>
       <ul className="plain small-text">
         <li>Budget samples: {db.settings.budgetSampleRetentionDays} days (BUDGET_SAMPLE_RETENTION_DAYS).</li>
-        <li>
-          Finished jobs that wrote nothing: payloads kept until the write journal’s window, now{' '}
-          {fmtTime(db.jobsWindow.cutoff)} (by {db.jobsWindow.by === 'age' ? 'its retention' : 'its size cap'}
-          ).
-        </li>
-        <li>
-          Retag audit runs: the newest {db.settings.retagRunsKept} of each project in full (RETAG_RUNS_KEPT).
-        </li>
-        <li>
-          Write journal (unchanged; its own settings): {db.journal.entries.toLocaleString('en-GB')} entries,{' '}
-          {fmtBytes(db.journal.bytes)} of its {fmtBytes(db.journal.maxBytes)} cap, kept{' '}
-          {db.journal.retentionDays} days
-          {db.journal.oldestAt !== null && <>; oldest {fmtTime(db.journal.oldestAt)}</>}. Change it on the{' '}
-          <Link to="/settings">Settings</Link> page.
-        </li>
       </ul>
     </section>
   );

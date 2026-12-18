@@ -1,6 +1,7 @@
 /**
  * C2d (ADR 0037; ADR 0036 decision 7): migration 1750 adds the set record table, links page records to it, and adds the
  * status-tags canon rule once to a project that stores its own rules (a project on the defaults gets it from them).
+ * W7a.5 (ADR 0145): the canon rules' reader went with src/facts; the migration's effect on the stored rows is what is checked.
  */
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,7 +9,6 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { loadMigrations, runMigrations } from '../../src/db/migrate.js';
 import { openDatabase } from '../../src/db/open.js';
-import { canonConfigFrom } from '../../src/facts/rules.js';
 
 describe('migration 1750 (C2d)', () => {
   it('adds lifecycle_sets, lifecycle_records.set_id, and the status-tags rule to stored rule lists only', () => {
@@ -35,9 +35,7 @@ describe('migration 1750 (C2d)', () => {
         canonicalRules?: { id: string; kind: string }[];
       };
     expect(settings('p1').canonicalRules!.map((r) => r.id)).toEqual(['x', 'status-tags']);
-    expect(canonConfigFrom(settings('p1')).problem).toBeNull();
     expect(settings('p2').canonicalRules).toBeUndefined();
-    expect(canonConfigFrom(settings('p2')).active.some((r) => r.kind === 'statusTags')).toBe(true);
     expect(settings('p3').canonicalRules!.map((r) => r.id)).toEqual(['mine']);
     const cols = (db.prepare('PRAGMA table_info(lifecycle_records)').all() as { name: string }[]).map(
       (c) => c.name,

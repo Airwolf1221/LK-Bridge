@@ -7,7 +7,6 @@
  */
 import { randomBytes } from 'node:crypto';
 import type { Db } from '../db/open.js';
-import type { JobEventEmitter, JobEngineEvents } from '../jobs/events.js';
 import { PolicyError } from './errors.js';
 import {
   isProfileKind,
@@ -136,9 +135,18 @@ const DAY_MS = 86_400_000;
 const ms = (seconds: unknown): number | null =>
   seconds === null || seconds === undefined ? null : Number(seconds) * 1000;
 
+/** An owner command or policy change: the same facts as its audit_log row. */
+export interface PolicyEvent {
+  readonly action: string;
+  readonly actor: string;
+  readonly target: string | null;
+  readonly before?: unknown;
+  readonly after?: unknown;
+}
+
 export class PolicyStore {
   private changeCounter = 0;
-  private readonly emitters = new Set<JobEventEmitter>();
+  private readonly listeners = new Set<(e: PolicyEvent) => void>();
 
   constructor(
     readonly db: Db,
@@ -170,14 +178,23 @@ export class PolicyStore {
     return () => this.bumpListeners.delete(fn);
   }
 
-  /** Events go to every attached emitter (the job engine's, so the dashboard has one stream). */
-  attachEmitter(e: JobEventEmitter): () => void {
-    this.emitters.add(e);
-    return () => this.emitters.delete(e);
+  /**
+   * Told of every policy change (the dashboard's live stream relays it). W7a.5 (ADR 0145): the store holds its own
+   * listeners; the job engine's emitter, which it used to share, has gone. Returns an unsubscribe function.
+   */
+  onPolicyEvent(fn: (e: PolicyEvent) => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
   }
 
-  emit<E extends 'policy' | 'proposal'>(name: E, payload: JobEngineEvents[E]): void {
-    for (const e of this.emitters) e.emit(name, payload);
+  private emitPolicy(payload: PolicyEvent): void {
+    for (const fn of [...this.listeners]) {
+      try {
+        fn(payload);
+      } catch {
+        // A listener that fails never stops a policy change.
+      }
+    }
   }
 
   tx<T>(fn: () => T): T {
@@ -590,7 +607,7 @@ export class PolicyStore {
         before === undefined ? null : JSON.stringify(before),
         after === undefined ? null : JSON.stringify(after),
       );
-    this.emit('policy', {
+    this.emitPolicy({
       action,
       actor,
       target,

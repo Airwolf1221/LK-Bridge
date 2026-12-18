@@ -64,10 +64,6 @@ export const registerProjects: Register = (api, ctx) => {
         draining: p.draining,
         archived: p.status === 'archived',
         archivedAt: p.archivedAt,
-        pending:
-          p.id !== null && p.status !== 'archived'
-            ? ctx.actions.projectPending(p.id)
-            : { jobs: 0, proposals: 0 },
       })),
       canManageKeys: projects.canManageKeys,
       notes: projects.notes,
@@ -111,7 +107,7 @@ export const registerProjects: Register = (api, ctx) => {
     return ctx.actions.setProjectDraining(name, b.value);
   });
 
-  /** Removes (archives) a project and deletes its stored key. Refused while work is pending. */
+  /** Removes (archives) a project and deletes its stored key. */
   api.post('/projects/:name/remove', (req) => {
     requireReauth(ctx.deps.services, req);
     const { name } = parseInput(nameParam, req.params);

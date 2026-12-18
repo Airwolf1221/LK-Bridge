@@ -4,14 +4,16 @@
  *
  * | Setting                   | Applied                                                                          |
  * | ------------------------- | -------------------------------------------------------------------------------- |
- * | read-only mode            | at once (the engine's own override, `engine.controls.setReadOnly`)               |
  * | reserve floors            | at once (`governor.setReserveFloors`), and at every start                        |
  * | day floors (F9 amend. 1)  | at once (`governor.setDayReserveFloors`), and at every start                     |
- * | per-operation tool exposure, member administration, journal retention, tier limits | at the next start |
+ * | tier limits               | at the next start                                                                |
  *
- * The second group is built into components at construction (the tool list, the policy gate, the governor's windows),
+ * Tier limits are built into the governor's windows at construction,
  * so a stored value is applied by `applyStoredSettings` when the runtime is built, and the dashboard shows the pending
  * difference until then. A stored value that no longer validates is ignored (the environment value is used).
+ *
+ * W7a.5 (ADR 0145): read-only mode, per-operation tool exposure, member administration and journal retention went with
+ * the job engine; their stored values stay in `runtime_settings` (no data dropped) and are no longer read.
  */
 import * as z from 'zod';
 import { bulkOrderMessage, dayOrderMessage, effectiveBulkFloor } from '../config/floors.js';
@@ -23,9 +25,6 @@ export const SETTING_KEYS = {
   reserveFloors: 'dash.reserve_floors',
   // v3 F9 amendment 1 (ADR 0074): the daily tier's floors, all four together.
   dayReserveFloors: 'dash.reserve_day_floors',
-  exposePerOpTools: 'dash.expose_per_op_tools',
-  allowMemberAdmin: 'dash.allow_member_admin',
-  journal: 'dash.journal_retention',
   tierLimits: 'dash.tier_limits',
   contactEmail: 'dash.contact_email',
 } as const;
@@ -83,15 +82,6 @@ export const dayFloorsSchema = dayFloorsShape.superRefine((f, ctx) => {
 });
 export type DayReserveFloors = z.infer<typeof dayFloorsSchema>;
 
-export const journalSchema = z.object({
-  retentionDays: z.number().int().min(1).max(3650),
-  maxBytes: z
-    .number()
-    .int()
-    .min(1024 ** 2),
-});
-export type JournalRetention = z.infer<typeof journalSchema>;
-
 /** Tiers with a counter; `upload` has no published numbers and is reactive only, so it has no limit to set. */
 export const LIMITED_TIERS: readonly TierId[] = TIER_IDS.filter((t) => t !== 'upload');
 export const tierLimitsSchema = z.partialRecord(
@@ -103,9 +93,6 @@ export type TierLimitOverrides = z.infer<typeof tierLimitsSchema>;
 export interface StoredSettings {
   readonly reserveFloors: ReserveFloors | null;
   readonly dayReserveFloors: DayReserveFloors | null;
-  readonly exposePerOpTools: boolean | null;
-  readonly allowMemberAdmin: boolean | null;
-  readonly journal: JournalRetention | null;
   readonly tierLimits: TierLimitOverrides | null;
   readonly contactEmail: string | null;
 }
@@ -132,9 +119,6 @@ export function readStoredSettings(db: Db): StoredSettings {
   return {
     reserveFloors: readValid(db, SETTING_KEYS.reserveFloors, reserveFloorsSchema),
     dayReserveFloors: readValid(db, SETTING_KEYS.dayReserveFloors, dayFloorsSchema),
-    exposePerOpTools: readValid(db, SETTING_KEYS.exposePerOpTools, z.boolean()),
-    allowMemberAdmin: readValid(db, SETTING_KEYS.allowMemberAdmin, z.boolean()),
-    journal: readValid(db, SETTING_KEYS.journal, journalSchema),
     tierLimits: readValid(db, SETTING_KEYS.tierLimits, tierLimitsSchema),
     contactEmail: readContactEmail(db),
   };
@@ -147,7 +131,6 @@ export function applyStoredSettings(config: Config, db: Db): Config {
     ...config,
     lk: {
       ...config.lk,
-      ...(s.allowMemberAdmin !== null ? { allowMemberAdmin: s.allowMemberAdmin } : {}),
       ...(s.tierLimits ? { tierLimits: { ...config.lk.tierLimits, ...s.tierLimits } } : {}),
     },
     governor: {
@@ -155,8 +138,6 @@ export function applyStoredSettings(config: Config, db: Db): Config {
       ...(s.reserveFloors ? { reserveFloors: withBulk(s.reserveFloors, config.governor.bulkFloorSet) } : {}),
       ...(s.dayReserveFloors ? { dayReserveFloors: s.dayReserveFloors } : {}),
     },
-    journal: s.journal ?? config.journal,
-    mcp: { ...config.mcp, ...(s.exposePerOpTools !== null ? { exposePerOpTools: s.exposePerOpTools } : {}) },
   };
 }
 
