@@ -9,11 +9,9 @@ import { Feedback } from '../../wiki/feedback.js';
 import { unreviewedImages } from '../../wiki/gallery-page.js';
 import { reviewList } from '../../wiki/review.js';
 
-const ACTIVE = ['queued', 'running', 'waiting_budget', 'waiting_lock', 'paused'] as const;
-
 export const registerOverview: Register = (api, ctx) => {
   const { deps, now } = ctx;
-  const { engine, projects, policy, secrets } = deps.runtime;
+  const { projects, policy, secrets } = deps.runtime;
   const { owner, config, credentials } = deps.services;
 
   /** Who is signed in, and the two tokens the dashboard needs: CSRF for its requests, and for the sign-out form. */
@@ -61,18 +59,6 @@ export const registerOverview: Register = (api, ctx) => {
           plan: /paid plan/.test(view!.reason ?? '') ? 'unpaid' : 'unknown',
           note: view!.reason,
         };
-    const id = project.id;
-    const controls = engine.queries.controls(id ?? undefined);
-    const active = id ? engine.queries.listJobs(id, { status: ACTIVE, limit: 500 }) : [];
-    // v3 F5a (ADR 0067, H11): a call the caller cancelled (`client`) is not counted.
-    const errors = id
-      ? engine.queries
-          .listErrors(id, { since: now() - 3_600_000, limit: 1000 })
-          .filter((e) => e.classification !== 'client')
-      : [];
-    const pending = id
-      ? policy.commands.listProposals('owner', { project: id, state: 'pending', limit: 500 })
-      : [];
     const lk = project.id ? projects.anyClient(project.id) : undefined;
     const budget = lk ? budgetPayload(lk) : null;
     const headline = ['write-min', 'key-min', 'key-hour', 'project-hour'] as const;
@@ -92,28 +78,8 @@ export const registerOverview: Register = (api, ctx) => {
           readOnly: p.readOnly,
         })),
       health,
-      controls,
-      activeJobs: {
-        total: active.length,
-        running: active.filter((j) => j.status === 'running').length,
-        queued: active.filter((j) => j.status === 'queued').length,
-        waiting: active.filter((j) => j.status === 'waiting_budget' || j.status === 'waiting_lock').length,
-        paused: active.filter((j) => j.status === 'paused').length,
-        uncertain: active.filter((j) => j.uncertain).length,
-      },
-      errorsLastHour: { count: errors.length, capped: errors.length >= 1000 },
-      pendingProposals: pending.length,
-      // v3 F5a (ADR 0067, H10): writes whose outcome is unknown: being read back, or left for the owner.
-      unknownWrites: id
-        ? {
-            pending: deps.runtime.outcomes?.list(id, { state: 'pending', limit: 1000 }).length ?? 0,
-            unresolved: deps.runtime.outcomes?.list(id, { state: 'unresolved', limit: 1000 }).length ?? 0,
-          }
-        : { pending: 0, unresolved: 0 },
-      writes: {
-        state: controls.draining ? 'draining' : controls.writesPaused ? 'paused' : 'running',
-        perMinute: budget?.writesPerMinute ?? 0,
-      },
+      // W7a.5 (ADR 0145): the engine's controls, active jobs, errors, pending proposals and unknown writes went with it.
+      writes: { perMinute: budget?.writesPerMinute ?? 0 },
       budget: budget
         ? {
             queues: budget.snapshot.queues,

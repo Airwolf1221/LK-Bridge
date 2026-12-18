@@ -92,10 +92,7 @@ const PRODUCTION_DEFAULTS: Readonly<Record<string, string>> = {
   BRIDGE_PUBLIC_URL: 'https://lk.ottomoons.co.uk',
   TRUST_PROXY: 'loopback',
   DB_PATH: '/var/lib/lk-bridge/bridge.db',
-  LK_READ_ONLY: 'true',
-  LK_ALLOW_MEMBER_ADMIN: 'false',
-  WRITERS_MAX: '1',
-  MCP_EXPOSE_PER_OP_TOOLS: 'false',
+  // W7a.5 (ADR 0145): LK_READ_ONLY, LK_ALLOW_MEMBER_ADMIN, WRITERS_MAX and MCP_EXPOSE_PER_OP_TOOLS are retired.
   OWNER_USERNAME: 'owner',
   // OPS2: no project lines are set: projects are added on the dashboard (or listed by the owner).
 };
@@ -132,13 +129,7 @@ describe('deploy/env.template', () => {
     ]) {
       expect(read, name).toContain(name);
     }
-    for (const name of [
-      'TRUST_PROXY',
-      'LK_READ_ONLY',
-      'WRITERS_MAX',
-      'DB_PATH',
-      'ADMIN_STREAM_REPLAY_EVENTS',
-    ]) {
+    for (const name of ['TRUST_PROXY', 'DB_PATH', 'ADMIN_STREAM_REPLAY_EVENTS']) {
       expect(read, name).toContain(name);
     }
   });
@@ -167,8 +158,8 @@ describe('deploy/env.template', () => {
   it('carries the production defaults the runbook relies on', () => {
     expect(parsed.active.get('BRIDGE_PUBLIC_URL')).toBe('https://lk.ottomoons.co.uk');
     expect(parsed.active.get('TRUST_PROXY')).toBe('loopback');
-    expect(parsed.active.get('LK_READ_ONLY')).toBe('true');
-    expect(parsed.active.get('WRITERS_MAX')).toBe('1');
+    // W7a.5 (ADR 0145): the retired settings are no longer set.
+    for (const n of ['LK_READ_ONLY', 'WRITERS_MAX']) expect(parsed.active.has(n), n).toBe(false);
     expect(parsed.active.get('DB_PATH')).toBe('/var/lib/lk-bridge/bridge.db');
     expect(parsed.active.get('HOST')).toBe('127.0.0.1');
     // OPS2: projects are added on the dashboard: the project lines are documented, commented out; no sandbox settings.

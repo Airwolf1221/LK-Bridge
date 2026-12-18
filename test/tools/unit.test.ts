@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-explicit-any -- parsed JSON */
 import { describe, expect, it } from 'vitest';
 import {
   ConfigError,
@@ -12,11 +11,7 @@ import {
   DEFAULT_LEGACY_ERA_MAP,
 } from '../../src/config/canon-defaults.js';
 import { EMPTY_LAYERED_TEXT, effectiveList } from '../../src/config/layered-lists.js';
-import { mcpOrigin, project, summarise } from '../../src/mcp/tools/shape.js';
-import type { McpToolContext } from '../../src/mcp/server.js';
 import { sniffImageType, checkTargetUrl, UploadHttpError } from '../../src/mcp/tools/upload-http.js';
-import { suggestOperations } from '../../src/mcp/tools/schemas.js';
-import { operations } from '../../src/lk/registry.js';
 import { BRIDGE_INSTRUCTIONS } from '../../src/mcp/tools/index.js';
 
 describe('tools configuration', () => {
@@ -28,26 +23,14 @@ describe('tools configuration', () => {
         fetchTimeoutMs: 15_000,
         putTimeoutMs: 120_000,
       },
-      resultMaxChars: 40_000,
       outboundExtraPorts: new Set(),
       images: DEFAULT_IMAGE_SETTINGS,
       snapshots: DEFAULT_SNAPSHOT_SETTINGS,
-      // v3 F7b (ADR 0071, D6): the art cache, beside the database, 500 MB.
-      artCache: { dir: null, maxBytes: 500 * 1024 * 1024 },
       // v3 F6a.1 (ADR 0061 amendment 1): the hang warnings.
       slowRequestWarnMs: 30_000,
       slowRequestRepeatMs: 60_000,
       eventLoopLagWarnMs: 2_000,
       memoryWarnFraction: 0.7,
-      // v3 F15 (ADR 0090)
-      chronologyTableWarnBytes: 409_600,
-      chronologyTableSplitBytes: 512_000,
-      chronologySplitTargetBytes: 307_200,
-      chronologySplitTargetRows: 350,
-      // R4 A6-02: DELETE_COPY_MAX_PAGES, LIFECYCLE_SET_MAX_PAGES, ASSET_URL_RELIST_MS.
-      deleteCopyMaxPages: 1000,
-      lifecycleSetMaxPages: 100,
-      assetUrlRelistMs: 300000,
       // I1.2 (ADR 0097): the legacy era dates and the current-canon patterns (W7a.4: the wiki's canon check).
       legacyEraMap: DEFAULT_LEGACY_ERA_MAP,
       // C1.2 (ADR 0100): layered over the defaults; nothing added or removed.
@@ -62,7 +45,6 @@ describe('tools configuration', () => {
       wikiImageConcurrency: 2,
       // W4b.2 (ADR 0121): the nightly sweep's cap.
       wikiSweepNightlyCap: 50,
-      hiddenDocumentName: 'Hidden',
     });
     // …and the effective lists they read are the built-in defaults.
     const t = loadToolsConfig({});
@@ -72,50 +54,25 @@ describe('tools configuration', () => {
     expect(effectiveList('CLEANUP_PHRASE_PATTERNS', t.cleanupPhrasePatterns)).toEqual([
       ...DEFAULT_CLEANUP_PHRASE_PATTERNS,
     ]);
-    expect(loadToolsConfig({ ART_CACHE_DIR: '/srv/art', ART_CACHE_MAX_MB: '20' }).artCache).toEqual({
-      dir: '/srv/art',
-      maxBytes: 20 * 1024 * 1024,
-    });
-    // v2 E1a (ADR 0042): the snapshot store's defaults (10 GiB minimum free space; every full snapshot for 30 days, then 8 weekly; 30 days of change snapshots), spelled out.
+    // W7a.5 (ADR 0145): the snapshot store keeps only its directories (the off-site mirror reads it); retention went
+    // with the snapshot writer.
     expect(DEFAULT_SNAPSHOT_SETTINGS).toEqual({
       dataDir: null,
       backupDir: null, // R4 A6-01: BACKUP_DIR (unset: backups/ next to the database)
-      minFreeBytes: 10 * 1024 ** 3,
-      keepFullDays: 30,
-      keepWeekly: 8,
-      keepDays: 30,
-      softDeleteDays: 30,
-      deleteCopyDays: 90, // v3 F12 (ADR 0081): DELETE_COPY_RETENTION_DAYS
     });
-    expect(
-      loadToolsConfig({ SNAPSHOT_KEEP_FULL_DAYS: '14', SNAPSHOT_KEEP_WEEKLY: '4', SNAPSHOT_KEEP_DAYS: '7' })
-        .snapshots,
-    ).toMatchObject({ keepFullDays: 14, keepWeekly: 4, keepDays: 7 });
-    expect(
-      loadToolsConfig({ SNAPSHOT_MIN_FREE_GB: '2.5', SNAPSHOT_DIR: '/srv/snap' }).snapshots,
-    ).toMatchObject({
-      dataDir: '/srv/snap',
-      minFreeBytes: Math.round(2.5 * 1024 ** 3),
-    });
+    expect(loadToolsConfig({ SNAPSHOT_DIR: '/srv/snap' }).snapshots).toMatchObject({ dataDir: '/srv/snap' });
     // v2 D3 (ADR 0041): the image settings' defaults, spelled out.
     expect(DEFAULT_IMAGE_SETTINGS).toEqual({
       maxPixels: 100_000_000,
       maxFrames: 300,
       convertTimeoutMs: 60_000,
-      convertConcurrency: 1,
       dataDir: null,
       ratePerPrincipalPerHour: 1000,
       ratePerIpPerHour: 60,
       bodyTimeoutMs: 120_000,
       idleTimeoutMs: 15_000,
-      stagingReportDays: 30,
-      // v3 F2 (ADR 0049 decision 10): unplaced staged images on the server, and the disk the image store keeps.
-      stagingMaxDays: 90,
-      stagingMinFreeBytes: 5 * 1024 ** 3,
-      keptBytesRetentionDays: 90,
       archiveMaxEntries: 300,
       archiveMaxUncompressedBytes: 2 * 1024 ** 3,
-      stagedMaxBytes: 5 * 1024 ** 3,
       assetHosts: ['assets.legendkeeper.com', 'assets2.legendkeeper.com'],
     });
     // v2 E5.2: the defaults apply only where LK_ASSET_HOSTS is unset; a set list is kept as it is.
@@ -150,59 +107,7 @@ describe('tools configuration', () => {
   });
 });
 
-describe('result shaping', () => {
-  it('summarises block trees to an outline and counts, with unsupported ids', () => {
-    const s = summarise('getDocumentBlocks', {
-      id: 'd1',
-      version: 'v9',
-      schema: 1,
-      text: 'x',
-      blocks: [
-        { id: 'b1', kind: 'heading', level: 2, content: [{ text: 'Title' }] },
-        { id: 'b2', kind: 'bulletList', children: [{ id: 'b3', kind: 'unsupported' }] },
-      ],
-    }) as any;
-    expect(s).toMatchObject({ version: 'v9', blockCount: 3, topLevelBlocks: 2, unsupportedBlockIds: ['b3'] });
-    expect(s.outline[0]).toMatchObject({ id: 'b1', level: 2, text: 'Title' });
-    expect(s).not.toHaveProperty('blocks');
-  });
-  it('summarises lists to scalar fields and counts', () => {
-    const s = summarise('listResources', {
-      data: [{ id: 'r1', name: 'N', tags: ['a', 'b'], documents: [{ id: 'd' }], banner: { url: 'x' } }],
-      hasMore: true,
-      nextCursor: 'c',
-    }) as any;
-    expect(s).toMatchObject({ count: 1, hasMore: true, nextCursor: 'c' });
-    expect(s.items[0]).toEqual({
-      id: 'r1',
-      name: 'N',
-      tags: ['a', 'b'],
-      documents: '[1 items]',
-      banner: '{…}',
-    });
-  });
-  it('clips long strings', () => {
-    expect((project({ text: 'x'.repeat(500) }) as { text: string }).text.length).toBeLessThan(130);
-  });
-  it('builds the engine origin from the request principal, and refuses without one', () => {
-    const principal = { principalId: 'pat_abc', profile: 'claude-code', label: 'laptop (PAT)' };
-    const caller = { kind: 'pat' as const, clientId: 'pat:pat_abc', scopes: [], tokenId: 'pat_abc' };
-    expect(mcpOrigin({ caller, principal } as unknown as McpToolContext, 'lk_api_write')).toEqual({
-      kind: 'mcp',
-      client: 'pat:pat_abc',
-      tool: 'lk_api_write',
-      principal,
-    });
-    expect(() => mcpOrigin({ caller } as unknown as McpToolContext, 'lk_api_write')).toThrow(/not known/);
-  });
-  it('suggests close operation names', () => {
-    expect(
-      suggestOperations(
-        'getDocumnt',
-        operations.map((o) => o.operationId),
-      )[0],
-    ).toBe('getDocument');
-  });
+describe('the bridge’s instructions', () => {
   it('tells agents what the plan requires', () => {
     for (const phrase of [
       // v2 A1

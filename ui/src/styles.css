@@ -3790,3 +3790,383 @@ img.ProseMirror-separator {
     display: none;
   }
 }
+
+/* ---------------------------------------------------------------------------------------------------------------
+ * R1.2 (ADR 0151): the vertical timeline. The line, a marker per item, the date and the gap in the margin, a card per
+ * item with its track's chip (an event category's colour, its text black or white as reads; a fact's kind outlined).
+ */
+.tl-tab-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.4rem 1.2rem;
+}
+.tl-switch button.link-button[aria-pressed='true'] {
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
+  font-weight: 600;
+}
+.tl-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0.5rem 0;
+}
+.tl-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.15rem 0.5rem 0.15rem 0.2rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  color: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+.tl-filter[aria-pressed='false'] {
+  opacity: 0.55;
+  text-decoration: line-through;
+  border-style: dashed;
+}
+.tl-filter[aria-pressed='false'] .tl-chip {
+  background: transparent !important;
+  color: inherit !important;
+}
+.tl-filter-count {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.tl-filter-lane {
+  padding-left: 0.4rem;
+}
+.tl-chip {
+  display: inline-block;
+  padding: 0.05rem 0.45rem;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+.tl-chip-kind {
+  border-color: var(--muted);
+  color: inherit;
+  background: transparent;
+  font-weight: 500;
+}
+.tl-lane-tag {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.2rem;
+  height: 1.2rem;
+  padding: 0 0.2rem;
+  border-radius: 0.3rem;
+  border: 1px solid var(--muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+.tl-lane-of {
+  display: inline-flex;
+  gap: 0.2rem;
+}
+.tl-lane-controls {
+  margin: 0.4rem 0;
+}
+.tl-line {
+  list-style: none;
+  margin: 0.5rem 0 1rem;
+  padding: 0;
+  position: relative;
+}
+/* The line itself, between the margin and the cards. */
+.tl-line::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--tl-margin, 9.5rem) + 0.55rem);
+  width: 2px;
+  background: var(--line);
+}
+.tl-item {
+  display: grid;
+  grid-template-columns: var(--tl-margin, 9.5rem) 1.1rem minmax(0, 1fr);
+  column-gap: 0.6rem;
+  align-items: start;
+  padding: 0.3rem 0;
+  position: relative;
+}
+.tl-when {
+  text-align: right;
+  font-size: 0.82rem;
+  line-height: 1.3;
+  padding-top: 0.45rem;
+  font-variant-numeric: tabular-nums;
+}
+.tl-when-date {
+  display: block;
+  font-weight: 600;
+}
+.tl-gap {
+  display: block;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+.tl-marker {
+  justify-self: center;
+  margin-top: 0.6rem;
+  width: 0.8rem;
+  height: 0.8rem;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid var(--panel);
+  box-shadow: 0 0 0 1px var(--accent);
+  position: relative;
+  z-index: 1;
+}
+.tl-marker-within {
+  border-radius: 0.15rem;
+}
+.tl-marker-approximate {
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--muted);
+  border-style: dashed;
+}
+/* A bounded date: brackets, not a point. */
+.tl-marker-bounded {
+  width: 0.8rem;
+  height: 1.2rem;
+  margin-top: 0.4rem;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.tl-marker-bounded::before,
+.tl-marker-bounded::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0.25rem;
+  border: 2px solid var(--accent);
+  background: var(--panel);
+}
+.tl-marker-bounded::before {
+  left: 0;
+  border-right: 0;
+}
+.tl-marker-bounded::after {
+  right: 0;
+  border-left: 0;
+}
+.tl-marker-span {
+  width: 0.55rem;
+  height: 1.6rem;
+  border-radius: 0.3rem;
+}
+.tl-marker-relative,
+.tl-marker-recurring {
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--accent);
+  border-style: dotted;
+}
+.tl-card {
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  background: var(--panel);
+  padding: 0.4rem 0.6rem 0.45rem;
+  min-width: 0;
+}
+.tl-faded .tl-card {
+  opacity: 0.72;
+  border-style: dashed;
+}
+.tl-card-head {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.tl-more {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 1.1rem;
+  line-height: 1;
+  padding: 0.1rem 0.4rem;
+  border-radius: 0.3rem;
+  cursor: pointer;
+}
+.tl-more:hover,
+.tl-more[aria-expanded='true'] {
+  background: var(--panel-2);
+}
+.tl-card-title {
+  font-weight: 600;
+  margin: 0.2rem 0 0.1rem;
+  overflow-wrap: anywhere;
+}
+.tl-card-date .truth {
+  margin-left: 0.35rem;
+}
+.tl-item-panel {
+  margin-top: 0.5rem;
+}
+.tl-divider {
+  padding: 0.6rem 0 0.3rem;
+  position: relative;
+}
+.tl-divider-label {
+  margin: 0;
+  font-size: 0.95rem;
+  display: inline-block;
+  background: var(--bg);
+  padding: 0.1rem 0.5rem;
+  border-radius: 0.3rem;
+  border: 1px solid var(--line);
+  margin-left: calc(var(--tl-margin, 9.5rem) - 2rem);
+  position: relative;
+  z-index: 1;
+}
+.tl-list-wrap h3.tl-divider-label {
+  /* In a document the prose's heading margins would push the line apart. */
+  margin-top: 0;
+  margin-bottom: 0;
+  line-height: 1.4;
+}
+.tl-list-wrap .tl-undated-list h3.tl-divider-label {
+  margin: 0.4rem 0;
+}
+.tl-divider-age .tl-divider-label {
+  font-size: 1.05rem;
+  border-color: var(--muted);
+}
+.tl-undated-list .tl-divider-label {
+  margin: 0.4rem 0 0.4rem 0;
+}
+.tl-undated-list li {
+  padding: 0.2rem 0;
+}
+/* Long timelines: each entry at its place, at a fixed height. */
+.tl-line-virtual > .tl-placed {
+  position: absolute;
+  left: 0;
+  right: 0;
+  overflow: hidden;
+}
+.tl-line-virtual .tl-item,
+.tl-line-virtual .tl-divider {
+  height: 100%;
+  box-sizing: border-box;
+}
+.tl-line-virtual .tl-card-title,
+.tl-line-virtual .tl-card-date {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tl-open-panel {
+  position: sticky;
+  top: 0.5rem;
+  z-index: 3;
+}
+@media (max-width: 640px) {
+  .tl-line {
+    --tl-margin: 5.5rem;
+  }
+  .tl-item {
+    column-gap: 0.4rem;
+  }
+  .tl-when {
+    font-size: 0.75rem;
+  }
+}
+@media (forced-colors: active) {
+  .tl-chip,
+  .tl-marker {
+    forced-color-adjust: none;
+  }
+  .tl-line::before {
+    background: CanvasText;
+  }
+}
+
+/* R1.2 (ADR 0151): the Types page's event categories, each previewed on both themes' cards. */
+.category-list {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0.6rem 0;
+}
+.category-row {
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  padding: 0.5rem 0.7rem;
+  background: var(--panel);
+}
+.category-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.3rem 0.8rem;
+}
+.category-actions {
+  margin-left: auto;
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  align-items: center;
+}
+.category-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.4rem;
+}
+.category-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.35rem 0.6rem;
+  border-radius: 0.4rem;
+  border: 1px solid #77746c;
+  min-width: 13rem;
+}
+.category-card-light {
+  color: #1d1d1b;
+}
+.category-card-dark {
+  color: #eceae4;
+}
+.category-dot {
+  width: 0.8rem;
+  height: 0.8rem;
+  border-radius: 50%;
+  flex: none;
+}
+.category-ratio {
+  margin-left: auto;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+.category-preview .note {
+  flex-basis: 100%;
+  margin: 0.2rem 0 0;
+}
+.category-colour {
+  display: inline-flex;
+  gap: 0.4rem;
+  align-items: center;
+}
+.category-colour input[type='color'] {
+  width: 2.4rem;
+  height: 2rem;
+  padding: 0.1rem;
+}
+.category-add {
+  border-top: 1px solid var(--line);
+  margin-top: 0.6rem;
+  padding-top: 0.6rem;
+}

@@ -3,7 +3,8 @@
  * REPOSITORY is frozen, so in primary nothing may write to it (until W6). The bridge therefore stops its LegendKeeper
  * automation (OPS4: the nightly full snapshot too, the last one kept), and the dashboard's LegendKeeper-era actions are
  * refused (their pages say so and offer none). W7a.2 (ADR 0145) removed the
- * withdrawn tools, the stopped jobs and most of the refused actions.
+ * withdrawn tools, the stopped jobs and most of the refused actions; W7a.5 the job engine and the proposals, the last of
+ * them (no LegendKeeper-era action is left to refuse).
  */
 import type { Db } from '../db/open.js';
 
@@ -38,7 +39,7 @@ export const STOPPED_AFTER_SWITCH_OVER: ReadonlySet<string> = new Set(['snapshot
 
 /** What stops in primary, for the switch-over check, the runbook and the report. */
 export const LK_STOPS: readonly string[] = [
-  'every write to LegendKeeper: the job engine is read-only in primary, whatever LK_READ_ONLY says',
+  'every write to LegendKeeper: the job engine was read-only in primary (W7a.5: it went)',
   'the nightly LegendKeeper audit (after the full snapshot and on its schedule) and the appraisal rebuilt after it',
   'automation (its automatic and proposed fixes) and the block-id sweep',
   'the chronology check and the link index sweep',
@@ -50,22 +51,7 @@ export const LK_STOPS: readonly string[] = [
   'the dashboard’s LegendKeeper-era actions (Revert of a LegendKeeper write, proposals, fixes, restores, uploads)',
 ];
 
-/**
- * The dashboard's LegendKeeper-era actions, refused in primary (409 LK_FROZEN): each is a write to LegendKeeper or work
- * that leads to one. Paths are relative to /api/admin; reads (GET) stay open, so the pages still show their history.
- */
-const FROZEN_ADMIN_WRITES: readonly RegExp[] = [
-  // W7a.2 (ADR 0145): the other LegendKeeper-era actions are gone with their routes; the proposals stay until W7a.5.
-  /^\/proposals\//,
-];
-
-/** Whether an admin request (method, path under /api/admin, no query) is a LegendKeeper-era action refused in primary. */
-export function frozenAdminWrite(method: string, path: string): boolean {
-  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return false;
-  return FROZEN_ADMIN_WRITES.some((r) => r.test(path));
-}
-
-/** The notice the dashboard's LegendKeeper-era pages show, and the refusal's message. */
+/** The notice bridge_info and the dashboard give of the freeze. */
 export function frozenNotice(since: number | null): string {
   const when =
     since === null

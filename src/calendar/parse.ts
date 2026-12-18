@@ -439,6 +439,8 @@ export class DateParser {
       const m = f.strict!.exec(text);
       if (m) return this.build(f.form, m.groups ?? {}, input, style);
     }
+    const prose = this.prose(text, input, style);
+    if (prose) return prose;
     this.diagnose(text);
     throw new CalendarError(
       'DATE_UNRECOGNISED',
@@ -447,6 +449,38 @@ export class DateParser {
         .join(', ')}.`,
       { forms: this.examples() },
     );
+  }
+
+  /**
+   * W7a.5 (ADR 0145): a date as prose writes it, read as the calendar's own form: a month with a comma before its year
+   * (“Surion, 4A 565”), and a day written “17th of Surion, 5A 931”, with or without its weekday first (“Naelia, 17th of
+   * Surion, 5A 931”: the weekday must be that day's). Null when the text is neither.
+   */
+  private prose(text: string, input: string, style: DateTextStyle): ParsedDate | null {
+    const { months, eras, weekdays } = this.names;
+    if (!months || !eras) return null;
+    const year = `(?<era1>${eras})\\s+(?<year1>\\d[\\d,]*)`;
+    const month = new RegExp(`^(?<month1>${months})\\s*,\\s+${year}$`, 'iu').exec(text);
+    if (month) return this.build('month', month.groups ?? {}, input, style);
+    const wd = weekdays ? `(?:(?<weekday>${weekdays})\\s*,?\\s+)?` : '';
+    const day = new RegExp(
+      `^${wd}(?<day1>\\d{1,3})(?:st|nd|rd|th)?\\s+of\\s+(?<month1>${months})\\s*,?\\s+${year}$`,
+      'iu',
+    ).exec(text);
+    if (!day) return null;
+    const { weekday, ...groups } = day.groups ?? {};
+    const date = this.build('day', groups, input, style);
+    if (weekday !== undefined) {
+      const at = this.cal.weekdayIndex(this.cal.resolve(date.start));
+      const name = at === null ? undefined : this.cal.definition.weekdays?.[at]?.name;
+      if (name !== undefined && norm(name) !== norm(weekday))
+        throw new CalendarError(
+          'DATE_IMPOSSIBLE_DAY',
+          `${this.dayStr(date.start)} is a ${name}, not a ${weekday}.`,
+          { weekday: name, written: weekday },
+        );
+    }
+    return date;
   }
 
   /** A form matched loosely: name the month or era the calendar does not have. */
@@ -556,7 +590,7 @@ export class DateParser {
   }
 
   /** The refusal for a minute outside its era, naming where the era begins or ends. */
-  private outside(what: string, era: Era, minute: number): CalendarError {
+  private outside(what: string, era: Era, minute: number, detail: 1 | 2 | 3): CalendarError {
     const first = Math.max(era.startsAt, this.cal.minMinute);
     if (minute < first) {
       return new CalendarError(
@@ -572,13 +606,21 @@ export class DateParser {
       return new CalendarError(
         'DATE_OUTSIDE_ERA',
         `${what} is after the ${era.name} (${era.abbr}) ends: the ${next.name} (${next.abbr}) begins on ${this.dayStr(next.startsAt)}. Write it in ${next.abbr}.`,
-        { era: era.abbr, nextEra: next.abbr, nextBegins: this.dayStr(next.startsAt) },
+        // W7a.5: where the date falls (its first minute, at the detail written) and the era's last day, for a reason.
+        {
+          era: era.abbr,
+          nextEra: next.abbr,
+          nextBegins: this.dayStr(next.startsAt),
+          ends: this.dayStr(this.cal.eraLast(era)),
+          minute,
+          detail,
+        },
       );
     }
     return new CalendarError(
       'DATE_OUTSIDE_ERA',
       `${what} is past the end of the calendar “${this.cal.name}” (${this.dayStr(this.cal.maxMinute)}).`,
-      { era: era.abbr },
+      { era: era.abbr, ends: this.dayStr(this.cal.maxMinute), minute, detail },
     );
   }
 
@@ -587,15 +629,15 @@ export class DateParser {
   }
 
   /** A span [from, to) at year or month detail, clamped to begin no earlier than its era (the era's first year). */
-  private clamp(what: string, era: Era, from: number, to: number): number {
+  private clamp(what: string, era: Era, from: number, to: number, detail: 1 | 2): number {
     const first = Math.max(era.startsAt, this.cal.minMinute);
-    if (to <= first || from > this.cal.eraLast(era)) throw this.outside(what, era, from);
+    if (to <= first || from > this.cal.eraLast(era)) throw this.outside(what, era, from, detail);
     return Math.max(from, first);
   }
 
   private dayMinute(what: string, era: Era, year: number, monthIndex: number, day: number): number {
     const m = this.cal.compose({ era, year, monthIndex, day });
-    if (!this.inEra(era, m)) throw this.outside(what, era, m);
+    if (!this.inEra(era, m)) throw this.outside(what, era, m, 3);
     return m;
   }
 
@@ -635,10 +677,16 @@ export class DateParser {
       case 'month-only':
       case 'month-range': {
         const s = this.cal.monthStart(era1, year1, mon1!);
-        start = this.clamp(label(era1, year1, mon1, null), era1, s, this.cal.monthEnd(era1, year1, mon1!));
+        start = this.clamp(label(era1, year1, mon1, null), era1, s, this.cal.monthEnd(era1, year1, mon1!), 2);
         if (shape === 'month-range') {
           const s2 = this.cal.monthStart(era2, year2, mon2!);
-          end = this.clamp(label(era2, year2, mon2, null), era2, s2, this.cal.monthEnd(era2, year2, mon2!));
+          end = this.clamp(
+            label(era2, year2, mon2, null),
+            era2,
+            s2,
+            this.cal.monthEnd(era2, year2, mon2!),
+            2,
+          );
         }
         break;
       }
@@ -649,6 +697,7 @@ export class DateParser {
           era1,
           this.cal.yearStart(era1, year1),
           this.cal.yearEnd(era1, year1),
+          1,
         );
         if (shape === 'year-range')
           end = this.clamp(
@@ -656,6 +705,7 @@ export class DateParser {
             era2,
             this.cal.yearStart(era2, year2),
             this.cal.yearEnd(era2, year2),
+            1,
           );
         break;
       }

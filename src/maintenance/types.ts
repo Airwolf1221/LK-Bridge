@@ -1,7 +1,5 @@
 /** Shared types of the maintenance framework (docs/maintenance.md). */
 import type { Db } from '../db/open.js';
-import type { JobEngine, OpParams, RunResult } from '../jobs/index.js';
-import type { ProjectsRuntime } from '../projects/registry.js';
 import type { Schedule } from './schedule.js';
 
 export type RunOutcome = 'succeeded' | 'failed' | 'skipped' | 'interrupted';
@@ -15,7 +13,7 @@ export interface MaintenanceResult {
   readonly skipped?: boolean;
 }
 
-/** What a running job can use. LegendKeeper is reachable only through `run`, which is the engine at P3. */
+/** What a running job can use. W7a.5 (ADR 0145): no job calls LegendKeeper any more (`run` went with the engine). */
 export interface MaintenanceContext {
   readonly jobId: string;
   readonly trigger: RunTrigger;
@@ -26,15 +24,10 @@ export interface MaintenanceContext {
    * bridge-wide job (`scope: 'bridge'`) runs once and gets null.
    */
   readonly project: { readonly id: string; readonly name: string } | null;
-  /**
-   * One registry operation, in `project`, through the job engine: priority P3, the `system` principal, an origin
-   * naming this job. A bridge-wide run has no project and cannot call LegendKeeper (it throws).
-   */
-  run(op: string, params?: OpParams): Promise<RunResult>;
 }
 
 export type RecordPolicy =
-  /** Every run is recorded as an engine job (visible on the Jobs page). */
+  /** Every run is recorded in the run history (W7a.5: no longer also as a job of the engine, which is gone). */
   | 'always'
   /** Only runs that failed or that report `changed` (a job that runs every few seconds or minutes). */
   | 'on-change';
@@ -76,12 +69,6 @@ export interface MaintenanceJobDef {
    */
   readonly budgetClass?: 'P3' | 'P4';
   readonly run?: (ctx: MaintenanceContext) => Promise<MaintenanceResult> | MaintenanceResult;
-}
-
-export interface MaintenanceDeps {
-  readonly db: Db;
-  readonly engine: JobEngine;
-  readonly projects: ProjectsRuntime;
 }
 
 export interface RunView {

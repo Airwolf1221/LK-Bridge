@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 /**
- * OPS4 (ADR 0137) on the dashboard: in primary, the Jobs and Maintenance pages say the nightly full snapshot has stopped
- * (naming the last full one, which is kept), and once LegendKeeper's history is archived they, and the LegendKeeper-era
- * pages (Proposals, Review's LegendKeeper tab, the audits), say where it went, naming the file.
+ * OPS4 (ADR 0137) on the dashboard: in primary, the Maintenance page says the nightly full snapshot has stopped (naming
+ * the last full one, which is kept), and once LegendKeeper's history is archived, says where it went, naming the file.
+ * (The Jobs page and the LegendKeeper-era pages that said the same went in W7a.2 and W7a.5, ADR 0145.)
  */
 import { screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
@@ -28,7 +28,8 @@ const HISTORY = {
 const PRIMARY = { ...SESSION, wikiMode: 'primary' as const, primarySince: SINCE, lkHistory: HISTORY };
 
 describe('LegendKeeper’s history in primary (OPS4)', () => {
-  for (const page of ['jobs', 'maintenance'])
+  // W7a.5 (ADR 0145): the Jobs page and Proposals, the last LegendKeeper-era page, went with the engine.
+  for (const page of ['maintenance'])
     it(`the ${page} page says the nightly snapshot has stopped and where the history went`, async () => {
       installApi(baseRoutes());
       renderApp(`/ui/${page}`, PRIMARY);
@@ -36,25 +37,16 @@ describe('LegendKeeper’s history in primary (OPS4)', () => {
       expect(screen.getByTestId('lk-archived')).toHaveTextContent(ARCHIVE_NOTE);
     });
 
-  // W7a.2 (ADR 0145): Proposals is the LegendKeeper-era page left (LegendKeeper review and Audits went).
-  for (const page of ['proposals'])
-    it(`the LegendKeeper-era ${page} page names the archive under the frozen notice`, async () => {
-      installApi(baseRoutes());
-      renderApp(`/ui/${page}`, PRIMARY);
-      expect(await screen.findByTestId('lk-frozen')).toBeInTheDocument();
-      expect(screen.getByTestId('lk-archived')).toHaveTextContent('lk-archive-2026-12-16.db.gz');
-    });
-
   it('before the archive is made, only the stopped snapshot is said', async () => {
     installApi(baseRoutes());
-    renderApp('/ui/jobs', { ...PRIMARY, lkHistory: { ...HISTORY, lkArchive: null } });
+    renderApp('/ui/maintenance', { ...PRIMARY, lkHistory: { ...HISTORY, lkArchive: null } });
     expect(await screen.findByTestId('lk-snapshot-stopped')).toHaveTextContent(SNAPSHOT_NOTE);
     expect(screen.queryByTestId('lk-archived')).toBeNull();
   });
 
   it('in shadow, nothing is said', async () => {
     installApi(baseRoutes());
-    renderApp('/ui/jobs', { ...SESSION, wikiMode: 'shadow', primarySince: null, lkHistory: null });
+    renderApp('/ui/maintenance', { ...SESSION, wikiMode: 'shadow', primarySince: null, lkHistory: null });
     expect(await screen.findByRole('main')).toBeInTheDocument();
     expect(screen.queryByTestId('lk-snapshot-stopped')).toBeNull();
     expect(screen.queryByTestId('lk-archived')).toBeNull();

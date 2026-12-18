@@ -140,39 +140,19 @@ function ProjectRow({
   const [replacing, setReplacing] = useState(false);
   const name = encodeURIComponent(p.name);
   const archived = p.archived === true || p.status === 'archived';
-  const pending = p.pending ?? { jobs: 0, proposals: 0 };
   const drain = (value: boolean) =>
     void run(
       () => api.put(`/projects/${name}/draining`, { value }),
       value ? `${p.name} is paused and draining: it takes no new work.` : `${p.name} takes new work again.`,
     ).then(onChanged);
   const remove = () => {
-    if (pending.jobs + pending.proposals > 0) {
-      void confirm({
-        title: `Pause and drain ${p.name} first?`,
-        message: (
-          <>
-            <p>
-              <strong>{p.name}</strong> still has {pending.jobs} unfinished job(s) and {pending.proposals}{' '}
-              open proposal(s), so it cannot be removed yet.
-            </p>
-            <p>
-              Pausing and draining it stops new work for it at once; its running jobs finish. Decide its
-              proposals on the Proposals page, then remove it.
-            </p>
-          </>
-        ),
-        confirmLabel: p.draining ? 'Keep draining' : 'Pause and drain',
-      }).then((ok) => ok && !p.draining && drain(true));
-      return;
-    }
     void confirm({
       title: `Remove ${p.name}?`,
       message: (
         <>
           <p>
-            The bridge stops serving <strong>{p.name}</strong> and deletes its stored key. Its history (jobs,
-            journal, errors) is kept and stays readable here. Nothing in LegendKeeper is changed.
+            The bridge stops serving <strong>{p.name}</strong> and deletes its stored key. Its history (tool
+            calls, audit log) is kept and stays readable here. Nothing in LegendKeeper is changed.
           </p>
           <p className="small-text">
             Revoke the key in LegendKeeper too if nothing else uses it. To serve the project again later, add
@@ -387,11 +367,6 @@ function ProjectRow({
               <Button className="small danger" busy={busy} aria-label={`Remove ${p.name}`} onClick={remove}>
                 Remove…
               </Button>
-            )}
-            {(pending.jobs > 0 || pending.proposals > 0) && (
-              <span className="muted small-text">
-                {pending.jobs} job(s), {pending.proposals} proposal(s) pending
-              </span>
             )}
           </div>
           {p.configured && (

@@ -7,17 +7,11 @@
  *
  * Settings marked `applies: 'now'` are also read on each use: {@link liveToolsSettings} gives the tool settings getters
  * that return the current dashboard value, so a change applies at once (ADR 0073 decision 3). The settings that existed
- * before F8 keep their own keys and mechanisms (`src/admin/runtime-settings.ts`, the engine's controls).
+ * before F8 keep their own keys and mechanisms (`src/admin/runtime-settings.ts`).
  */
 import type { Db } from '../db/open.js';
 import { CFG_PREFIX, CONFIG_REGISTRY, editableHere, registryEntry, type SettingEntry } from './registry.js';
-import {
-  DEFAULT_ART_CACHE_SETTINGS,
-  DEFAULT_IMAGE_SETTINGS,
-  DEFAULT_SNAPSHOT_SETTINGS,
-  loadToolsConfig,
-  type ToolsSettings,
-} from './tools.js';
+import { DEFAULT_IMAGE_SETTINGS, loadToolsConfig, type ToolsSettings } from './tools.js';
 
 export type OverrideValue = number | boolean | string;
 
@@ -126,7 +120,7 @@ export function createLiveOverrides(db: Pick<Db, 'prepare'>): LiveOverrides {
 
 // --------------------------------------------------------------------------------------- the `now` settings
 
-type Section = 'upload' | 'images' | 'snapshots' | null;
+type Section = 'upload' | 'images' | null;
 
 /**
  * Where each `applies: 'now'` tool setting lives in `ToolsSettings` (section, property). Every consumer reads these
@@ -141,29 +135,8 @@ export const LIVE_TOOL_SETTINGS: Readonly<Record<string, readonly [Section, stri
   IMAGE_CONVERT_TIMEOUT_MS: ['images', 'convertTimeoutMs'],
   IMAGE_UPLOAD_BODY_TIMEOUT_MS: ['images', 'bodyTimeoutMs'],
   IMAGE_UPLOAD_IDLE_TIMEOUT_MS: ['images', 'idleTimeoutMs'],
-  IMAGE_STAGING_REPORT_DAYS: ['images', 'stagingReportDays'],
-  IMAGE_STAGING_MAX_DAYS: ['images', 'stagingMaxDays'],
-  IMAGE_STAGING_MIN_FREE_GB: ['images', 'stagingMinFreeBytes'],
-  ASSET_BYTES_RETENTION_DAYS: ['images', 'keptBytesRetentionDays'],
   IMAGE_ARCHIVE_MAX_ENTRIES: ['images', 'archiveMaxEntries'],
   IMAGE_ARCHIVE_MAX_UNCOMPRESSED_BYTES: ['images', 'archiveMaxUncompressedBytes'],
-  IMAGE_STAGED_MAX_BYTES: ['images', 'stagedMaxBytes'],
-  SNAPSHOT_MIN_FREE_GB: ['snapshots', 'minFreeBytes'],
-  SNAPSHOT_KEEP_FULL_DAYS: ['snapshots', 'keepFullDays'],
-  SNAPSHOT_KEEP_WEEKLY: ['snapshots', 'keepWeekly'],
-  SNAPSHOT_KEEP_DAYS: ['snapshots', 'keepDays'],
-  DELETE_COPY_RETENTION_DAYS: ['snapshots', 'deleteCopyDays'],
-  // R4 A6-02: read on each use (the delete copier, the set tools and the restore guards, the image URL check).
-  DELETE_COPY_MAX_PAGES: [null, 'deleteCopyMaxPages'],
-  LIFECYCLE_SET_MAX_PAGES: [null, 'lifecycleSetMaxPages'],
-  ASSET_URL_RELIST_MS: [null, 'assetUrlRelistMs'],
-  SNAPSHOT_SOFT_DELETE_DAYS: ['snapshots', 'softDeleteDays'],
-  MCP_RESULT_MAX_CHARS: [null, 'resultMaxChars'],
-  // v3 F15 (ADR 0090): read on each chronology check and each split plan.
-  CHRONOLOGY_TABLE_WARN_BYTES: [null, 'chronologyTableWarnBytes'],
-  CHRONOLOGY_TABLE_SPLIT_BYTES: [null, 'chronologyTableSplitBytes'],
-  CHRONOLOGY_SPLIT_TARGET_BYTES: [null, 'chronologySplitTargetBytes'],
-  CHRONOLOGY_SPLIT_TARGET_ROWS: [null, 'chronologySplitTargetRows'],
   // v3 F6a.1 (ADR 0061 amendment 1): read on each check of the watchdog.
   SLOW_REQUEST_WARN_MS: [null, 'slowRequestWarnMs'],
   SLOW_REQUEST_REPEAT_MS: [null, 'slowRequestRepeatMs'],
@@ -217,12 +190,8 @@ export function liveToolsSettings(
   const sections = {
     upload: { ...base.upload },
     images: { ...(base.images ?? DEFAULT_IMAGE_SETTINGS) },
-    snapshots: { ...(base.snapshots ?? DEFAULT_SNAPSHOT_SETTINGS) },
   };
-  const top: Record<string, unknown> = {
-    ...base,
-    artCache: base.artCache ?? DEFAULT_ART_CACHE_SETTINGS,
-  };
+  const top: Record<string, unknown> = { ...base };
   for (const [key, [section, prop]] of Object.entries(LIVE_TOOL_SETTINGS)) {
     const target = (section === null ? top : sections[section]) as Record<string, unknown>;
     let built = target[prop];
@@ -244,6 +213,5 @@ export function liveToolsSettings(
   }
   top.upload = sections.upload;
   top.images = sections.images;
-  top.snapshots = sections.snapshots;
   return top as unknown as ToolsSettings;
 }

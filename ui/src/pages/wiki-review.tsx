@@ -7,7 +7,7 @@ import { useProject, useProjectApi, useScopedApi } from '../project';
 import { Link } from '../router';
 import { TextChangesList } from '../text-change';
 import type { MarkdownDiff, TextChange } from '../types';
-import { MarkdownDiffView } from './proposals';
+import { MarkdownDiffView } from '../markdown-diff';
 
 /**
  * W4c.5 (ADR 0126): Review, for the wiki, on the LegendKeeper-era Review page's structure (ADR 0055, 0081). Every

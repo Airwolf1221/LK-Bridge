@@ -22,9 +22,7 @@ import {
   lkHistoryNote,
   withArchivedNote,
 } from '../../src/db/lk-archive-record.js';
-import { DEFAULT_SNAPSHOT_SETTINGS } from '../../src/config/tools.js';
-import { SnapshotService, type SnapshotServiceOptions } from '../../src/snapshots/service.js';
-import { AGENT, AFTER, makeFixture, P, type Fixture } from './lk-archive-fixture.js';
+import { AGENT, makeFixture, P, type Fixture } from './lk-archive-fixture.js';
 
 const NOW = Date.UTC(2026, 11, 16, 12);
 const FILE = 'lk-archive-2026-12-16.db.gz';
@@ -298,48 +296,6 @@ describe('the LegendKeeper-era archive', () => {
     expect(lkArchiveRecord(plain)).toBeNull();
     expect(archivedIn(plain, 'job', 'x')).toBeNull();
     expect(withArchivedNote(plain, 'job', 'x', 'Job x', 'No job x')).toBe('No job x');
-  });
-
-  it('keeps the last full snapshot through every retention prune', async () => {
-    const service = (now: number) =>
-      new SnapshotService({
-        db: f.db,
-        dbPath: f.dbPath,
-        now: () => now,
-        settings: {
-          ...DEFAULT_SNAPSHOT_SETTINGS,
-          dataDir: f.snapshotDir,
-          keepFullDays: 0,
-          keepWeekly: 0,
-          keepDays: 0,
-        },
-      } as unknown as SnapshotServiceOptions);
-    const pieces = () =>
-      (
-        f.db
-          .prepare('SELECT count(*) AS n FROM snapshot_pieces WHERE snapshot_id = ?')
-          .get(f.kept.snapshot) as {
-          n: number;
-        }
-      ).n;
-    const n = pieces();
-    expect(n).toBeGreaterThan(0);
-    // Retention at its shortest, a year on.
-    await service(AFTER + 365 * 86_400_000).prune();
-    expect(f.db.prepare('SELECT id FROM snapshots').all()).toEqual([{ id: f.kept.snapshot }]);
-    // Even when verification has marked it partial and a newer complete full snapshot exists (the newest-complete rule
-    // alone would let it go): the archive's record pins it.
-    f.db.prepare("UPDATE snapshots SET state = 'partial' WHERE id = ?").run(f.kept.snapshot);
-    f.db
-      .prepare(
-        `INSERT INTO snapshots (id, project_id, kind, state, taken_at, started_at, pages, pieces, path)
-         VALUES ('full_newer', ?, 'full', 'complete', ?, ?, 0, 0, 'manifests/${P}/full_newer.json.gz')`,
-      )
-      .run(P, AFTER + 2 * 86_400_000, AFTER + 2 * 86_400_000);
-    await service(AFTER + 400 * 86_400_000).prune();
-    expect(f.db.prepare('SELECT 1 FROM snapshots WHERE id = ?').get(f.kept.snapshot)).toBeTruthy();
-    expect(pieces()).toBe(n);
-    expect(existsSync(join(f.snapshotDir, 'manifests', P, `${f.kept.snapshot}.json.gz`))).toBe(true);
   });
 });
 

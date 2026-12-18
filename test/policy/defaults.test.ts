@@ -64,7 +64,7 @@ describe('migration 0300', () => {
       '0700_repository_tree.sql',
       '0800_type_registry.sql',
     ]);
-    const policy = createPolicy({ db, allowMemberAdmin: false });
+    const policy = createPolicy({ db });
     expect(policy.store.listProfiles()).toMatchObject([
       { id: 'prof_legacy', label: 'legacy', scope: 'read' },
     ]);
@@ -82,7 +82,7 @@ describe('migration 0300', () => {
     const db = openDatabase(':memory:');
     dbs.push(db);
     runMigrations(db);
-    const policy = createPolicy({ db, allowMemberAdmin: false });
+    const policy = createPolicy({ db });
     expect(policy.store.listProfiles()).toEqual([]);
     expect(policy.commands.getDefaultScope('owner')).toBe('read');
     expect(policy.commands.createProfile('owner', { label: 'claude', kind: 'claude' }).scope).toBe('read');
@@ -101,7 +101,7 @@ describe('migration 0300', () => {
     const db = openDatabase(':memory:');
     dbs.push(db);
     runMigrations(db);
-    const { commands } = createPolicy({ db, allowMemberAdmin: false });
+    const { commands } = createPolicy({ db });
     for (const label of ['', ' ', 'system', 'Owner', '<b>', 'x'.repeat(65)]) {
       expect(() => commands.createProfile('owner', { label, kind: 'other' }), label).toThrow();
     }

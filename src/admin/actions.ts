@@ -1,8 +1,9 @@
 /**
- * Every state-changing admin action, in one place. A route never touches the database or the engine itself: it
- * validates its input and calls one of these, and each one goes through the owner command layer (`policy.commands`),
- * an engine control, or the runtime settings functions, and leaves an `audit_log` row (which also emits a `policy`
- * event on the engine's stream). The commands audit themselves; engine controls and settings are audited here.
+ * Every state-changing admin action, in one place. A route never touches the database itself: it validates its input
+ * and calls one of these, and each one goes through the owner command layer (`policy.commands`) or the runtime settings
+ * functions, and leaves an `audit_log` row (which also emits a `policy` event on the dashboard's stream). The commands
+ * audit themselves; settings are audited here. W7a.5 (ADR 0145): the job engine's actions (jobs, errors, writers, the
+ * writes brakes, read-only mode), the proposals' and the LegendKeeper models' (tree, assets, canon rules) went with it.
  */
 import { randomToken, safeEqual } from '../auth/crypto.js';
 import { MIN_PASSWORD_LENGTH } from '../auth/cli/setup-owner.js';
@@ -12,22 +13,13 @@ import { verifyTotp } from '../auth/totp.js';
 import { plausibleApiKey } from '../config/check.js';
 import { ProjectChangeError, type KeyProbe } from '../projects/registry.js';
 import { keyHint } from '../secrets/crypto.js';
-import { WRITERS_LIMIT, WRITERS_MIN } from '../config/jobs.js';
-import { SYSTEM_PRINCIPAL, type ControlsView, type JobView } from '../jobs/index.js';
 import type { Profile, Scope } from '../policy/index.js';
 import { SettingValueError, assertSettingApplies, parseSettingValue } from '../projects/index.js';
-import {
-  canonConfigFrom,
-  canonicalRulesSchema,
-  DEFAULT_CANONICAL_RULES,
-  type CanonicalRule,
-} from '../facts/index.js';
 import { bulkOrderMessage } from '../config/floors.js';
 import { AdminHttpError } from './http.js';
 import {
   SETTING_KEYS,
   contactEmailSchema,
-  journalSchema,
   readStoredSettings,
   dayFloorsSchema,
   reserveFloorsSchema,
@@ -35,7 +27,6 @@ import {
   withBulk,
   writeStoredSetting,
   type FloorsInForce,
-  type JournalRetention,
   type DayReserveFloors,
   type ReserveFloors,
   type TierLimitOverrides,
@@ -54,10 +45,6 @@ const archivedError = (name: string) =>
     `Project "${name}" was removed: its history is kept read-only. Add it again (with a key of the same LegendKeeper project) to change it.`,
   );
 
-/** OPS2: job states that keep a project from being removed. */
-const UNFINISHED_JOBS = ['queued', 'running', 'waiting_budget', 'waiting_lock', 'paused'] as const;
-/** OPS2: proposal states that keep a project from being removed (waiting for the owner, or being carried out). */
-const OPEN_PROPOSALS = ['pending', 'approved', 'executing'] as const;
 /** OPS2: a checked key waits this long for the owner's confirmation (in memory only, bound to the session). */
 const KEY_CHECK_TTL_MS = 5 * 60_000;
 
@@ -85,32 +72,11 @@ export interface KeyCheckView {
 }
 
 export function createAdminActions(d: AdminDeps) {
-  const { engine, projects, policy, tree, assets } = d.runtime;
+  const { projects, policy } = d.runtime;
   const store = policy.store;
   const cmd = policy.commands;
   const audit = (action: string, target: string | null, before?: unknown, after?: unknown) =>
     store.audit(OWNER, action, target, before, after);
-  const brief = (j: JobView) => ({
-    status: j.status,
-    pauseRequested: j.pauseRequested,
-    cancelRequested: j.cancelRequested,
-  });
-  const job = (projectId: string, id: string) => engine.queries.getJob(projectId, id);
-  /** A proposal of `projectId`, or 404: the dashboard acts on the project it shows, never on another by id. */
-  const proposalIn = (projectId: string, id: string) => {
-    const p = policy.proposals.get(id);
-    if (!p || p.projectId !== projectId) {
-      // OPS4 (ADR 0137): a LegendKeeper-era proposal moved to the archive says where it went.
-      const gone = p ? null : d.runtime.lkArchive?.answer('proposal', id, `Proposal ${id}`);
-      if (gone) throw new AdminHttpError(410, gone.code, gone.message, { file: gone.file });
-      throw new AdminHttpError(404, 'PROPOSAL_NOT_FOUND', `No proposal ${id} in this project`);
-    }
-    return p;
-  };
-
-  const controlsAudit = (action: string, before: ControlsView, after: ControlsView) =>
-    audit(action, null, before, after);
-
   // ------------------------------------------------------------------------------- OPS2: keys and the owner
   const { owner, credentials } = d.services;
   const nowMs = d.now ?? Date.now;
@@ -131,14 +97,6 @@ export function createAdminActions(d: AdminDeps) {
     }
     return key;
   };
-  const projectPending = (projectId: string) => ({
-    jobs: engine.queries.listJobs(projectId, { status: [...UNFINISHED_JOBS], limit: 500 }).length,
-    proposals: OPEN_PROPOSALS.reduce(
-      (n, state) =>
-        n + policy.commands.listProposals(OWNER, { project: projectId, state, limit: 500 }).length,
-      0,
-    ),
-  });
   const checkKey = async (
     sessionHash: string,
     kind: 'add' | 'replace',
@@ -204,46 +162,6 @@ export function createAdminActions(d: AdminDeps) {
   };
 
   return {
-    // ---------------------------------------------------------------------------------------------- jobs
-    // Every job and error action names its project (v2 A1); a job of another project is "not found".
-    cancelJob(projectId: string, id: string): JobView {
-      const before = job(projectId, id);
-      const after = engine.controls.cancel(projectId, id, 'owner');
-      audit('job.cancel', id, before ? brief(before) : undefined, { project: projectId, ...brief(after) });
-      return after;
-    },
-    pauseJob(projectId: string, id: string): JobView {
-      const before = job(projectId, id);
-      const after = engine.controls.pauseJob(projectId, id);
-      audit('job.pause', id, before ? brief(before) : undefined, { project: projectId, ...brief(after) });
-      return after;
-    },
-    resumeJob(projectId: string, id: string): JobView {
-      const before = job(projectId, id);
-      const after = engine.controls.resumeJob(projectId, id);
-      audit('job.resume', id, before ? brief(before) : undefined, { project: projectId, ...brief(after) });
-      return after;
-    },
-    /** `force` re-runs a step that may already have applied as new work (a person checked LegendKeeper). */
-    retryStep(projectId: string, id: string, stepNo: number, force: boolean): JobView {
-      const before = job(projectId, id)?.steps.find((s) => s.stepNo === stepNo);
-      const after = engine.controls.retryStep(projectId, id, stepNo, { force });
-      audit(
-        'job.retry_step',
-        `${id}#${stepNo}`,
-        before ? { status: before.status, maybeSent: before.maybeSent } : undefined,
-        { project: projectId, force, status: after.status },
-      );
-      return after;
-    },
-
-    // --------------------------------------------------------------------------------------------- errors
-    resolveErrorGroup(projectId: string, fingerprint: string): number {
-      const changed = engine.queries.resolveErrorGroup(projectId, fingerprint);
-      audit('error.resolve', fingerprint, undefined, { project: projectId, occurrencesResolved: changed });
-      return changed;
-    },
-
     // ------------------------------------------------------------------------------------------- projects
     /** v2 A1: a project's own read-only flag (true overrides the bridge-wide flag for that project). Audited. */
     setProjectReadOnly(projectId: string, value: boolean) {
@@ -316,48 +234,7 @@ export function createAdminActions(d: AdminDeps) {
       const old = (before.settings as Record<string, unknown>)[key];
       const after = projects.setSetting(before.id, key, parsed);
       audit('project.set_setting', before.name, { key, value: old ?? null }, { key, value: parsed });
-      tree.onSettingsChanged(before.id);
       return after;
-    },
-
-    /**
-     * v2 C2a (ADR 0032): a project's protected canonical facts rules and the Status of pages agents create. `rules: null`
-     * restores the defaults. Validated here; audited as `project.set_canonical_rules` with the old and new values.
-     */
-    setCanonRules(ref: string, input: { rules: unknown; agentDefaultStatus?: string | null }) {
-      const before = projects.find(ref);
-      if (!before?.id) throw new AdminHttpError(404, 'UNKNOWN_PROJECT', `No project ${ref} with stored data`);
-      if (before.status === 'archived') throw archivedError(before.name);
-      let rules: CanonicalRule[] | null = null;
-      if (input.rules !== null) {
-        const parsed = canonicalRulesSchema.safeParse(input.rules);
-        if (!parsed.success) {
-          throw new AdminHttpError(
-            400,
-            'INVALID_RULES',
-            parsed.error.issues.map((i) => `${i.path.join('.') || 'rules'}: ${i.message}`).join('; '),
-          );
-        }
-        rules = parsed.data as CanonicalRule[];
-      }
-      const old = canonConfigFrom(before.settings);
-      projects.setSetting(before.id, 'canonicalRules', rules);
-      let after = projects.find(before.name);
-      if (input.agentDefaultStatus !== undefined) {
-        const status = input.agentDefaultStatus === null ? null : input.agentDefaultStatus.trim();
-        if (status !== null && (status.length === 0 || status.length > 256)) {
-          throw new AdminHttpError(400, 'INVALID_SETTING', 'The default status must be 1 to 256 characters.');
-        }
-        after = projects.setSetting(before.id, 'agentDefaultStatus', status) ?? after;
-      }
-      const now = canonConfigFrom(after?.settings);
-      audit(
-        'project.set_canonical_rules',
-        before.name,
-        { rules: old.rules, defaults: old.defaults, agentDefaultStatus: old.agentDefaultStatus },
-        { rules: now.rules, defaults: now.defaults, agentDefaultStatus: now.agentDefaultStatus },
-      );
-      return { project: before.name, ...now, defaultRules: DEFAULT_CANONICAL_RULES };
     },
 
     // ------------------------------------------------------------------------- OPS2: projects and their keys
@@ -422,34 +299,17 @@ export function createAdminActions(d: AdminDeps) {
         value ? 'project.drain' : 'project.undrain',
         before.name,
         { draining: before.draining },
-        {
-          draining: after.draining,
-          ...(after.id ? projectPending(after.id) : {}),
-        },
+        { draining: after.draining },
       );
-      return { project: after, pending: after.id ? projectPending(after.id) : { jobs: 0, proposals: 0 } };
+      return { project: after };
     },
-    /** What keeps a project from being removed now. */
-    projectPending: (projectId: string) => projectPending(projectId),
     /**
-     * Removes (archives) a project and deletes its stored key. Refused while it has unfinished jobs or open proposals:
-     * pause and drain it first. The check and the removal happen in one synchronous step.
+     * Removes (archives) a project and deletes its stored key. (W7a.5, ADR 0145: no jobs or proposals can keep it now.)
      */
     removeProject(name: string) {
       const before = projects.find(name);
       if (!before || before.status === 'archived') {
         throw new ProjectChangeError('NOT_FOUND', `There is no project "${name.slice(0, 64)}" to remove.`);
-      }
-      if (before.id) {
-        const pending = projectPending(before.id);
-        if (pending.jobs > 0 || pending.proposals > 0) {
-          throw new AdminHttpError(
-            409,
-            'PROJECT_BUSY',
-            `Project "${before.name}" still has ${pending.jobs} unfinished job(s) and ${pending.proposals} open proposal(s). Pause and drain it first: it then takes no new work, its jobs finish, and you decide its proposals. Then remove it.`,
-            { pending, draining: before.draining },
-          );
-        }
       }
       const after = projects.removeProject(before.name);
       audit(
@@ -594,106 +454,7 @@ export function createAdminActions(d: AdminDeps) {
       return { recoveryCodes };
     },
 
-    // ------------------------------------------------------------------------------------- repository tree
-    /** v2 A2: starts a build's listing; it then waits for the owner to confirm its estimate. Audited. */
-    treePrepareBuild(projectId: string) {
-      const pass = tree.prepareBuild(projectId, { trigger: 'owner' });
-      audit('tree.build_prepare', projects.nameOf(projectId), undefined, { pass: pass.id });
-      return pass;
-    },
-    treeConfirmBuild(projectId: string) {
-      const pass = tree.confirmBuild(projectId);
-      audit('tree.build_start', projects.nameOf(projectId), undefined, {
-        pass: pass.id,
-        estimate: pass.estimate,
-      });
-      return pass;
-    },
-    treeCancelBuild(projectId: string) {
-      const pass = tree.cancelBuild(projectId);
-      audit('tree.build_cancel', projects.nameOf(projectId), undefined, { pass: pass.id });
-      return pass;
-    },
-    /** Looks for the AI REPOSITORY root (one listing at P3); never applies it. */
-    async treeSuggestRoot(projectId: string) {
-      audit('tree.suggest_root', projects.nameOf(projectId));
-      return tree.suggestRoot(projectId);
-    },
-
-    // ------------------------------------------------------------------------------------- asset tree
-    /** v2 A4: starts an asset-tree build's root-level listing; it then waits for the owner to confirm its estimate. */
-    assetsPrepareBuild(projectId: string) {
-      const pass = assets.prepareBuild(projectId, { trigger: 'owner' });
-      audit('assets.build_prepare', projects.nameOf(projectId), undefined, { pass: pass.id });
-      return pass;
-    },
-    assetsConfirmBuild(projectId: string) {
-      const pass = assets.confirmBuild(projectId);
-      audit('assets.build_start', projects.nameOf(projectId), undefined, {
-        pass: pass.id,
-        estimate: pass.estimate,
-      });
-      return pass;
-    },
-    assetsCancelBuild(projectId: string) {
-      const pass = assets.cancelBuild(projectId);
-      audit('assets.build_cancel', projects.nameOf(projectId), undefined, { pass: pass.id });
-      return pass;
-    },
-    /** Runs a refresh now (the same walk as the scheduled one), in the background. */
-    assetsRefreshNow(projectId: string) {
-      audit('assets.refresh_now', projects.nameOf(projectId));
-      return assets.refresh(projectId, 'owner');
-    },
-
-    // -------------------------------------------------------------------------------------------- writers
-    setWritersMax(n: number): ControlsView {
-      if (!Number.isInteger(n) || n < WRITERS_MIN || n > WRITERS_LIMIT) {
-        throw new AdminHttpError(
-          400,
-          'INVALID_INPUT',
-          `WRITERS_MAX must be a whole number from ${WRITERS_MIN} to ${WRITERS_LIMIT}`,
-        );
-      }
-      const before = engine.queries.controls();
-      const after = engine.controls.setWritersMax(n, OWNER);
-      controlsAudit('writers.set_max', before, after);
-      return after;
-    },
-    pauseWrites(): ControlsView {
-      const before = engine.queries.controls();
-      const after = engine.controls.pauseWrites(OWNER);
-      controlsAudit('writes.pause', before, after);
-      return after;
-    },
-    resumeWrites(): ControlsView {
-      const before = engine.queries.controls();
-      const after = engine.controls.resumeWrites(OWNER);
-      controlsAudit('writes.resume', before, after);
-      return after;
-    },
-    /** Starts draining and returns at once; the engine's `controls` event follows as the last job finishes. */
-    drain(): ControlsView {
-      const before = engine.queries.controls();
-      void engine.controls.drain().catch(() => undefined);
-      const after = engine.queries.controls();
-      controlsAudit('writes.drain', before, after);
-      return after;
-    },
-    undrain(): ControlsView {
-      const before = engine.queries.controls();
-      const after = engine.controls.undrain();
-      controlsAudit('writes.undrain', before, after);
-      return after;
-    },
-
     // ----------------------------------------------------------------------------------------- settings
-    setReadOnly(value: boolean | null): ControlsView {
-      const before = engine.queries.controls();
-      const after = engine.controls.setReadOnly(value, OWNER);
-      controlsAudit('settings.read_only', before, after);
-      return after;
-    },
     /**
      * Reserve floors are bridge-wide: every project's governor gets the same (v2 A1). v3 F9 (ADR 0074): a value without
      * `bulk` leaves the bulk floor to the environment (or the default, raised to the maintenance floor); an explicit
@@ -758,24 +519,6 @@ export function createAdminActions(d: AdminDeps) {
       audit('budget.set_day_reserve_floors', null, before, governors[0]?.settings.dayReserveFloors ?? next);
       return next;
     },
-    setExposePerOpTools(value: boolean | null): void {
-      const before = writeStoredSetting(store.db, SETTING_KEYS.exposePerOpTools, value, OWNER, store.now());
-      audit(
-        'settings.expose_per_op_tools',
-        null,
-        { stored: before ?? null },
-        { stored: value, appliesAt: 'restart' },
-      );
-    },
-    setAllowMemberAdmin(value: boolean | null): void {
-      const before = writeStoredSetting(store.db, SETTING_KEYS.allowMemberAdmin, value, OWNER, store.now());
-      audit(
-        'settings.member_admin',
-        null,
-        { stored: before ?? null },
-        { stored: value, appliesAt: 'restart' },
-      );
-    },
     /** The contact email on the public /privacy page. Applies at once; null removes the line. */
     setContactEmail(value: string | null): void {
       const v = value === null ? null : contactEmailSchema.parse(value);
@@ -785,16 +528,6 @@ export function createAdminActions(d: AdminDeps) {
         null,
         { stored: before ?? null },
         { stored: v, appliesAt: 'immediately' },
-      );
-    },
-    setJournalRetention(value: JournalRetention | null): void {
-      const v = value === null ? null : journalSchema.parse(value);
-      const before = writeStoredSetting(store.db, SETTING_KEYS.journal, v, OWNER, store.now());
-      audit(
-        'settings.journal_retention',
-        null,
-        { stored: before ?? null },
-        { stored: v, appliesAt: 'restart' },
       );
     },
     setTierLimits(value: TierLimitOverrides | null): void {
@@ -875,51 +608,6 @@ export function createAdminActions(d: AdminDeps) {
         hint: created.pat.hint,
       });
       return created;
-    },
-
-    // ---------------------------------------------------------------------------------------- proposals
-    // The dashboard approves or rejects within the project it shows; approval executes against the proposal's project.
-    /** v3 F3d (ADR 0058): `items`, the owner's selection of a proposal made of items (audited as approve_selected). */
-    approve: (projectId: string, id: string, items?: readonly string[]) => {
-      proposalIn(projectId, id);
-      return cmd.approve(OWNER, id, items ? { items } : {});
-    },
-    /** v2 C2a: "Approve and accept as canon" (audited as proposal.approve_as_canon by the proposal service). */
-    approveAsCanon: (projectId: string, id: string, items?: readonly string[]) => {
-      proposalIn(projectId, id);
-      return cmd.approveAsCanon(OWNER, id, items ? { items } : {});
-    },
-    /** v3 F3d (ADR 0058): "propose these again" (audited as proposal.repropose by the proposal service). */
-    reproposeOmitted: (projectId: string, id: string) => {
-      proposalIn(projectId, id);
-      return cmd.reproposeOmitted(OWNER, id, {
-        kind: 'ui',
-        client: 'owner',
-        tool: 'proposal.repropose',
-        detail: `repropose:${id}`,
-        principal: SYSTEM_PRINCIPAL,
-      });
-    },
-    reject: (projectId: string, id: string, reason?: string) => {
-      proposalIn(projectId, id);
-      return cmd.reject(OWNER, id, reason);
-    },
-    bulkApprove: (projectId: string, ids: readonly string[]) => {
-      for (const id of ids) if (policy.proposals.get(id)) proposalIn(projectId, id);
-      return cmd.bulkApprove(OWNER, ids);
-    },
-    /** v2 C2d-prep (11 Nov): "Accept selected as canon": one canonical approval per id, in order. */
-    bulkApproveAsCanon: (projectId: string, ids: readonly string[]) => {
-      for (const id of ids) if (policy.proposals.get(id)) proposalIn(projectId, id);
-      return cmd.bulkApproveAsCanon(OWNER, ids);
-    },
-    bulkReject: (projectId: string, ids: readonly string[], reason?: string) => {
-      for (const id of ids) if (policy.proposals.get(id)) proposalIn(projectId, id);
-      return cmd.bulkReject(OWNER, ids, reason);
-    },
-    getProposal: (projectId: string, id: string) => {
-      proposalIn(projectId, id);
-      return cmd.getProposal(OWNER, id);
     },
   };
 }

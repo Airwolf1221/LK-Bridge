@@ -183,14 +183,15 @@ describe('the bounce pages', () => {
   it('SE-38: a cross-site POST is never bounced into a same-origin one, and changes nothing', async () => {
     s = await startAdminStack();
     const stack = s;
-    const before = stack.runtime.engine.queries.controls().writesPaused;
+    // W7a.5 (ADR 0145): the engine's pause went; disabling a maintenance job is the state-changing POST tried here.
+    const before = stack.runtime.maintenance.scheduler.get('sqlite-optimise').enabled;
     for (const path of [
       '/oauth/authorize',
       '/oauth/consent',
       '/oauth/logout',
       '/admin/drive/callback',
-      '/ui/jobs',
-      '/api/admin/writes/pause',
+      '/ui/maintenance',
+      '/api/admin/maintenance/sqlite-optimise/disable',
     ]) {
       const r = await stack.call('POST', path, {
         cookie: null,
@@ -203,7 +204,7 @@ describe('the bounce pages', () => {
         path,
       ).toBe(false);
     }
-    expect(stack.runtime.engine.queries.controls().writesPaused).toBe(before);
+    expect(stack.runtime.maintenance.scheduler.get('sqlite-optimise').enabled).toBe(before);
   });
 
   it("SE-39: Google's answer: a replay through the bounce connects once; an attacker's answer is refused and leaves the owner's own sign-in working", async () => {

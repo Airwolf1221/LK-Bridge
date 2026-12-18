@@ -3063,7 +3063,10 @@ year), `Unknown, 4A 101` (a year, stored year-only), `Zahras 4A 367` (a month), 
 year), `Kumikas - Azaakh, 4A 180` and `Zahras 4A 367 - Attina 4A 367` (month ranges), `4A 881 - 4A 900` (a year range).
 Case, ordinal suffixes, extra spaces, the dash and year commas do not matter. `Unknown` alone is refused, as are an
 unknown month or era, an impossible day, a date outside its era (before Azah 18th in 4A 1, say) and a reversed range,
-each with a precise message (`DATE_*`). A row is written in the form given.
+each with a precise message (`DATE_*`). A row is written in the form given. W7a.5 ([ADR
+0145](adr/0145-w7a-retiring-the-legendkeeper-era-code.md)): the reader also takes a date as prose writes it, as the calendar's
+own form: `Zahras, 4A 367` (a month, with a comma) and `17th of Kumikas, 1A 159` (a day), after its weekday or not
+(`Naelia, 17th of Surion, 5A 931`: the weekday must be that day's, or it is refused).
 
 **Two date styles (v2 D1.1, [ADR 0039](adr/0039-date-styles-timeline-repair-and-etag-versions.md)).** LegendKeeper writes a
 year with **no** thousands separator on events (`Kumikas 1st, AA 1988119`, `Isar 17th, 1A 8501`); the owner's tables

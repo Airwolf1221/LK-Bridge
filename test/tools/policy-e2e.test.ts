@@ -11,11 +11,10 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Client } from '@modelcontextprotocol/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { PolicyDeniedError, SYSTEM_PRINCIPAL, type JobOrigin } from '../../src/jobs/index.js';
 import { LivePolicyGate } from '../../src/policy/index.js';
 import { LkModel } from '../jobs/lk-model.js';
 import { systemClock } from '../../src/lk/index.js';
-import { PROJECT, startStack, type Stack } from './helpers.js';
+import { startStack, type Stack } from './helpers.js';
 
 const WRITE_TOOLS = ['wiki_edit', 'wiki_create', 'wiki_set_facts'];
 
@@ -43,27 +42,16 @@ async function as(label: string, scope: 'read' | 'propose' | 'write') {
 }
 
 describe('boot: the live gate is in use', () => {
-  it('runtime and server share the real policy gate, not allow-all', async () => {
+  it('runtime and server share the real policy gate, not allow-all', () => {
     expect(stack.runtime.policy.gate).toBeInstanceOf(LivePolicyGate);
-    const run = (origin: JobOrigin) =>
-      stack.runtime.engine.run(
-        'updateResource',
-        { path: { resourceId: 'res2' }, body: { name: 'x' } },
-        { project: PROJECT, origin },
-      );
-    const ghost = { principalId: 'pat_ghost', profile: 'tools-test', label: 'Ghost' };
-    await expect(run({ kind: 'mcp', tool: 't', principal: ghost })).rejects.toBeInstanceOf(PolicyDeniedError);
-    await expect(run({ kind: 'mcp', tool: 't', principal: SYSTEM_PRINCIPAL })).rejects.toBeInstanceOf(
-      PolicyDeniedError,
-    );
-    await expect(
-      run({ kind: 'mcp', tool: 't', approvedBy: 'owner', principal: ghost }),
-    ).rejects.toBeInstanceOf(PolicyDeniedError);
+    // W7a.5 (ADR 0145): the engine that asked the gate went; an unknown principal resolves to nothing and has no scope.
+    expect(stack.runtime.policy.gate.resolve('pat_ghost')).toBeUndefined();
+    expect(stack.runtime.policy.gate.scopeOf('pat_ghost')).toBeUndefined();
     expect(model.count('updateResource')).toBe(0);
   });
 });
 
-describe('every engine-backed tool acts as the caller', () => {
+describe('every tool acts as the caller', () => {
   it('no tool module keeps a placeholder principal', () => {
     const dir = join('src', 'mcp', 'tools');
     for (const f of readdirSync(dir).filter((x) => x.endsWith('.ts'))) {

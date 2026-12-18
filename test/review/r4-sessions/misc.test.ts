@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment -- parsed JSON replies in tests */
+/* eslint-disable @typescript-eslint/no-unsafe-member-access -- parsed JSON replies in tests */
 /**
  * CR-2026-11 round 4 (sessions), further attempts on the session model:
  *
@@ -6,15 +6,14 @@
  * - SE-49: the bounce answering a cross-site request that is not a navigation (an image, a fetch): it would set the
  *   30-second marker from another site's page, so that the owner's own next link to the bridge is not bounced.
  * - SE-50: `AUTH_SESSION_TTL_SECONDS` outside 5 minutes to 30 days.
- * - SE-51: a job the owner paused (one of ADR 0062 decision 6's brakes) resumed from a session that has not stepped up
- *   (ADR 0066 part B, question 3, had it ask; ADR 0081: it does not).
+ * - (SE-51, resuming a job the owner paused, went with the job engine: W7a.5, ADR 0145.)
  * - SE-52: another method or spelling of a route that asks for the step-up (ADR 0081: a credential change).
  *
  * Each asserts the safe behaviour.
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { loadAuthConfig } from '../../../src/config/auth.js';
-import { PROJECT, PUBLIC_URL, startAdminStack, type AdminStack } from '../../admin/helpers.js';
+import { PUBLIC_URL, startAdminStack, type AdminStack } from '../../admin/helpers.js';
 import { Browser, throwawaySecret } from '../../auth/helpers.js';
 import { notSteppedUp } from './helpers.js';
 
@@ -139,38 +138,5 @@ describe('more of the session model', () => {
     }
     expect(reached).toEqual([]);
     expect(stack.policy.commands.getDefaultScope('owner')).toBe(before);
-  });
-
-  // ADR 0066 part B, question 3 had resuming a paused job ask for the step-up; ADR 0081 (the owner, 26 November 2026):
-  // it does not (a code at sign-in is enough).
-  it('SE-51: resuming a job the owner paused (releasing that brake) needs no step-up', async () => {
-    s = await startAdminStack();
-    const stack = s;
-    await stack.runtime.ready;
-    const owner = notSteppedUp(stack);
-    const release = stack.hold((method) => method !== 'GET'); // the job's first write waits at LegendKeeper
-    try {
-      const sub = (await stack.runtime.engine.submit({
-        project: PROJECT,
-        kind: 'batch_ops',
-        title: 'r4 se51',
-        origin: { kind: 'ui', client: 'r4', tool: 'r4_sessions' },
-        onError: 'stop',
-        steps: [
-          { op: 'createResource', params: { body: { name: 'r4 se51 a' } } },
-          { op: 'createResource', params: { body: { name: 'r4 se51 b' } } },
-        ],
-      } as never)) as { jobId?: string };
-      expect(sub.jobId).toBeTruthy();
-      const paused = await owner.call('POST', `/api/admin/jobs/${sub.jobId}/pause?project=${PROJECT}`, {});
-      expect(paused.status, paused.text).toBe(200); // the brake: one click
-      const resumed = await owner.call('POST', `/api/admin/jobs/${sub.jobId}/resume?project=${PROJECT}`, {});
-      expect({ status: resumed.status, code: resumed.json?.error?.code ?? null }, resumed.text).toEqual({
-        status: 200,
-        code: null,
-      });
-    } finally {
-      release();
-    }
   });
 });

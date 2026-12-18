@@ -1,6 +1,5 @@
 /** v2 E1a (ADR 0042 decision 9): an icon name as LegendKeeper reads it, and as its write schema takes it. */
 import { describe, expect, it } from 'vitest';
-import { styleFields } from '../../src/maps/features.js';
 import { isWriteIcon, toWriteIcon, withWriteIcon } from '../../src/lk/icons.js';
 
 describe('toWriteIcon', () => {
@@ -50,17 +49,5 @@ describe('toWriteIcon', () => {
     expect(withWriteIcon(bare)).toBe(bare);
     const none = { name: 'A' };
     expect(withWriteIcon(none)).toBe(none);
-  });
-});
-
-describe('map pin styles', () => {
-  it('the style fields both map tools send go out with the icon in the write form', () => {
-    expect(styleFields({ iconGlyph: 'fas fa-skull', iconColor: '#aabbcc', iconShape: 'pin' })).toEqual({
-      iconGlyph: 'skull',
-      iconColor: '#aabbcc',
-      iconShape: 'pin',
-    });
-    expect(styleFields({ iconGlyph: 'skull' })).toEqual({ iconGlyph: 'skull' });
-    expect(styleFields(undefined)).toEqual({});
   });
 });

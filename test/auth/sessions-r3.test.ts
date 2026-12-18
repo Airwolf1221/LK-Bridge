@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { totp } from '../../src/auth/totp.js';
-import { PROJECT, startAdminStack, type AdminStack } from '../admin/helpers.js';
+import { startAdminStack, type AdminStack } from '../admin/helpers.js';
 import {
   Browser,
   PUBLIC_URL,
@@ -301,7 +301,7 @@ describe('the step-up (ADR 0062 decision 5, narrowed by ADR 0081)', () => {
   });
 
   // ADR 0081 (the owner, 26 November 2026: "A code at sign-in is enough"): only the credential changes ask.
-  it('only the credential changes ask; settings, a profile’s tool list, the brakes and their release do not', async () => {
+  it('only the credential changes ask; settings, maintenance and a profile’s tool list do not', async () => {
     s = await startAdminStack();
     const stack = s;
     await stack.runtime.ready;
@@ -326,9 +326,8 @@ describe('the step-up (ADR 0062 decision 5, narrowed by ADR 0081)', () => {
     // Settings need no fresh code.
     await oneClick('PUT', '/settings/tier-limits', { value: null, confirm: true });
     await oneClick('PUT', '/budgets/reserve-floors', { reset: true, confirm: true });
-    await oneClick('PUT', '/writers/max', { value: 2, confirm: true });
-    await oneClick('POST', '/maintenance/snapshot-verify/enable');
-    await oneClick('PUT', '/maintenance/snapshot-verify/schedule', { schedule: null });
+    await oneClick('POST', '/maintenance/sqlite-optimise/enable');
+    await oneClick('PUT', '/maintenance/sqlite-optimise/schedule', { schedule: null });
     await oneClick('PUT', '/tool-calls/retention', { days: 30, confirm: true });
     await oneClick('PUT', '/clients/settings/stale-after-days', { days: 30 });
     await oneClick('PUT', `/clients/profiles/${profile.id}/low-level-tools`, { show: true });
@@ -337,15 +336,6 @@ describe('the step-up (ADR 0062 decision 5, narrowed by ADR 0081)', () => {
     await asks('PUT', `/clients/profiles/${profile.id}/scope`, { scope: 'write', confirmRaise: true });
     await asks('PUT', `/clients/profiles/${profile.id}/scope`, { scope: 'read' });
     expect(stack.policy.store.getProfile(profile.id)?.scope).toBe('propose');
-    // Read-only, pausing and draining, both ways, are one click.
-    await oneClick('PUT', '/settings/read-only', { value: true, confirm: true });
-    expect(stack.runtime.engine.queries.controls().readOnly).toBe(true);
-    await oneClick('PUT', '/settings/read-only', { value: false, confirm: true });
-    await oneClick('POST', '/writes/pause');
-    await oneClick('POST', '/writes/resume');
-    await oneClick('POST', '/writes/drain');
-    await oneClick('POST', '/writes/undrain');
-    expect(stack.runtime.engine.queries.controls()).toMatchObject({ readOnly: false, writesPaused: false });
     // Revoking a connection asks now (the owner listed revoking).
     await asks('POST', `/clients/connections/${conn.pat.id}/revoke`);
     setReauth(stack, nowS());
@@ -366,61 +356,6 @@ describe('the step-up (ADR 0062 decision 5, narrowed by ADR 0081)', () => {
     expect((await put('/draining', { value: true })).status).toBe(200);
     const undrain = await put('/draining', { value: false });
     expect(undrain.status, undrain.text).toBe(200);
-  });
-});
-
-describe('approving a proposal (ADR 0081: never a fresh code)', () => {
-  /** A pending proposal of `steps`, captured as a bridge tool captures one. */
-  async function proposal(stack: AdminStack, tag: string, steps: unknown[]): Promise<string> {
-    const r = (await stack.runtime.engine.submit({
-      project: PROJECT,
-      kind: 'batch_ops',
-      title: `r3 ${tag}`,
-      origin: { kind: 'ui', client: 'r3', tool: 'r3_sessions' },
-      onError: 'stop',
-      internal: true,
-      forceProposal: true,
-      steps,
-      proposal: { summary: `r3 ${tag}` },
-    } as never)) as { proposalId?: string };
-    expect(r.proposalId, JSON.stringify(r)).toBeTruthy();
-    return r.proposalId!;
-  }
-  const creates = (tag: string, n: number) =>
-    Array.from({ length: n }, (_, i) => ({
-      op: 'createResource',
-      params: { body: { name: `${tag} ${i}` } },
-    }));
-
-  it('a delete, more than 10 pages, a bulk approval and a rejection go through without a step-up', async () => {
-    s = await startAdminStack();
-    const stack = s;
-    await stack.runtime.ready;
-    const state = (id: string) => stack.runtime.policy.proposals.get(id)!.state;
-    const plain = await proposal(stack, 'plain', creates('r3 plain', 2));
-    const deletes = await proposal(stack, 'delete', [
-      { op: 'deleteResource', params: { path: { resourceId: 'r3gone00001' } } },
-    ]);
-    const bulk = await proposal(stack, 'bulk', creates('r3 bulk', 11));
-    const together = await proposal(stack, 'together', [
-      { op: 'deleteResource', params: { path: { resourceId: 'r3gone00003' } } },
-    ]);
-    const rejected = await proposal(stack, 'reject', [
-      { op: 'deleteResource', params: { path: { resourceId: 'r3gone00002' } } },
-    ]);
-    setReauth(stack, null);
-
-    for (const id of [deletes, bulk]) {
-      const r = await stack.post(`/api/admin/proposals/${id}/approve`, {});
-      expect(r.status, r.text).toBe(200);
-      expect(state(id)).not.toBe('pending');
-    }
-    const both = await stack.post('/api/admin/proposals/bulk', { action: 'approve', ids: [plain, together] });
-    expect(both.status, both.text).toBe(200);
-    expect([state(plain), state(together)].every((x) => x !== 'pending')).toBe(true);
-    const r1 = await stack.post(`/api/admin/proposals/${rejected}/reject`, {});
-    expect(r1.status, r1.text).toBe(200);
-    expect(stack.services.owner.peekSession(stack.sessionToken)?.reauthAt ?? null).toBeNull();
   });
 });
 

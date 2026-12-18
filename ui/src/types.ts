@@ -112,8 +112,6 @@ export interface ProjectInfo {
   /** OPS2: removed on the dashboard; its history is kept, read-only. */
   archived?: boolean;
   archivedAt?: number | null;
-  /** OPS2: what keeps it from being removed now. */
-  pending?: { jobs: number; proposals: number };
 }
 
 /** OPS2: what a key check found (nothing is stored until the owner confirms). Never the key. */
@@ -283,20 +281,8 @@ export interface Overview {
   /** Every project's status, so a stopped one shows on the Overview whichever project is selected. */
   projects?: ProjectStatusSummary[];
   health: Health;
-  controls: Controls;
-  activeJobs: {
-    total: number;
-    running: number;
-    queued: number;
-    waiting: number;
-    paused: number;
-    uncertain: number;
-  };
-  errorsLastHour: { count: number; capped: boolean };
-  /** v3 F5a (ADR 0067, H10): writes with an unknown outcome (being read back, or left for the owner). */
-  unknownWrites?: { pending: number; unresolved: number };
-  pendingProposals: number;
-  writes: { state: 'running' | 'paused' | 'draining'; perMinute: number };
+  /** W7a.5 (ADR 0145): the engine's controls, active jobs, errors, proposals and unknown writes went with it. */
+  writes: { perMinute: number };
   /** Null when the project has no governor now (its key is not in use). */
   budget: {
     queues: Record<PriorityClass, number>;
@@ -851,19 +837,7 @@ export interface JournalEntry {
   operation?: unknown;
 }
 
-interface Deferred<T> {
-  running: T;
-  stored: T | null;
-  environment: T;
-  pendingRestart: boolean;
-  appliesAt: 'restart';
-}
-
 export interface SettingsView {
-  readOnly: { effective: boolean; override: boolean | null; environment: boolean; appliesAt: 'immediately' };
-  exposePerOpTools: Deferred<boolean>;
-  memberAdmin: Deferred<boolean>;
-  journalRetention: Deferred<{ retentionDays: number; maxBytes: number }>;
   tierLimits: {
     running: Record<string, number | null>;
     stored: Record<string, number> | null;
@@ -873,7 +847,7 @@ export interface SettingsView {
     appliesAt: 'restart';
   };
   contactEmail: { stored: string | null; appliesAt: 'immediately' };
-  writersMax: number;
+  reserveFloors: { appliesAt: 'immediately' };
 }
 
 // ------------------------------------------------------------------------------- every setting (v3 F8, ADR 0073)

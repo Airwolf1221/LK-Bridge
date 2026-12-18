@@ -1,8 +1,8 @@
 /**
  * End to end, without a browser: the REAL bridge (auth, runtime, admin API, SSE stream) on a local port with a mock
  * LegendKeeper, and the REAL dashboard code in jsdom talking to it over HTTP, with a real EventSource-style stream.
- * A mock job runs while the Jobs, Budgets and Writers pages update live, and WRITERS_MAX changes without a restart.
- * (test/e2e/ repeats the key flows in a real browser; this one runs in `npm run ci`.)
+ * The Overview and Request Budgets load from the bridge and go live on its stream. (test/e2e/ repeats the key flows
+ * in a real browser; this one runs in `npm run ci`. W7a.5, ADR 0145: the live job it followed went with the engine.)
  */
 import { request } from 'node:http';
 import type * as RTL from '@testing-library/react';
@@ -14,7 +14,7 @@ import type { SourceFactory, SourceLike } from '../../ui/src/stream';
 import type { SessionInfo } from '../../ui/src/types';
 import { systemClock } from '../../src/lk/index.js';
 import { LkModel } from '../jobs/lk-model.js';
-import { PROJECT, PUBLIC_URL, startAdminStack, type AdminStack } from '../admin/helpers.js';
+import { PUBLIC_URL, startAdminStack, type AdminStack } from '../admin/helpers.js';
 
 // Node environment on purpose: the bridge's own start-up code resolves file URLs with Node's `URL`, which a jsdom
 // environment replaces. The bridge starts first; a jsdom window is installed afterwards for React and Testing Library.
@@ -149,129 +149,18 @@ async function nav(user: ReturnType<typeof UserEvent.setup>, name: RegExp): Prom
   return link;
 }
 
-describe('a mock job runs while the pages update live', { timeout: 40_000 }, () => {
-  it('Jobs, Budgets and Writers follow the job, and WRITERS_MAX changes without a restart', async () => {
+describe('the real dashboard on the real bridge', { timeout: 40_000 }, () => {
+  // W7a.5 (ADR 0145): the job engine went, and with it the live job this once followed; the pages left still load
+  // from the real bridge and go live on its stream.
+  it('opens the Overview, goes live, and reaches Request Budgets through the sidebar', async () => {
     const user = userEvent.setup();
-    // Hold LegendKeeper's block writes so the job stays visibly in flight.
-    const release = stack.hold((m, u) => m === 'PUT' && /\/blocks/.test(u));
-    await mount('/ui/jobs');
-    await screen.findByText('Nothing is running or waiting.');
-    await waitFor(
-      () => expect(screen.getByRole('status', { name: 'Live updates: Live' })).toBeInTheDocument(),
-      { timeout: 5000 },
+    await mount('/ui');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Overview' })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole('status', { name: /Live updates: Live/ })).toBeInTheDocument(),
     );
-
-    const { jobId } = (await stack.runtime.engine.submit({
-      project: PROJECT,
-      kind: 'batch_ops',
-      title: 'Live end-to-end job',
-      origin: { kind: 'ui', tool: 'e2e' },
-      steps: [1, 2, 3].map((i) => ({
-        op: 'replaceDocumentBlocks',
-        params: {
-          path: { resourceId: 'res1', documentId: 'd_res1' },
-          body: { blocks: [{ kind: 'paragraph', content: [{ text: `Step ${i}` }] }] },
-        },
-      })),
-    })) as { jobId: string };
-
-    // Jobs: the row appears by itself, running, with no progress yet.
-    const row = await screen.findByRole('row', { name: /Live end-to-end job/ }, { timeout: 5000 });
-    expect(within(row).getByText('0 / 3 steps')).toBeInTheDocument();
-
-    // Writers: a slot is busy with it, and holds the document lock.
-    await user.click(await nav(user, /^Concurrent Writers/));
-    await waitFor(() => expect(document.querySelector('[data-slot][data-state="busy"]')).not.toBeNull(), {
-      timeout: 5000,
-    });
-    const busy = document.querySelector('[data-slot][data-state="busy"]') as HTMLElement;
-    expect(busy).toHaveTextContent('replaceDocumentBlocks');
-    expect(busy).toHaveTextContent('d_res1');
-    expect(within(busy).getByRole('link', { name: 'Live end-to-end job' })).toBeInTheDocument();
-    expect(screen.getByRole('region', { name: /Held locks/ })).toHaveTextContent(`${PROJECT}:doc:d_res1`); // v2 A1: locks are per project
-
-    // WRITERS_MAX changes with no restart: the real pool and the page both follow.
-    expect(stack.runtime.engine.writers.max).toBe(2);
-    await user.selectOptions(screen.getByLabelText('Writer slots'), '3');
-    await user.click(screen.getByRole('button', { name: 'Apply' }));
-    await waitFor(() => expect(stack.runtime.engine.writers.max).toBe(3), { timeout: 5000 });
-    await waitFor(() => expect(document.querySelectorAll('[data-slot]')).toHaveLength(3), { timeout: 5000 });
-    expect(stack.audit('writers.set_max').length).toBeGreaterThan(0);
-
-    // The job moves while we look: release LegendKeeper and watch the rate and the gauges.
-    release();
-    await waitFor(
-      () =>
-        expect(
-          stack.runtime.engine.queries.getJob(PROJECT, jobId)?.status,
-          JSON.stringify(stack.runtime.engine.queries.getJob(PROJECT, jobId)?.lastError),
-        ).toBe('succeeded'),
-      { timeout: 10_000 },
-    );
-    await waitFor(
-      () => expect(Number(screen.getByTestId('writes-per-minute').textContent)).toBeGreaterThanOrEqual(3),
-      { timeout: 5000 },
-    );
-
-    // Budgets: the writes gauge shows what was used.
     await user.click(await nav(user, /^Request Budgets/));
-    const gauge = await screen.findByRole('region', { name: 'Writes per minute' });
-    await waitFor(
-      () => expect(gauge.querySelector('.gauge-figure')?.textContent).toMatch(/^[3-9]\d* \/ 120$/),
-      { timeout: 5000 },
-    );
-    expect(screen.getByRole('region', { name: 'Image uploads' })).toHaveTextContent('reactive only');
-
-    // Jobs again: the finished job is in History, succeeded, with all three steps done.
-    await user.click(await nav(user, /^Jobs/));
-    await user.click(await screen.findByRole('button', { name: 'History' }));
-    const done = await screen.findByRole('row', { name: /Live end-to-end job/ });
-    expect(within(done).getByText('Succeeded')).toBeInTheDocument();
-    expect(within(done).getByText('3 / 3 steps')).toBeInTheDocument();
-    await stack.put('/api/admin/writers/max', { value: 2 });
-  });
-
-  it('shows a job’s progress moving step by step while it runs', async () => {
-    const gate = stack.gate((m, u) => m === 'PUT' && /\/blocks/.test(u));
-    await mount('/ui/jobs');
-    await screen.findByText('Nothing is running or waiting.');
-    await waitFor(
-      () => expect(screen.getByRole('status', { name: 'Live updates: Live' })).toBeInTheDocument(),
-      { timeout: 5000 },
-    );
-    const { jobId } = (await stack.runtime.engine.submit({
-      project: PROJECT,
-      kind: 'batch_ops',
-      title: 'Step by step',
-      origin: { kind: 'ui', tool: 'e2e' },
-      steps: [1, 2, 3].map((i) => ({
-        op: 'replaceDocumentBlocks',
-        params: {
-          path: { resourceId: 'res1', documentId: 'd_res1' },
-          body: { blocks: [{ kind: 'paragraph', content: [{ text: `Gated ${i}` }] }] },
-        },
-      })),
-    })) as { jobId: string };
-    const row = () => screen.getByRole('row', { name: /Step by step/ });
-    await screen.findByRole('row', { name: /Step by step/ }, { timeout: 5000 });
-    for (const done of [0, 1, 2]) {
-      await waitFor(() => expect(gate.waiting()).toBe(1), { timeout: 5000 }); // the next write is at LegendKeeper's door
-      await waitFor(() => expect(within(row()).getByText(`${done} / 3 steps`)).toBeInTheDocument(), {
-        timeout: 5000,
-      });
-      expect(within(row()).getByText('Running')).toBeInTheDocument();
-      gate.releaseOne();
-    }
-    await waitFor(
-      () => expect(stack.runtime.engine.queries.getJob(PROJECT, jobId)?.status).toBe('succeeded'),
-      {
-        timeout: 10_000,
-      },
-    );
-    // It leaves the active list on its own.
-    await waitFor(() => expect(screen.queryByRole('row', { name: /Step by step/ })).toBeNull(), {
-      timeout: 5000,
-    });
-    gate.releaseAll();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Request Budgets' })).toBeInTheDocument();
+    await waitFor(() => expect(document.querySelector('[data-tier="write-min"]')).not.toBeNull());
   });
 });

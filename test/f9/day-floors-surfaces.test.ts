@@ -3,8 +3,7 @@
  * v3 F9 amendment 1 (ADR 0074): the day floors where the owner sees and sets them, and the waiting reason wherever the
  * bridge shows a class waiting for budget.
  *
- * - a job held by the daily tier: its status names the tier, the row, the floor and when it frees (W7a.2, ADR 0145:
- *   bridge_budget, and bridge_job_status's view of engine jobs, went with the LegendKeeper-era tools);
+ * - (a job held by the daily tier, and its status, went with the job engine: W7a.5, ADR 0145);
  * - the dashboard: `GET /budgets` and `/overview` carry the waits; `/budgets` the day floors' row; the Reserve floors
  *   action for the day (`PUT /budgets/reserve-day-floors`) saves, refuses out of order and resets; the Settings page's
  *   four entries (group "Governor and budgets", applying now) save through it, the order checked at save; a stored value
@@ -14,43 +13,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { applyStoredSettings } from '../../src/admin/index.js';
 import { registryEntry } from '../../src/config/registry.js';
 import type { Governor } from '../../src/lk/governor/governor.js';
+import { callOp } from '../../src/lk/lk-call.js';
+import { requireOperation } from '../../src/lk/registry.js';
 import { PROJECT, startAdminStack, type AdminStack } from '../admin/helpers.js';
-import { harness, origin, queue, type Harness } from '../jobs/helpers.js';
-
-describe('a job held by the daily tier', () => {
-  let h: Harness | undefined;
-  afterAll(async () => h?.close());
-
-  it('its status names the tier, the day row, the floor and when it frees', async () => {
-    h = await harness();
-    // A small day (100) so the job meets its day floor (5%: 95 requests) quickly; the mock's own day is the published one.
-    const e = h.newEngine({
-      governor: { tierLimits: { 'key-day': 100 } as never, maxQueueWaitMs: 30_000 },
-    });
-    const { jobId } = await queue(e.engine, {
-      project: PROJECT,
-      kind: 'batch_ops',
-      origin,
-      steps: Array.from({ length: 120 }, (_, i) => ({
-        op: 'createResource',
-        params: { body: { name: `R${i}` } },
-      })),
-    });
-    await h.drive(e, () => e.engine.queries.getJob(PROJECT, jobId)?.status === 'waiting_budget');
-    const job = e.engine.queries.getJob(PROJECT, jobId)!;
-    expect(job.waitReason).toMatchObject({
-      tier: 'key-day',
-      opId: 'createResource',
-      cause: 'tier',
-      row: 'day',
-      floor: 0.05,
-    });
-    // The day's first units leave it 24 hours after they were spent (a few seconds of the fake clock ago).
-    expect(job.waitReason!.text).toMatch(
-      /^jobs waiting: the daily tier is at 95\.0% and jobs may use it up to 95% \(frees in (24 h|23 h 59 min)\)$/,
-    );
-  });
-});
 
 describe('the dashboard', () => {
   let s: AdminStack;
@@ -60,8 +25,17 @@ describe('the dashboard', () => {
   });
   afterAll(async () => s?.close());
   const gov = (): Governor => s.runtime.projects.client(PROJECT)!.governor;
+  // W7a.5 (ADR 0145): the engine's internal read went; the same governed call, straight through the client.
   const read = (priority: 'P0' | 'P4') =>
-    s.runtime.engine.internalRead(PROJECT, 'listProjects', {}, { priority });
+    callOp(
+      s.runtime.projects.client(PROJECT)!,
+      requireOperation('listProjects'),
+      {},
+      {
+        priority,
+        requestIdPrefix: 'f9',
+      },
+    );
 
   it('GET /budgets and /overview name the tier and floor holding a class, and when it frees', async () => {
     for (let i = 0; i < 10; i++) await read('P0');

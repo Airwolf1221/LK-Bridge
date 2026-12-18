@@ -302,6 +302,17 @@ as the facts change. Collections replace navigation-only pages, and one only exi
 - Zoom runs from the whole span of the Ages down to single days, and the Ages are drawn as bands.
 - Uncertain dates look uncertain: approximate dates as faded bars, bounded dates as brackets, and unknown dates listed
   beside the timeline rather than placed on it.
+- A timeline is shown first as a vertical list, the chart a click away (the owner's decision, 18 December 2026: the
+  horizontal timeline is “a pain in my ass to use”; ADR 0151). A card per item down a line, the date and the gap since
+  the item before in the margin, the uncertain shown as uncertain (“c.” and faded, “between A and B” with a bracket, a
+  span's length, “possibly”, the undated last), Ages and lives as dividers in the contents. Tracks are dated facts by
+  kind and events by category; filter chips with counts, and with several lanes a lane filter, in the address and
+  remembered per timeline.
+- Events have categories (18 December 2026; ADR 0151): a per-wiki list with names, colours and an order, the event
+  type's `category` field, edited on the Types page; each change a revision with Revert, a chat changing it only with
+  the owner's words. Seeded once: Historical, Political, Military, Personal, Religious & Divine, Magical,
+  Relationships. An event has one category at a time; one without is uncategorised. Agents set it from what the event
+  is.
 
 #### Maps
 

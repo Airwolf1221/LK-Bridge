@@ -6,7 +6,8 @@
  * - **Dates** (gap 3, ported from the chronology's unreadable-date check and I1.2's legacy dates): a date written in
  *   prose that the calendar refuses (“Camue 51st”, a day the month does not have), and a date in the archive's eras
  *   (1E to 4E, `LEGACY_ERA_MAP`) with what it is in the calendar, converted by the calendar engine. The import
- *   converted such dates in facts only.
+ *   converted such dates in facts only. A date past an Age's end says where the Age ends and what the day is in the
+ *   next (W7a.5: as `calendar_date` reads it); one past the last, open Age's last year is after the wiki's present.
  * - **Design history** (gap 4, ported from the clean-up's detection): a heading matching `CLEANUP_HEADING_PATTERNS`
  *   (“Design provenance”, “Former history”) or a sentence matching `CLEANUP_PHRASE_PATTERNS` (“superseded by the current
  *   canon”, “the former 3E 588 date”). The clean-up's write-time lint is not ported (ADR 0145): this finds the same on
@@ -21,6 +22,8 @@ import {
   DEFAULT_LEGACY_ERA_MAP,
   parseEraMapSafe,
 } from '../../config/canon-defaults.js';
+import { CalendarError } from '../../calendar/errors.js';
+import { DEFAULT_DATE_STYLE, DateParser } from '../../calendar/parse.js';
 import { convertLegacy, findLegacyDates } from '../legacy-dates.js';
 import type { BlockContent } from '../content.js';
 import type { WikiStore } from '../store.js';
@@ -179,31 +182,59 @@ function refused(
   days: ReadonlyMap<string, number>,
 ): string | null {
   const text = written.trim();
-  const day = /^(\p{L}[\p{L}'’-]*(?:\s+\p{L}[\p{L}'’-]*)*)\s+(\d{1,2})(?:st|nd|rd|th)?\b/u.exec(text);
+  const named = /^(\p{L}[\p{L}'’-]*(?:\s+\p{L}[\p{L}'’-]*)*)\s+(\d{1,2})(?:st|nd|rd|th)?\b/u.exec(text);
+  // W7a.5: “17th of Surion”, after its weekday or not.
+  const of = /^(?:\p{L}+,?\s+)?(\d{1,2})(?:st|nd|rd|th)?\s+of\s+(\p{L}[\p{L}'’-]*)/u.exec(text);
+  const day = named
+    ? { month: named[1]!, n: Number(named[2]) }
+    : of
+      ? { month: of[2]!, n: Number(of[1]) }
+      : null;
   if (day) {
-    const most = days.get(day[1]!.toLowerCase());
-    if (most !== undefined && Number(day[2]) > most) return `${day[1]} has ${most} days`;
-    if (most !== undefined && Number(day[2]) < 1) return `there is no day 0`;
+    const most = days.get(day.month.toLowerCase());
+    if (most !== undefined && day.n > most) return `${day.month} has ${most} days`;
+    if (most !== undefined && day.n < 1) return `there is no day 0`;
   }
   // A day of a month alone takes its year from the sentence: only a whole date is read here.
   if (!/\d\s*$/u.test(text) || /^\p{L}[\p{L}'’-]*\s+\d{1,2}(?:st|nd|rd|th)?$/u.test(text)) return null;
   if (cleanTextDate(cal, text)) return null;
-  // An Age's year past its last: “4A 1,300” where 4A has fewer years, or a year after the calendar's last.
   const engine = cal.calendar.engine;
   const ey = /(\S+)\s+(\d[\d,]*)\s*$/u.exec(text);
-  const era = ey ? engine.eras.find((e) => e.abbr === ey[1]) : undefined;
-  if (ey && era) {
-    if (Number(ey[2]!.replace(/,/g, '')) === 0 && !cal.definition.hasZeroYear) return 'there is no year 0';
+  const zero = ey && engine.eras.some((e) => e.abbr === ey[1]) && Number(ey[2]!.replace(/,/g, '')) === 0;
+  if (zero && !cal.definition.hasZeroYear) return 'there is no year 0';
+  return pastTheEnd(cal, text) ?? 'the calendar cannot read it';
+}
+
+/**
+ * W7a.5: why a date past an Age's end is refused, as `calendar_date` reads it: “after 1A ends on Surion 20th,
+ * 1A 500,000: that day is Surion 21st, 2A 1”. In the last, open Age the last year is the wiki's present, not an end:
+ * “5A 932” is after the wiki's present (5A 931); still a finding, since canon is written as of the present. Null for
+ * any other refusal.
+ */
+function pastTheEnd(cal: ReturnType<WikiStore['calendar']>, text: string): string | null {
+  const engine = cal.calendar.engine;
+  const at = (minute: number, detail: 1 | 2 | 3) => engine.formatTable(minute, detail, DEFAULT_DATE_STYLE);
+  const present = () => `after the wiki’s present (${at(engine.maxMinute, 1)})`;
+  try {
+    new DateParser(engine).parse(text);
+    return null;
+  } catch (e) {
+    if (!(e instanceof CalendarError) || e.code !== 'DATE_OUTSIDE_ERA') return null;
+    const d = e.details as { era?: string; nextEra?: string; minute?: number; detail?: 1 | 2 | 3 };
+    // Before an Age begins: the plain reason.
+    if (d.minute === undefined || d.detail === undefined) return null;
+    if (d.nextEra === undefined) return present();
+    const era = engine.eras.find((x) => x.abbr === d.era);
+    if (!era) return null;
+    const what = (['year', 'month', 'day'] as const)[d.detail - 1]!;
+    let is: string;
     try {
-      const [a, b] = engine.eraKcyRange(era);
-      const years = b - a + (engine.eras.indexOf(era) === engine.eras.length - 1 ? 1 : 0);
-      if (Number(ey[2]!.replace(/,/g, '')) > years)
-        return `${era.abbr} has ${years.toLocaleString('en-GB')} years`;
+      is = at(d.minute, d.detail);
     } catch {
-      // an Age the engine cannot measure: the plain reason below
+      return `after ${era.abbr} ends on ${at(engine.eraLast(era), 3)}: that ${what} is ${present()}`;
     }
+    return `after ${era.abbr} ends on ${at(engine.eraLast(era), 3)}: that ${what} is ${is}`;
   }
-  return 'the calendar cannot read it';
 }
 
 /** The pattern of dates written in prose: a month and day, a month and year, or an Age and year. */
@@ -216,7 +247,11 @@ function proseDates(cal: ReturnType<WikiStore['calendar']>): RegExp | null {
   if (!months.length) return new RegExp(`\\b${era}`, 'gu');
   const month = `(?:${months.join('|')})`;
   const day = `\\d{1,2}(?:st|nd|rd|th)?\\b`;
-  return new RegExp(`\\b(?:${month}\\s+${day}(?:,?\\s*${era})?|${month},?\\s+${era}|${era})`, 'gu');
+  // W7a.5: “17th of Surion, 5A 931”, after its weekday or not (“Naelia, 17th of Surion, 5A 931”).
+  const weekdays = (cal.definition.weekdays ?? []).map((w) => esc(w.name));
+  const weekday = weekdays.length ? `(?:(?:${weekdays.join('|')}),?\\s+)?` : '';
+  const of = `${weekday}\\d{1,2}(?:st|nd|rd|th)?\\s+of\\s+${month}(?:,?\\s*${era})?`;
+  return new RegExp(`\\b(?:${of}|${month}\\s+${day}(?:,?\\s*${era})?|${month},?\\s+${era}|${era})`, 'gu');
 }
 
 /** Each month's most days (a leap day counted), by its name in lower case. */

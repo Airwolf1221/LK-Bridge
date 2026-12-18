@@ -26,6 +26,70 @@ Your decisions of 18 December 2026 ([ADR 0152](adr/0152-r2-the-owners-controls-a
   pass, nothing logged beyond the migration). Pages lose their empty generated tabs and the stub notice. No new
   setting.
 
+## Unreleased — R1.2 The vertical timeline and event categories
+
+Your decisions of 18 December 2026 ([ADR 0151](adr/0151-r1-a-reader-thats-easier-to-use.md), amended).
+
+- **A timeline you can read down.** Every timeline (a page's Timeline tab, Chronology, your saved timelines, a timeline
+  in a document) is now a list down a line, one card an item: what it is (a category in its colour, or the kind of
+  fact), its title, its date as written, and ⋮ for where it's told, its date to edit and Add to timeline. The chart is
+  still a click away (List | Chart).
+- **How long between.** Beside each card, its date and the time since the one before (“571 days later”, “2 years
+  later”), worked out by Arkona's calendar. Where either date is too uncertain, it says nothing rather than guess.
+- **Uncertain dates look uncertain.** “c.” and faded for approximate; “between A and B” with a bracket; a span says how
+  long it lasted; “possibly” is labelled; a start known only as “by 5A 830” says so; the undated come last, under
+  “Undated”, where you can add an event's date.
+- **Filters.** A chip per category or kind of fact, with its count, hides or shows it; with several lanes, a chip per
+  lane, and each card says which lane it's in. The filters are in the address, and each timeline remembers your last
+  choice.
+- **Ages and lives.** Each Age and each life (“Life: Kael the Returned”) is a divider, listed in the contents column, so
+  you can jump through a long life.
+- **Long timelines** (Chronology) stay quick: only the part on screen is drawn.
+- **Event categories.** Seven to start (Historical, Political, Military, Personal, Religious & Divine, Magical,
+  Relationships), each with a colour. The Types page has a section for them: add one, change its colour (shown on a
+  light and a dark card, with its contrast; a colour that would be hard to see is refused, with why), reorder, remove
+  one no event uses. Each change is a revision you can revert. A chat changes the list only with your words.
+- **For agents:** an event has a category (one from the list); `wiki_timeline` gives it; the guide tells them to set it
+  from what the event is (a battle is Military). Nothing else changes for them.
+- **Deploy:** nothing to do. At start-up the bridge seeds the categories once, as one revision of its own on Wiki
+  review, and logs `wiki upgrade: the event categories seeded: the event type’s category field, with seven categories
+and their colours` with its counts (`wikis`, `seeded`, `had`, `noEventType`, `revisions`, `ms`). No migration, no
+  new setting.
+
+## Unreleased — W7a.5 The job engine, the proposals, the old Review and the snapshot writer removed; dates read as prose writes them
+
+The fifth step of retiring the LegendKeeper-era code ([ADR 0145](adr/0145-w7a-retiring-the-legendkeeper-era-code.md),
+"W7a.5, as built"). The job engine that wrote to LegendKeeper, the proposals agents made for it, the old Review that
+undid its writes and the snapshots it took have nothing left to do, so they go, with every piece of LegendKeeper-era
+code only they still used. The wiki is unchanged but for two fixes to its dates check.
+
+- **Dashboard pages removed:** Errors, Journal, Jobs, Proposals and Writers. The Overview, the Maintenance Jobs page and
+  the Settings page no longer show the engine; the tool calls are on the Tool calls page as before.
+- **Maintenance:** four jobs remain (the budget sampler, the connection removal, the SQLite optimise and the database
+  prune, which now prunes the budget samples). The journal, proposal and snapshot jobs go; their past runs stay in the
+  database.
+- **Projects:** removing a project is no longer refused for pending work, since none can be pending; pause and drain
+  still comes first.
+- **Dates in the wiki** (your two fixes):
+  - A date past an Age's end now says where the Age ends and what the date is in the next, as `calendar_date` does:
+    “after 1A ends on Surion 20th, 1A 50,000: that day is Surion 21st, 2A 1”. A date past the present in the Fifth Age
+    is “after the wiki’s present (5A 931)”. Both are still findings.
+  - The calendar now reads a month written with a comma (“Surion, 4A 565”; FB-075, “Zarzakh, 4A 134” on Ak-Orda War
+    Opening Campaigns) and a day written “17th of Surion, 5A 931”, with or without its weekday first (“Naelia, 17th of
+    Surion, 5A 931”; a weekday that is not that day's is refused). `calendar_date` and every check accept them.
+  - **At start:** a once-only pass checks every open dates finding again. Those that named only such dates are resolved
+    (the 16 you found should be among them), those still found take the new wording, and the log says how many closed.
+- **33 settings retired** (read-only mode and the writers, member administration, the proposals' expiry and retention,
+  the retag runs kept, the per-operation tools and result size, the snapshots' retention and free space, the delete
+  copies, the lifecycle sets, the write journal, the chronology tables' sizes, the art cache, the image staging and
+  conversion concurrency, and the asset refresh). The bridge **warns and starts as normal** if your env file or the
+  Settings page still has them; a value saved on the Settings page is kept, and ignored. Per-project settings of the
+  removed code are still shown on the Projects page and are left for a later change.
+- **Kept until W7b:** the governor's budgets and pacing, the Budgets page and its sampler, the snapshot store's reader
+  (`SNAPSHOT_DIR`, `BACKUP_DIR`) and the archive of LegendKeeper's data.
+- **Deploy:** nothing to do. No migration, nothing dropped from either database. You may comment out the retired
+  settings; the deploy does it for you.
+
 ## Unreleased — R2.1 The owner's controls in the reader
 
 Your decisions of 18 December 2026 ([ADR 0152](adr/0152-r2-the-owners-controls-and-small-pages.md)).

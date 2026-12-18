@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call -- rows read back from SQLite and parsed dashboard results */
 /**
  * v2 A1, migration 0600 (src/db/migrations/0600_projects.sql) on a v1.0.2 database. The fixture is built from the
  * CURRENT v1.0.2 schema — this repository's own migrations 0100 to 0500, applied to an empty database — and then
@@ -538,7 +537,7 @@ describe('migration 0600 on a v1.0.2 database', () => {
     db.close();
   });
 
-  it('the upgraded database boots in the single-project env form, and its old jobs, journal and proposals show', async () => {
+  it('the upgraded database boots in the single-project env form, and its old jobs, journal and proposals are kept', async () => {
     const { db, path } = v1Database();
     runMigrations(db, undefined, { context: migrationContextFromEnv({ LK_PROJECT_ID: LEGACY }) });
     db.close();
@@ -558,12 +557,17 @@ describe('migration 0600 on a v1.0.2 database', () => {
       expect(t.stack.runtime.projects.list().map((p) => [p.name, p.id, p.status])).toEqual([
         ['test', LEGACY, 'active'],
       ]);
-      const jobs = await t.admin.get('/jobs');
-      expect(jobs.json.jobs.map((j: { id: string }) => j.id).sort()).toEqual(['j1', 'j2', 'j3']);
-      const journal = await t.admin.get('/journal?project=test');
-      expect(journal.json.entries).toHaveLength(2);
-      const proposals = await t.admin.get(`/proposals?project=${LEGACY}`);
-      expect(proposals.json.proposals.map((p: { id: string }) => p.id).sort()).toEqual(['p1', 'p2']);
+      // W7a.5 (ADR 0145): the Jobs, Journal and Proposals pages went with the engine; their rows stay, on the project
+      // (decision 7).
+      const rows = (sql: string) =>
+        t.stack.db
+          .prepare<[string], { id: string }>(sql)
+          .all(LEGACY)
+          .map((r) => r.id)
+          .sort();
+      expect(rows('SELECT id FROM jobs WHERE project_id = ?')).toEqual(['j1', 'j2', 'j3']);
+      expect(rows('SELECT id FROM write_journal WHERE project_id = ?')).toHaveLength(2);
+      expect(rows('SELECT id FROM proposals WHERE project_id = ?')).toEqual(['p1', 'p2']);
       // W7a.2 (ADR 0145): the Repository Mappings page went; its sets stay in the database (decision 7).
       expect(t.stack.db.prepare('SELECT name FROM mapping_sets').all()).toEqual([
         { name: 'Baisheng taxonomy' },
