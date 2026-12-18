@@ -7,7 +7,9 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { seededRandom } from '../../src/wiki/ids.js';
 import { IMPORT_TYPES } from '../../src/wiki/types.js';
+import { markReviewed } from '../../src/wiki/review.js';
 import { WikiService } from '../../src/wiki/service.js';
+import { CHECKLISTS_AUTHOR } from '../../src/wiki/upgrades.js';
 
 export const ARKONA_CALENDAR = (
   JSON.parse(
@@ -57,3 +59,19 @@ export const day = (year: number, month: string, d: number) => ({
 });
 export const yearOf = (year: number) => ({ kind: 'year' as const, year });
 export const at = (event: string) => ({ kind: 'event' as const, event });
+
+/**
+ * E1 (ADR 0146): a bridge's first start seeds the types' enrichment checklists in one revision by the bridge, which waits
+ * on Review for the owner. A test whose bridge must start with nothing waiting on Review marks it reviewed (as the owner
+ * would); returns how many it marked.
+ */
+export function reviewSeededChecklists(svc: WikiService): number {
+  let n = 0;
+  for (const r of svc.db
+    .prepare<[string], { uid: string; slug: string }>(
+      'SELECT r.uid, w.slug FROM revisions r JOIN wikis w ON w.id = r.wiki_id WHERE r.author = ? ORDER BY r.id',
+    )
+    .all(CHECKLISTS_AUTHOR))
+    n += markReviewed(svc, r.slug, [r.uid]);
+  return n;
+}
