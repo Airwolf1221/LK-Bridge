@@ -220,6 +220,14 @@ as the facts change. Collections replace navigation-only pages, and one only exi
   December 2026; ADR 0151).
 - The sidebar is quiet: a fact's note waits behind a marker, every section folds with its count, and the sidebar itself
   can fold away (18 December 2026; ADR 0151).
+- Documents are in automatic order — a Core document first, then A–Z (case and accents ignored, numbers naturally) —
+  unless the owner arranges them by hand (drag, or Move left and right); Sort A–Z returns them to automatic. The same
+  for a person and each life (the owner's decision, 18 December 2026; ADR 0152).
+- On a writable page the owner renames and deletes documents from the open tab's ⋯ menu, deletes the entity from the
+  page's ⋯ menu (what refers to it sent to another entity or kept as plain text), and changes a map's name, place and
+  art from its page; each change is a revision with Revert (18 December 2026; ADR 0152).
+- Art opens at full size: every tile is a link to the file as uploaded, and the viewer has “Full size” (18 December
+  2026; ADR 0152).
 
 **E.** Finding things.
 

@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased — R2.1 The owner's controls in the reader
+
+Your decisions of 18 December 2026 ([ADR 0152](adr/0152-r2-the-owners-controls-and-small-pages.md)).
+
+- **Full-size art.** Right-click a picture in the viewer or on an image's page and you get the image's own menu (the
+  notes layer only catches clicks on the notes, or while you're drawing one). The viewer and the image page show the
+  file as uploaded, the large version first while it loads. Every tile — an entity's Gallery (by outfit), the Gallery page, an
+  image's sequence and the header portrait — is a link to the full size: click to open the viewer as before, middle-click,
+  Ctrl- or ⌘-click (or “Open link in new tab”) for the full size. The viewer has a “Full size” link too.
+- **Documents.** The open tab has a ⋯ menu: Rename (in place; a name the entity already has is refused; the old address
+  still opens it), Delete… (with its size and the passages elsewhere that link into it, then Revert undoes it), Move
+  left and Move right.
+- **Document order.** Tabs come in automatic order: a Core document first (“Core” or “… Core”), then A–Z, ignoring case
+  and accents, with numbers in order (“Book 2” before “Book 10”). Drag a tab, or use Move left/right, and the order is
+  yours, kept exactly; new documents then go at the end. “Sort A–Z” (shown only then) returns it to automatic. The
+  same for a person and each life, and agents see the same order.
+- **Deleting an entity.** “Delete…” in the ⋯ menu beside its name lists what goes with it and everything that refers
+  to it, then asks whether to send those to another entity or keep the words as plain text, and says what will happen
+  before you confirm. One revision; Revert restores it all exactly. Something an open question or ruling names is
+  still protected.
+- **Maps.** A map's ⋯ menu: Rename…, What it shows…, Base image… (from the Gallery or uploaded; features stay over the
+  same part of the picture, and you're told first if the new image is a different shape), Painted images… (replace or
+  remove), Delete…. The art stays in the Gallery.
+- **Every change** is a revision on Wiki review, made with the version you read (refused plainly if it changed in the
+  meantime), with Revert. None of the controls show on a page that isn't writable.
+- **Deploy:** a once-only pass returns every entity to automatic order (any stored positions cleared, one revision,
+  logged as `r2-automatic-document-order` with its counts). **Every page's tabs re-sort**, from the order they were made
+  to a Core document first, then A–Z. No migration, no new setting.
+
 ## Unreleased — R1.1 A reader that's easier to use
 
 Your decisions of 18 December 2026 ([ADR 0151](adr/0151-r1-a-reader-thats-easier-to-use.md)).
