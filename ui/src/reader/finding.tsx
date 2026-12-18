@@ -11,7 +11,6 @@ import { TYPE_NAMES, WLink, useGo, useReadApi, useReaderInfo, useTabTitle } from
 
 /** W5b.1 (ADR 0140): Chronology drawn, in the timelines' own chunk. */
 const ChronologyTimeline = lazy(() => import('./timeline').then((m) => ({ default: m.ChronologyTimeline })));
-const ViewSwitch = lazy(() => import('./timeline').then((m) => ({ default: m.ViewSwitch })));
 
 interface SearchData {
   names: {
@@ -507,66 +506,18 @@ export function DocumentsView() {
 }
 
 /**
- * W5b.1 (ADR 0140): Chronology is the whole wiki's timeline, drawn; the list (W4a) stays as its List view
- * (`view=list`). `wiki:view/chronology` is unchanged for agents.
+ * R1.2 (ADR 0151): Chronology is the whole wiki's timeline as the vertical list, the chart a click away
+ * (`view=chart`). It replaces W4a's list; `view=list` still opens it. `wiki:view/chronology` is unchanged for agents.
  */
 export function ChronologyView() {
   useTabTitle('Chronology');
-  const { query } = useRoute();
-  const list = query.get('view') === 'list';
   return (
     <article>
       <h1>Chronology</h1>
       <Suspense fallback={<Loading />}>
-        <ViewSwitch href="/w/chronology" list={list} />
-        {list ? <ChronologyList /> : <ChronologyTimeline />}
+        <ChronologyTimeline />
       </Suspense>
     </article>
-  );
-}
-
-function ChronologyList() {
-  const { query } = useRoute();
-  const go = useGo();
-  const offset = Number(query.get('offset') ?? 0) || 0;
-  const r = useReadApi<{
-    total: number;
-    offset: number;
-    events: { uid: string; name: string; date: string; participants: string[]; lasts?: true }[];
-    undated: { count: number; names: string[] };
-  }>(`chronology?offset=${offset}&limit=100`);
-  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
-  if (!r.data) return <Loading />;
-  return (
-    <>
-      <p className="muted small-text">
-        Every dated event, in the calendar’s order, generated from the wiki’s facts.
-      </p>
-      <ol className="timeline" start={offset + 1}>
-        {r.data.events.map((e) => (
-          <li key={e.uid} className={e.lasts ? 'timeline-lasts' : undefined}>
-            {e.lasts && <span className="timeline-bar" aria-label="lasted" title={`lasted ${e.date}`} />}
-            <span className="timeline-date">{e.date}</span> <WLink href={`/w/${e.uid}`}>{e.name}</WLink>
-            {e.participants.length > 0 && (
-              <span className="muted small-text"> · {e.participants.join(', ')}</span>
-            )}
-          </li>
-        ))}
-      </ol>
-      <Pager
-        total={r.data.total}
-        offset={offset}
-        limit={100}
-        onPage={(o) => go('/w/chronology', o ? { offset: String(o), view: 'list' } : { view: 'list' })}
-      />
-      {r.data.undated.count > 0 && (
-        <p className="muted small-text">
-          {r.data.undated.count} event{r.data.undated.count === 1 ? ' has' : 's have'} no date yet
-          {r.data.undated.names.length ? `: ${r.data.undated.names.slice(0, 12).join(', ')}` : ''}
-          {r.data.undated.count > 12 ? '…' : '.'}
-        </p>
-      )}
-    </>
   );
 }
 

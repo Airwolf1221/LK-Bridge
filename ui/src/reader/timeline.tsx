@@ -30,23 +30,35 @@ import {
   type ReactNode,
 } from 'react';
 import { ApiError } from '../api';
+import {
+  MarkPanel,
+  NarrowAll,
+  said,
+  useAddressLanes,
+  useScale,
+  useSetAddress,
+  type Built,
+  type Cursor as CursorData,
+  type Lane,
+  type Row,
+  type TimelineSummary,
+  type ViewData,
+} from './timeline-common';
 import { Empty, ErrorNote, Loading } from '../components';
 import { useProjectApi } from '../project';
 import { BASE, useRoute } from '../router';
-import { WikiCalendar } from '../../../src/wiki/dates';
+import type { WikiCalendar } from '../../../src/wiki/dates';
 import { axisTicks, type Axis } from '../../../src/wiki/timeaxis';
 import {
-  AgeScale,
+  type AgeScale,
   panView,
   pAt,
   viewOf,
   viewRange,
   zoomView,
-  type AgeBand,
   type View,
 } from '../../../src/wiki/timescale';
 import {
-  laneFromParam,
   laneParam,
   timelineSearch,
   type LaneQuery,
@@ -78,146 +90,9 @@ import {
   standingClass,
   standingGlyph,
   textWidth,
-  type Bin,
   type Mark,
 } from './timeline-draw';
-
-// ------------------------------------------------------------------------------------------------- shapes
-
-interface Undated {
-  label: string;
-  entity?: string;
-  fact?: string;
-  href?: string;
-  reason: string;
-}
-
-interface Row {
-  id: string;
-  key: string;
-  label: string;
-  marks: Mark[];
-  bins?: Bin[];
-  total: number;
-  undated: Undated[];
-  undatedTotal: number;
-  member?: { uid: string; name: string; href: string };
-}
-
-interface Lane {
-  param: string;
-  spec: LaneSpec;
-  kind: LaneSpec['kind'];
-  name: string;
-  uid?: string;
-  href?: string;
-  type?: string;
-  gone?: string;
-  bands: {
-    uid: string;
-    name: string;
-    from: { lo: number; hi: number } | null;
-    to: { lo: number; hi: number } | null;
-  }[];
-  rows: Row[];
-  switches: { key: string; label: string; on: boolean; count: number }[];
-  more?: number;
-  goneMembers?: number;
-  /** Its dated extent (null: nothing dated). */
-  extent: { lo: number; hi: number } | null;
-}
-
-interface Cursor {
-  lo: number;
-  hi: number;
-  text: string;
-}
-
-interface ViewData {
-  lanes: Lane[];
-  range: { lo: number; hi: number };
-  cursor: Cursor | null;
-}
-
-interface ScaleData {
-  calendar: { version: number; definition: unknown };
-  ages: AgeBand[];
-  end: number;
-  present: { lo: number; hi: number; text: string } | null;
-}
-
-export interface TimelineSummary {
-  uid: string;
-  slug: string;
-  title: string;
-  description: string;
-  lanes: number;
-  words: string;
-  from: string | null;
-  to: string | null;
-  version: number;
-  href: string;
-}
-
-interface Built {
-  cal: WikiCalendar;
-  scale: AgeScale;
-}
-
-const said = (e: unknown) => (e instanceof Error ? e.message : String(e));
-
-// ------------------------------------------------------------------------------------------------- the address
-
-/** The lanes in the address (`lane=…`, repeated), or null when it names none. */
-export function useAddressLanes(): LaneSpec[] | null {
-  const { query } = useRoute();
-  const raw = query.getAll('lane');
-  return useMemo(
-    () => (raw.length ? raw.map(laneFromParam).filter((l): l is LaneSpec => l !== null) : null),
-    [raw.join('\n')],
-  );
-}
-
-/**
- * Changes the timeline's parameters in the address, keeping the rest (the reader's date among them). A write that
- * comes after the page has moved on (the range written once the view settles, after a save opened the saved
- * timeline) is dropped: it would take the reader back to the page it left.
- */
-function useSetAddress() {
-  const { path, navigate } = useRoute();
-  return useCallback(
-    (set: (q: URLSearchParams) => void, replace = false) => {
-      const at = window.location.pathname;
-      if ((at.startsWith(BASE) ? at.slice(BASE.length) : at).replace(/\/+$/, '') !== path) return;
-      const q = new URLSearchParams(window.location.search);
-      set(q);
-      const s = q.toString();
-      navigate(`${path}${s ? `?${s}` : ''}`, { replace });
-    },
-    [path, navigate],
-  );
-}
-
-// ------------------------------------------------------------------------------------------------- the scale
-
-function useScale(): { built: Built | null; error: string | null; reload: () => void } {
-  const r = useReadApi<ScaleData>('timeline-scale');
-  const built = useMemo(() => {
-    if (!r.data) return { built: null, error: null };
-    try {
-      return {
-        built: {
-          cal: new WikiCalendar(r.data.calendar.version, r.data.calendar.definition),
-          scale: new AgeScale(r.data.ages),
-        },
-        error: null,
-      };
-    } catch (e) {
-      return { built: null, error: `The timeline cannot use the world’s calendar: ${said(e)}` };
-    }
-  }, [r.data]);
-  return { ...built, error: r.error ? r.error.message : built.error, reload: r.reload };
-}
+import { TimelineList } from './timeline-list';
 
 // ------------------------------------------------------------------------------------------------- the chart
 
@@ -690,7 +565,7 @@ function LaneView({
   lane: Lane;
   v: View;
   scale: AgeScale;
-  cursor: Cursor | null;
+  cursor: CursorData | null;
   onShow: (m: Mark, el: Element) => void;
   onHide: () => void;
   onChoose: (m: Mark) => void;
@@ -925,54 +800,6 @@ function LaneHeader({
   );
 }
 
-/** The whole wiki's lane narrowed: by type, a participant, words. */
-function NarrowAll({
-  spec,
-  onChange,
-}: {
-  spec: Extract<LaneSpec, { kind: 'all' }>;
-  onChange: (l: LaneSpec) => void;
-}) {
-  const info = useReaderInfo();
-  const [participant, setParticipant] = useState(spec.participant ?? '');
-  const [text, setText] = useState(spec.text ?? '');
-  const [type, setType] = useState(spec.type ?? '');
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    onChange({
-      kind: 'all',
-      ...(type ? { type } : {}),
-      ...(participant.trim() ? { participant: participant.trim() } : {}),
-      ...(text.trim() ? { text: text.trim() } : {}),
-    });
-  };
-  return (
-    <form className="tl-narrow" onSubmit={submit} aria-label="Narrow the whole wiki’s lane">
-      <label className="small-text">
-        Type{' '}
-        <select value={type} onChange={(e) => setType(e.target.value)}>
-          <option value="">events</option>
-          {(info?.types ?? [])
-            .filter((t) => t.key !== 'image')
-            .map((t) => (
-              <option key={t.key} value={t.key}>
-                {t.label}
-              </option>
-            ))}
-        </select>
-      </label>
-      <label className="small-text">
-        Participant <input value={participant} onChange={(e) => setParticipant(e.target.value)} size={12} />
-      </label>
-      <label className="small-text">
-        Words <input value={text} onChange={(e) => setText(e.target.value)} size={10} />
-      </label>
-      <button type="submit" className="small">
-        Narrow
-      </button>
-    </form>
-  );
-}
 
 /** What a lane cannot place: listed beside it, never drawn; the owner adds an event's date or edits a fact here. */
 function UndatedList({ rows }: { rows: Row[] }) {
@@ -1017,197 +844,7 @@ function UndatedList({ rows }: { rows: Row[] }) {
   );
 }
 
-// ------------------------------------------------------------------------------------------------- a mark's panel
-
-interface FactViewData {
-  fact: string;
-  property: string;
-  role: string | null;
-  value:
-    | string
-    | number
-    | { entity: string; name: string }
-    | { date: unknown; text: string }
-    | { recurring: unknown; text: string };
-  start: string | null;
-  end: string | null;
-  canon: string;
-  side?: { text: string } | { entity: string; name: string };
-  note?: string;
-  precision?: string;
-}
-
-interface Told {
-  block: string;
-  document: string;
-  documentName: string;
-  passage: string;
-  href: string;
-}
-
-type PanelData =
-  | {
-      kind: 'event';
-      event: { uid: string; name: string; href: string; type: string; dates: FactViewData[] };
-      sides: {
-        side: { name: string; href?: string } | null;
-        participants: {
-          fact: string;
-          uid: string;
-          name: string;
-          href: string;
-          role: string | null;
-          truth: string;
-          reason?: string;
-        }[];
-      }[];
-      told: Told[];
-    }
-  | {
-      kind: 'fact';
-      fact: FactViewData;
-      subject: { uid: string; name: string; href: string; type: string };
-      told: Told[];
-    };
-
-const valueText = (v: FactViewData['value']): string =>
-  typeof v === 'string' || typeof v === 'number' ? String(v) : 'name' in v ? v.name : v.text;
-
-/** The chosen mark: the event (its participants by side) or the fact, where it is told, and the owner's editor. */
-function MarkPanel({ mark, onClose }: { mark: Mark; onClose: () => void }) {
-  const ref =
-    mark.kind === 'event' ? (mark.entity ?? null) : mark.kind === 'fact' ? (mark.fact ?? null) : null;
-  const r = useReadApi<PanelData>(ref ? `timeline-mark?ref=${encodeURIComponent(ref)}` : null);
-  const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => heading.current?.focus(), []);
-  return (
-    <aside
-      className="tl-panel"
-      aria-label={`About ${mark.label}`}
-      data-testid="timeline-panel"
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          onClose();
-        }
-      }}
-    >
-      <div className="tl-panel-head">
-        <h3 ref={heading} tabIndex={-1}>
-          {mark.href ? <WLink href={mark.href}>{mark.label}</WLink> : mark.label}
-        </h3>
-        <button type="button" className="small link-button" onClick={onClose}>
-          Close
-        </button>
-      </div>
-      <p className="small-text">
-        {mark.date} <span className="muted">({mark.precision})</span>
-        <Truth truth={mark.truth} {...(mark.reason ? { reason: mark.reason } : {})} />
-        {mark.canon === 'deduction' && <span className="muted"> · a deduction</span>}
-        {mark.role && <span className="muted"> · as {mark.role}</span>}
-        {mark.side && <span className="muted"> · on the side of {mark.side}</span>}
-      </p>
-      {mark.shape.kind === 'relative' && mark.shape.anchors.length > 0 && (
-        <p className="small-text">
-          Bound by{' '}
-          {mark.shape.anchors.map((a, i) => (
-            <span key={a.uid}>
-              {i > 0 ? ', ' : ''}
-              {a.rel} <WLink href={a.href}>{a.name}</WLink>
-            </span>
-          ))}
-        </p>
-      )}
-      {!ref ? null : r.error ? (
-        <ErrorNote error={r.error} onRetry={r.reload} />
-      ) : !r.data ? (
-        <Loading />
-      ) : r.data.kind === 'event' ? (
-        <>
-          {r.data.event.dates.map((d) => (
-            <p key={d.fact} className="small-text">
-              <span className="muted">Date: </span>
-              <EditableFact fact={d.fact} label={`the date of ${mark.label}`}>
-                {valueText(d.value)}
-                {d.precision && <span className="muted"> ({d.precision})</span>}
-              </EditableFact>
-            </p>
-          ))}
-          {r.data.sides.length > 0 && (
-            <section>
-              <h4 className="small-heading">Who took part</h4>
-              {r.data.sides.map((g, i) => (
-                <div key={i} className="small-text" data-testid="panel-side">
-                  <strong>
-                    {g.side ? (
-                      g.side.href ? (
-                        <WLink href={g.side.href}>{g.side.name}</WLink>
-                      ) : (
-                        g.side.name
-                      )
-                    ) : (
-                      'No side'
-                    )}
-                  </strong>
-                  :{' '}
-                  {g.participants.map((p, k) => (
-                    <span key={p.fact}>
-                      {k > 0 ? ', ' : ''}
-                      <WLink href={p.href}>{p.name}</WLink>
-                      {p.role && <span className="muted"> ({p.role})</span>}
-                      <Truth truth={p.truth} {...(p.reason ? { reason: p.reason } : {})} />
-                    </span>
-                  ))}
-                </div>
-              ))}
-            </section>
-          )}
-          <ToldIn told={r.data.told} />
-        </>
-      ) : (
-        <>
-          <p className="small-text">
-            <WLink href={r.data.subject.href}>{r.data.subject.name}</WLink>
-            <span className="muted"> · {r.data.fact.property}: </span>
-            <EditableFact fact={r.data.fact.fact} label={`${r.data.fact.property} of ${r.data.subject.name}`}>
-              {valueText(r.data.fact.value)}
-              {(r.data.fact.start || r.data.fact.end) && (
-                <span className="muted">
-                  {' '}
-                  ·{' '}
-                  {[
-                    r.data.fact.start ? `from ${r.data.fact.start}` : '',
-                    r.data.fact.end ? `until ${r.data.fact.end}` : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' ')}
-                </span>
-              )}
-            </EditableFact>
-          </p>
-          {r.data.fact.note && <p className="muted small-text">{r.data.fact.note}</p>}
-          <ToldIn told={r.data.told} />
-        </>
-      )}
-    </aside>
-  );
-}
-
-function ToldIn({ told }: { told: Told[] }) {
-  if (!told.length) return <p className="muted small-text">No passage tells it yet.</p>;
-  return (
-    <section>
-      <h4 className="small-heading">Told in</h4>
-      <ul className="plain-list small-text" data-testid="panel-told">
-        {told.map((t) => (
-          <li key={t.block}>
-            <WLink href={t.href}>{t.documentName}</WLink>: <span className="muted">{t.passage}</span>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
+export { useAddressLanes, type TimelineSummary } from './timeline-common';
 
 // ------------------------------------------------------------------------------------------------- views
 
@@ -1240,18 +877,44 @@ export function TimelineLink({
   );
 }
 
-/** “Timeline · List”: the drawn view and the list kept beside it (`view=list` in the address). */
-export function ViewSwitch({ href, list }: { href: string; list: boolean }) {
+/**
+ * R1.2 (ADR 0151): “List · Chart”, remembered in the address (`view=chart`; the list is the default, and an old
+ * `view=list` link opens it). Everything else in the address (the lanes, the filters, the reader's date) is kept.
+ */
+export function ViewSwitch({ chart }: { chart: boolean }) {
+  const { path, query, navigate } = useRoute();
+  const to = (c: boolean) => {
+    const q = new URLSearchParams(query);
+    if (c) q.set('view', 'chart');
+    else q.delete('view');
+    const s = q.toString();
+    return `${path}${s ? `?${s}` : ''}`;
+  };
+  const link = (c: boolean, words: string) => (
+    <a
+      href={`${BASE}${to(c)}`}
+      className={chart === c ? 'on' : ''}
+      {...(chart === c ? { 'aria-current': 'page' as const } : {})}
+      onClick={(e) => {
+        if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        navigate(to(c), { replace: true });
+      }}
+    >
+      {words}
+    </a>
+  );
   return (
-    <nav className="tl-switch" aria-label="How to show it">
-      <WLink href={href} className={list ? '' : 'on'}>
-        Timeline
-      </WLink>
-      <WLink href={href} extra={{ view: 'list' }} className={list ? 'on' : ''}>
-        List
-      </WLink>
+    <nav className="tl-switch" aria-label="How to show the timeline">
+      {link(false, 'List')}
+      {link(true, 'Chart')}
     </nav>
   );
+}
+
+/** Whether the address asks for the chart (`view=chart`). */
+export function useChartView(): boolean {
+  return useRoute().query.get('view') === 'chart';
 }
 
 /** The lanes from the address, else the given ones; a change goes into the address. */
@@ -1270,25 +933,43 @@ function useLanes(fallback: readonly LaneSpec[]): [LaneSpec[], (l: LaneSpec[]) =
   return [lanes, set];
 }
 
-/** An entity's Timeline tab, drawn. */
+/** An entity's Timeline tab: the list (R1.2), or the chart with `view=chart`. */
 export function EntityTimeline({ uid, name }: { uid: string; name: string }) {
   const fallback = useMemo<LaneSpec[]>(() => [{ kind: 'entity', entity: uid }], [uid]);
   const [lanes, setLanes] = useLanes(fallback);
+  const chart = useChartView();
   return (
     <>
-      <p className="small-text">
-        <TimelineLink lanes={lanes}>Open in Timelines</TimelineLink>
-      </p>
-      <TimelineChart lanes={lanes} onLanes={setLanes} label={`The timeline of ${name}`} />
+      <div className="tl-tab-head">
+        <ViewSwitch chart={chart} />
+        <TimelineLink lanes={lanes} className="small-text">
+          Open in Timelines
+        </TimelineLink>
+      </div>
+      {chart ? (
+        <TimelineChart lanes={lanes} onLanes={setLanes} label={`The timeline of ${name}`} />
+      ) : (
+        <TimelineList lanes={lanes} label={`The timeline of ${name}`} />
+      )}
     </>
   );
 }
 
-/** Chronology, drawn: the whole wiki's events. */
+/** Chronology: the whole wiki's events, as the list (R1.2) or the chart. */
 export function ChronologyTimeline() {
   const fallback = useMemo<LaneSpec[]>(() => [{ kind: 'all' }], []);
   const [lanes, setLanes] = useLanes(fallback);
-  return <TimelineChart lanes={lanes} onLanes={setLanes} label="Every dated event in the wiki" />;
+  const chart = useChartView();
+  return (
+    <>
+      <ViewSwitch chart={chart} />
+      {chart ? (
+        <TimelineChart lanes={lanes} onLanes={setLanes} label="Every dated event in the wiki" />
+      ) : (
+        <TimelineList lanes={lanes} label="Every dated event in the wiki" />
+      )}
+    </>
+  );
 }
 
 // ------------------------------------------------------------------------------------------------- pages
@@ -1473,6 +1154,8 @@ function Workbench({
 }) {
   const setAddress = useSetAddress();
   const [round, setRound] = useState(0);
+  const chart = useChartView();
+  const { query } = useRoute();
   return (
     <>
       <AddLane onAdd={(l) => setLanes([...lanes, l])} />
@@ -1487,15 +1170,28 @@ function Workbench({
           setRound((n) => n + 1);
         }}
       />
-      <TimelineChart
-        key={round}
-        lanes={lanes}
-        onLanes={setLanes}
-        removable
-        {...(from !== undefined ? { from } : {})}
-        {...(to !== undefined ? { to } : {})}
-        label={label}
-      />
+      <ViewSwitch chart={chart} />
+      {chart ? (
+        <TimelineChart
+          key={round}
+          lanes={lanes}
+          onLanes={setLanes}
+          removable
+          {...(from !== undefined ? { from } : {})}
+          {...(to !== undefined ? { to } : {})}
+          label={label}
+        />
+      ) : (
+        <TimelineList
+            key={round}
+            lanes={lanes}
+            onLanes={setLanes}
+            removable
+            from={query.get('from') ?? from ?? null}
+            to={query.get('to') ?? to ?? null}
+            label={label}
+          />
+      )}
     </>
   );
 }
@@ -1877,15 +1573,29 @@ export function TimelineBlock({
   title: string | null;
   href: string;
 }) {
+  // R1.2 (ADR 0151): the list, or the chart; a document's address is not the block's, so the choice is its own.
+  const [chart, setChart] = useState(false);
   return (
     <div className="tl-block" data-testid="timeline-block">
       <div className="tl-block-head">
         {title && <strong>{title}</strong>}
+        <span className="tl-switch" role="group" aria-label="How to show the timeline">
+          <button type="button" className="link-button" aria-pressed={!chart} onClick={() => setChart(false)}>
+            List
+          </button>
+          <button type="button" className="link-button" aria-pressed={chart} onClick={() => setChart(true)}>
+            Chart
+          </button>
+        </span>
         <WLink href={href} className="small-text">
           Open in Timelines
         </WLink>
       </div>
-      <TimelineChart lanes={lanes} from={from} to={to} label={title ?? 'A timeline'} embedded />
+      {chart ? (
+        <TimelineChart lanes={lanes} from={from} to={to} label={title ?? 'A timeline'} embedded />
+      ) : (
+        <TimelineList lanes={lanes} from={from} to={to} label={title ?? 'A timeline'} embedded />
+      )}
     </div>
   );
 }

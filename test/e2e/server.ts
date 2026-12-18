@@ -25,6 +25,7 @@ import {
 } from '../wiki/reader-world.js';
 import { addTimelineWorld, type TimelineWorld } from '../wiki/w5b1-timeline-world.js';
 import { makeTimeline } from '../../src/wiki/timelines.js';
+import { EVENT_CATEGORIES, runUpgrades } from '../../src/wiki/upgrades.js';
 import { addE2eMap } from '../wiki/maps/e2e-map.js';
 import { randomBytes } from 'node:crypto';
 import { MockLk, type MockRequest, type MockResponse } from '../contract/mock-lk.js';
@@ -38,6 +39,29 @@ const API_KEY = 'mock-key-not-real';
 /** The mock project's LegendKeeper id (served as project "test", the single-project form's default name). */
 const PROJECT = 'proj_mock';
 const secret = () => randomBytes(48).toString('base64');
+
+/**
+ * R1.2 (ADR 0151): the event categories seeded, as the start-up pass seeds them, and some of the timeline world's events
+ * given one (the rest stay uncategorised), so the vertical timeline's tracks and colours are seen.
+ */
+function withCategories(w: WikiService, t: TimelineWorld): TimelineWorld {
+  runUpgrades(w, [EVENT_CATEGORIES]);
+  const set = (event: string, category: string) => ({
+    op: 'set_fact' as const,
+    subject: event,
+    property: 'category',
+    value: { enum: category },
+  });
+  w.edit('test', { author: 'owner', summary: 'Categories for the timeline world’s events' }, [
+    set(t.founding, 'Political'),
+    set(t.siege, 'Military'),
+    set(t.contested, 'Military'),
+    set(t.approx, 'Personal'),
+    set(t.yearEvent, 'Religious & Divine'),
+    set(t.monthEvent, 'Military'),
+  ]);
+  return t;
+}
 const delay = Number(process.env.E2E_WRITE_DELAY_MS ?? 700);
 
 const model = new LkModel(() => systemClock.now());
@@ -312,14 +336,14 @@ createServer((req, res) => {
       // to the reader's world for the timeline's browser test.
       const w = runtime.wiki?.wiki();
       if (!w) throw new Error('no wiki');
-      if (!timelineWorld) timelineWorld = addTimelineWorld(w, 'test', readerWorld!);
+      if (!timelineWorld) timelineWorld = withCategories(w, addTimelineWorld(w, 'test', readerWorld!));
       res.end(JSON.stringify(timelineWorld));
     } else if (url.pathname === '/wiki-timeline-block') {
       // W5b.2 (ADR 0141): a saved timeline and a document on Kael with two timeline blocks (the saved one, and Kael's own
       // lane over a range written in words), added once.
       const w = runtime.wiki?.wiki();
       if (!w) throw new Error('no wiki');
-      if (!timelineWorld) timelineWorld = addTimelineWorld(w, 'test', readerWorld!);
+      if (!timelineWorld) timelineWorld = withCategories(w, addTimelineWorld(w, 'test', readerWorld!));
       if (!timelineBlock) {
         const saved = makeTimeline(w, 'test', {
           title: 'The Ford in its years',

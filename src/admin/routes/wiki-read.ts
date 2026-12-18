@@ -29,6 +29,7 @@
  * - W5c.2 (ADR 0143): `map-tiles?ref=`: how far the cutting of a map's images has gone (the editor's progress).
  */
 import { tilingOf } from '../../wiki/maps/editor.js';
+import { categoriesOf } from '../../wiki/categories.js';
 import {
   Ambiguous,
   browse,
@@ -287,14 +288,17 @@ export const registerWikiRead: Register = (api, ctx) => {
       const from = q.from?.trim() ? readDate(svc, slug, q.from.trim()).spec : null;
       const to = q.to?.trim() ? readDate(svc, slug, q.to.trim()).spec : null;
       const written = rangeOfTimeline(svc, slug, from, to);
-      // R1.2 (ADR 0151): `list=1`, the list's view: every row, and every mark rather than bins.
-      return timelineView(svc, slug, {
+      // R1.2 (ADR 0151): `list=1`, the list's view: every row, and every mark rather than bins, with the event
+      // categories (their order and colours) for its tracks.
+      const view = timelineView(svc, slug, {
         lanes,
         ...written,
         ...range(q),
         asOf: dateOf(svc, slug, q),
         ...(q.list === '1' ? { list: true } : {}),
       });
+      if (q.list !== '1') return view;
+      return { ...view, categories: categoriesOf(svc.store.typeDef(svc.wiki(slug).id, 'event')) };
     }),
   );
 

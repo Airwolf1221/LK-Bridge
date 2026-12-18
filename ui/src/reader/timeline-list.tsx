@@ -1,0 +1,792 @@
+/**
+ * R1.2 (ADR 0151; the owner's decisions of 18 December 2026): the vertical timeline, the default wherever a timeline is
+ * shown (an entity's Timeline tab, Chronology, a saved timeline, a timeline block). The chart stays a click away.
+ *
+ * - **The line**: one card per item down a vertical line, a marker on the line for each. In the margin, the date at the
+ *   precision it is known to and the time since the item before it (“571 days later”, “2 years later”), worked out by
+ *   the calendar engine (src/wiki/timeline-gaps.ts); no gap where either date is too uncertain.
+ * - **The card**: its track's chip (an event's category in its colour, a dated fact's kind, both with their names), the
+ *   title (a link), the date as written with its precision, and ⋮: the item's panel (where it is told, and for the
+ *   owner its date to edit) and “Add to timeline”.
+ * - **Honest uncertainty**: approximate is “c.” and faded; bounded is “between A and B” with a bracket marker; a span
+ *   says from and to and how long it lasted; “possibly” is labelled; the undated come last, under “Undated”.
+ * - **Filters**: a chip per track with its count, and a chip per lane where there are several (lanes interleave by date,
+ *   each card saying its lane). The filters are in the address and remembered per timeline in this browser.
+ * - **Dividers**: each Age, and each of a person's lives (“Life: Mehrana al-Azraq”), marked for the contents column.
+ * - **Long timelines** (1,000 entries or more) draw only what is near the screen.
+ */
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ApiError } from '../api';
+import { Empty, ErrorNote, Loading } from '../components';
+import { useRoute } from '../router';
+import type { WikiCalendar } from '../../../src/wiki/dates';
+import { checkColour, UNCATEGORISED, type Category } from '../../../src/wiki/categories';
+import { gapWords, lastedWords, marginDate, placeOf, type Placed } from '../../../src/wiki/timeline-gaps';
+import { laneParam, type LaneSpec } from '../../../src/wiki/timeline-lanes';
+import type { AgeBand } from '../../../src/wiki/timescale';
+import { remembered, Truth, useReadApi, useReaderInfo, WLink } from './common';
+import { AddFact, EditableFact, EditContext, useEdit, type Saved } from './editable';
+import {
+  MarkPanel,
+  NarrowAll,
+  useScale,
+  useSetAddress,
+  type Lane,
+  type Undated,
+  type ViewData,
+} from './timeline-common';
+import type { Mark } from './timeline-draw';
+
+// ------------------------------------------------------------------------------------------------- shapes
+
+interface ListData extends ViewData {
+  categories: Category[];
+}
+
+/** A track: an event category, or a kind of dated fact. */
+export interface Track {
+  key: string;
+  label: string;
+  /** An event category's colour (a fact's kind has none: its chip is outlined). */
+  colour: string | null;
+  count: number;
+}
+
+interface Item {
+  kind: 'item';
+  key: string;
+  mark: Mark;
+  /** The lanes it is in (indices). */
+  lanes: number[];
+  track: string;
+  place: Placed | null;
+  sort: number;
+  gap: string | null;
+}
+
+interface Divider {
+  kind: 'age' | 'life';
+  key: string;
+  label: string;
+  sort: number;
+  lane: number;
+}
+
+type Entry = Item | Divider;
+
+interface UndatedItem {
+  key: string;
+  u: Undated;
+  row: string;
+  rowKey: string;
+  lane: number;
+  track: string;
+}
+
+const NEUTRAL_TRACK = `c.`;
+const trackOfEvent = (category: string | undefined) => `c.${category ?? ''}`;
+const trackOfRow = (key: string) => `r.${key}`;
+
+/** Past this many entries only those near the screen are drawn. */
+export const VIRTUAL_FROM = 1000;
+const ITEM_H = 88;
+const DIVIDER_H = 48;
+const OVERSCAN = 800;
+
+// ------------------------------------------------------------------------------------------------- building
+
+/** The list's tracks, items, dividers and undated, from the server's view (pure: the tests call it). */
+export function buildList(data: ListData, cal: WikiCalendar) {
+  const colours = new Map(data.categories.map((c) => [c.name, c.colour]));
+  const tracks = new Map<string, Track & { rank: number }>();
+  const trackFor = (key: string, label: string, colour: string | null, rank: number) => {
+    if (!tracks.has(key)) tracks.set(key, { key, label, colour, count: 0, rank });
+  };
+  data.categories.forEach((c, i) => trackFor(trackOfEvent(c.name), c.name, c.colour, i));
+  const eventTrack = (category: string | undefined) => {
+    const key = category ? trackOfEvent(category) : NEUTRAL_TRACK;
+    if (category) trackFor(key, category, colours.get(category) ?? UNCATEGORISED.colour, 500);
+    else trackFor(key, UNCATEGORISED.name, UNCATEGORISED.colour, 600);
+    return key;
+  };
+  let rowRank = 1000;
+  const rowTrack = (lane: Lane, key: string, label: string) => {
+    const k = trackOfRow(key);
+    const named = lane.switches.find((s) => s.key === key)?.label ?? label.split(':')[0] ?? label;
+    trackFor(k, key === 'life' ? 'Lives' : named, null, key === 'life' ? 5000 : rowRank++);
+    return k;
+  };
+
+  const byId = new Map<string, Item>();
+  const dividers: Divider[] = [];
+  const undated: UndatedItem[] = [];
+  data.lanes.forEach((lane, li) => {
+    const lives = lane.kind === 'entity' && lane.bands.length > 0;
+    for (const b of lane.bands)
+      dividers.push({
+        kind: 'life',
+        key: `life:${li}:${b.uid}`,
+        label: `Life: ${b.name}`,
+        sort: b.from?.lo ?? b.to?.lo ?? -Infinity,
+        lane: li,
+      });
+    for (const row of lane.rows) {
+      for (const m of row.marks) {
+        if (m.kind === 'life' && lives) continue; // a life is its divider
+        const track =
+          m.kind === 'event' ? eventTrack(m.category) : rowTrack(lane, m.kind === 'life' ? 'life' : row.key, row.label);
+        const had = byId.get(m.id);
+        if (had) {
+          if (!had.lanes.includes(li)) had.lanes.push(li);
+          continue;
+        }
+        byId.set(m.id, {
+          kind: 'item',
+          key: m.id,
+          mark: m,
+          lanes: [li],
+          track,
+          place: placeOf(cal, m.shape),
+          sort: m.sort,
+          gap: null,
+        });
+      }
+      row.undated.forEach((u, i) =>
+        undated.push({
+          key: `${li}:${row.id}:${i}`,
+          u,
+          row: row.label,
+          rowKey: row.key,
+          lane: li,
+          track: row.key === 'events' || lane.kind === 'all' ? eventTrack(u.category) : rowTrack(lane, row.key, row.label),
+        }),
+      );
+    }
+  });
+  const items = [...byId.values()].sort((a, b) => a.sort - b.sort || a.mark.label.localeCompare(b.mark.label));
+  return {
+    items,
+    dividers: dividers.sort((a, b) => a.sort - b.sort),
+    undated,
+    tracks: [...tracks.values()].sort((a, b) => a.rank - b.rank),
+    lanes: data.lanes.map((l) => ({ param: l.param, name: l.name })),
+  };
+}
+
+/** What is shown: the filtered items with their gaps, between the Age and life dividers. */
+export function arrange(
+  built: ReturnType<typeof buildList>,
+  cal: WikiCalendar,
+  ages: readonly AgeBand[],
+  hide: ReadonlySet<string>,
+  hideLanes: ReadonlySet<string>,
+): { entries: Entry[]; tracks: Track[]; undated: UndatedItem[] } {
+  const laneOn = (i: number) => !hideLanes.has(built.lanes[i]!.param);
+  const inLanes = built.items.filter((i) => i.lanes.some(laneOn));
+  const undatedInLanes = built.undated.filter((u) => laneOn(u.lane));
+  const counts = new Map<string, number>();
+  for (const x of [...inLanes, ...undatedInLanes]) counts.set(x.track, (counts.get(x.track) ?? 0) + 1);
+  const tracks = built.tracks
+    .map((t) => ({ key: t.key, label: t.label, colour: t.colour, count: counts.get(t.key) ?? 0 }))
+    .filter((t) => t.count > 0);
+  const shown = inLanes.filter((i) => !hide.has(i.track));
+  const entries: Entry[] = [];
+  const lives = built.dividers.filter((d) => laneOn(d.lane));
+  // One stream by date: an Age's divider before the first life or item in it.
+  let age = -1;
+  const enter = (sort: number) => {
+    const a = ages.findIndex((x) => sort >= x.lo && sort < x.hi);
+    if (a >= 0 && a !== age) {
+      age = a;
+      entries.push({ kind: 'age', key: `age:${ages[a]!.id}`, label: ages[a]!.name, sort: ages[a]!.lo, lane: -1 });
+    }
+  };
+  let li = 0;
+  let before: Item | null = null;
+  for (const item of shown) {
+    while (li < lives.length && lives[li]!.sort <= item.sort) {
+      enter(lives[li]!.sort);
+      entries.push(lives[li++]!);
+    }
+    enter(item.sort);
+    entries.push({ ...item, gap: before ? gapWords(cal, before.place, item.place) : null });
+    before = item;
+  }
+  while (li < lives.length) {
+    enter(lives[li]!.sort);
+    entries.push(lives[li++]!);
+  }
+  return { entries, tracks, undated: undatedInLanes.filter((u) => !hide.has(u.track)) };
+}
+
+// ------------------------------------------------------------------------------------------------- filters
+
+interface Filters {
+  hide: string[];
+  hideLanes: string[];
+}
+
+/** The filters: the address's (`hide=`, `hidelane=`), else this timeline's last; in a document, its own. */
+function useFilters(storeKey: string, embedded: boolean): [Filters, (f: Filters) => void] {
+  const { query } = useRoute();
+  const setAddress = useSetAddress();
+  const key = `timeline.filters.${storeKey}`;
+  const [local, setLocal] = useState<Filters>(() => remembered.get<Filters>(key, { hide: [], hideLanes: [] }));
+  const fromAddress = useMemo<Filters>(
+    () => ({ hide: query.getAll('hide'), hideLanes: query.getAll('hidelane') }),
+    [query.getAll('hide').join('\n'), query.getAll('hidelane').join('\n')],
+  );
+  const write = useCallback(
+    (f: Filters, replace = false) => {
+      remembered.set(key, f);
+      if (embedded) {
+        setLocal(f);
+        return;
+      }
+      setAddress((q) => {
+        q.delete('hide');
+        q.delete('hidelane');
+        for (const h of f.hide) q.append('hide', h);
+        for (const h of f.hideLanes) q.append('hidelane', h);
+      }, replace);
+    },
+    [key, embedded, setAddress],
+  );
+  // The last choice for this timeline, into the address when it names none.
+  useEffect(() => {
+    if (embedded || fromAddress.hide.length || fromAddress.hideLanes.length) return;
+    const last = remembered.get<Filters>(key, { hide: [], hideLanes: [] });
+    if (last.hide?.length || last.hideLanes?.length) write(last, true);
+  }, [key]);
+  return [embedded ? local : fromAddress, write];
+}
+
+// ------------------------------------------------------------------------------------------------- the list
+
+export interface ListProps {
+  lanes: readonly LaneSpec[];
+  /** What it shows, for a screen reader. */
+  label: string;
+  /** The timeline's own range, as written (a saved timeline's): the list holds what falls in it. */
+  from?: string | null;
+  to?: string | null;
+  /** In a document (a timeline block): read-only, its filters its own, no dividers in the page's contents. */
+  embedded?: boolean;
+  /** The lanes changed (one removed, the whole wiki's narrowed): the Timelines page. */
+  onLanes?: (lanes: LaneSpec[]) => void;
+  /** Lanes may be removed (the Timelines page). */
+  removable?: boolean;
+}
+
+/** The vertical timeline. */
+export function TimelineList(props: ListProps) {
+  const { built, error, reload } = useScale();
+  if (error) return <ErrorNote error={new ApiError(500, 'TIMELINE', error)} onRetry={reload} />;
+  if (!built) return <Loading />;
+  return <List {...props} cal={built.cal} ages={built.scale.bands} />;
+}
+
+function List({
+  lanes,
+  label,
+  from,
+  to,
+  embedded = false,
+  onLanes,
+  removable = false,
+  cal,
+  ages,
+}: ListProps & { cal: WikiCalendar; ages: readonly AgeBand[] }) {
+  const info = useReaderInfo();
+  const outer = useEdit();
+  const params = lanes.map(laneParam);
+  const laneQ = params.map((p) => `lane=${encodeURIComponent(p)}`).join('&');
+  const range = `${from ? `&from=${encodeURIComponent(from)}` : ''}${to ? `&to=${encodeURIComponent(to)}` : ''}`;
+  const r = useReadApi<ListData>(lanes.length ? `timeline-view?${laneQ}&list=1${range}` : null);
+  const [filters, setFilters] = useFilters(params.join('|'), embedded);
+  const hide = useMemo(() => new Set(filters.hide), [filters.hide.join('\n')]);
+  const hideLanes = useMemo(() => new Set(filters.hideLanes), [filters.hideLanes.join('\n')]);
+  const built = useMemo(() => (r.data ? buildList(r.data, cal) : null), [r.data, cal]);
+  const shown = useMemo(
+    () => (built ? arrange(built, cal, ages, hide, hideLanes) : null),
+    [built, cal, ages, hide, hideLanes],
+  );
+  const edit = useMemo(
+    () => ({
+      writable: info?.writable === true && !embedded,
+      saved: (s: Saved | null) => {
+        if (s) r.reload();
+        outer.saved(s);
+      },
+    }),
+    [info?.writable, embedded, outer, r],
+  );
+  const [open, setOpen] = useState<string | null>(null);
+
+  if (!lanes.length) return <Empty>No lanes yet: add one above.</Empty>;
+  if (r.error && !r.data) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (!built || !shown) return <Loading />;
+  const several = built.lanes.length > 1;
+  const toggle = (list: 'hide' | 'hideLanes', key: string) => {
+    const now = new Set(filters[list]);
+    if (now.has(key)) now.delete(key);
+    else now.add(key);
+    setFilters({ ...filters, [list]: [...now] });
+  };
+  const anyHidden = filters.hide.length > 0 || filters.hideLanes.length > 0;
+  const virtual = shown.entries.length >= VIRTUAL_FROM;
+  const items = shown.entries.filter((e) => e.kind === 'item').length;
+  return (
+    <EditContext.Provider value={edit}>
+      <div className="tl-list-wrap" data-testid="timeline-list">
+        {onLanes && (
+          <LaneControls
+            lanes={lanes}
+            names={r.data?.lanes.map((l) => l.name) ?? []}
+            onLanes={onLanes}
+            removable={removable}
+          />
+        )}
+        <div className="tl-filters" role="group" aria-label="Show or hide by track">
+          {shown.tracks.map((t) => (
+            <TrackChip
+              key={t.key}
+              track={t}
+              on={!hide.has(t.key)}
+              onToggle={() => toggle('hide', t.key)}
+            />
+          ))}
+          {anyHidden && (
+            <button
+              type="button"
+              className="small link-button"
+              onClick={() => setFilters({ hide: [], hideLanes: [] })}
+            >
+              Show all
+            </button>
+          )}
+        </div>
+        {several && (
+          <div className="tl-filters" role="group" aria-label="Show or hide by lane">
+            {built.lanes.map((l, i) => (
+              <button
+                key={l.param}
+                type="button"
+                className="tl-filter tl-filter-lane"
+                aria-pressed={!hideLanes.has(l.param)}
+                onClick={() => toggle('hideLanes', l.param)}
+              >
+                <span className="tl-lane-tag" aria-hidden="true">
+                  {i + 1}
+                </span>{' '}
+                {l.name}
+              </button>
+            ))}
+          </div>
+        )}
+        <p className="muted small-text" aria-live="polite" data-testid="timeline-list-count">
+          {items === 1 ? '1 item' : `${items.toLocaleString('en-GB')} items`}
+          {shown.undated.length ? `, and ${shown.undated.length.toLocaleString('en-GB')} undated` : ''}
+          {anyHidden ? ' shown' : ''}
+        </p>
+        {virtual ? (
+          <VirtualLine
+            entries={shown.entries}
+            render={(e) => (
+              <EntryView
+                e={e}
+                cal={cal}
+                tracks={built.tracks}
+                lanes={several ? built.lanes : null}
+                embedded={embedded}
+                open={open === e.key}
+                onOpen={(o) => setOpen(o ? e.key : null)}
+                compact
+              />
+            )}
+            label={label}
+          />
+        ) : (
+          <ol className="tl-line" aria-label={label}>
+            {shown.entries.map((e) => (
+              <EntryView
+                key={e.key}
+                e={e}
+                cal={cal}
+                tracks={built.tracks}
+                lanes={several ? built.lanes : null}
+                embedded={embedded}
+                open={open === e.key}
+                onOpen={(o) => setOpen(o ? e.key : null)}
+              />
+            ))}
+          </ol>
+        )}
+        {virtual && open && <OpenPanel entries={shown.entries} open={open} onClose={() => setOpen(null)} />}
+        {shown.undated.length > 0 && (
+          <UndatedSection undated={shown.undated} tracks={built.tracks} embedded={embedded} />
+        )}
+        {!items && !shown.undated.length && <Empty>Nothing to show{anyHidden ? ' with these filters' : ''}.</Empty>}
+      </div>
+    </EditContext.Provider>
+  );
+}
+
+/** The Timelines page's lanes: each removed, the whole wiki's narrowed (the chart's lane headers, for the list). */
+function LaneControls({
+  lanes,
+  names,
+  onLanes,
+  removable,
+}: {
+  lanes: readonly LaneSpec[];
+  names: readonly string[];
+  onLanes: (lanes: LaneSpec[]) => void;
+  removable: boolean;
+}) {
+  const change = (i: number, l: LaneSpec | null) => {
+    const next = [...lanes];
+    if (l) next[i] = l;
+    else next.splice(i, 1);
+    onLanes(next);
+  };
+  if (!removable && !lanes.some((l) => l.kind === 'all')) return null;
+  return (
+    <ul className="plain-list tl-lane-controls" aria-label="The lanes">
+      {lanes.map((l, i) => (
+        <li key={`${i}:${laneParam(l)}`} className="tl-lane-head">
+          <span className="small-heading">
+            {lanes.length > 1 && (
+              <span className="tl-lane-tag" aria-hidden="true">
+                {i + 1}
+              </span>
+            )}{' '}
+            {names[i] ?? laneParam(l)}
+          </span>
+          {l.kind === 'all' && <NarrowAll spec={l} onChange={(x) => change(i, x)} />}
+          {removable && (
+            <button
+              type="button"
+              className="small link-button"
+              onClick={() => change(i, null)}
+              aria-label={`Remove the lane ${names[i] ?? laneParam(l)}`}
+            >
+              Remove
+            </button>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** A filter chip: its track's name, colour and count. */
+function TrackChip({ track, on, onToggle }: { track: Track; on: boolean; onToggle: () => void }) {
+  return (
+    <button type="button" className="tl-filter" aria-pressed={on} onClick={onToggle}>
+      <Chip track={track} /> <span className="tl-filter-count">{track.count.toLocaleString('en-GB')}</span>
+    </button>
+  );
+}
+
+/** A track's chip: a category in its colour (its text black or white, whichever reads), a fact's kind outlined. */
+function Chip({ track }: { track: Pick<Track, 'label' | 'colour'> }) {
+  if (!track.colour) return <span className="tl-chip tl-chip-kind">{track.label}</span>;
+  const { text } = checkColour(track.colour);
+  return (
+    <span className="tl-chip" style={{ background: track.colour, color: text, borderColor: track.colour }}>
+      {track.label}
+    </span>
+  );
+}
+
+function trackOf(tracks: readonly Track[], key: string): Pick<Track, 'label' | 'colour'> {
+  return tracks.find((t) => t.key === key) ?? { label: key.slice(2) || UNCATEGORISED.name, colour: null };
+}
+
+// ------------------------------------------------------------------------------------------------- an entry
+
+const dividerId = (key: string) => `tl-${key.replace(/[^A-Za-z0-9_-]+/g, '-')}`;
+
+function EntryView({
+  e,
+  cal,
+  tracks,
+  lanes,
+  embedded,
+  open,
+  onOpen,
+  compact = false,
+}: {
+  e: Entry;
+  cal: WikiCalendar;
+  tracks: readonly Track[];
+  lanes: { param: string; name: string }[] | null;
+  embedded: boolean;
+  open: boolean;
+  onOpen: (open: boolean) => void;
+  compact?: boolean;
+}) {
+  if (e.kind !== 'item') {
+    // Marked for the contents column (never in a document's own: a block's dividers are not the page's sections).
+    const marked = embedded
+      ? {}
+      : { id: dividerId(e.key), 'data-toc-level': e.kind === 'age' ? '1' : '2', 'data-toc-label': e.label };
+    return (
+      <li className={`tl-divider tl-divider-${e.kind}`}>
+        <h3 className="tl-divider-label" {...marked}>
+          {lanes && e.lane >= 0 && (
+            <span className="tl-lane-tag" title={lanes[e.lane]!.name}>
+              <span aria-hidden="true">{e.lane + 1}</span>
+              <span className="offscreen">{lanes[e.lane]!.name}: </span>
+            </span>
+          )}{' '}
+          {e.label}
+        </h3>
+      </li>
+    );
+  }
+  const m = e.mark;
+  const s = m.shape;
+  const faded = s.kind === 'approximate' || m.truth === 'possibly';
+  const margin = marginOf(cal, e);
+  const lasted = lastedWords(cal, s);
+  return (
+    <li
+      className={['tl-item', `tl-at-${s.kind}`, faded ? 'tl-faded' : '', compact ? 'tl-compact' : '']
+        .filter(Boolean)
+        .join(' ')}
+      data-track={e.track}
+    >
+      <div className="tl-when">
+        {margin && <span className="tl-when-date">{margin}</span>}
+        {e.gap && <span className="tl-gap">{e.gap}</span>}
+      </div>
+      <span className={`tl-marker tl-marker-${s.kind}`} aria-hidden="true" />
+      <div className="tl-card">
+        <div className="tl-card-head">
+          <Chip track={trackOf(tracks, e.track)} />
+          {lanes && (
+            <span className="tl-lane-of small-text">
+              {e.lanes.map((i) => (
+                <span key={i} className="tl-lane-tag" title={lanes[i]!.name}>
+                  <span aria-hidden="true">{i + 1}</span>
+                  <span className="offscreen">in the lane {lanes[i]!.name}</span>
+                </span>
+              ))}
+            </span>
+          )}
+          <button
+            type="button"
+            className="tl-more"
+            aria-expanded={open}
+            aria-label={`More about ${m.label}`}
+            onClick={() => onOpen(!open)}
+          >
+            ⋮
+          </button>
+        </div>
+        <div className="tl-card-title">{m.href ? <WLink href={m.href}>{m.label}</WLink> : m.label}</div>
+        <div className="tl-card-date small-text">
+          {m.date} <span className="muted">({m.precision})</span>
+          {lasted && <span className="muted"> · {lasted}</span>}
+          <Truth truth={m.truth} {...(m.reason ? { reason: m.reason } : {})} />
+          {m.canon === 'deduction' && <span className="muted"> · a deduction</span>}
+          {m.role && <span className="muted"> · as {m.role}</span>}
+          {m.side && <span className="muted"> · on the side of {m.side}</span>}
+        </div>
+        {open && !compact && <ItemPanel mark={m} onClose={() => onOpen(false)} embedded={embedded} />}
+      </div>
+    </li>
+  );
+}
+
+/** The margin's date: at the precision it is known to; an approximate one “c.”; a bounded one its years. */
+function marginOf(cal: WikiCalendar, e: Item): string {
+  if (e.place) return marginDate(cal, e.place);
+  const s = e.mark.shape;
+  const year = (p: number) => {
+    try {
+      return cal.format(p, 1);
+    } catch {
+      return '';
+    }
+  };
+  if (s.kind === 'approximate') return `c. ${year(s.centre.lo)}`;
+  if (s.kind === 'span' && s.lead && s.from) return `by ${year(s.from.lo)}`;
+  if (s.kind === 'bounded') {
+    const a = year(s.lo);
+    const b = year(s.hi - 1);
+    return a === b ? a : `${a} – ${b}`;
+  }
+  return '';
+}
+
+/** ⋮: the item's panel (the owner edits its date there) and “Add to timeline”. */
+function ItemPanel({ mark, onClose, embedded }: { mark: Mark; onClose: () => void; embedded: boolean }) {
+  return (
+    <div className="tl-item-panel">
+      <MarkPanel mark={mark} onClose={onClose} />
+      {!embedded && mark.kind === 'event' && mark.entity && (
+        <AddToTimelineLazy entity={mark.entity} name={mark.label} />
+      )}
+    </div>
+  );
+}
+
+/** “Add to timeline”, from the chart's chunk (the list is in it too). */
+function AddToTimelineLazy({ entity, name }: { entity: string; name: string }) {
+  const [C, setC] = useState<null | ((p: { entity: string; name: string }) => ReactNode)>(null);
+  useEffect(() => {
+    let live = true;
+    void import('./timeline').then((m) => live && setC(() => m.AddToTimeline));
+    return () => {
+      live = false;
+    };
+  }, []);
+  return C ? <C entity={entity} name={name} /> : null;
+}
+
+/** In a long list the chosen item's panel stands above the line (its card keeps its height). */
+function OpenPanel({ entries, open, onClose }: { entries: Entry[]; open: string; onClose: () => void }) {
+  const item = entries.find((e): e is Item => e.kind === 'item' && e.key === open);
+  if (!item) return null;
+  return (
+    <div className="tl-open-panel">
+      <ItemPanel mark={item.mark} onClose={onClose} embedded={false} />
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------------------------------------- long lists
+
+/**
+ * Only the entries near the screen, each at its place in the line's full height (so the page scrolls as if all were
+ * there); the dividers are always drawn, so the contents column lists them and takes the reader to them.
+ */
+function VirtualLine({
+  entries,
+  render,
+  label,
+}: {
+  entries: Entry[];
+  render: (e: Entry) => ReactNode;
+  label: string;
+}) {
+  const box = useRef<HTMLOListElement>(null);
+  const tops = useMemo(() => {
+    const out: number[] = [];
+    let y = 0;
+    for (const e of entries) {
+      out.push(y);
+      y += e.kind === 'item' ? ITEM_H : DIVIDER_H;
+    }
+    out.push(y);
+    return out;
+  }, [entries]);
+  const [win, setWin] = useState<[number, number]>([0, 0]);
+  useLayoutEffect(() => {
+    const measure = () => {
+      const el = box.current;
+      if (!el) return;
+      const top = -el.getBoundingClientRect().top - OVERSCAN;
+      const bottom = top + (window.innerHeight || 800) + 2 * OVERSCAN;
+      const first = Math.max(0, upper(tops, top) - 1);
+      const last = Math.min(entries.length, upper(tops, bottom));
+      setWin((w) => (w[0] === first && w[1] === last ? w : [first, last]));
+    };
+    measure();
+    window.addEventListener('scroll', measure, { capture: true, passive: true });
+    window.addEventListener('resize', measure);
+    return () => {
+      window.removeEventListener('scroll', measure, { capture: true });
+      window.removeEventListener('resize', measure);
+    };
+  }, [tops, entries.length]);
+  return (
+    <ol
+      ref={box}
+      className="tl-line tl-line-virtual"
+      aria-label={`${label} (${entries.length.toLocaleString('en-GB')} entries; those near the screen are drawn)`}
+      style={{ height: tops[entries.length] }}
+      data-testid="timeline-list-virtual"
+    >
+      {entries.map((e, i) =>
+        (i >= win[0] && i < win[1]) || e.kind !== 'item' ? (
+          <Placed key={e.key} top={tops[i]!} height={tops[i + 1]! - tops[i]!}>
+            {render(e)}
+          </Placed>
+        ) : null,
+      )}
+    </ol>
+  );
+}
+
+/** The first index whose top is past `y`. */
+function upper(tops: readonly number[], y: number): number {
+  let lo = 0;
+  let hi = tops.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (tops[mid]! <= y) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function Placed({ top, height, children }: { top: number; height: number; children: ReactNode }) {
+  return (
+    <div className="tl-placed" style={{ top, height }}>
+      {children}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------------------------------------- undated
+
+function UndatedSection({
+  undated,
+  tracks,
+  embedded,
+}: {
+  undated: UndatedItem[];
+  tracks: readonly Track[];
+  embedded: boolean;
+}) {
+  return (
+    <section className="tl-undated-list" data-testid="timeline-list-undated">
+      <h3 className="tl-divider-label" {...(embedded ? {} : { id: 'tl-undated', 'data-toc-level': '1' })}>
+        Undated
+      </h3>
+      <ul className="plain-list small-text">
+        {undated.map(({ key, u, row, rowKey, track }) => (
+          <li key={key}>
+            <Chip track={trackOf(tracks, track)} />{' '}
+            {u.fact ? (
+              <EditableFact fact={u.fact} label={u.label}>
+                {u.href ? <WLink href={u.href}>{u.label}</WLink> : u.label}
+              </EditableFact>
+            ) : u.href ? (
+              <WLink href={u.href}>{u.label}</WLink>
+            ) : (
+              u.label
+            )}
+            <span className="muted">
+              {' '}
+              · {rowKey === 'events' ? '' : `${row}: `}
+              {u.reason}
+            </span>
+            {rowKey === 'events' && u.entity && !u.fact && (
+              <AddFact
+                target={{ entity: u.entity, property: 'date', fixed: true, title: `The date of ${u.label}` }}
+                className="inline-add"
+              >
+                Add its date
+              </AddFact>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
