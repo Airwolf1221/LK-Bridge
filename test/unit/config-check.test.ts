@@ -43,8 +43,7 @@ describe('checkConfig', () => {
     const r = checkConfig(
       valid({
         SESSION_SECRET: 'short-secret-value',
-        WRITERS_MAX: '99',
-        POLICY_PROPOSAL_EXPIRY_DAYS: '0',
+        WRITE_SPACING_MS: '999999',
         MAINTENANCE_DEFER_SECONDS: 'x',
         ADMIN_STREAM_REPLAY_EVENTS: '-1',
         UPLOAD_MAX_BYTES: '1',
@@ -55,8 +54,7 @@ describe('checkConfig', () => {
     const text = r.issues.join('\n');
     for (const name of [
       'SESSION_SECRET',
-      'WRITERS_MAX',
-      'POLICY_PROPOSAL_EXPIRY_DAYS',
+      'WRITE_SPACING_MS',
       'MAINTENANCE_DEFER_SECONDS',
       'ADMIN_STREAM_REPLAY_EVENTS',
       'UPLOAD_MAX_BYTES',

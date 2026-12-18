@@ -6,19 +6,18 @@
  * session signed in but not stepped up changes the generic project settings route; each change is audited.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { chronologyWorld, type ChronologyWorld } from '../../chronology/world.js';
-import { PUBLIC_URL } from '../../tools/helpers.js';
+import { PUBLIC_URL, startStack, type Stack } from '../../tools/helpers.js';
 import { ownerSession, type Owner } from './helpers.js';
 
-let w: ChronologyWorld;
+let stack: Stack;
 let owner: Owner;
 let name: string;
 beforeAll(async () => {
-  w = await chronologyWorld();
-  owner = ownerSession(w.stack, PUBLIC_URL); // signed in, never stepped up
-  name = w.stack.runtime.projects.defaultProject().name;
+  stack = await startStack();
+  owner = ownerSession(stack, PUBLIC_URL); // signed in, never stepped up
+  name = stack.runtime.projects.defaultProject().name;
 }, 60_000);
-afterAll(async () => w?.close());
+afterAll(async () => stack?.close());
 
 describe("a project's chronology settings", () => {
   it('SE-15: the project settings route takes the same session’s change without a step-up', async () => {

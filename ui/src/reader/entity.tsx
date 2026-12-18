@@ -58,6 +58,16 @@ import {
 import { SwitchingPanel, usePanelReady, usePanelShown } from './panel';
 import { SideSection, useSidebarOpen } from './side';
 import { MapsSection } from './maps';
+import {
+  DeleteDocumentDialog,
+  DocumentTabMenu,
+  droppedOnto,
+  OwnerMenu,
+  RenameDocument,
+  SortAZ,
+  useOrderDocuments,
+  type OwnedDocument,
+} from './owner';
 import { draftsOf } from '../editor/drafts';
 import { passagesInPage, sectionOf, type SectionInfo } from '../editor/sections';
 import { Link, useRoute } from '../router';
@@ -768,7 +778,15 @@ export function MentionsTab({ uid }: { uid: string }) {
 
 // --------------------------------------------------------------------------------------------- the page
 
-type Tab = { key: string; label: string; scope?: string[]; routing?: boolean; life?: boolean };
+type Tab = {
+  key: string;
+  label: string;
+  scope?: string[];
+  routing?: boolean;
+  life?: boolean;
+  /** R2.1 (ADR 0152): a document's tab: what the owner's controls need. */
+  doc?: OwnedDocument;
+};
 
 /** The generated tabs that say when they are ready (the rest show at once, with their own loading line). */
 const WAITING_TABS = new Set(['relationships', 'questions', 'mentions']);
@@ -847,6 +865,61 @@ export function EntityView({ address, tab }: { address: string; tab: string | nu
       {r.error && <ErrorNote error={r.error} onRetry={r.reload} />}
       <EntityArticle page={r.data} address={address} tab={tab} go={go} stale={r.stale} />
     </EditContext.Provider>
+  );
+}
+
+const Lightbox = lazy(() => import('./gallery').then((m) => ({ default: m.Lightbox })));
+const DeleteEntityDialog = lazy(() =>
+  import('./owner-dialogs').then((m) => ({ default: m.DeleteEntityDialog })),
+);
+
+/**
+ * R2.1 (ADR 0152, part 1): the header's portrait is a link to the full-size file: a click opens the viewer; a
+ * middle-click, a Ctrl- or ⌘-click or "Open link in new tab" opens the image as uploaded.
+ */
+function Portrait({ portrait: p }: { portrait: NonNullable<EntityPageData['portrait']> }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <figure className="portrait">
+      <a
+        href={p.src}
+        aria-label={`View ${p.name}`}
+        data-testid="portrait-link"
+        onClick={(e) => {
+          if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+          e.preventDefault();
+          setOpen(true);
+        }}
+      >
+        <img src={p.large} alt={p.name} loading="lazy" />
+      </a>
+      {open && (
+        <Suspense fallback={null}>
+          <Lightbox
+            images={[
+              {
+                uid: p.uid,
+                name: p.name,
+                href: p.href,
+                src: p.src,
+                thumb: p.large,
+                large: p.large,
+                width: 0,
+                height: 0,
+                authority: 'approved_reference',
+                life: null,
+                outfits: [],
+                periods: [],
+                applies: true,
+              },
+            ]}
+            index={0}
+            onIndex={() => undefined}
+            onClose={() => setOpen(false)}
+          />
+        </Suspense>
+      )}
+    </figure>
   );
 }
 
@@ -935,12 +1008,18 @@ function EntityArticle({
       scope: d.scope,
       routing: d.routing,
       ...(d.life ? { life: true } : {}),
+      doc: { uid: d.uid, name: d.name, chars: d.chars, version: d.version, entity: d.entity },
     })),
     ...page.generated.map((g) => ({ key: g.key, label: g.label })),
   ];
+  // R2.1 (ADR 0152): a document is also found by a name it had before (its old address keeps working after a rename).
+  const formerly = tab
+    ? page.documents.find((d) => d.formerSlugs.includes(tab) && d.slug !== tab)
+    : undefined;
   const wanted = tab
     ? (tabs.find((t) => t.key === tab) ??
-      tabs.find((t) => page.documents.find((d) => d.uid === t.key)?.slug === tab))
+      tabs.find((t) => page.documents.find((d) => d.uid === t.key)?.slug === tab) ??
+      (formerly ? tabs.find((t) => t.key === formerly.uid) : undefined))
     : undefined;
   // W5a.2: an image opens on its own page (the image, its notes and links), whatever documents it has.
   const current =
@@ -991,6 +1070,41 @@ function EntityArticle({
     select(tabs[to]!, true);
   };
   const via = page.arrival.via;
+
+  // R2.1 (ADR 0152): an old address (a document's earlier name) is rewritten to its present one, replacing the entry.
+  const renamedTo = formerly && !page.documents.some((d) => d.slug === tab) ? formerly.slug : null;
+  useEffect(() => {
+    if (!renamedTo || stale) return;
+    go(`/w/${encodeURIComponent(address)}/${renamedTo}${window.location.hash}`, carry, {
+      scroll: 'keep',
+      replace: true,
+    });
+  }, [renamedTo, stale]);
+
+  // R2.1 (ADR 0152, parts 2 and 3): the owner's controls on the tabs.
+  const { writable } = useEdit();
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<OwnedDocument | null>(null);
+  const [dragged, setDraggedState] = useState<string | null>(null);
+  // Read by dragover and drop, which can come before React draws the drag's start.
+  const draggedRef = useRef<string | null>(null);
+  const setDragged = (k: string | null) => {
+    draggedRef.current = k;
+    setDraggedState(k);
+  };
+  const [deletingEntity, setDeletingEntity] = useState(false);
+  const order = useOrderDocuments();
+  const groupOf = (entity: string): OwnedDocument[] =>
+    tabs.filter((t) => t.doc?.entity === entity).map((t) => t.doc!);
+  const manualGroups = Object.entries(page.documentOrder)
+    .filter(([e, o]) => o === 'manual' && groupOf(e).length > 0)
+    .map(([e]) => e);
+  const sortLabel = (entity: string) =>
+    manualGroups.length < 2
+      ? 'Sort A–Z'
+      : entity === page.openLife?.uid
+        ? `Sort ${page.openLife.name}’s documents A–Z`
+        : `Sort ${page.name.name}’s documents A–Z`;
 
   // R1.1: once the open view has drawn, the page's other documents (then its other lives) are read quietly, a couple
   // at a time, so most switches are instant. Documents over the limit load when opened.
@@ -1071,12 +1185,33 @@ function EntityArticle({
             <Names page={page} />
             <Identity facts={page.identity} entity={page.uid} name={page.name.name} />
           </div>
-          {page.portrait && (
-            <figure className="portrait">
-              <img src={page.portrait.src} alt={page.portrait.name} loading="lazy" />
-            </figure>
+          {page.portrait && <Portrait portrait={page.portrait} />}
+          {writable && !page.person && (
+            <OwnerMenu
+              label={`Options for ${page.name.name}`}
+              className="entity-owner"
+              testid="entity-menu"
+              items={[
+                {
+                  label: 'Delete…',
+                  danger: true,
+                  onChoose: () => setDeletingEntity(true),
+                  testid: 'entity-delete',
+                },
+              ]}
+            />
           )}
         </header>
+        {deletingEntity && (
+          <Suspense fallback={null}>
+            <DeleteEntityDialog
+              entity={page.uid}
+              name={page.name.name}
+              onClose={() => setDeletingEntity(false)}
+              onDeleted={() => go('/w/browse')}
+            />
+          </Suspense>
+        )}
 
         {page.stub && (
           <p className="note" data-testid="stub-note">
@@ -1098,22 +1233,76 @@ function EntityArticle({
             <Fragment key={t.key}>
               {/* The generated tabs start a row of their own; each row wraps onto more lines, never sideways. */}
               {i === page.documents.length && i > 0 && <span className="tabs-break" role="presentation" />}
-              <button
-                ref={(el) => {
-                  refs.current[i] = el;
-                }}
-                type="button"
-                role="tab"
-                id={`tab-${t.key}`}
-                aria-selected={t === current}
-                aria-controls="tab-panel"
-                tabIndex={t === current ? 0 : -1}
-                className={`tab ${t === current ? 'tab-current' : ''} ${t.routing ? 'tab-routing' : ''} ${t.life ? 'tab-life' : ''}`}
-                onClick={() => select(t)}
-                onKeyDown={(e) => onKey(e, i)}
-              >
-                {t.label}
-              </button>
+              {renaming === t.key && t.doc ? (
+                <RenameDocument
+                  doc={t.doc}
+                  onDone={() => {
+                    setRenaming(null);
+                    refs.current[i]?.focus();
+                  }}
+                />
+              ) : (
+                <button
+                  ref={(el) => {
+                    refs.current[i] = el;
+                  }}
+                  type="button"
+                  role="tab"
+                  id={`tab-${t.key}`}
+                  aria-selected={t === current}
+                  aria-controls="tab-panel"
+                  tabIndex={t === current ? 0 : -1}
+                  className={`tab ${t === current ? 'tab-current' : ''} ${t.routing ? 'tab-routing' : ''} ${t.life ? 'tab-life' : ''}${dragged === t.key ? ' tab-dragged' : ''}`}
+                  onClick={() => select(t)}
+                  onKeyDown={(e) => onKey(e, i)}
+                  // R2.1 (ADR 0152, part 3): the owner drags a document's tab among its entity's documents.
+                  draggable={writable && t.doc ? true : undefined}
+                  onDragStart={
+                    writable && t.doc
+                      ? (e) => {
+                          e.dataTransfer.effectAllowed = 'move';
+                          e.dataTransfer.setData('text/plain', t.doc!.name);
+                          setDragged(t.key);
+                        }
+                      : undefined
+                  }
+                  onDragEnd={writable && t.doc ? () => setDragged(null) : undefined}
+                  onDragOver={
+                    writable && t.doc
+                      ? (e) => {
+                          const from = tabs.find((x) => x.key === draggedRef.current)?.doc;
+                          if (from && from.entity === t.doc!.entity && from.uid !== t.key) e.preventDefault();
+                        }
+                      : undefined
+                  }
+                  onDrop={
+                    writable && t.doc
+                      ? (e) => {
+                          e.preventDefault();
+                          const from = tabs.find((x) => x.key === draggedRef.current)?.doc;
+                          setDragged(null);
+                          if (!from || from.entity !== t.doc!.entity) return;
+                          const next = droppedOnto(groupOf(from.entity), from.uid, t.key);
+                          if (next) void order.save(from.entity, next);
+                        }
+                      : undefined
+                  }
+                  data-testid={t.doc ? 'document-tab' : undefined}
+                >
+                  {t.label}
+                </button>
+              )}
+              {t === current && t.doc && renaming !== t.key && (
+                <DocumentTabMenu
+                  doc={t.doc}
+                  group={groupOf(t.doc.entity)}
+                  onRename={() => setRenaming(t.key)}
+                  onDelete={() => setDeleting(t.doc!)}
+                  onMove={(next) => {
+                    void order.save(t.doc!.entity, next).then(() => refs.current[i]?.focus());
+                  }}
+                />
+              )}
             </Fragment>
           ))}
           <AddDocument
@@ -1121,6 +1310,31 @@ function EntityArticle({
             onMade={(doc) => go(`/w/${encodeURIComponent(address)}/${doc}`, { ...carry, edit: doc })}
           />
         </div>
+        {writable && (manualGroups.length > 0 || order.problem) && (
+          <p className="row small-text tab-order-line" data-testid="tab-order-line">
+            {manualGroups.length > 0 && <span className="muted">Arranged by hand.</span>}
+            {manualGroups.map((e) => (
+              <SortAZ
+                key={e}
+                entity={e}
+                label={sortLabel(e)}
+                onSort={(x) => void order.save(x, 'automatic')}
+              />
+            ))}
+            {order.problem && (
+              <span className="date-problem" role="alert">
+                {order.problem}
+              </span>
+            )}
+          </p>
+        )}
+        {deleting && (
+          <DeleteDocumentDialog
+            doc={deleting}
+            onClose={() => setDeleting(null)}
+            onDeleted={(entity) => go(`/w/${encodeURIComponent(entity)}`, carry)}
+          />
+        )}
         {/* The active document's scope, in full, wrapping like body text (not inside its tab). */}
         {current.scope && current.scope.length > 0 && (
           <p className="tab-scope-line" data-testid="tab-scope">

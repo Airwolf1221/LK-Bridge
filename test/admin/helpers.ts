@@ -147,7 +147,6 @@ export async function startAdminStack(o: AdminStackOptions = {}): Promise<AdminS
     LK_API_KEY: API_KEY,
     LK_PROJECT_ID: PROJECT,
     LK_BASE_URL: o.lkBaseUrl ?? lkUrl,
-    LK_READ_ONLY: 'false',
     WRITE_SPACING_MS: '0',
     WRITE_SPACING_STRETCHED_MS: '0',
     LOG_LEVEL: 'silent',
@@ -209,7 +208,7 @@ export async function startAdminStack(o: AdminStackOptions = {}): Promise<AdminS
   const policy = runtime.policy;
 
   const events: AdminStack['events'] = [];
-  runtime.engine.events.on('policy', (e) =>
+  runtime.policy.store.onPolicyEvent((e) =>
     events.push({ action: e.action, actor: e.actor, target: e.target }),
   );
 
@@ -335,7 +334,7 @@ export async function startAdminStack(o: AdminStackOptions = {}): Promise<AdminS
       };
     },
     async close() {
-      await runtime.shutdown(500);
+      await runtime.shutdown();
       await app.close();
       db.close();
       await mock.stop();

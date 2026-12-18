@@ -76,7 +76,6 @@ function shiftingClock(): Clock & { advance(ms: number): void } {
 function scheduler(jobs: MaintenanceJobDef[], clock: Clock = systemClock) {
   return new MaintenanceScheduler({
     db: t.stack.db,
-    engine: t.stack.runtime.engine,
     projects: t.stack.runtime.projects,
     clock,
     settings: defaultMaintenanceSettings({ enabled: true }),
@@ -115,13 +114,11 @@ describe('Run now for one project', () => {
     const after = s.get(j.def.id);
     expect(after).toMatchObject({ running: false, runningProjectId: null });
     expect(after.lastRun).toMatchObject({ projectId: IDS.beta, detail: 'ran for beta' });
-    expect(after.lastRun?.jobId).toBeTruthy();
+    expect(after.lastRun?.jobId).toBeNull(); // W7a.5 (ADR 0145): no engine job records a run any more
     const beta = after.projects!.find((p) => p.projectId === IDS.beta)!;
     expect(beta.lastRun).toMatchObject({ projectId: IDS.beta, outcome: 'succeeded', detail: 'ran for beta' });
     expect(after.projects!.find((p) => p.projectId === IDS.alpha)!.lastRun).toBeNull();
-    // The run's engine job belongs to beta, and the history narrowed to beta has it; alpha's has nothing.
-    expect(t.stack.runtime.engine.queries.getJob(IDS.beta, beta.lastRun!.jobId!)).toBeTruthy();
-    expect(t.stack.runtime.engine.queries.getJob(IDS.alpha, beta.lastRun!.jobId!)).toBeFalsy();
+    // The history narrowed to beta has the run; alpha's has nothing.
     expect(s.history(j.def.id, 20, IDS.beta)).toHaveLength(1);
     expect(s.history(j.def.id, 20, IDS.alpha)).toHaveLength(0);
     // The schedule, which covers every project, is not moved by a run for one project.

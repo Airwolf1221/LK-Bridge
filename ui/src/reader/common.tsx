@@ -99,7 +99,7 @@ export interface EntityPageData {
     chosen: boolean;
     names: EntityPageData['names'];
   } | null;
-  portrait: { uid: string; name: string; src: string; chosen?: true } | null;
+  portrait: { uid: string; name: string; src: string; large: string; href: string; chosen?: true } | null;
   stub: boolean;
   /** A LegendKeeper [INDEX] page's document is last, named "LegendKeeper index", `routing`. */
   /** R1.1: `life` marks the open life's own documents; `chars`, its text's length (prefetch stays under a limit). */
@@ -111,7 +111,13 @@ export interface EntityPageData {
     routing: boolean;
     life?: true;
     chars: number;
+    /** R2.1 (ADR 0152): its version, its entity (whose order it follows), and the addresses of its earlier names. */
+    version: number;
+    entity: string;
+    formerSlugs: string[];
   }[];
+  /** R2.1: each document-holding entity's order on this page. */
+  documentOrder: Record<string, 'automatic' | 'manual'>;
   generated: {
     key: 'relationships' | 'timeline' | 'questions' | 'mentions' | 'gallery' | 'image';
     label: string;

@@ -603,21 +603,14 @@ interface Batch {
   } | null;
 }
 
-/** A new map (on the Maps page): of an image the Gallery holds, or one uploaded to it here; then its place. */
-export function NewMapForm({ onCancel }: { onCancel: () => void }) {
+/**
+ * One file through the Gallery's import (streamed, never read into the page), then its image's uid: a new map's image,
+ * or (R2.1) a map's new art.
+ */
+export function useArtUpload(setStatus: (s: string | null) => void) {
   const api = useProjectApi();
   const { withProject } = useProject();
-  const go = useGo();
-  const [name, setName] = useState('');
-  const [image, setImage] = useState<{ uid: string; name: string } | null>(null);
-  const [place, setPlace] = useState<{ uid: string; name: string } | null>(null);
-  const [file, setFile] = useState<File | null>(null);
-  const [status, setStatus] = useState<string | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  /** One file through the Gallery's import (streamed, never read into the page), then its image's uid. */
-  const upload = async (f: File): Promise<string> => {
+  return async (f: File): Promise<string> => {
     setStatus(`Sending ${f.name}…`);
     const res = await fetch(
       `${apiConfig.base}/api/admin${withProject(`/wiki/gallery/import/file?${new URLSearchParams({ name: f.name }).toString()}`)}`,
@@ -650,6 +643,21 @@ export function NewMapForm({ onCancel }: { onCancel: () => void }) {
       throw new Error(b.report.error ?? b.report.skipped[0]?.reason ?? 'The image could not be brought in.');
     }
   };
+}
+
+/** A new map (on the Maps page): of an image the Gallery holds, or one uploaded to it here; then its place. */
+export function NewMapForm({ onCancel }: { onCancel: () => void }) {
+  const api = useProjectApi();
+  const go = useGo();
+  const [name, setName] = useState('');
+  const [image, setImage] = useState<{ uid: string; name: string } | null>(null);
+  const [place, setPlace] = useState<{ uid: string; name: string } | null>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const upload = useArtUpload(setStatus);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();

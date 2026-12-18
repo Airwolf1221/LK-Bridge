@@ -6,10 +6,6 @@ import { useApi, useReloadOn } from '../hooks';
 import { Link } from '../router';
 import type { AuditEntry, ConfigEntry, ConfigListView, ConfigView, SettingsView } from '../types';
 
-type Tri = 'env' | 'on' | 'off';
-const toTri = (v: boolean | null): Tri => (v === null ? 'env' : v ? 'on' : 'off');
-const fromTri = (t: Tri): boolean | null => (t === 'env' ? null : t === 'on');
-
 const DOCS = 'https://github.com/Airwolf1221/LK-Bridge/blob/main';
 
 /**
@@ -60,7 +56,6 @@ export function SettingsPage() {
         <em>pending</em> until the next restart. Bootstrap settings and secrets are changed on the server.
       </p>
       <RestartCard cfg={cfg} onSaved={saved} />
-      <ReadOnlyCard v={v} onSaved={saved} />
       <div className="row mt">
         <label htmlFor="settings-search">Search settings</label>
         <input
@@ -273,8 +268,6 @@ function SettingRow({ e, onSaved }: { e: ConfigEntry; onSaved: () => void }) {
         <p className="small-text">
           Set per project on <Link to="/projects">the Projects page</Link>.
         </p>
-      ) : e.key === 'LK_READ_ONLY' ? (
-        <p className="small-text">Changed with the Read-only mode card at the top of this page.</p>
       ) : e.list ? (
         <ListSettingEditor e={e} list={e.list} onSaved={onSaved} />
       ) : e.key === 'LK_TIER_LIMITS' ? null : editing ? (
@@ -490,73 +483,6 @@ function RestartCard({ cfg, onSaved }: { cfg: ConfigView; onSaved: () => void })
         Restart the bridge
       </Button>
       {!r.available && r.reason && <p className="muted small-text">{r.reason}</p>}
-    </section>
-  );
-}
-
-function ReadOnlyCard({ v, onSaved }: { v: SettingsView; onSaved: () => void }) {
-  const [choice, setChoice] = useState<Tri>(toTri(v.readOnly.override));
-  useEffect(() => setChoice(toTri(v.readOnly.override)), [v.readOnly.override]);
-  const { run, busy } = useAction();
-  const confirm = useConfirm();
-  const changed = choice !== toTri(v.readOnly.override);
-  return (
-    <section className="card" aria-labelledby="ro-h">
-      <div className="row row-between">
-        <h2 id="ro-h">Read-only mode</h2>
-        <Badge tone={v.readOnly.effective ? 'warn' : 'ok'}>
-          {v.readOnly.effective ? 'on now' : 'off now'}
-        </Badge>
-      </div>
-      <p className="muted small-text">
-        While on, every write is refused and queued writes are held. Applies at once. The environment’s value
-        is <strong>{v.readOnly.environment ? 'on' : 'off'}</strong>. This covers every project; each project
-        can also be made read-only on its own on the <Link to="/projects">Projects</Link> page.
-      </p>
-      <fieldset className="plain">
-        <legend className="offscreen">Read-only mode</legend>
-        {(
-          [
-            ['env', `Follow the environment (${v.readOnly.environment ? 'on' : 'off'})`],
-            ['on', 'On: refuse every write'],
-            ['off', 'Off: allow writes (within every guard)'],
-          ] as const
-        ).map(([val, label]) => (
-          <label key={val} className="inline radio">
-            <input type="radio" name="read-only" checked={choice === val} onChange={() => setChoice(val)} />{' '}
-            {label}
-          </label>
-        ))}
-      </fieldset>
-      <Button
-        variant="primary"
-        busy={busy}
-        disabled={!changed}
-        onClick={() => {
-          void confirm({
-            title: 'Change read-only mode?',
-            message: (
-              <p>
-                {choice === 'on'
-                  ? 'Every write will be refused straight away.'
-                  : choice === 'off'
-                    ? 'Writes will be allowed straight away, within every guard and each agent’s scope.'
-                    : 'Read-only mode will follow the environment again.'}
-              </p>
-            ),
-            confirmLabel: 'Save',
-            danger: choice === 'off',
-          }).then((ok) => {
-            if (ok)
-              void run(
-                () => api.put('/settings/read-only', { value: fromTri(choice), confirm: true }),
-                'Read-only mode saved.',
-              ).then(onSaved);
-          });
-        }}
-      >
-        Save
-      </Button>
     </section>
   );
 }

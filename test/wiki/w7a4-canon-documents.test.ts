@@ -7,6 +7,7 @@
  * - Gap 4: design history: a heading of it, or a phrase of it in a sentence (the owner's clean-up patterns).
  */
 import { describe, expect, it } from 'vitest';
+import { DateParser } from '../../src/calendar/parse.js';
 import { checkCanonDocuments } from '../../src/wiki/checks/canon.js';
 import type { BlockContent } from '../../src/wiki/content.js';
 import { importTypedWiki, WIKI } from './helpers.js';
@@ -59,6 +60,76 @@ describe('W7a.4 gap 3: dates the calendar cannot read as written', () => {
     expect(f[0]!.text).toContain(`“Camue 51st, 4A 300” (Camue has`);
     const details = JSON.parse(f[0]!.details) as { blocks: string[] };
     expect(details.blocks).toEqual([b.$b0, b.$b1]);
+  });
+
+  it('says a date past the open Age’s last year is after the wiki’s present, not that the Age ended; still a finding', () => {
+    const { r, open, add } = world();
+    // 5A, the last Age, is open: the wiki's present is Surion 17th, 5A 931.
+    const b = add(r.$d!, p('The comet returns in 5A 932.'), p('It was seen on Surion 18th, 5A 931.'));
+    const f = open();
+    expect(f.map((x) => x.key)).toEqual([`prose:${r.$d}:dates`]);
+    expect(f[0]!.text).toContain(`“5A 932” (after the wiki’s present (5A 931)) in ${b.$b0}`);
+    expect(f[0]!.text).toContain(`“Surion 18th, 5A 931” (after the wiki’s present (5A 931)) in ${b.$b1}`);
+    expect(f[0]!.text).not.toMatch(/5A has|5A ends/u);
+  });
+
+  it('says where a closed Age ends, in its partial last year, and what the date is in the next Age', () => {
+    const { r, open, add } = world();
+    // 4A ends on Zahras 36th, 4A 950 (its last year is partial); 5A begins on Camue 1st, 5A 1. 1A ends on Surion 20th,
+    // 1A 500,000; 2A begins the next day.
+    const b = add(
+      r.$d!,
+      p('The treaty was signed on Camue 1st, 4A 950.'),
+      p('The rains came in 4A 951.'),
+      p('The gate fell on Surion 21st, 1A 500,000.'),
+      p('The last king was crowned on Zahras 36th, 4A 950.'),
+    );
+    const f = open();
+    expect(f.map((x) => x.key)).toEqual([`prose:${r.$d}:dates`]);
+    const text = f[0]!.text;
+    expect(text).toContain(
+      `“Camue 1st, 4A 950” (after 4A ends on Zahras 36th, 4A 950: that day is Camue 1st, 5A 1) in ${b.$b0}`,
+    );
+    expect(text).toMatch(
+      new RegExp(
+        `“4A 951” \\(after 4A ends on Zahras 36th, 4A 950: that year is 5A \\d+\\) in ${b.$b1}`,
+        'u',
+      ),
+    );
+    expect(text).toContain(
+      `“Surion 21st, 1A 500,000” (after 1A ends on Surion 20th, 1A 500,000: that day is Surion 21st, 2A 1) in ${b.$b2}`,
+    );
+    // The partial last year's own days are 4A's.
+    expect(text).not.toContain('Zahras 36th, 4A 950” (');
+    expect(text).not.toMatch(/has \d[\d,]* years/u);
+  });
+
+  it('reads a month written with a comma, and a day written “17th of Surion”, with its weekday or not', () => {
+    const { w, r, open, add } = world();
+    const cal = w.store.calendar(w.wiki(WIKI).id);
+    const weekday = (text: string) => {
+      const e = cal.calendar.engine;
+      const m = e.resolve(new DateParser(e).parse(text).start);
+      return cal.definition.weekdays![e.weekdayIndex(m)!]!.name;
+    };
+    const right = weekday('Surion 17th, 5A 931');
+    const wrong = cal.definition.weekdays!.map((x) => x.name).find((n) => n !== right)!;
+    add(
+      r.$d!,
+      p('The harvest failed in Surion, 4A 565, and again in Frostmoot, 4A 663.'),
+      p(`The council met on the 17th of Surion, 5A 931; that is, on ${right}, 17th of Surion, 5A 931.`),
+    );
+    expect(open()).toEqual([]);
+    // The reader accepts each as the calendar's own form.
+    const parse = (t: string) => new DateParser(cal.calendar.engine).parse(t).text;
+    expect(parse('Surion, 4A 565')).toBe('Surion 4A 565');
+    expect(parse('17th of Surion, 5A 931')).toBe('Surion 17th, 5A 931');
+    expect(parse(`${right}, 17th of Surion, 5A 931`)).toBe('Surion 17th, 5A 931');
+    // A day the month does not have, and a weekday that is not that day's, are still refused.
+    const b = add(r.$d!, p('The 41st of Surion, 5A 900 never came.'));
+    expect(open()[0]!.text).toContain(`“41st of Surion, 5A 900” (Surion has`);
+    expect(open()[0]!.text).toContain(b.$b0!);
+    expect(() => parse(`${wrong}, 17th of Surion, 5A 931`)).toThrow(`is a ${right}, not a ${wrong}`);
   });
 
   it('is resolved when the last such date is rewritten, and never raised for dates the calendar reads', () => {

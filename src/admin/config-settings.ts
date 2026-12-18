@@ -4,15 +4,16 @@
  * whether one is pending until the next restart; and the edits: set (validated against the registry and the loaders)
  * and reset (back to the environment's value, or the default).
  *
- * - Settings that existed before F8 (read-only mode, writer slots, reserve floors, per-operation tools, member
- *   administration, journal retention, tier limits, the contact email) are edited through the actions they always
- *   had, under their own stored keys, with their own audit lines: their behaviour is unchanged.
+ * - Settings that existed before F8 (reserve floors, tier limits, the contact email) are edited through the actions
+ *   they always had, under their own stored keys, with their own audit lines: their behaviour is unchanged. (W7a.5,
+ *   ADR 0145: read-only mode, writer slots, per-operation tools, member administration and journal retention went
+ *   with the job engine.)
  * - Every other editable setting is stored under `dash.cfg.<KEY>` and audited `settings.config` with its old and new
  *   value and source.
  * - Bootstrap settings and secrets are never stored here: a set or reset of one is refused. A secret's value is never
  *   read into a view: only whether it is set.
  */
-import { WRITERS_LIMIT, WRITERS_MIN, type Config } from '../config/index.js';
+import type { Config } from '../config/index.js';
 import { SettingValueError, validateSettingValue } from '../config/effective.js';
 import { storesUnderCfg, type LiveOverrides, type OverrideValue } from '../config/live.js';
 import {
@@ -160,7 +161,6 @@ export function createConfigSettings(d: {
   readonly ownerStored?: () => { password: boolean; totp: boolean };
 }) {
   const { runtime, cfg, actions, db } = d;
-  const { engine } = runtime;
   const envConfig: Config = runtime.envConfig;
   const config: Config = runtime.config;
   const env = cfg.env;
@@ -177,16 +177,6 @@ export function createConfigSettings(d: {
       return r?.success ? r.data : null;
     }
     return raw;
-  };
-
-  const rawSetting = (key: string): unknown => {
-    try {
-      const r = db.prepare('SELECT value FROM runtime_settings WHERE key = ?').get(key) as
-        { value: string } | undefined;
-      return r ? (JSON.parse(r.value) as unknown) : undefined;
-    } catch {
-      return undefined;
-    }
   };
 
   const runningFloors = () => {
@@ -221,34 +211,13 @@ export function createConfigSettings(d: {
     RESERVE_DAY_FLOOR_MAINTENANCE: 'maintenance',
     RESERVE_DAY_FLOOR_BULK: 'bulk',
   };
-  const JOURNAL_PART: Record<string, 'retentionDays' | 'maxBytes'> = {
-    JOURNAL_RETENTION_DAYS: 'retentionDays',
-    JOURNAL_MAX_BYTES: 'maxBytes',
-  };
 
   /** The pre-F8 settings: their environment, dashboard and running values, read where they always lived. */
   const legacyValues = (
     e: SettingEntry,
   ): { environment: unknown; dashboard: unknown; running: unknown; pending: boolean } => {
     const stored = readStoredSettings(db);
-    const controls = engine.queries.controls();
     switch (e.legacy) {
-      case 'readOnly':
-        return {
-          environment: envConfig.lk.readOnly,
-          dashboard: controls.readOnlyOverride,
-          running: controls.readOnly,
-          pending: false,
-        };
-      case 'writersMax': {
-        const v = rawSetting('jobs.writers_max');
-        return {
-          environment: envConfig.writers.max,
-          dashboard: typeof v === 'number' ? v : null,
-          running: controls.writersMax,
-          pending: false,
-        };
-      }
       case 'reserveFloors': {
         const part = FLOOR_PART[e.key]!;
         return {
@@ -265,30 +234,6 @@ export function createConfigSettings(d: {
           dashboard: stored.dayReserveFloors?.[part] ?? null,
           running: runningDayFloors()[part],
           pending: false,
-        };
-      }
-      case 'exposePerOpTools':
-        return {
-          environment: envConfig.mcp.exposePerOpTools,
-          dashboard: stored.exposePerOpTools,
-          running: config.mcp.exposePerOpTools,
-          pending:
-            (stored.exposePerOpTools ?? envConfig.mcp.exposePerOpTools) !== config.mcp.exposePerOpTools,
-        };
-      case 'allowMemberAdmin':
-        return {
-          environment: envConfig.lk.allowMemberAdmin,
-          dashboard: stored.allowMemberAdmin,
-          running: config.lk.allowMemberAdmin,
-          pending: (stored.allowMemberAdmin ?? envConfig.lk.allowMemberAdmin) !== config.lk.allowMemberAdmin,
-        };
-      case 'journal': {
-        const part = JOURNAL_PART[e.key]!;
-        return {
-          environment: envConfig.journal[part],
-          dashboard: stored.journal?.[part] ?? null,
-          running: config.journal[part],
-          pending: (stored.journal ?? envConfig.journal)[part] !== config.journal[part],
         };
       }
       case 'tierLimits': {
@@ -512,30 +457,12 @@ export function createConfigSettings(d: {
       );
     return v;
   };
-  const boolean = (e: SettingEntry, v: unknown): boolean => {
-    if (typeof v !== 'boolean')
-      throw new AdminHttpError(400, 'INVALID_INPUT', `${e.key} takes true or false.`);
-    return v;
-  };
 
   /** A pre-F8 setting, through its own action (null: back to the environment's value). */
   /** `v` null: back to the environment's value. */
   const setLegacy = (e: SettingEntry, v: unknown): void => {
     const stored = readStoredSettings(db);
     switch (e.legacy) {
-      case 'readOnly':
-        actions.setReadOnly(v === null ? null : boolean(e, v));
-        return;
-      case 'writersMax':
-        if (v === null) {
-          actions.setWritersMax(envConfig.writers.max);
-          db.prepare("DELETE FROM runtime_settings WHERE key = 'jobs.writers_max'").run();
-        } else {
-          const n = number(e, v);
-          if (n < WRITERS_MIN || n > WRITERS_LIMIT) number(e, Number.NaN);
-          actions.setWritersMax(n);
-        }
-        return;
       case 'reserveFloors': {
         const part = FLOOR_PART[e.key]!;
         // v3 F9: the bulk floor is carried only when it was saved; the three others as they run.
@@ -571,19 +498,6 @@ export function createConfigSettings(d: {
           throw new AdminHttpError(400, 'INVALID_INPUT', ok.error.issues.map((i) => i.message).join('; '));
         const asEnv = (Object.keys(DAY_PARTS) as (keyof DayReserveFloors)[]).every((k) => next[k] === env[k]);
         actions.setDayReserveFloors(asEnv ? null : next);
-        return;
-      }
-      case 'exposePerOpTools':
-        actions.setExposePerOpTools(v === null ? null : boolean(e, v));
-        return;
-      case 'allowMemberAdmin':
-        actions.setAllowMemberAdmin(v === null ? null : boolean(e, v));
-        return;
-      case 'journal': {
-        const part = JOURNAL_PART[e.key]!;
-        const from = stored.journal ?? envConfig.journal;
-        const next = { ...from, [part]: v === null ? envConfig.journal[part] : number(e, v) };
-        actions.setJournalRetention(same(next, envConfig.journal) ? null : next);
         return;
       }
       case 'tierLimits': {

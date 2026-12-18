@@ -34,15 +34,10 @@ import { PROJECT_SETTING_KEYS, projectSettingsSchema } from '../projects/setting
 export const SETTING_GROUPS = [
   { id: 'general', label: 'General' },
   { id: 'images', label: 'Images and uploads' },
-  { id: 'art', label: 'Art' },
-  { id: 'jobs', label: 'Jobs and engine' },
   { id: 'governor', label: 'Governor and budgets' },
-  { id: 'proposals', label: 'Proposals and policy' },
   { id: 'automation', label: 'Audits and automation' },
   { id: 'chronology', label: 'Chronology' },
-  { id: 'snapshots', label: 'Snapshots, backups and the journal' },
   { id: 'wiki', label: 'Wiki' },
-  { id: 'mcp', label: 'MCP and tools' },
   { id: 'dashboard', label: 'Dashboard and auth' },
   { id: 'projects', label: 'Per-project settings' },
   { id: 'server', label: 'Server (bootstrap)' },
@@ -72,16 +67,7 @@ export type EditedOn = 'settings' | 'projects' | 'server';
  * The settings that existed before v3 F8, kept with their own stored keys and behaviour (ADR 0073 decision 4). The
  * Settings page edits them through the actions they always had.
  */
-export type LegacyId =
-  | 'readOnly'
-  | 'writersMax'
-  | 'reserveFloors'
-  | 'dayReserveFloors'
-  | 'exposePerOpTools'
-  | 'allowMemberAdmin'
-  | 'journal'
-  | 'tierLimits'
-  | 'contactEmail';
+export type LegacyId = 'reserveFloors' | 'dayReserveFloors' | 'tierLimits' | 'contactEmail';
 
 export interface ManagedAt {
   readonly label: string;
@@ -126,13 +112,8 @@ export interface SettingEntry {
 export const CFG_PREFIX = 'dash.cfg.';
 
 const LEGACY_STORED: Record<LegacyId, string> = {
-  readOnly: 'jobs.read_only_override',
-  writersMax: 'jobs.writers_max',
   reserveFloors: 'dash.reserve_floors',
   dayReserveFloors: 'dash.reserve_day_floors',
-  exposePerOpTools: 'dash.expose_per_op_tools',
-  allowMemberAdmin: 'dash.allow_member_admin',
-  journal: 'dash.journal_retention',
   tierLimits: 'dash.tier_limits',
   contactEmail: 'dash.contact_email',
 };
@@ -331,16 +312,6 @@ const SPECS: readonly Spec[] = [
     applies: 'now',
   },
   {
-    key: 'IMAGE_CONVERT_CONCURRENCY',
-    schema: 'tools',
-    group: 'images',
-    label: 'Conversions at once',
-    description:
-      'Image conversions that may run at the same time. Each holds a decoded image in memory (about 0.5 GB at the pixel limit), so raise it only with memory to spare.',
-    unit: UNITS.count,
-    applies: 'next_start',
-  },
-  {
     key: 'IMAGE_UPLOAD_RATE_PER_PRINCIPAL',
     schema: 'tools',
     group: 'images',
@@ -379,46 +350,6 @@ const SPECS: readonly Spec[] = [
     applies: 'now',
   },
   {
-    key: 'IMAGE_STAGING_REPORT_DAYS',
-    schema: 'tools',
-    group: 'images',
-    label: 'Staged images reported as old after',
-    description:
-      'Staged images older than this are reported on the dashboard (never removed for that alone).',
-    unit: UNITS.days,
-    applies: 'now',
-  },
-  {
-    key: 'IMAGE_STAGING_MAX_DAYS',
-    schema: 'tools',
-    group: 'images',
-    label: 'Unplaced staged images kept for',
-    description:
-      'An unplaced image staged on the server is removed after this many days, a week after the dashboard first warned. Each project can set its own on the Projects page (imageStagingMaxDays).',
-    unit: UNITS.days,
-    applies: 'now',
-    projectSetting: 'imageStagingMaxDays',
-  },
-  {
-    key: 'IMAGE_STAGING_MIN_FREE_GB',
-    schema: 'tools',
-    group: 'images',
-    label: 'Free disk kept by the image store',
-    description: 'A new staging upload is refused when less than this much disk would be left free.',
-    unit: UNITS.gigabytes,
-    applies: 'now',
-  },
-  {
-    key: 'IMAGE_STAGED_MAX_BYTES',
-    schema: 'tools',
-    group: 'images',
-    label: 'Staging capacity',
-    description:
-      'The total size of the images staged on the bridge’s server. An archive entry that would pass it waits (held) until space frees; a single upload that would pass it is refused.',
-    unit: UNITS.bytesAsMb,
-    applies: 'now',
-  },
-  {
     key: 'IMAGE_ARCHIVE_MAX_ENTRIES',
     schema: 'tools',
     group: 'images',
@@ -438,79 +369,16 @@ const SPECS: readonly Spec[] = [
     unit: UNITS.bytesAsMb,
     applies: 'now',
   },
-  {
-    key: 'ASSET_BYTES_RETENTION_DAYS',
-    schema: 'tools',
-    group: 'images',
-    label: 'Bytes kept after an asset delete',
-    description:
-      'How long the bytes kept before an asset is deleted are kept (so the image can be restored).',
-    unit: UNITS.days,
-    applies: 'now',
-  },
-  {
-    key: 'ASSET_URL_RELIST_MS',
-    schema: 'tools',
-    group: 'images',
-    label: 'Image URL listing stands for',
-    description:
-      'An image URL the asset tree does not know is checked against a live listing of the project’s assets; a listing that succeeded stands this long, so a URL checked again within it is answered from that listing without reading. A listing the rate budget refused never counts.',
-    unit: UNITS.msAsMinutes,
-    applies: 'now',
-  },
 
-  // ---------------------------------------------------------------- Art
-  {
-    key: 'ART_CACHE_MAX_MB',
-    schema: 'tools',
-    group: 'art',
-    label: 'Art cache size',
-    description:
-      'The most the art cache (the resized images arkona_get_art delivers) holds; the least recently used go first.',
-    unit: UNITS.megabytes,
-    applies: 'next_start',
-  },
-
-  // ---------------------------------------------------------------- Jobs and engine
-  {
-    key: 'LK_READ_ONLY',
-    schema: 'main',
-    group: 'jobs',
-    label: 'Read-only mode',
-    description:
-      'While on, every write is refused and queued writes are held. Switching it on is one click (a brake); switching it off asks for your password again. Each project can also be made read-only on the Projects page.',
-    applies: 'now',
-    legacy: 'readOnly',
-  },
-  {
-    key: 'WRITERS_MAX',
-    schema: 'main',
-    group: 'jobs',
-    label: 'Concurrent writers',
-    description:
-      'Writer slots: how many write steps may run at once. More than two or three adds contention, not throughput (the write tier is 120 a minute). Also on the Writers page.',
-    unit: UNITS.count,
-    applies: 'now',
-    legacy: 'writersMax',
-  },
+  // ---------------------------------------------------------------- General: writes (W7a.5: the engine's other settings retired)
   {
     key: 'REQUIRE_PROJECT_FOR_WRITES',
     schema: 'main',
-    group: 'jobs',
+    group: 'general',
     label: 'Writes must name their project',
     description:
       'A write tool called with no `project` is refused while more than one project is configured. Keep it on.',
     applies: 'next_start',
-  },
-  {
-    key: 'LK_ALLOW_MEMBER_ADMIN',
-    schema: 'main',
-    group: 'jobs',
-    label: 'Member administration',
-    description:
-      'Allows inviting and removing project members and revoking invites. Off, those operations are refused for every agent.',
-    applies: 'next_start',
-    legacy: 'allowMemberAdmin',
   },
 
   // ---------------------------------------------------------------- Governor and budgets
@@ -633,36 +501,6 @@ const SPECS: readonly Spec[] = [
     applies: 'next_start',
   },
 
-  // ---------------------------------------------------------------- Proposals and policy
-  {
-    key: 'POLICY_PROPOSAL_EXPIRY_DAYS',
-    schema: 'policy',
-    group: 'proposals',
-    label: 'Proposals expire after',
-    description: 'A pending proposal nobody decided expires after this many days.',
-    unit: UNITS.days,
-    applies: 'next_start',
-  },
-  {
-    key: 'POLICY_EXPIRY_SWEEP_SECONDS',
-    schema: 'policy',
-    group: 'proposals',
-    label: 'Proposal expiry check',
-    description: 'How often pending proposals are checked for expiry.',
-    unit: UNITS.secondsAsMinutes,
-    applies: 'next_start',
-  },
-  {
-    key: 'POLICY_PROPOSAL_RETENTION_DAYS',
-    schema: 'policy',
-    group: 'proposals',
-    label: 'Finished proposals kept for',
-    description:
-      'Finished proposals (executed, rejected, expired or failed) older than this are deleted by proposal-prune.',
-    unit: UNITS.days,
-    applies: 'next_start',
-  },
-
   // ---------------------------------------------------------------- Audits and automation
   {
     key: 'MAINTENANCE_ENABLED',
@@ -701,147 +539,6 @@ const SPECS: readonly Spec[] = [
     unit: UNITS.days,
     applies: 'next_start',
   },
-  {
-    key: 'RETAG_RUNS_KEPT',
-    schema: 'maintenance',
-    group: 'automation',
-    label: 'Retag audit runs kept in full',
-    description:
-      'Per project, the newest retag audit runs whose pages the nightly database prune keeps (the latest always). An older run keeps its counts; its pages are deleted unless an open reconciliation or a batch being proposed or run still names it.',
-    unit: UNITS.count,
-    applies: 'next_start',
-  },
-
-  {
-    key: 'HIDDEN_DOCUMENT_NAME',
-    schema: 'tools',
-    group: 'mcp',
-    label: 'Hidden document name',
-    description: 'The bridge hides this exact document name and names starting with it followed by “ - ”.',
-    applies: 'next_start',
-  },
-
-  // ---------------------------------------------------------------- Snapshots, backups and the journal
-  {
-    key: 'SNAPSHOT_MIN_FREE_GB',
-    schema: 'tools',
-    group: 'snapshots',
-    label: 'Free disk a snapshot leaves',
-    description: 'A full snapshot is refused rather than leave less than this much free disk.',
-    unit: UNITS.gigabytes,
-    applies: 'now',
-  },
-  {
-    key: 'SNAPSHOT_KEEP_FULL_DAYS',
-    schema: 'tools',
-    group: 'snapshots',
-    label: 'Every full snapshot kept for',
-    description: 'Days every full (nightly) snapshot is kept.',
-    unit: UNITS.days,
-    applies: 'now',
-  },
-  {
-    key: 'SNAPSHOT_KEEP_WEEKLY',
-    schema: 'tools',
-    group: 'snapshots',
-    label: 'Weekly snapshots kept for',
-    description:
-      'After those days, one full snapshot a week (the latest of each ISO week) is kept for this many weeks.',
-    unit: UNITS.weeks,
-    applies: 'now',
-  },
-  {
-    key: 'SNAPSHOT_KEEP_DAYS',
-    schema: 'tools',
-    group: 'snapshots',
-    label: 'Change snapshots kept for',
-    description: 'Days change snapshots (taken after jobs) are kept.',
-    unit: UNITS.days,
-    applies: 'now',
-  },
-  {
-    key: 'DELETE_COPY_RETENTION_DAYS',
-    schema: 'tools',
-    group: 'snapshots',
-    label: 'Copies kept before deletes for',
-    description:
-      'Days the restorable copy the bridge keeps before an agent deletes something (the pages it reads first, kept as a change snapshot) is kept, so Revert on the Review page can bring it back.',
-    unit: UNITS.days,
-    applies: 'now',
-  },
-  {
-    key: 'DELETE_COPY_MAX_PAGES',
-    schema: 'tools',
-    group: 'snapshots',
-    label: 'Most pages one delete copies first',
-    description:
-      'The most pages the bridge copies before one delete of a page with everything under it (the copy Revert brings back). A larger cascade is refused before anything is copied or deleted: delete it in parts. Each page copied costs about one read.',
-    unit: UNITS.count,
-    applies: 'now',
-  },
-  {
-    key: 'LIFECYCLE_SET_MAX_PAGES',
-    schema: 'tools',
-    group: 'jobs',
-    label: 'Most pages in one set change',
-    description:
-      'The most pages one set change handles as ONE job: archive_page, promote_page, unarchive_page or move_to_working with subtree: true (a larger set is refused, SET_TOO_LARGE: change it in parts), and the most pages under a restored page the restore guards judge (more count as unknown, so the restore becomes a canonical proposal).',
-    unit: UNITS.count,
-    applies: 'now',
-  },
-  {
-    key: 'SNAPSHOT_SOFT_DELETE_DAYS',
-    schema: 'tools',
-    group: 'snapshots',
-    label: 'LegendKeeper keeps deleted pages for',
-    description:
-      'How long LegendKeeper is taken to keep a deleted page restorable: a restore of a page deleted more recently undeletes it; an older one is recreated from the snapshot. LegendKeeper does not publish it.',
-    unit: UNITS.days,
-    applies: 'now',
-  },
-  {
-    key: 'JOURNAL_RETENTION_DAYS',
-    schema: 'main',
-    group: 'snapshots',
-    label: 'Journal kept for',
-    description:
-      'How long the write journal (the undo information) is kept, or until its size cap, whichever comes first.',
-    unit: UNITS.days,
-    applies: 'next_start',
-    legacy: 'journal',
-  },
-  {
-    key: 'JOURNAL_MAX_BYTES',
-    schema: 'main',
-    group: 'snapshots',
-    label: 'Journal size cap',
-    description: 'The most the write journal may hold. Shorter retention deletes older undo information.',
-    unit: UNITS.bytesAsGb,
-    applies: 'next_start',
-    legacy: 'journal',
-  },
-
-  // ---------------------------------------------------------------- MCP and tools
-  {
-    key: 'MCP_EXPOSE_PER_OP_TOOLS',
-    schema: 'main',
-    group: 'mcp',
-    label: 'Per-operation tools',
-    description:
-      'Also expose one MCP tool per LegendKeeper operation (89 more). Off keeps the tool list short for claude.ai.',
-    applies: 'next_start',
-    legacy: 'exposePerOpTools',
-  },
-  {
-    key: 'MCP_RESULT_MAX_CHARS',
-    schema: 'tools',
-    group: 'mcp',
-    label: 'Largest inline tool result',
-    description:
-      'A tool result longer than this is stored as a job artefact and returned as a handle to page through.',
-    unit: UNITS.characters,
-    applies: 'now',
-  },
 
   {
     key: 'LEGACY_ERA_MAP',
@@ -870,46 +567,6 @@ const SPECS: readonly Spec[] = [
     description:
       'The design-history phrases the wiki’s current-canon check finds in a sentence: regular expressions, matched without case. Phrases, never lone words: “former Caliph” is in-world. Kept as your additions and removals over the built-in patterns, so patterns added to them later reach you.',
     type: 'json',
-    applies: 'now',
-  },
-  {
-    key: 'CHRONOLOGY_TABLE_WARN_BYTES',
-    schema: 'tools',
-    group: 'chronology',
-    label: 'Chronology: age table size warning',
-    description:
-      'An age table document (or one part of a split age) larger than this, measured as LegendKeeper receives a whole-document write (the blocks as JSON, in UTF-8 bytes), is reported by the chronology check as growing large, with its size and row count. Keep it below the split size.',
-    unit: UNITS.bytesAsKb,
-    applies: 'now',
-  },
-  {
-    key: 'CHRONOLOGY_TABLE_SPLIT_BYTES',
-    schema: 'tools',
-    group: 'chronology',
-    label: 'Chronology: age table split size',
-    description:
-      'An age table document larger than this is due to be split into parts at year boundaries (the Chronology page’s split plan). The default is half of LegendKeeper’s 1 MB request limit, so a table never nears the size at which LegendKeeper refuses its document.',
-    unit: UNITS.bytesAsKb,
-    applies: 'now',
-  },
-  {
-    key: 'CHRONOLOGY_SPLIT_TARGET_BYTES',
-    schema: 'tools',
-    group: 'chronology',
-    label: 'Chronology split plan: target part size',
-    description:
-      'The split plan proposes cut years so that each part is at most this size (or the row target below, whichever is reached first), leaving room to grow.',
-    unit: UNITS.bytesAsKb,
-    applies: 'now',
-  },
-  {
-    key: 'CHRONOLOGY_SPLIT_TARGET_ROWS',
-    schema: 'tools',
-    group: 'chronology',
-    label: 'Chronology split plan: target rows per part',
-    description:
-      'The split plan proposes cut years so that each part holds at most about this many rows (or the size target above, whichever is reached first).',
-    unit: UNITS.count,
     applies: 'now',
   },
   {
@@ -1248,14 +905,6 @@ const SPECS: readonly Spec[] = [
     group: 'server',
     label: 'Image directory',
     description: 'The bridge’s private image directory. Unset: images/ next to the database.',
-    ...B(DIR_REASON),
-  },
-  {
-    key: 'ART_CACHE_DIR',
-    schema: 'tools',
-    group: 'server',
-    label: 'Art cache directory',
-    description: 'Where arkona_get_art keeps its resized images. Unset: art-cache/ next to the database.',
     ...B(DIR_REASON),
   },
   {

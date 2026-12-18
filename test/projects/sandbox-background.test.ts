@@ -6,9 +6,9 @@
  * 1. invisible to agents: `list_projects` lists only alpha; every tool treats beta as unknown, word for word as a project
  *    that does not exist; a write that names no project goes to alpha;
  * 2. "Visible to agents" (an audited dashboard setting, off by default) lifts that for beta, and records when;
- * 3. no background work for it: the maintenance scheduler (scheduled and manual), the budget sampler, change snapshots
- *    and full snapshots all skip it, while alpha is unaffected, whether or not beta is visible to agents (W7a.4, ADR
- *    0145: the audits, the full-text index, the inconsistency sweep queue and the chronology automation have gone);
+ * 3. no background work for it: the maintenance scheduler (scheduled and manual) and the budget sampler skip it, while
+ *    alpha is unaffected, whether or not beta is visible to agents (ADR 0145: the audits, the full-text index, the
+ *    inconsistency sweep queue and the chronology automation went in W7a.4; change and full snapshots in W7a.5);
  * 4. the dashboard shows one world, and a "Test world" section's facts (sandbox status, last used) on the Projects page.
  *
  * No live system: LegendKeeper is the mock.
@@ -18,8 +18,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { defaultMaintenanceSettings } from '../../src/config/index.js';
 import { systemClock, type Clock } from '../../src/lk/index.js';
 import { MaintenanceScheduler, type MaintenanceJobDef } from '../../src/maintenance/index.js';
-import type { PriorityClass } from '../../src/lk/index.js';
-import { SYSTEM_PRINCIPAL } from '../../src/jobs/index.js';
+import { listBudgetSamples } from '../../src/maintenance/budget-samples.js';
 import { IDS, startTwoProjects, type TwoProjects } from './helpers.js';
 
 let t: TwoProjects;
@@ -156,12 +155,6 @@ describe('"Visible to agents": the owner’s temporary opt-in', () => {
       ok: true,
       project: { name: 'beta' },
     });
-    // A job of its own in beta, for the next test (W7a.2: the bridge's own work, as no agent tool writes now).
-    await t.stack.runtime.engine.run(
-      'createResource',
-      { body: { name: 'Rehearsed on the test world' } },
-      { project: IDS.beta, origin: { kind: 'ui', principal: SYSTEM_PRINCIPAL } },
-    );
     expect((await t.call(reader.client, 'bridge_info', { project: IDS.beta })).isError).toBe(false);
 
     const all = await t.admin.get('/projects');
@@ -169,14 +162,9 @@ describe('"Visible to agents": the owner’s temporary opt-in', () => {
     expect(beta).toMatchObject({ agentVisible: true, agentVisibleSince: row.agentVisibleSince });
   });
 
-  it('still never starts background work for it (change snapshots, full snapshots)', async () => {
-    const rt = t.stack.runtime;
-    // The write just made in beta (a job of its own) owed no change snapshot; the same kind of write in alpha does.
-    const jobs = rt.engine.queries.listJobs(IDS.beta, { limit: 20 }) as { id: string }[];
-    expect(jobs.length).toBeGreaterThan(0);
-    for (const j of jobs) expect(rt.snapshots.index.owedFor(IDS.beta, j.id)).toEqual([]);
-    expect(await rt.snapshots.full(IDS.beta, 'test')).toMatchObject({ skipped: true, changed: false });
-    expect(rt.projects.backgroundIds()).toEqual([IDS.alpha]);
+  it('still never starts background work for it', () => {
+    // W7a.5 (ADR 0145): change and full snapshots went with the snapshot writer; the background list is the rule.
+    expect(t.stack.runtime.projects.backgroundIds()).toEqual([IDS.alpha]);
   });
 
   it('switching it off hides the sandbox again and forgets when it was switched on', async () => {
@@ -245,7 +233,6 @@ describe('no background work for a sandbox project', () => {
   const scheduler = (jobs: MaintenanceJobDef[], clock: Clock = systemClock) =>
     new MaintenanceScheduler({
       db: t.stack.db,
-      engine: t.stack.runtime.engine,
       projects: t.stack.runtime.projects,
       clock,
       settings: defaultMaintenanceSettings({ enabled: true }),
@@ -284,29 +271,8 @@ describe('no background work for a sandbox project', () => {
     const rt = t.stack.runtime;
     await rt.maintenance.commands.runNow('owner', 'budget-sampler').done;
     const q = { since: 0, until: Date.now() + 1000, limit: 100 };
-    expect(rt.engine.queries.listBudgetSamples(IDS.alpha, q).length).toBeGreaterThan(0);
-    expect(rt.engine.queries.listBudgetSamples(IDS.beta, q)).toEqual([]);
-  });
-
-  it('change snapshots: a write step in the sandbox owes nothing; the same step in alpha does', async () => {
-    const rt = t.stack.runtime;
-    const obs = rt.snapshots.observer();
-    const step = (projectId: string, jobId: string) => ({
-      projectId,
-      jobId,
-      stepNo: 1,
-      opId: 'updateResource',
-      params: { path: { resourceId: 'some_page' }, body: { name: 'x' } },
-      priority: 'P1' as PriorityClass,
-      signal: new AbortController().signal,
-      outcome: 'succeeded' as const,
-      uncertain: false,
-      value: { id: 'some_page' },
-    });
-    await obs.afterWrite!(step(IDS.beta, 'job-sandbox') as never);
-    await obs.afterWrite!(step(IDS.alpha, 'job-ordinary') as never);
-    expect(rt.snapshots.index.owedFor(IDS.beta, 'job-sandbox')).toEqual([]);
-    expect(rt.snapshots.index.owedFor(IDS.alpha, 'job-ordinary')).toHaveLength(1);
+    expect(listBudgetSamples(t.stack.db, IDS.alpha, q).length).toBeGreaterThan(0);
+    expect(listBudgetSamples(t.stack.db, IDS.beta, q)).toEqual([]);
   });
 
   it('a snapshot rehearsal still restores into the sandbox, and counts as the sandbox tooling’s use', () => {
@@ -334,8 +300,6 @@ describe('the dashboard shows one world', () => {
     expect(budgets.json.projects.map((p: { project: { name: string } }) => p.project.name)).toEqual([
       'alpha',
     ]);
-    const counts = await t.admin.get('/proposals/counts?project=alpha');
-    expect(Object.keys(counts.json.byProject)).toEqual(['alpha']);
     t.stack.runtime.projects.markSandboxUsed(IDS.beta, Date.now());
     const projects = await t.admin.get('/projects');
     const beta = projects.json.projects.find((p: { name: string }) => p.name === 'beta');

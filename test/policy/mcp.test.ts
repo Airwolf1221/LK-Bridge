@@ -2,15 +2,14 @@
  * The policy layer at /mcp and on the consent screen, through the real bridge and the official MCP client:
  * profile and scope choice at consent, grants defaulting to `read`, tokens inheriting the grant's profile, tool lists
  * per scope, live scope changes on an existing token, refused hidden calls, the principal from the token (never from
- * clientInfo), and agents seeing only their own proposals.
+ * clientInfo). W7a.5 (ADR 0145): a write tool acts on the live scope the gate resolves (the engine's authorisation of
+ * LegendKeeper operations, and proposals, have gone).
  */
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as z from 'zod';
-import { policyOpMeta } from '../../src/jobs/index.js';
-import { getOperation } from '../../src/lk/registry.js';
 import type { McpToolProvider } from '../../src/mcp/server.js';
-import { createPolicy, mcpOrigin } from '../../src/policy/index.js';
+import { createPolicy, readOnlyReason } from '../../src/policy/index.js';
 import {
   Browser,
   type TestBridge,
@@ -41,7 +40,7 @@ const whoami: McpToolProvider = {
   }),
 };
 
-/** A write stub: asks the policy gate about a write, as an engine-backed write tool would. */
+/** A write stub: reads the live scope from the gate and refuses at read, as the wiki's write tools do. */
 const writeStub = (): McpToolProvider => ({
   name: 'stub_write',
   description: 'Write stub.',
@@ -53,12 +52,10 @@ const writeStub = (): McpToolProvider => ({
       {
         type: 'text',
         text: JSON.stringify(
-          bridge.policy.gate.authorize(
-            ctx.principal!,
-            policyOpMeta(getOperation('updateResource')!, {}),
-            {},
-            { origin: mcpOrigin(ctx, 'stub_write'), project: PROJECT, jobKind: 'single_op' },
-          ),
+          ((scope) =>
+            scope === 'read' || scope === undefined
+              ? { decision: 'deny', reason: readOnlyReason(ctx.principal!.profile) }
+              : { decision: 'allow', scope })(bridge.policy.gate.scopeOf(ctx.principal!.principalId)),
         ),
       },
     ],
@@ -68,13 +65,10 @@ const writeStub = (): McpToolProvider => ({
 /** Wrongly tagged `read`, so it is listed to everyone: the gate must still refuse its write. */
 const mislabelled = (): McpToolProvider => ({ ...writeStub(), name: 'stub_mislabelled', access: 'read' });
 
-/** v2 A1: proposals belong to a project; the proposal tools resolve the `project` argument (default: this one). */
-const PROJECT = 'proj_mock';
-
 beforeAll(async () => {
   bridge = await startBridge({
     tools: [whoami, writeStub(), mislabelled()],
-    policy: (db) => createPolicy({ db, allowMemberAdmin: false }),
+    policy: (db) => createPolicy({ db }),
   });
 });
 afterAll(() => bridge.close());
@@ -472,9 +466,15 @@ describe('tool lists and calls per scope', () => {
     expect(await toolNames(token)).toContain('stub_write');
     const c = await connect(token);
     try {
-      expect(json(await c.callTool({ name: 'stub_write', arguments: {} }))).toEqual({ decision: 'propose' });
+      expect(json(await c.callTool({ name: 'stub_write', arguments: {} }))).toEqual({
+        decision: 'allow',
+        scope: 'propose',
+      });
       bridge.policy.commands.setScope('owner', profileId, 'write');
-      expect(json(await c.callTool({ name: 'stub_write', arguments: {} }))).toEqual({ decision: 'allow' });
+      expect(json(await c.callTool({ name: 'stub_write', arguments: {} }))).toEqual({
+        decision: 'allow',
+        scope: 'write',
+      });
     } finally {
       await c.close();
     }

@@ -1,7 +1,8 @@
 /**
  * The dashboard's live stream (`GET /api/admin/stream`): one Server-Sent Events connection per open dashboard,
- * carrying the engine's events (jobs, steps, locks, writers, errors, controls), the policy layer's (`policy`,
- * `proposal`), the governor's (`throttled`, `budget-wait`) and a periodic `budget` snapshot.
+ * carrying the policy layer's events (`policy`), the wiki's (`wiki`), the projects' (`project`), the governor's
+ * (`throttled`, `budget-wait`) and a periodic `budget` snapshot. W7a.5 (ADR 0145): the job engine's events (jobs,
+ * steps, locks, writers, errors, controls, proposals, staging) went with it.
  *
  * Reconnection. Every buffered event has an id `<boot>-<n>`. A browser that reconnects sends `Last-Event-ID`; if that
  * position is still in the replay buffer (same server run, nothing evicted) the missed events are replayed after a
@@ -13,9 +14,9 @@
  */
 import { randomBytes } from 'node:crypto';
 import type { AdminSettings } from '../config/index.js';
-import type { JobEngine } from '../jobs/index.js';
 import type { LkClient } from '../lk/index.js';
 import type { ProjectRegistry } from '../projects/index.js';
+import type { PolicyStore } from '../policy/store.js';
 import { redactDeep } from './redact.js';
 import { onWikiChange } from '../wiki/events.js';
 
@@ -62,23 +63,13 @@ export class StreamHub {
   private readonly governors = new Map<string, () => void>();
 
   constructor(
-    private readonly engine: JobEngine,
+    policy: Pick<PolicyStore, 'onPolicyEvent'>,
     private readonly projects: ProjectRegistry,
     private readonly settings: AdminSettings,
     private readonly now: () => number = Date.now,
   ) {
-    const e = engine.events;
     this.offs.push(
-      e.on('job', (x) => this.publish('job', x)),
-      e.on('step', (x) => this.publish('step', x)),
-      e.on('lock', (x) => this.publish('lock', x)),
-      e.on('writers', (x) => this.publish('writers', x)),
-      e.on('error', (x) => this.publish('error', x)),
-      e.on('controls', (x) => this.publish('controls', x)),
-      e.on('policy', (x) => this.publish('policy', x)),
-      e.on('proposal', (x) => this.publish('proposal', x)),
-      // v2 D3.1: a staged image changed (sent by the image service, whatever the route).
-      e.on('staging', (x) => this.publish('staging', x)),
+      policy.onPolicyEvent((x) => this.publish('policy', x)),
       // W4c.5 (ADR 0126): a wiki changed (a revision applied or reverted, a finding or question opened or closed):
       // Review and Wiki questions reload on it.
       onWikiChange((c) => this.publish('wiki', c)),
@@ -238,7 +229,7 @@ export class StreamHub {
     }
   }
 
-  /** Ends every connection and stops listening to the engine (server shutdown). */
+  /** Ends every connection and stops listening (server shutdown). */
   close(): void {
     this.closed = true;
     for (const off of this.offs) off();

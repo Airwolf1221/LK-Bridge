@@ -47,20 +47,12 @@ const UI_PAGES = readdirSync(new URL('ui/src/pages/', root))
   .filter((f) => f.endsWith('.tsx'))
   .map((f) => `ui/src/pages/${f}`);
 
-/** The modules the owner's actions on these items run through (their messages reach the dashboard). */
-const OWNER_PATHS = [
-  // W7a.4 (ADR 0145): the clean-up, inconsistency, consistency and prose-date fixes went with their engines.
-  'src/markdown/inline-edit.ts',
-];
-
 describe('the dashboard is never a dead end', () => {
   it('no dashboard page tells the owner to do it “by hand”', () => {
     expect(hits(UI_PAGES, /by hand/iu)).toEqual([]);
   });
 
-  it('no message on the owner’s Fix, Accept or Edit and apply path says “by hand”', () => {
-    expect(hits(OWNER_PATHS, /by hand/iu)).toEqual([]);
-  });
+  // (The owner's Fix, Accept and Edit and apply paths went with their engines: W7a.4 and W7a.5, ADR 0145.)
 
   // W7a.2 (ADR 0145) removed the pages for clean-up, inconsistencies, legacy and prose dates and Edit and apply, and
   // their routes, so the check that those pages named no agent tool went with them (Proposals and Tool calls still name

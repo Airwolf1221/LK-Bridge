@@ -2788,12 +2788,22 @@ img.ProseMirror-separator {
 .image-stage-large img {
   max-height: 75vh;
 }
+/* R2.1 (ADR 0152): the notes layer catches no pointer outside the notes themselves, so a right-click on the picture
+   reaches the image (the browser's image menu); over the whole picture only while a note is drawn or dragged. */
 .image-notes {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   touch-action: none;
+  pointer-events: none;
+}
+.image-notes .image-note {
+  pointer-events: auto;
+}
+.image-drawing .image-notes,
+.image-dragging .image-notes {
+  pointer-events: auto;
 }
 .image-drawing .image-notes {
   cursor: crosshair;
@@ -3282,6 +3292,12 @@ img.ProseMirror-separator {
 .map-head h1 {
   margin-bottom: 0.1rem;
 }
+/* R2.1 (ADR 0152): the map's name with the owner's ⋯ menu beside it. */
+.map-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
 .map-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -3560,6 +3576,135 @@ img.ProseMirror-separator {
   color: var(--muted);
   text-transform: uppercase;
   letter-spacing: 0.05em;
+}
+
+/* R2.1 (ADR 0152): the owner's controls in the reader: a ⋯ menu, dialogs, renaming a tab in place, dragging tabs. */
+.owner-menu {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.owner-menu-button {
+  min-width: 2rem;
+  padding: 0.15rem 0.45rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--ink);
+  line-height: 1.2;
+  cursor: pointer;
+}
+.owner-menu-button[aria-expanded='true'] {
+  border-color: var(--accent);
+}
+.owner-menu-list {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  min-width: 11rem;
+  padding: 0.25rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.18);
+}
+.owner-menu-list [role='menuitem'] {
+  padding: 0.4rem 0.6rem;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.owner-menu-list [role='menuitem']:hover:not(:disabled),
+.owner-menu-list [role='menuitem']:focus-visible {
+  background: var(--panel-2);
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.owner-menu-list [role='menuitem']:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+.owner-menu-list .owner-menu-danger {
+  color: var(--bad);
+}
+.owner-dialog-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 6vh 1rem 1rem;
+  background: rgb(0 0 0 / 0.45);
+  overflow-y: auto;
+}
+.owner-dialog {
+  width: min(36rem, 100%);
+  padding: 1rem 1.2rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 0.3);
+}
+.owner-dialog-wide {
+  width: min(48rem, 100%);
+}
+.owner-dialog h3 {
+  margin-top: 0;
+}
+.owner-dialog .retire-form {
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+.tab-rename {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+}
+.tab-rename input {
+  min-width: 12rem;
+}
+.tab-dragged {
+  opacity: 0.5;
+}
+.tab[draggable='true'] {
+  cursor: grab;
+}
+.tab-order-line {
+  margin: 0.3rem 0 0;
+  gap: 0.6rem;
+}
+.entity-owner {
+  margin-left: auto;
+}
+.delete-group h4 {
+  margin: 0.6rem 0 0.2rem;
+  font-size: 0.95rem;
+}
+.delete-choice {
+  margin: 0.8rem 0;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.delete-choice label {
+  display: block;
+  margin: 0.3rem 0;
+}
+.delete-picker {
+  margin: 0.3rem 0 0.6rem 1.6rem;
+}
+.delete-words {
+  font-weight: 600;
 }
 
 /* ---------------------------------------------------------------------------------------------------------------

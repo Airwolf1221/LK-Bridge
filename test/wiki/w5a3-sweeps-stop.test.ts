@@ -24,7 +24,8 @@ describe('the LegendKeeper jobs (W7a.2)', () => {
     m = await maintenanceRig();
     const ids = m.maintenance.scheduler.list().map((j) => j.id);
     for (const id of FROZEN_JOBS) expect(ids, id).not.toContain(id);
-    for (const id of ['journal-prune', 'database-prune', 'sqlite-optimise']) expect(ids, id).toContain(id);
+    for (const id of ['connection-removal', 'database-prune', 'sqlite-optimise'])
+      expect(ids, id).toContain(id);
   });
 
   it('no built-in job reads LegendKeeper', () => {

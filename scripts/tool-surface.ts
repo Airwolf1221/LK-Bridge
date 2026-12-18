@@ -41,7 +41,7 @@ export interface SurfaceReport {
 export const tokens = (chars: number): number => Math.round(chars / 4);
 
 export async function measureSurface(): Promise<SurfaceReport> {
-  const stack = await startStack({ env: { MCP_EXPOSE_PER_OP_TOOLS: 'true' } });
+  const stack = await startStack();
   try {
     const profiles: ProfileList[] = [];
     const all = new Map<string, ToolRow>();

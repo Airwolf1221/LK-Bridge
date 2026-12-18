@@ -6,7 +6,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { fullFlow } from '../auth/helpers.js';
-import { PROJECT, startAdminStack, until, type AdminStack } from '../admin/helpers.js';
+import { startAdminStack, until, type AdminStack } from '../admin/helpers.js';
 
 let stack: AdminStack;
 let oauthAccess: string;
@@ -79,15 +79,11 @@ describe('the registry', () => {
     expect(r.json.schedulerEnabled).toBe(false); // the test stack switches the scheduler off
     expect(r.json.jobs.map((j: any) => j.id)).toEqual([
       'budget-sampler',
-      'journal-prune',
-      'proposal-expiry',
-      'proposal-prune',
       'connection-removal',
       'sqlite-optimise',
       // W7a.2 (ADR 0145): the LegendKeeper jobs (templates, tree, block ids, automation, assets, links, chronology,
-      // audits, full snapshots) went with their areas.
-      'snapshot-prune',
-      'snapshot-verify',
+      // audits, full snapshots) went with their areas; W7a.5: the journal prune, the proposals' expiry and prune, and
+      // the snapshot prune and check, with the engine and the snapshot writer.
       'database-prune',
     ]);
     expect(r.json.jobs[0]).toMatchObject({
@@ -125,7 +121,7 @@ describe('changes', () => {
 
   it('edits the schedule, validates it, and can restore the default', async () => {
     const put = (schedule: unknown) =>
-      stack.put('/api/admin/maintenance/journal-prune/schedule', { schedule });
+      stack.put('/api/admin/maintenance/database-prune/schedule', { schedule });
     const ok = await put({ kind: 'daily', time: '04:45' });
     expect(ok.status).toBe(200);
     expect(ok.json.job).toMatchObject({
@@ -142,15 +138,15 @@ describe('changes', () => {
       expect(r.status, JSON.stringify(bad)).toBe(400);
       expect(r.json.error.code).toBe('INVALID_SCHEDULE');
     }
-    expect((await stack.get('/api/admin/maintenance/journal-prune')).json.job.scheduleText).toBe(
+    expect((await stack.get('/api/admin/maintenance/database-prune')).json.job.scheduleText).toBe(
       'Daily at 04:45 (London time)',
     );
     const reset = await put(null);
     expect(reset.json.job).toMatchObject({
-      scheduleText: 'Daily at 03:30 (London time)',
+      scheduleText: 'Daily at 03:50 (London time)',
       scheduleOverridden: false,
     });
-    expect((await stack.put('/api/admin/maintenance/journal-prune/schedule', {})).status).toBe(400); // no schedule given
+    expect((await stack.put('/api/admin/maintenance/database-prune/schedule', {})).status).toBe(400); // no schedule given
     expect(stack.audit('maintenance.set_schedule').length).toBe(2);
   });
 
@@ -164,8 +160,6 @@ describe('changes', () => {
     // one project's Jobs page.
     expect(job.history[0]).toMatchObject({ trigger: 'manual', outcome: 'succeeded', projectId: '*' });
     expect(job.lastRun.jobId).toBeNull();
-    const jobs = (await stack.get('/api/admin/jobs?limit=200')).json.jobs as { origin: { tool?: string } }[];
-    expect(jobs.filter((j) => j.origin.tool === 'sqlite-optimise')).toEqual([]);
     expect(stack.audit('maintenance.run_now')).toHaveLength(1);
   });
 
@@ -181,45 +175,25 @@ describe('changes', () => {
     const before = (await stack.get('/api/admin/maintenance/database')).json.database;
     expect(before).toMatchObject({
       autoVacuum: 'incremental', // a new database has it from the start
-      prunes: { 'budget-samples': null, 'job-payloads': null, 'retag-pages': null },
-      settings: { budgetSampleRetentionDays: 14, retagRunsKept: 3 },
-      journal: {
-        retentionDays: expect.any(Number),
-        maxBytes: expect.any(Number),
-        entries: expect.any(Number),
-      },
-      jobsWindow: { by: 'age' },
+      prunes: { 'budget-samples': null },
+      settings: { budgetSampleRetentionDays: 14 },
     });
+    // W7a.5 (ADR 0145): the finished jobs' and retag runs' prunes and the journal's figures went with the engine.
+    expect(before.journal).toBeUndefined();
+    expect(before.jobsWindow).toBeUndefined();
     expect(before.fileBytes).toBeGreaterThan(0);
     expect((await stack.post('/api/admin/maintenance/database-prune/run')).status).toBe(202);
     await until(() => stack.runtime.maintenance.scheduler.get('database-prune').lastRun !== null);
     const job = (await stack.get('/api/admin/maintenance/database-prune')).json.job;
     expect(job.history[0].detail).toMatch(
-      /Budget samples: deleted \d+ rows? from budget_samples.*Finished jobs: emptied .*Retag audit runs: deleted .*Vacuum: gave .*Measured the largest tables/,
+      /Budget samples: deleted \d+ rows? from budget_samples.*Vacuum: .*Measured the largest tables/,
     );
     const after = (await stack.get('/api/admin/maintenance/database')).json.database;
-    for (const n of ['budget-samples', 'job-payloads', 'retag-pages'])
+    for (const n of ['budget-samples'])
       expect(after.prunes[n]).toMatchObject({ removed: expect.any(Array), freedBytes: expect.any(Number) });
     expect(after.vacuum).toMatchObject({ mode: 'incremental' });
     expect(after.sizes.top.length).toBeGreaterThan(0);
     // Measure now answers at once.
     expect((await stack.post('/api/admin/maintenance/database/measure', {})).status).toBe(202);
-  });
-
-  it('the Jobs page can filter maintenance runs by origin', async () => {
-    // v2 A1: the built-in jobs are all bridge-wide now (no job record); a per-project run is a job of its project, as
-    // the later LegendKeeper jobs will be. Record one the way the scheduler does.
-    stack.runtime.engine.recordResult({
-      project: PROJECT,
-      opId: 'maintenance:probe',
-      params: {},
-      value: { outcome: 'succeeded' },
-      origin: { kind: 'maintenance', client: 'maintenance', tool: 'probe' },
-      priority: 'P3',
-    });
-    const r = await stack.get('/api/admin/jobs?view=history&origin=maintenance');
-    expect(r.status).toBe(200);
-    expect(r.json.jobs.length).toBeGreaterThan(0);
-    for (const j of r.json.jobs) expect(j.origin.kind).toBe('maintenance');
   });
 });

@@ -150,6 +150,171 @@ export const RETIRED_SETTINGS: readonly RetiredSetting[] = [
     retiredIn: 'W7a.4',
     why: 'the current-canon clean-up has gone; the wiki’s canon check raises findings',
   },
+  {
+    key: 'LK_READ_ONLY',
+    retiredIn: 'W7a.5',
+    why: 'the job engine, whose read-only mode it set, has gone',
+  },
+  {
+    key: 'WRITERS_MAX',
+    retiredIn: 'W7a.5',
+    why: 'the job engine and its writer slots have gone',
+  },
+  {
+    key: 'LK_ALLOW_MEMBER_ADMIN',
+    retiredIn: 'W7a.5',
+    why: 'the job engine, which ran member and invite writes, has gone',
+  },
+  {
+    key: 'POLICY_PROPOSAL_EXPIRY_DAYS',
+    retiredIn: 'W7a.5',
+    why: 'proposals and their write gate have gone',
+  },
+  {
+    key: 'POLICY_EXPIRY_SWEEP_SECONDS',
+    retiredIn: 'W7a.5',
+    why: 'proposals and their write gate have gone',
+  },
+  {
+    key: 'POLICY_PROPOSAL_RETENTION_DAYS',
+    retiredIn: 'W7a.5',
+    why: 'proposals and their write gate have gone',
+  },
+  {
+    key: 'RETAG_RUNS_KEPT',
+    retiredIn: 'W7a.5',
+    why: 'the retag runs and their database prune have gone',
+  },
+  {
+    key: 'HIDDEN_DOCUMENT_NAME',
+    retiredIn: 'W7a.5',
+    why: 'the LegendKeeper page tools that hid a document have gone',
+  },
+  {
+    key: 'MCP_EXPOSE_PER_OP_TOOLS',
+    retiredIn: 'W7a.5',
+    why: 'the per-operation LegendKeeper tools have gone with the job engine',
+  },
+  {
+    key: 'MCP_RESULT_MAX_CHARS',
+    retiredIn: 'W7a.5',
+    why: 'the job engine’s result handles have gone',
+  },
+  {
+    key: 'SNAPSHOT_MIN_FREE_GB',
+    retiredIn: 'W7a.5',
+    why: 'the snapshot writer has gone (the store’s reader stays for the off-site mirror)',
+  },
+  {
+    key: 'SNAPSHOT_KEEP_FULL_DAYS',
+    retiredIn: 'W7a.5',
+    why: 'the snapshot writer and its retention have gone',
+  },
+  {
+    key: 'SNAPSHOT_KEEP_WEEKLY',
+    retiredIn: 'W7a.5',
+    why: 'the snapshot writer and its retention have gone',
+  },
+  {
+    key: 'SNAPSHOT_KEEP_DAYS',
+    retiredIn: 'W7a.5',
+    why: 'the snapshot writer and its retention have gone',
+  },
+  {
+    key: 'SNAPSHOT_SOFT_DELETE_DAYS',
+    retiredIn: 'W7a.5',
+    why: 'restores from snapshots have gone',
+  },
+  {
+    key: 'DELETE_COPY_RETENTION_DAYS',
+    retiredIn: 'W7a.5',
+    why: 'the copy kept before an agent’s delete went with the snapshot writer',
+  },
+  {
+    key: 'DELETE_COPY_MAX_PAGES',
+    retiredIn: 'W7a.5',
+    why: 'the copy kept before an agent’s delete went with the snapshot writer',
+  },
+  {
+    key: 'LIFECYCLE_SET_MAX_PAGES',
+    retiredIn: 'W7a.5',
+    why: 'the LegendKeeper page lifecycle tools have gone',
+  },
+  {
+    key: 'JOURNAL_RETENTION_DAYS',
+    retiredIn: 'W7a.5',
+    why: 'the job engine’s journal has gone',
+  },
+  {
+    key: 'JOURNAL_MAX_BYTES',
+    retiredIn: 'W7a.5',
+    why: 'the job engine’s journal has gone',
+  },
+  {
+    key: 'CHRONOLOGY_TABLE_WARN_BYTES',
+    retiredIn: 'W7a.5',
+    why: 'the LegendKeeper chronology tables and their split plan have gone',
+  },
+  {
+    key: 'CHRONOLOGY_TABLE_SPLIT_BYTES',
+    retiredIn: 'W7a.5',
+    why: 'the LegendKeeper chronology tables and their split plan have gone',
+  },
+  {
+    key: 'CHRONOLOGY_SPLIT_TARGET_BYTES',
+    retiredIn: 'W7a.5',
+    why: 'the LegendKeeper chronology tables and their split plan have gone',
+  },
+  {
+    key: 'CHRONOLOGY_SPLIT_TARGET_ROWS',
+    retiredIn: 'W7a.5',
+    why: 'the LegendKeeper chronology tables and their split plan have gone',
+  },
+  {
+    key: 'ART_CACHE_DIR',
+    retiredIn: 'W7a.5',
+    why: 'the LegendKeeper art cache has gone (the wiki keeps its own images)',
+  },
+  {
+    key: 'ART_CACHE_MAX_MB',
+    retiredIn: 'W7a.5',
+    why: 'the LegendKeeper art cache has gone (the wiki keeps its own images)',
+  },
+  {
+    key: 'IMAGE_CONVERT_CONCURRENCY',
+    retiredIn: 'W7a.5',
+    why: 'the LegendKeeper image upload’s conversion queue has gone (WIKI_IMAGE_CONCURRENCY sets the wiki’s)',
+  },
+  {
+    key: 'IMAGE_STAGED_MAX_BYTES',
+    retiredIn: 'W7a.5',
+    why: 'staging images for LegendKeeper has gone',
+  },
+  {
+    key: 'IMAGE_STAGING_REPORT_DAYS',
+    retiredIn: 'W7a.5',
+    why: 'staging images for LegendKeeper has gone',
+  },
+  {
+    key: 'IMAGE_STAGING_MAX_DAYS',
+    retiredIn: 'W7a.5',
+    why: 'staging images for LegendKeeper has gone',
+  },
+  {
+    key: 'IMAGE_STAGING_MIN_FREE_GB',
+    retiredIn: 'W7a.5',
+    why: 'staging images for LegendKeeper has gone',
+  },
+  {
+    key: 'ASSET_BYTES_RETENTION_DAYS',
+    retiredIn: 'W7a.5',
+    why: 'the bytes kept before a LegendKeeper asset delete have gone with the asset tools',
+  },
+  {
+    key: 'ASSET_URL_RELIST_MS',
+    retiredIn: 'W7a.5',
+    why: 'the LegendKeeper asset URL check has gone with the asset tools',
+  },
 ];
 
 const BY_KEY = new Map(RETIRED_SETTINGS.map((s) => [s.key, s]));

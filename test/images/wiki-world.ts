@@ -149,8 +149,6 @@ export async function wikiUploadWorld(
       images: {
         ...DEFAULT_IMAGE_SETTINGS,
         dataDir,
-        // A test container's disk may be small.
-        stagingMinFreeBytes: 0,
         ...o.images,
       },
     },

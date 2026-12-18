@@ -7,23 +7,17 @@ import { StreamProvider, useStream, useStreamEvent, type SourceFactory } from '.
 import { useApi, useNow, useReloadOn } from './hooks';
 import { ProjectProvider, useProject, useScopedApi } from './project';
 import { ReauthProvider } from './reauth';
-import { frozenSince } from './frozen';
-import type { LkHistory, ProposalCounts, SessionInfo } from './types';
+import type { LkHistory, SessionInfo } from './types';
 import { AccountPage } from './pages/account';
 import { BudgetsPage } from './pages/budgets';
 import { ClientsPage } from './pages/clients';
-import { ErrorsPage } from './pages/errors';
-import { JobsPage } from './pages/jobs';
-import { JournalPage } from './pages/journal';
 import { ToolCallsPage } from './pages/toolcalls';
 import { MaintenancePage } from './pages/maintenance';
 import { OverviewPage } from './pages/overview';
 import { ProjectsPage } from './pages/projects';
-import { ProposalsPage } from './pages/proposals';
 import { SettingsPage } from './pages/settings';
 import { AuditLogPage } from './pages/audit';
 import { OffsitePage } from './pages/offsite';
-import { WritersPage } from './pages/writers';
 import { WikiReviewPage } from './pages/wiki-review';
 import { WikiQuestionsPage } from './pages/wiki-questions';
 import { WikiFeedbackPage } from './pages/wiki-feedback';
@@ -72,14 +66,8 @@ export const NAV: NavItem[] = [
   { to: '/account', label: 'Account', group: 'Access & Account' },
   { to: '/clients', label: 'Clients & Access', group: 'Access & Account' },
   { to: '/offsite', label: 'Off-site copy', group: 'Backups & Recovery' },
-  // W4f (ADR 0135): Proposals are LegendKeeper's; Jobs are watched, under Monitoring.
-  { to: '/proposals', label: 'Proposals', group: 'LegendKeeper' },
-  { to: '/jobs', label: 'Jobs', group: 'Monitoring' },
-  { to: '/writers', label: 'Concurrent Writers', group: 'Limits' },
   { to: '/budgets', label: 'Request Budgets', group: 'Limits' },
   { to: '/audit', label: 'Audit log', group: 'Monitoring' },
-  { to: '/errors', label: 'Errors', group: 'Monitoring' },
-  { to: '/journal', label: 'Journal', group: 'Monitoring' },
   { to: '/tool-calls', label: 'Tool calls', group: 'Monitoring' },
   { to: '/maintenance', label: 'Maintenance Jobs', group: 'Setup' },
   { to: '/projects', label: 'Projects', group: 'Setup' },
@@ -98,20 +86,13 @@ export const ROUTES: {
   prefix?: boolean;
   /** W4a: served without the dashboard's shell (the reader has a layout of its own). */
   bare?: boolean;
-  /** W4b.2 (ADR 0121): LegendKeeper-era work: in primary the page says LegendKeeper is frozen and offers no actions. */
-  lkEra?: boolean;
   render: (session: SessionInfo) => ReactNode;
 }[] = [
   { path: '/', render: () => <OverviewPage /> },
-  { path: '/jobs', prefix: true, render: () => <JobsPage /> },
   { path: '/audit', render: () => <AuditLogPage /> },
-  { path: '/errors', render: () => <ErrorsPage /> },
   { path: '/budgets', render: () => <BudgetsPage /> },
-  { path: '/writers', render: () => <WritersPage /> },
-  { path: '/proposals', lkEra: true, render: () => <ProposalsPage /> },
   { path: '/review', render: () => <WikiReviewPage /> },
   { path: '/clients', render: (session) => <ClientsPage session={session} /> },
-  { path: '/journal', render: () => <JournalPage /> },
   { path: '/tool-calls', render: () => <ToolCallsPage /> },
   { path: '/projects', render: () => <ProjectsPage /> },
   { path: '/offsite', render: () => <OffsitePage /> },
@@ -124,41 +105,11 @@ export const ROUTES: {
 ];
 
 /**
- * W4b.2 (ADR 0121): a LegendKeeper-era page in primary: the notice, then the page with its controls switched off (it still
- * shows its history; the server refuses its actions too).
- */
-function LkFrozen({
-  since,
-  history,
-  children,
-}: {
-  since: number | null;
-  history: LkHistory | null;
-  children: ReactNode;
-}) {
-  return (
-    <>
-      <p className="note note-warn" data-testid="lk-frozen">
-        LegendKeeper is frozen since {frozenSince(since)}: the wiki is primary.
-      </p>
-      {history?.lkArchive ? (
-        <p className="note" data-testid="lk-archived">
-          {history.lkArchive.note}
-        </p>
-      ) : null}
-      <fieldset disabled className="plain" data-testid="lk-frozen-page">
-        {children}
-      </fieldset>
-    </>
-  );
-}
-
-/**
- * OPS4 (ADR 0137): the Jobs and Maintenance pages in primary say the nightly full snapshot has stopped (naming the last
+ * OPS4 (ADR 0137): the Maintenance page in primary say the nightly full snapshot has stopped (naming the last
  * full one, which is kept) and, once the archive is made, where LegendKeeper's history before it went. W5a.3 (ADR
  * 0139): and which LegendKeeper jobs are stopped, and why.
  */
-const LK_HISTORY_PAGES = ['/jobs', '/maintenance'];
+const LK_HISTORY_PAGES = ['/maintenance'];
 
 function LkHistoryNotes({ history }: { history: LkHistory }) {
   return (
@@ -217,12 +168,6 @@ function Routes({ session }: { session: SessionInfo }) {
   const moved = MOVED[path];
   if (moved) return <MovedTo to={moved} />;
   const route = ROUTES.find((r) => path === r.path || (r.prefix === true && path.startsWith(`${r.path}/`)));
-  if (route?.lkEra === true && session.wikiMode === 'primary')
-    return (
-      <LkFrozen since={session.primarySince ?? null} history={session.lkHistory ?? null}>
-        {route.render(session)}
-      </LkFrozen>
-    );
   if (route && session.wikiMode === 'primary' && session.lkHistory && LK_HISTORY_PAGES.includes(route.path))
     return (
       <>
@@ -243,9 +188,9 @@ function Routes({ session }: { session: SessionInfo }) {
 
 /**
  * The project switcher (v2 A1): which project the scoped pages show. Projects without a proven LegendKeeper id have no
- * data yet, so they cannot be chosen. Other projects' pending proposals are listed under it.
+ * data yet, so they cannot be chosen.
  */
-function ProjectSwitcher({ counts }: { counts: ProposalCounts | undefined }) {
+function ProjectSwitcher() {
   const { projects, selected, current, select, error, ready } = useProject();
   if (!ready) return null;
   if (projects.length === 0) {
@@ -257,7 +202,6 @@ function ProjectSwitcher({ counts }: { counts: ProposalCounts | undefined }) {
       </div>
     );
   }
-  const elsewhere = Object.entries(counts?.byProject ?? {}).filter(([name, n]) => name !== selected && n > 0);
   return (
     <div className="project-switch">
       <label htmlFor="project-select">Project</label>
@@ -275,11 +219,6 @@ function ProjectSwitcher({ counts }: { counts: ProposalCounts | undefined }) {
         </p>
       )}
       {current?.readOnly && <p className="muted small-text">Read-only: writes to it are refused.</p>}
-      {elsewhere.length > 0 && (
-        <p className="muted small-text" data-testid="pending-elsewhere">
-          Pending proposals elsewhere: {elsewhere.map(([name, n]) => `${name} ${n}`).join(', ')}
-        </p>
-      )}
     </div>
   );
 }
@@ -308,10 +247,6 @@ function Shell({ session }: { session: SessionInfo }) {
   const { status } = useStream();
   const [theme, cycleTheme] = useTheme();
   const { ready, selected } = useProject();
-  // The badge counts the selected project's pending proposals; `byProject` holds every project's.
-  const counts = useScopedApi<ProposalCounts>('/proposals/counts');
-  useReloadOn(['proposal', 'project'], counts.reload, 500);
-  const pending = counts.data?.counts.pending ?? 0;
   // W4c.5 (ADR 0126): the wiki's revisions not reviewed yet.
   const wikiReview = useScopedApi<{ counts: { unreviewed: number } }>('/wiki/review?limit=1');
   useReloadOn(['wiki', 'project'], wikiReview.reload, 1000);
@@ -347,13 +282,12 @@ function Shell({ session }: { session: SessionInfo }) {
           LK-Bridge
           <small>Owner dashboard · v{session.version}</small>
         </div>
-        <ProjectSwitcher counts={counts.data} />
+        <ProjectSwitcher />
         <Sidebar
           top={TOP_NAV}
           items={NAV}
           path={path}
           badges={{
-            '/proposals': pending,
             '/review': wikiUnreviewed,
             '/settings': settingsNews,
             '/wiki-questions': questionsWaiting,

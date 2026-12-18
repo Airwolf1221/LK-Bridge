@@ -97,7 +97,6 @@ describe('R3-65: a maintenance run is a background task', () => {
     };
     const s = new MaintenanceScheduler({
       db: t.stack.db,
-      engine: t.stack.runtime.engine,
       projects: t.stack.runtime.projects,
       clock: systemClock,
       settings: defaultMaintenanceSettings({ enabled: true }),

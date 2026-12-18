@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { systemClock } from '../../src/lk/index.js';
 import { processActivities } from '../../src/observability/watchdog.js';
 import { LONG_LIVED } from '../../src/server.js';
+import { wikiChanged } from '../../src/wiki/events.js';
 import { LkModel } from '../jobs/lk-model.js';
 import {
   PROJECT,
@@ -30,16 +31,12 @@ afterAll(async () => {
   await stack.close();
 });
 
-const runJob = async (name: string) => {
-  const r = (await stack.runtime.engine.submit({
-    project: PROJECT,
-    kind: 'batch_ops',
-    title: name,
-    origin: { kind: 'ui', tool: 'stream-test' },
-    steps: [{ op: 'createResource', params: { body: { name } } }],
-  })) as { jobId: string };
-  await until(() => stack.runtime.engine.queries.getJob(PROJECT, r.jobId)?.status === 'succeeded');
-  return r.jobId;
+// W7a.5 (ADR 0145): the job engine went; a wiki change is the replayable event these tests make happen.
+let revisions = 0;
+const change = (): string => {
+  const revision = `rev_${++revisions}`;
+  wikiChanged({ wiki: 'test', change: 'applied', revision });
+  return revision;
 };
 
 describe('the live stream', () => {
@@ -80,23 +77,18 @@ describe('the live stream', () => {
     expect(one.writesPerMinute).toBeTypeOf('number');
   });
 
-  it('carries engine, governor and policy events as they happen', async () => {
+  it('carries wiki, project, governor and policy events as they happen', async () => {
     const c = await connect();
-    const jobId = await runJob('Live job');
-    const created = await c.waitFor(
-      (f) => f.event === 'job' && f.data.data.job.id === jobId && f.data.data.type === 'created',
-    );
-    expect(created.id).toMatch(/^[0-9a-f]{8}-\d+$/);
-    await c.waitFor(
-      (f) => f.event === 'job' && f.data.data.job.id === jobId && f.data.data.job.status === 'succeeded',
-    );
-    await c.waitFor((f) => f.event === 'step' && f.data.data.jobId === jobId);
-    await c.waitFor((f) => f.event === 'writers');
+    await c.waitFor((f) => f.event === 'hello');
+    const revision = change();
+    const wiki = await c.waitFor((f) => f.event === 'wiki' && f.data.data.revision === revision);
+    expect(wiki.id).toMatch(/^[0-9a-f]{8}-\d+$/);
 
-    await stack.put('/api/admin/writers/max', { value: 3 });
-    await c.waitFor((f) => f.event === 'controls' && f.data.data.writersMax === 3);
-    await c.waitFor((f) => f.event === 'policy' && f.data.data.action === 'writers.set_max');
-    await stack.put('/api/admin/writers/max', { value: 2 });
+    const projects = (await stack.get('/api/admin/projects')).json.projects as any[];
+    const name = projects[0].name as string;
+    expect((await stack.put(`/api/admin/projects/${name}/draining`, { value: true })).status).toBe(200);
+    await c.waitFor((f) => f.event === 'project');
+    await stack.put(`/api/admin/projects/${name}/draining`, { value: false });
 
     // Budget snapshots keep coming without anyone asking.
     const n = c.frames.filter((f) => f.event === 'budget').length;
@@ -111,32 +103,21 @@ describe('the live stream', () => {
 
   it('never puts a secret in an event', async () => {
     const c = await connect();
-    stack.runtime.engine.events.emit('error', {
-      id: 1,
-      projectId: PROJECT,
-      at: Date.now(),
-      opId: 'createImageUpload',
-      jobId: null,
-      stepNo: null,
-      principalId: 'system',
-      profile: 'system',
-      status: 500,
-      code: 'X',
-      message: 'boom',
-      issues: [],
-      path: '',
-      requestId: 'r',
-      retryable: false,
-      classification: 'bridge',
-      fingerprint: 'fp',
-      resolvedAt: null,
-      detail: {
-        uploadUrl: 'https://storage.example/signed?sig=SECRETSIG',
-        headers: { authorization: 'Bearer SECRETTOKEN' },
-        dataBase64: 'AAAA',
-      },
+    await c.waitFor((f) => f.event === 'hello');
+    // The hub redacts every frame, whatever its source.
+    wikiChanged({
+      wiki: 'test',
+      change: 'feedback',
+      revision: 'fp',
+      ...({
+        detail: {
+          uploadUrl: 'https://storage.example/signed?sig=SECRETSIG',
+          headers: { authorization: 'Bearer SECRETTOKEN' },
+          dataBase64: 'AAAA',
+        },
+      } as object),
     });
-    const f = await c.waitFor((x) => x.event === 'error' && x.data.data.fingerprint === 'fp');
+    const f = await c.waitFor((x) => x.event === 'wiki' && x.data.data.revision === 'fp');
     const text = JSON.stringify(f);
     expect(text).not.toContain('SECRETSIG');
     expect(text).not.toContain('SECRETTOKEN');
@@ -149,17 +130,17 @@ describe('reconnection', () => {
   it('replays what a returning dashboard missed, in order, and nothing it already had', async () => {
     const c1 = await connect();
     await c1.waitFor((f) => f.event === 'hello');
-    await runJob('Before leaving');
-    await until(() => c1.frames.some((f) => f.id && f.event === 'job'));
+    change();
+    await until(() => c1.frames.some((f) => f.id && f.event === 'wiki'));
     await new Promise((r) => setTimeout(r, 100));
     const lastSeen = [...c1.frames].reverse().find((f) => f.id)!.id!;
     c1.close();
 
-    const missedJob = await runJob('While away');
+    const missed = change();
     const c2 = await connect({ lastEventId: lastSeen });
     const hello = await c2.waitFor((f) => f.event === 'hello');
     expect(hello.data.data.resumed).toBe(true);
-    await c2.waitFor((f) => f.event === 'job' && f.data.data.job.id === missedJob);
+    await c2.waitFor((f) => f.event === 'wiki' && f.data.data.revision === missed);
     const replayed = c2.frames.filter((f) => f.id);
     const nums = replayed.map((f) => Number(f.id!.split('-')[1]));
     const seenNum = Number(lastSeen.split('-')[1]);
@@ -195,7 +176,7 @@ describe('reconnection', () => {
     const from = hello.data.data.lastId as number;
     c1.close();
     // More than the 40 buffered events happen while it is away.
-    for (let i = 0; i < 12; i++) await runJob(`Busy ${i}`);
+    for (let i = 0; i < 45; i++) change();
     const c2 = await connect({ lastEventId: `${boot}-${Math.max(0, from - 1)}` });
     await c2.waitFor((f) => f.event === 'resync');
   });

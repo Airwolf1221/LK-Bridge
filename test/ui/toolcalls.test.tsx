@@ -83,14 +83,15 @@ describe('formatting', () => {
 });
 
 describe('the Tool calls page', () => {
-  it('is in the navigation, after the Journal', async () => {
+  it('is in the navigation, after the Audit log', async () => {
     installApi(routes());
     renderApp('/ui/tool-calls');
     const nav = await screen.findByRole('navigation', { name: 'Main' });
     const labels = within(nav)
       .getAllByRole('link')
       .map((a) => a.textContent);
-    expect(labels.indexOf('Tool calls')).toBe(labels.indexOf('Journal') + 1);
+    // W7a.5 (ADR 0145): the Journal went; Monitoring holds the Audit log and the Tool calls.
+    expect(labels.indexOf('Tool calls')).toBe(labels.indexOf('Audit log') + 1);
   });
 
   it('lists each call with its connection, profile, tool, arguments, outcome, time and budget', async () => {

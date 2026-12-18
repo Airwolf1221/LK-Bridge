@@ -15,6 +15,13 @@ beforeAll(async () => {
 });
 afterAll(() => stack.close());
 
+/** The served project's name, and whether it is draining now (W7a.5: the state change these tests make). */
+const name = () => stack.runtime.projects.defaultProject().name;
+const draining = async (): Promise<boolean> =>
+  ((await stack.get('/api/admin/projects')).json.projects as { name: string; draining: boolean }[]).find(
+    (p) => p.name === name(),
+  )!.draining;
+
 /** A concrete path for a route template; values only need to be well-formed, nothing runs before the guard. */
 const concrete = (url: string) =>
   url.replace(':stepNo', '0').replace(':artifactId', 'art_x').replace(':id', 'x').replace(/\/$/, '');
@@ -24,20 +31,9 @@ describe('which routes exist', () => {
     const urls = stack.routes.map((r) => `${r.method} ${r.url}`);
     for (const expected of [
       'GET /api/admin/overview',
-      'GET /api/admin/jobs',
-      'POST /api/admin/jobs/:id/cancel',
-      'POST /api/admin/jobs/:id/steps/:stepNo/retry',
-      'GET /api/admin/errors',
-      'POST /api/admin/errors/resolve',
       'GET /api/admin/budgets',
       'PUT /api/admin/budgets/reserve-floors',
-      'GET /api/admin/writers',
-      'PUT /api/admin/writers/max',
-      'POST /api/admin/writes/pause',
-      'POST /api/admin/writes/drain',
-      'GET /api/admin/journal',
-      'GET /api/admin/proposals',
-      'POST /api/admin/proposals/bulk',
+      'PUT /api/admin/projects/:name/draining',
       'GET /api/admin/clients',
       'POST /api/admin/clients/pats',
       'GET /api/admin/settings',
@@ -46,6 +42,16 @@ describe('which routes exist', () => {
       expect(urls, expected).toContain(expected);
     }
     expect(stack.routes.filter((r) => r.url.startsWith('/api/admin')).length).toBeGreaterThan(40);
+    // W7a.5 (ADR 0145): the job engine's, the journal's, the writers' and the proposals' routes went with them.
+    for (const gone of [
+      'GET /api/admin/jobs',
+      'GET /api/admin/errors',
+      'GET /api/admin/writers',
+      'POST /api/admin/writes/pause',
+      'GET /api/admin/journal',
+      'GET /api/admin/proposals',
+    ])
+      expect(urls, gone).not.toContain(gone);
   });
 });
 
@@ -132,14 +138,14 @@ describe('every admin route accepts only the owner session', () => {
       for (const [method, path] of [
         ['GET', '/api/admin/overview?refresh=true'],
         ['GET', '/api/admin/session'],
-        ['POST', '/api/admin/writes/pause'],
+        ['PUT', `/api/admin/projects/${name()}/draining`],
       ] as const) {
         const r = await stack.call(method, path, { headers: { 'sec-fetch-site': site } });
         expect(r.status, `${method} ${path} ${site}`).toBe(403);
         expect(r.json.error.code).toBe('CROSS_SITE');
       }
     }
-    expect(stack.runtime.engine.queries.controls().writesPaused).toBe(false);
+    expect(await draining()).toBe(false);
     // The dashboard's own requests, an address typed into the bar, and clients that send no such header still work.
     for (const headers of [{ 'sec-fetch-site': 'same-origin' }, { 'sec-fetch-site': 'none' }, {}]) {
       expect((await stack.call('GET', '/api/admin/session', { headers })).status).toBe(200);
@@ -203,16 +209,22 @@ describe('state-changing routes need Origin and a CSRF token', () => {
 
   it('does nothing when refused: no audit row is written', async () => {
     const before = stack.audit().length;
-    await stack.post('/api/admin/writes/pause', {}, { csrf: null });
-    await stack.post('/api/admin/writes/pause', {}, { origin: 'https://evil.example' });
+    await stack.put(`/api/admin/projects/${name()}/draining`, { value: true }, { csrf: null });
+    await stack.put(
+      `/api/admin/projects/${name()}/draining`,
+      { value: true },
+      { origin: 'https://evil.example' },
+    );
     expect(stack.audit().length).toBe(before);
-    expect(stack.runtime.engine.queries.controls().writesPaused).toBe(false);
+    expect(await draining()).toBe(false);
   });
 
   it('accepts the right pair', async () => {
-    const r = await stack.post('/api/admin/writes/pause');
+    const r = await stack.put(`/api/admin/projects/${name()}/draining`, { value: true });
     expect(r.status).toBe(200);
-    expect((await stack.post('/api/admin/writes/resume')).status).toBe(200);
+    expect(await draining()).toBe(true);
+    expect((await stack.put(`/api/admin/projects/${name()}/draining`, { value: false })).status).toBe(200);
+    expect(await draining()).toBe(false);
   });
 
   it('does not need CSRF for reads (they change nothing), but still needs the session', async () => {
@@ -229,7 +241,7 @@ describe('error shape', () => {
   });
 
   it('rejects bad input with a 400 that names the field and no stack', async () => {
-    const r = await stack.put('/api/admin/writers/max', { value: 'many' });
+    const r = await stack.put(`/api/admin/projects/${name()}/draining`, { value: 'many' });
     expect(r.status).toBe(400);
     expect(r.json.error.code).toBe('INVALID_INPUT');
     expect(r.text).not.toMatch(/\bat \w+.*\.ts/);
