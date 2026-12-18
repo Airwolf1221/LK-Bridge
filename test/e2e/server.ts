@@ -30,6 +30,7 @@ import { makeTimeline } from '../../src/wiki/timelines.js';
 import { seedReviewed, withCategories } from '../wiki/r1-timeline-world.js';
 import { EVENT_CATEGORIES, runUpgrades } from '../../src/wiki/upgrades.js';
 import { addE2eMap } from '../wiki/maps/e2e-map.js';
+import { reviewSeededChecklists } from '../wiki/helpers.js';
 import { randomBytes } from 'node:crypto';
 import { MockLk } from '../contract/mock-lk.js';
 import { LkModel } from '../jobs/lk-model.js';
@@ -133,7 +134,10 @@ const { app, runtime } = await createBridge({
 // the wiki's runtime is told it is primary (the rest of this bridge's history pages are tested in shadow).
 (runtime.wiki as { mode: string }).mode = 'primary';
 // W4a: the bridge's main() opens the wiki at start; createBridge leaves it to the caller, as here.
-runtime.wiki.attach(WikiService.open(wikiPaths.live, { bridgeDbPath: join(dir, 'bridge.db') }));
+const live = WikiService.open(wikiPaths.live, { bridgeDbPath: join(dir, 'bridge.db') });
+runtime.wiki.attach(live);
+// E1 (ADR 0146): the first start's seeded checklists wait on Review for the owner; these tests begin with nothing there.
+reviewSeededChecklists(live);
 // A profile for the token the dashboard test makes (W7a.5: the proposer that once made it went with the job engine).
 if (!runtime.policy.store.getProfileByLabel('Scribe'))
   runtime.policy.commands.createProfile('owner', { label: 'Scribe', kind: 'claude', scope: 'propose' });

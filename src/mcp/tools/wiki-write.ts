@@ -17,7 +17,7 @@ import { defineTool } from './define.js';
 import { errorResult, projectArg, render, withProject, type ToolDeps } from './shape.js';
 import { dateOf, wikiCall, type Ctx } from './wiki.js';
 import type { WikiMode } from '../../wiki/mode.js';
-import { TYPES_GUIDE, typesTopic } from '../../wiki/schema-guide.js';
+import { enrichmentTopic, TYPES_GUIDE, typesTopic } from '../../wiki/schema-guide.js';
 import { normName } from '../../wiki/checks/names.js';
 import { wikiFictionTools } from './wiki-fiction.js';
 import { wikiSweepTool } from './wiki-sweep.js';
@@ -1367,7 +1367,7 @@ export function wikiWriteTools(
     title: 'How to write to the wiki (read-only)',
     access: 'read',
     description:
-      'The short wiki guide: finding, reading before writing, editing by block or section, resolving names, revisions and $ refs, regrouping (rehome, merge, fold-in), canon statuses, dates and time, findings and questions, workstreams, the order of enrichment, the nightly sweep, fiction (stories and chapters), the wiki’s types with their fields (types), identifying art (gallery), importing and placing it (art), timelines (timelines), likely duplicate events (same-event), and maps (maps). Start with overview. Cost: none.',
+      'The short wiki guide: finding, reading before writing, editing by block or section, resolving names, revisions and $ refs, regrouping (rehome, merge, fold-in), canon statuses, dates and time, findings and questions, workstreams, the order of enrichment (with type: that type’s checklist and fields), the nightly sweep, fiction (stories and chapters), the wiki’s types with their fields (types), identifying art (gallery), importing and placing it (art), timelines (timelines), likely duplicate events (same-event), and maps (maps). Start with overview. Cost: none.',
     inputSchema: z.object({
       topic: z
         .enum([
@@ -1401,7 +1401,16 @@ export function wikiWriteTools(
         .min(1)
         .max(60)
         .optional()
-        .describe('topic types: one type’s page (its key, e.g. character).'),
+        .describe(
+          'topic types: one type’s page (its key, e.g. character). topic enrichment: that type’s checklist and fields.',
+        ),
+      page: z
+        .number()
+        .int()
+        .min(1)
+        .max(50)
+        .optional()
+        .describe('topic enrichment with type: a later page, when the answer gives next.'),
       project: projectArg,
     }),
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -1413,6 +1422,13 @@ export function wikiWriteTools(
           guide: TYPES_GUIDE,
           ...typesTopic(c.svc.store, c.svc.wiki(c.slug).id, a.type),
         }));
+      // E1 (ADR 0146): a type's own enrichment page, read from the wiki writes go to (its checklist and its fields).
+      if (a.topic === 'enrichment' && a.type) {
+        const type = a.type;
+        return readWritten({ project: a.project }, (c) =>
+          enrichmentTopic(c.svc.store, c.svc.wiki(c.slug).id, type, a.page),
+        );
+      }
       return withProject(deps, a.project, 'read', (pd) => {
         const topic = a.topic ?? 'overview';
         return render({ topic, guide: WIKI_GUIDE[topic], topics: [...Object.keys(WIKI_GUIDE), 'types'] }, pd);
@@ -1491,8 +1507,9 @@ export const WIKI_GUIDE: Record<string, string> = {
     'Live checks run after each revision applies: a fact outside its subject’s life, or a birth after a death or twice (lifespan), prose that contradicts an identity fact, says someone was called a name not held at its clause’s date (a later name may refer back) or uses a retired description, and per document dates the calendar refuses and design history (prose), a deduction whose sources changed (deduction), a one-at-a-time field holding two values, or one twice, at once (overlap), a block holding mention syntax as text (mention: repair the mention), events that may be one (same_event: a pair, or an occasion, a day’s events with a participant in common, one finding; topic same-event), and a map feature that disagrees with dated facts (map: topic maps). Only an integrity failure refuses a revision; the rest leave it applied with findings (verified when it has none). wiki_findings lists them by entity, kind or revision: put one right with a revision and it closes on its own; only the owner dismisses one. wiki_open_questions lists the owner’s questions and answers (with the ruling an answer became). Answers not yet carried out are its state to_carry_out, oldest first: carry out exactly what each says and no further, citing the question (q_…) in each revision, then mark it (action mark). Before asking anything with wiki_ask, look for an answer already given about it (state answered). To withdraw your own wrongly worded question, revert the revision that asked it, then ask again. Unresolved points are not questions: wiki_entity lists an entity’s points.',
   workstreams:
     'A workstream is the hand-off between conversations: open one for a piece of work (wiki_workstream open, title), record each creative decision agreed in conversation (decide), and name it when you open a revision (wiki_revision open, workstream). show gives the next conversation its decisions and revisions, so it carries on rather than starts again. When its work is done, close it (close, with a hand-off summary: what was done, what is left, the last verified revision); reopen it on purpose to do more.',
+  // E1 (ADR 0146): with a type, this topic is that type's own page (its checklist and fields: enrichmentTopic).
   enrichment:
-    'The order of work: for each entity its description first (topic descriptions); then Mehrana and Yue Bailu, reading each fully and making stubs of the figures their prose names (names: {name, stub: character}); then the grouping fixes in the owner’s backlog document (fold-ins, merges, rehomes and splits), checking wiki_impact before each and linking what toLink lists after a split. A surname not established (a mononym the import could not settle) cites an unresolved point, and the import’s question about it waits for the owner; settle each from the prose and the owner’s rulings (settle_point, and set the fact), or leave it; never infer one. Each entity’s unresolved points (wiki_entity) are what is not established: work within them; settle one only when canon or the owner’s answer settles it, and ask (wiki_ask with point) only when the work needs it settled. Before writing that one event came before another, check their dates’ order with calendar_date, not the months’ order (Kumikas opens the year; Camue is its twelfth month). Retire an entity’s LegendKeeper index (wiki_delete document) once what it lists is reached: preview first; notReached names what the entity reaches no other way: link it, then retire once the list is empty or what is left is left on purpose; so too a document a clean-up emptied. Plain fixes: a person’s pronouns (pronouns, on the life, dated) where the prose consistently uses them, never guessed; each event’s category, from what it is (a battle: Military). The whole wiki is enriched nightly through wiki_sweep (topic nightly), changed entities first.',
+    'The order of work: for each entity its description first (topic descriptions); then Mehrana and Yue Bailu, reading each fully and making stubs of the figures their prose names (names: {name, stub: character}); then the grouping fixes in the owner’s backlog document (fold-ins, merges, rehomes and splits), checking wiki_impact before each and linking what toLink lists after a split. A surname not established (a mononym the import could not settle) cites an unresolved point, and the import’s question about it waits for the owner; settle each from the prose and the owner’s rulings (settle_point, and set the fact), or leave it; never infer one. Each entity’s unresolved points (wiki_entity) are what is not established: work within them; settle one only when canon or the owner’s answer settles it, and ask (wiki_ask with point) only when the work needs it settled. Before writing that one event preceded another, order their dates with calendar_date, not by month (Kumikas opens the year; Camue is its twelfth month). Retire an entity’s LegendKeeper index (wiki_delete document) once what it lists is reached: preview first; link what notReached names (reached no other way), then retire once the list is empty or what is left is left on purpose; so too a document a clean-up emptied. Plain fixes: a person’s pronouns (pronouns, on the life, dated) where the prose consistently uses them, never guessed; each event’s category, from what it is (a battle: Military). The whole wiki is enriched nightly by wiki_sweep (topic nightly). For a subject’s own checklist, call this topic with its type.',
   nightly:
     'The nightly sweep, for a scheduled agent. Answers first: before anything else, work wiki_open_questions state to_carry_out, with answeredBefore the time your run began (answers given while you work wait for the next run). Carry out exactly what each answer says and no further (it may settle a point, retype, rename or merge: the owner decided it). Cite the question (q_…) in each revision’s summary, then mark it (action mark: carried_out with the revisions, or nothing_to_change with why). Then wiki_sweep next: entities to review, changed ones first, then the least recently reviewed, up to the nightly cap; keep the run uid. Read each against canon; one without a description gets one if canon says enough (topic descriptions). A plain fix (a typo, an unlinked name, a fact the prose states and the facts lack, pronouns the prose consistently uses, a broken link) you apply as a revision. A conflict of canon you raise with wiki_ask, never picking a side; look first for an answer already given about it. What is merely not established is an unresolved point (record_point), not a question; ask about one only when the night’s work needs it settled. Order dates with calendar_date. Images: topic gallery. Likely duplicate events: topic same-event. What you cannot fix after a retry you leave. Then wiki_sweep record: clean, fixed (the revisions), asked (the questions) or left (it becomes a sweep finding). Ask for next until done, then wiki_sweep summary, the night’s report. Fiction is not canon evidence. A tool that fails or misleads you: report it with wiki_feedback (topic feedback).',
   feedback:

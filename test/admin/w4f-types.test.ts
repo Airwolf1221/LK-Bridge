@@ -53,6 +53,23 @@ describe('the Types page, the wiki primary', () => {
     expect(name.facts).toBeGreaterThan(0);
   });
 
+  it('sets a type’s enrichment checklist and lists it (E1, ADR 0146)', async () => {
+    const r = await s.stack.post('/api/admin/wiki/types/change', {
+      operation: { op: 'change_type', type: 'polity', checklist: '- Names, dated.\n- Capitals, dated.' },
+    });
+    expect(r.status, r.text).toBe(200);
+    expect(r.json.message).toMatch(/^Done: changes the type polity: its enrichment checklist/);
+    const after = await s.stack.get('/api/admin/wiki/read/types');
+    expect(after.json.types.find((t: any) => t.key === 'polity').checklist).toBe(
+      '- Names, dated.\n- Capitals, dated.',
+    );
+    const long = await s.stack.post('/api/admin/wiki/types/change', {
+      operation: { op: 'change_type', type: 'polity', checklist: 'x'.repeat(1201) },
+    });
+    expect(long.status).toBe(400);
+    expect(long.json.error.message).toMatch(/at most 1,200 characters/);
+  });
+
   it('makes a change as one revision by the owner, on Review with Revert', async () => {
     const lk = s.stack.mock.calls.length;
     const r = await s.stack.post('/api/admin/wiki/types/change', { operation: ADD });

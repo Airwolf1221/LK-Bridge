@@ -7,7 +7,8 @@
  * - add a field to a type (`add_field`, one at a time: key, label, value kind text, entity (of some types), date, number or
  *   vocabulary (its values), its level (the person or one life) for a type with lives, and a line for agents);
  * - change a field (`change_field`): add vocabulary values, reword its label or line, let it name more types, make it
- *   hold one value at a time or many; and reword a type (`change_type`: label, line, lifecycle stages added);
+ *   hold one value at a time or many; and reword a type (`change_type`: label, line, lifecycle stages added, and E1's
+ *   enrichment checklist, ADR 0146);
  * - remove a field (`remove_field`).
  *
  * What would leave facts that no longer fit is refused, with the counts of facts and where: removing a field, changing
@@ -24,6 +25,7 @@ import * as z from 'zod';
 import { checkColour, HEX } from './categories.js';
 import { canonical, WikiError, type WikiStore } from './store.js';
 import {
+  CHECKLIST_MAX,
   commonFields,
   fieldSchema,
   typeDefinitionSchema,
@@ -113,6 +115,14 @@ export const changeTypeSchema = z
     label: label.optional(),
     about: about.optional(),
     addLifecycle: z.array(z.string().min(1).max(40)).min(1).max(20).optional(),
+    /**
+     * E1 (ADR 0146): the type's enrichment checklist, whole (up to 1,200 characters; Markdown bullets welcome). Empty
+     * takes it away.
+     */
+    checklist: z
+      .string()
+      .max(CHECKLIST_MAX, `A checklist is at most ${CHECKLIST_MAX.toLocaleString('en-GB')} characters.`)
+      .optional(),
   })
   .strict();
 
@@ -534,21 +544,21 @@ export function applyTypeOp(store: WikiStore, wikiId: number, rev: number, op: T
     }
     case 'change_type': {
       const def = typeOf(store, wikiId, op.type);
-      commit(
-        store,
-        wikiId,
-        rev,
-        op.type,
-        {
-          ...def,
-          ...(op.label ? { label: op.label } : {}),
-          ...(op.about ? { about: op.about } : {}),
-          ...(op.addLifecycle
-            ? { lifecycle: [...new Set([...(def.lifecycle ?? []), ...op.addLifecycle])] }
-            : {}),
-        },
-        `Changing the type ${op.type}`,
-      );
+      const next: TypeDefinition = {
+        ...def,
+        ...(op.label ? { label: op.label } : {}),
+        ...(op.about ? { about: op.about } : {}),
+        ...(op.addLifecycle
+          ? { lifecycle: [...new Set([...(def.lifecycle ?? []), ...op.addLifecycle])] }
+          : {}),
+      };
+      // E1 (ADR 0146): the checklist is given whole; empty (or only spaces) takes it away.
+      if (op.checklist !== undefined) {
+        const text = op.checklist.replace(/\r\n?/g, '\n').trim();
+        if (text) next.checklist = text;
+        else delete next.checklist;
+      }
+      commit(store, wikiId, rev, op.type, next, `Changing the type ${op.type}`);
       return;
     }
   }
@@ -817,7 +827,7 @@ export function typeOpWords(op: TypeOp): string {
     case 'remove_field':
       return `removes the field ${op.field} from ${op.type}`;
     case 'change_type':
-      return `changes the type ${op.type}${op.label ? `: “${op.label}”` : ''}`;
+      return `changes the type ${op.type}${op.label ? `: “${op.label}”` : ''}${op.checklist === undefined ? '' : op.checklist.trim() ? ': its enrichment checklist' : ': its enrichment checklist taken away'}`;
     case 'convert_field': {
       const stubs = (op.map ?? []).filter((m) => m.stub).length;
       return `converts the field ${op.type}.${op.field} from text to entities (${op.types.join(' or ')}): ${(op.map ?? []).length} value${(op.map ?? []).length === 1 ? '' : 's'} mapped${stubs ? `, ${stubs} to new stubs` : ''}`;
@@ -854,6 +864,8 @@ export interface TypesPageType {
   readonly key: string;
   readonly label: string;
   readonly about?: string;
+  /** E1 (ADR 0146): the owner's enrichment checklist, when it has one. */
+  readonly checklist?: string;
   readonly lives: boolean;
   readonly lifecycle: readonly string[];
   /** How many entities are of it. */
@@ -954,6 +966,7 @@ export function typesPage(
         key,
         label: def.label,
         ...(def.about ? { about: def.about } : {}),
+        ...(def.checklist ? { checklist: def.checklist } : {}),
         lives,
         lifecycle: def.lifecycle ?? [],
         entities: entities.get(key) ?? 0,
