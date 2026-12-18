@@ -167,6 +167,7 @@ export function DocumentView({
   showWritten = true,
   variant = 'document',
   startEditing = false,
+  placeholder,
 }: {
   uid: string;
   showWritten?: boolean;
@@ -177,6 +178,8 @@ export function DocumentView({
   variant?: 'document' | 'description';
   /** R2.2: opens straight in the editor (a description just made). */
   startEditing?: boolean;
+  /** R2.2: a description's words from the page, shown while its passages are read (no “Loading” at the page's top). */
+  placeholder?: string;
 }) {
   const isDescription = variant === 'description';
   // R1.1 (ADR 0151): through the reader's cache: a document already read shows at once, with no request.
@@ -302,7 +305,16 @@ export function DocumentView({
   }, [html, wholeOpen]);
 
   if (doc.error) return <ErrorNote error={doc.error} onRetry={doc.reload} />;
-  if (!doc.data) return <Loading what="Loading the document…" />;
+  if (!doc.data)
+    return isDescription ? (
+      placeholder ? (
+        <div className="wiki-prose wiki-description">
+          <p>{placeholder}</p>
+        </div>
+      ) : null
+    ) : (
+      <Loading what="Loading the document…" />
+    );
   const close = (saved: boolean) => {
     setEditing(null);
     setFrozen(null);
@@ -1177,7 +1189,13 @@ function DescriptionOf({ d }: { d: NonNullable<EntityPageData['descriptions']>[n
       data-testid="description"
     >
       {d.life && <p className="small-text muted entity-description-whose">This life: {d.name}</p>}
-      <DocumentView uid={document} showWritten={false} variant="description" startEditing={made !== null} />
+      <DocumentView
+        uid={document}
+        showWritten={false}
+        variant="description"
+        startEditing={made !== null}
+        placeholder={d.text}
+      />
     </section>
   );
 }

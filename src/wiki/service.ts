@@ -1516,7 +1516,7 @@ export class WikiService {
         // R2.2 (ADR 0152): its own documents count too (a life's description makes it no stub), and its person's.
         `SELECT 1 AS x FROM documents d JOIN blocks b ON b.document_id = d.id
           WHERE d.entity_id IN (?, COALESCE((SELECT person_id FROM entities WHERE id = ?), ?))
-            AND d.deleted = 0 AND b.deleted = 0 LIMIT 1`,
+            AND d.deleted = 0 AND b.deleted = 0 AND (d.kind <> 'description' OR b.text <> '') LIMIT 1`,
       )
       .get(entityId, entityId, entityId);
   }

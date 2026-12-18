@@ -5,14 +5,24 @@
  * - an entity page's data (header, identity facts as of the date, lives, portrait, tabs, sidebar): under 100 ms;
  * - a document's HTML from the cache (references filled in as they stand): under 20 ms;
  * - a cold render of the largest document (Arkona's is about 150,000 characters): under 500 ms;
- * - the reader's search (names with "formerly", passages, facts): still under 100 ms.
+ * - the reader's search (names with "formerly", passages, facts): still under 100 ms;
+ * - R2.2 (ADR 0152): within the page's budget, the generated tabs' counts (under 10 ms alone), and a link's preview
+ *   card (under 30 ms).
  *
  * The world's very largest document (the generated chronology, several times Arkona's largest) is rendered cold too,
  * and reported without a budget.
  */
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
-import { entityPage, readDate, search, type ReaderDate } from '../../../src/wiki/reader.js';
+import {
+  entityPage,
+  generatedTabs,
+  linkPreview,
+  readDate,
+  resolve,
+  search,
+  type ReaderDate,
+} from '../../../src/wiki/reader.js';
 import { clearRenderCache, renderDocument } from '../../../src/wiki/render.js';
 import { WikiService } from '../../../src/wiki/service.js';
 import { MULTIPLIER, record, sample, stats, summarise } from './results.js';
@@ -73,6 +83,26 @@ describe('the reading view', () => {
       expect(p.name.name.length).toBeGreaterThan(0);
     });
     budget('Reader: an entity page’s data', xs, 100);
+  });
+
+  // R2.2 (ADR 0152, part 7): the page's data now works out which generated tabs hold something; those looks are
+  // inside the page's budget above, and measured alone here (a small share of it).
+  it('the generated tabs’ counts, within the page’s budget: under 10 ms', () => {
+    const people = [...S.characters, ...S.places];
+    const xs = sample(300, () => {
+      const e = w.store.entity(resolve(w, WIKI, pick(people)).uid);
+      const tabs = generatedTabs(w, w.wiki(WIKI).id, e, false);
+      expect(Array.isArray(tabs)).toBe(true);
+    });
+    budget('Reader: the generated tabs’ counts', xs, 10);
+  });
+
+  it('a link’s preview card: under 30 ms', () => {
+    const people = [...S.characters, ...S.places];
+    const xs = sample(300, () => {
+      expect(linkPreview(w, WIKI, pick(people), date).name.length).toBeGreaterThan(0);
+    });
+    budget('Reader: a link’s preview', xs, 30);
   });
 
   it('a document’s HTML from the cache: under 20 ms', () => {

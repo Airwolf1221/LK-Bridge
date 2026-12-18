@@ -1426,8 +1426,10 @@ export function browse(svc: WikiService, slug: string, date: ReaderDate, f: Brow
     where.push('e.uid IN (SELECT value FROM json_each(@uids))');
     params.uids = JSON.stringify(f.uids);
   }
+  // R2.2 (ADR 0152): an empty description (made, not yet written) leaves it a stub.
   const stubSql = `NOT EXISTS (SELECT 1 FROM documents d JOIN blocks b ON b.document_id = d.id
-                     WHERE d.entity_id = e.id AND d.deleted = 0 AND b.deleted = 0)`;
+                     WHERE d.entity_id = e.id AND d.deleted = 0 AND b.deleted = 0
+                       AND (d.kind <> 'description' OR b.text <> ''))`;
   if (f.hideStubs) where.push(`NOT ${stubSql}`);
   const sql = `FROM entities e WHERE ${where.join(' AND ')}`;
   const total = svc.db.prepare(`SELECT COUNT(*) AS n ${sql}`).get(params) as { n: number };
