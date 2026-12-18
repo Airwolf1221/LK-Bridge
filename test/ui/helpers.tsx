@@ -8,6 +8,7 @@ import { render, screen, within, type RenderResult } from '@testing-library/reac
 import { afterEach, beforeEach, expect, vi } from 'vitest';
 import { apiConfig } from '../../ui/src/api';
 import { App } from '../../ui/src/app';
+import { dropReaderCache } from '../../ui/src/reader/cache';
 import type { SourceFactory, SourceLike } from '../../ui/src/stream';
 import type { SessionInfo } from '../../ui/src/types';
 
@@ -154,6 +155,14 @@ export async function navLink(
 
 export function renderApp(path: string, session: SessionInfo = SESSION): RenderResult {
   FakeSource.all = [];
+  // R1.1 (ADR 0151): each render starts with an empty reader cache and no remembered reader choices.
+  dropReaderCache();
+  try {
+    for (const k of Object.keys(window.localStorage))
+      if (k.startsWith('lkb.reader.')) window.localStorage.removeItem(k);
+  } catch {
+    // No storage: nothing remembered.
+  }
   window.history.replaceState({}, '', path);
   apiConfig.csrfToken = session.csrfToken;
   apiConfig.base = '';

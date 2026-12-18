@@ -269,7 +269,10 @@ routing documents' unreached mentions listed, revertible exactly. **W4f**
 primary: the sidebar's top with live counts, the Overview's Wiki card, the shadow sync's Wiki page and the trial wiki
 retired (shadow refused once primary), the reader's tab titles; pronouns, a dated fact of each life; types changed
 through revisions (the reader's Types page, `wiki_type` on the owner's ask); feedback resolved and edited only on the
-owner's instruction, with Undo; names in order without dates (FB-028).
+owner's instruction, with Undo; names in order without dates (FB-028). **R1.1**
+([ADR 0151](adr/0151-r1-a-reader-thats-easier-to-use.md)), the owner's decisions of 18 December 2026: documents and
+lives switch in place (a cache in the reader, prefetch, no jump to the top), one page per person with a life switcher
+(`?life=`), a table of contents beside each document, and a quieter, folding sidebar.
 
 ### W5: maps, timelines and the gallery
 
@@ -386,6 +389,7 @@ the world has a history at three times Arkona's too: 50,000 revisions and 1,200 
 | W5b: a ten-lane timeline                                         | under 300 ms |
 | W5b: the whole wiki's lane at overview                           | under 500 ms |
 | W5b: a frame of pan or zoom, the whole wiki's lane (browser)     | under 16 ms  |
+| R1.1: a cached document switch, about 150,000 chars (browser)    | under 100 ms |
 | W5b.2: the likely-duplicate check for one changed event          | under 25 ms  |
 | W5b.2: the once-only pass over every stored event                | under 5 s    |
 | W5b.3: the duplicate check for one event, through its occasion   | under 25 ms  |

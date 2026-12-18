@@ -18,6 +18,7 @@ import { Loading } from '../components';
 import { Link, useRoute } from '../router';
 import { useProject, useProjectApi } from '../project';
 import { ReaderInfo, useGo, useReadApi, useReaderParams, WLink, type InfoData } from '../reader/common';
+import { useReaderCacheEvents } from '../reader/cache';
 import { EntityView, WikiDocumentView } from '../reader/entity';
 import { CollectionsView, CollectionView } from '../reader/collections';
 import { StoryView } from '../reader/story';
@@ -204,6 +205,8 @@ function Body() {
 export function ReaderPage() {
   const { ready } = useProject();
   const info = useReadApi<InfoData>('info');
+  // R1.1 (ADR 0151): what the reader kept is dropped whenever a revision is applied or reverted.
+  useReaderCacheEvents();
   const { path } = useRoute();
   // W4f: each view names the tab (useTabTitle); until the wiki's info arrives it is "The wiki", and leaving the reader
   // puts the dashboard's own title back.
@@ -216,6 +219,26 @@ export function ReaderPage() {
       document.title = was;
     };
   }, []);
+  // R1.1 (ADR 0151): pages with a contents column (an entity, a wiki-level document, a story) use the full width.
+  const first = path.replace(/^\/w\/?/, '').split('/')[0] ?? '';
+  const wide =
+    first !== '' &&
+    ![
+      'search',
+      'browse',
+      'geography',
+      'documents',
+      'chronology',
+      'collections',
+      'collection',
+      'timelines',
+      'timeline',
+      'gallery',
+      'types',
+      'maps',
+      'map',
+      'new',
+    ].includes(first);
   // The date in the address was refused (a link typed by hand): say so, and read as of the present instead.
   const badDate = info.error?.code === 'WIKI_DATE';
   // W4c.4: the header's height, for what sticks under it (the editor's toolbar); it wraps on a phone.
@@ -283,7 +306,7 @@ export function ReaderPage() {
           </nav>
         </div>
       </header>
-      <main id="reader-content" className="reader-main">
+      <main id="reader-content" className={`reader-main${wide ? ' reader-main-wide' : ''}`}>
         {badDate ? (
           <p className="note note-bad" role="alert">
             {info.error?.message} <Link to={path}>Read as of the present</Link>

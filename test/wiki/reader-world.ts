@@ -431,6 +431,61 @@ export function addLongDocument(svc: WikiService, slug: string, x: ReaderWorld):
 }
 
 /**
+ * R1.1 (ADR 0151): a document the size of Arkona's largest (about 150,000 characters of text), for the reader's cached
+ * switch budget and its contents: “The annals of Arka”, parts (h2), each with three chapters (h3) and, in its first
+ * chapter, a note (h4: the contents' third level), every passage about 650 characters. Each part's heading is “Part n:
+ * …”.
+ */
+export function addLargeDocument(
+  svc: WikiService,
+  slug: string,
+  x: ReaderWorld,
+  chars = 150_000,
+): LongDocument & { chars: number } {
+  const author = { author: 'importer' };
+  const name = 'The annals of Arka';
+  const document = svc.edit(slug, author, [
+    { op: 'create_document', ref: '$doc', entity: x.arka, name, scope: ['Arka year by year'] },
+  ]).refs.$doc!;
+  const passage = (part: number, chapter: number, k: number) =>
+    `Part ${part}, chapter ${chapter}, passage ${k}. The annalists of Arka set down each year in the same order: the ` +
+    'flood and the harvest first, then the deaths of those who held office, then the embassies that came up the ' +
+    'river and what they asked for, and last the portents, which they recorded without comment. Where two annals ' +
+    'disagree, the later copyist wrote both readings in the margin and chose neither, so that a reader of the ' +
+    'whole has to weigh them as the copyist would not. This passage is one such year, told at the length the ' +
+    'annalists thought it deserved, with the names of the towns as they were then.';
+  const ops: unknown[] = [];
+  let prev: string | null = null;
+  let n = 0;
+  let total = 0;
+  const add = (content: BlockContent, text: string) => {
+    const ref = `$b${n++}`;
+    ops.push({ op: 'insert_block', ref, document, ...(prev ? { after: prev } : {}), content });
+    prev = ref;
+    total += text.length;
+  };
+  for (let part = 1; total < chars; part++) {
+    const h = `Part ${part}: the years of the ${['river', 'desert', 'court', 'harbour'][part % 4]!}`;
+    add({ type: 'heading', level: 2, content: [t(h)] }, h);
+    for (let chapter = 1; chapter <= 3 && total < chars; chapter++) {
+      const c = `Chapter ${part}.${chapter}`;
+      add({ type: 'heading', level: 3, content: [t(c)] }, c);
+      for (let k = 1; k <= 6 && total < chars; k++) {
+        if (chapter === 1 && k === 4) {
+          const note = `A note on part ${part}`;
+          add({ type: 'heading', level: 4, content: [t(note)] }, note);
+        }
+        const text = passage(part, chapter, k);
+        add(p(t(text)), text);
+      }
+    }
+  }
+  const refs = svc.edit(slug, author, ops).refs;
+  const blocks = Array.from({ length: n }, (_, i) => refs[`$b${i}`]!);
+  return { document, name, blocks, last: blocks[blocks.length - 1]!, chars: total };
+}
+
+/**
  * W4g.2 (ADR 0138): Yue Bailu (e_w3zwka8sn643g8s6 on Arkona) as the live wiki holds her, added to a reader world: a
  * person with two lives, Tamamo-no-Mae and Yue Bailu, whose names are held several times over (by the person, by each
  * life, in two cases), so the reader's “Also, at this date” once listed each copy. Returns the person's uid.

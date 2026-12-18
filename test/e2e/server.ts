@@ -18,6 +18,7 @@ import { systemClock } from '../../src/lk/index.js';
 import { createBridge } from '../../src/server.js';
 import { WikiService } from '../../src/wiki/service.js';
 import {
+  addLargeDocument,
   addLongDocument,
   addManyDocuments,
   buildReaderWorld,
@@ -69,6 +70,8 @@ const wikiPaths = {
     addManyDocuments(w, slug, world);
     // W4c.4: the world's largest document, for the editor's panels deep in a long page.
     addLongDocument(w, slug, world);
+    // R1.1 (ADR 0151): a document the size of Arkona's largest, for the cached switch's budget and the contents.
+    addLargeDocument(w, slug, world);
     // W5c.1 (ADR 0142): a map of Arka with four political moments, for test/e2e/maps.spec.ts (tiles cut at start).
     await addE2eMap(w, slug, wikiPaths.images);
     w.db
