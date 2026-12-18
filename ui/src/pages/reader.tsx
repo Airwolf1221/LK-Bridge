@@ -19,6 +19,7 @@ import { Link, useRoute } from '../router';
 import { useProject, useProjectApi } from '../project';
 import { ReaderInfo, useGo, useReadApi, useReaderParams, WLink, type InfoData } from '../reader/common';
 import { useReaderCacheEvents } from '../reader/cache';
+import { LinkPreviews } from '../reader/preview';
 import { EntityView, WikiDocumentView } from '../reader/entity';
 import { CollectionsView, CollectionView } from '../reader/collections';
 import { StoryView } from '../reader/story';
@@ -244,6 +245,7 @@ export function ReaderPage() {
   // W4c.4: the header's height, for what sticks under it (the editor's toolbar); it wraps on a phone.
   const header = useRef<HTMLElement>(null);
   const page = useRef<HTMLDivElement>(null);
+  const main = useRef<HTMLElement>(null);
   useEffect(() => {
     const h = header.current;
     if (!h || typeof ResizeObserver !== 'function') return;
@@ -306,7 +308,7 @@ export function ReaderPage() {
           </nav>
         </div>
       </header>
-      <main id="reader-content" className={`reader-main${wide ? ' reader-main-wide' : ''}`}>
+      <main ref={main} id="reader-content" className={`reader-main${wide ? ' reader-main-wide' : ''}`}>
         {badDate ? (
           <p className="note note-bad" role="alert">
             {info.error?.message} <Link to={path}>Read as of the present</Link>
@@ -323,6 +325,8 @@ export function ReaderPage() {
           </ReaderInfo.Provider>
         )}
       </main>
+      {/* R2.2 (ADR 0152): a link's preview card, on a desktop's hover. */}
+      {info.data && <LinkPreviews root={main} />}
     </div>
   );
 }

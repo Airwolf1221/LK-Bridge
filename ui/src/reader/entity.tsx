@@ -64,8 +64,10 @@ import {
   droppedOnto,
   OwnerMenu,
   RenameDocument,
+  said,
   SortAZ,
   useOrderDocuments,
+  useOwnerApi,
   type OwnedDocument,
 } from './owner';
 import { draftsOf } from '../editor/drafts';
@@ -90,6 +92,39 @@ const GalleryTab = lazy(() => import('./gallery').then((m) => ({ default: m.Gall
 /** W5b.1 (ADR 0140): the Timeline tab drawn, and “Add to timeline”, in the timelines' own chunk. */
 const EntityTimeline = lazy(() => import('./timeline').then((m) => ({ default: m.EntityTimeline })));
 const AddToTimeline = lazy(() => import('./timeline').then((m) => ({ default: m.AddToTimeline })));
+/** R2.2 (ADR 0152): the gallery's import, opened from Add with the entity named as what the art depicts. */
+const ImportDialog = lazy(() => import('./gallery').then((m) => ({ default: m.ImportDialog })));
+
+/** R2.2 (ADR 0152, part 7): “An image” in Add: the art import, depicting this entity (the Gallery tab need not show). */
+function AddImage({ entity, name }: { entity: string; name: string }) {
+  const { writable, refresh } = useEdit();
+  const [open, setOpen] = useState(false);
+  if (!writable) return null;
+  return (
+    <div className="add-fact">
+      <button
+        type="button"
+        className="link-button small-text"
+        onClick={() => setOpen(true)}
+        data-testid="add-image"
+      >
+        An image
+      </button>
+      {open && (
+        <Suspense fallback={null}>
+          <ImportDialog
+            depicting={{ uid: entity, name }}
+            onClose={() => {
+              setOpen(false);
+              // The page is read again (a Gallery tab may show now).
+              refresh?.();
+            }}
+          />
+        </Suspense>
+      )}
+    </div>
+  );
+}
 const ViewSwitch = lazy(() => import('./timeline').then((m) => ({ default: m.ViewSwitch })));
 const ImageTab = lazy(() => import('./gallery').then((m) => ({ default: m.ImageTab })));
 
@@ -127,7 +162,23 @@ interface TimelineSlot {
 }
 const TimelineBlock = lazy(() => import('./timeline').then((m) => ({ default: m.TimelineBlock })));
 
-export function DocumentView({ uid, showWritten = true }: { uid: string; showWritten?: boolean }) {
+export function DocumentView({
+  uid,
+  showWritten = true,
+  variant = 'document',
+  startEditing = false,
+}: {
+  uid: string;
+  showWritten?: boolean;
+  /**
+   * R2.2 (ADR 0152, part 6): `description`: an entity's description at the top of its page, edited in place like a
+   * section, with no hints around it; empty, the owner sees “Add a description” (which opens it in the editor).
+   */
+  variant?: 'document' | 'description';
+  /** R2.2: opens straight in the editor (a description just made). */
+  startEditing?: boolean;
+}) {
+  const isDescription = variant === 'description';
   // R1.1 (ADR 0151): through the reader's cache: a document already read shows at once, with no request.
   const doc = useCachedRead<{ uid: string; name: string; scope: string[]; html: string; blocks: number }>(
     `document?uid=${encodeURIComponent(uid)}`,
@@ -144,7 +195,9 @@ export function DocumentView({ uid, showWritten = true }: { uid: string; showWri
   const writable = info?.writable === true;
   // W4c.2: a new document opens straight in the editor (`edit=<its uid>` in the address).
   const [editing, setEditing] = useState<Editing | null>(() =>
-    writable && query.get('edit') === uid ? { mode: 'whole', block: null, x: -1, y: -1 } : null,
+    writable && (query.get('edit') === uid || startEditing)
+      ? { mode: 'whole', block: null, x: -1, y: -1 }
+      : null,
   );
   // While a section is edited the reading text around it stays exactly as it was drawn.
   const [frozen, setFrozen] = useState<string | null>(null);
@@ -298,9 +351,18 @@ export function DocumentView({ uid, showWritten = true }: { uid: string; showWri
     setFrozen(doc.data!.html);
     setEditing({ mode: 'section', clicked: block.id, x: e.clientX, y: e.clientY, top: top ?? null });
   };
+  // R2.2: an empty description is, to the owner, a way to add one; to readers, nothing.
+  if (isDescription && !doc.data.html.replace(/<[^>]*>/g, '').trim())
+    return writable ? (
+      <p className="add-description">
+        <button type="button" className="link-button" onClick={() => whole()} data-testid="add-description">
+          Add a description
+        </button>
+      </p>
+    ) : null;
   return (
     <>
-      {showWritten && asOf && (
+      {showWritten && asOf && !isDescription && (
         <p className="muted small-text written-note">
           Shown as written: a document is not changed by the date. Names, facts and the sidebar follow it.
         </p>
@@ -330,7 +392,7 @@ export function DocumentView({ uid, showWritten = true }: { uid: string; showWri
           </button>
         </p>
       ))}
-      {writable && (
+      {writable && !isDescription && (
         <p className="muted small-text edit-hint">
           {editing ? (
             'Editing a section: the rest of the document reads as it was.'
@@ -345,12 +407,12 @@ export function DocumentView({ uid, showWritten = true }: { uid: string; showWri
           )}
         </p>
       )}
-      {doc.data.blocks === 0 && <Empty>This document has no passages yet.</Empty>}
+      {doc.data.blocks === 0 && !isDescription && <Empty>This document has no passages yet.</Empty>}
       {/* The bridge renders this HTML from the wiki's schema: every text escaped, links only to safe addresses. */}
       <div
         ref={box}
-        className={`wiki-prose${writable ? ' wiki-prose-editable' : ''}${editing ? ' wiki-prose-around' : ''}`}
-        data-testid="wiki-document"
+        className={`wiki-prose${isDescription ? ' wiki-description' : ''}${writable ? ' wiki-prose-editable' : ''}${editing ? ' wiki-prose-around' : ''}`}
+        data-testid={isDescription ? 'description-text' : 'wiki-document'}
         onClick={onClick}
         dangerouslySetInnerHTML={{ __html: html ?? '' }}
       />
@@ -882,6 +944,11 @@ export function EntityView({ address, tab }: { address: string; tab: string | nu
         dropReaderCache();
         reload();
       },
+      // R2.2: read the page again, saying nothing (after an import from Add).
+      refresh: () => {
+        dropReaderCache();
+        reload();
+      },
     }),
     [info?.writable, reload],
   );
@@ -1042,6 +1109,79 @@ function LifeSwitcher({
   );
 }
 
+/**
+ * R2.2 (ADR 0152, part 6): the descriptions at the top of the page, where the stub notice was: the person's, with the
+ * open life's beneath it. Each is edited in place like a section; readers see only those with words, and the owner sees
+ * “Add a description” where there is none.
+ */
+function Descriptions({ page }: { page: EntityPageData }) {
+  const { writable } = useEdit();
+  const shown = (page.descriptions ?? []).filter((d) => d.text || writable);
+  if (!shown.length) return null;
+  return (
+    <div className="entity-descriptions" data-testid="descriptions">
+      {shown.map((d) => (
+        <DescriptionOf key={d.entity} d={d} />
+      ))}
+    </div>
+  );
+}
+
+function DescriptionOf({ d }: { d: NonNullable<EntityPageData['descriptions']>[number] }) {
+  const api = useOwnerApi();
+  const { writable } = useEdit();
+  const [made, setMade] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const document = d.document ?? made;
+  const label = d.life ? `Description of the life ${d.name}` : `Description of ${d.name}`;
+  if (!document) {
+    if (!writable) return null;
+    const make = async () => {
+      setBusy(true);
+      setProblem(null);
+      try {
+        // Made (or found) without reloading the page: it opens straight in the editor where it stands.
+        const r = await api.post<{ document: string }>('description', { entity: d.entity });
+        setMade(r.document);
+      } catch (e) {
+        setProblem(said(e));
+      } finally {
+        setBusy(false);
+      }
+    };
+    return (
+      <p className="add-description" data-testid="description-missing">
+        <button
+          type="button"
+          className="link-button"
+          onClick={() => void make()}
+          disabled={busy}
+          data-testid="add-description"
+        >
+          {d.life ? `Add a description of this life (${d.name})` : 'Add a description'}
+        </button>
+        {problem && (
+          <span className="date-problem" role="alert">
+            {' '}
+            {problem}
+          </span>
+        )}
+      </p>
+    );
+  }
+  return (
+    <section
+      className={`entity-description${d.life ? ' entity-description-life' : ''}`}
+      aria-label={label}
+      data-testid="description"
+    >
+      {d.life && <p className="small-text muted entity-description-whose">This life: {d.name}</p>}
+      <DocumentView uid={document} showWritten={false} variant="description" startEditing={made !== null} />
+    </section>
+  );
+}
+
 function EntityArticle({
   page,
   address,
@@ -1086,7 +1226,10 @@ function EntityArticle({
       : page.stub
         ? tabs.find((t) => t.key === 'mentions')
         : tabs[0]) ??
-    tabs[0]!;
+    tabs[0];
+  // R2.2 (ADR 0152, part 7): a page with one tab's worth shows it as a headed section; with none, only its header,
+  // description and sidebar.
+  const single = tabs.length === 1;
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const tabBar = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLElement>(null);
@@ -1186,7 +1329,7 @@ function EntityArticle({
     // Once for each page, life and date drawn.
   }, [drawn, stale, page.uid, lifeKey, pathOf]);
 
-  const contents = useContents(panel, current.key);
+  const contents = useContents(panel, current?.key ?? '');
   const active = useActiveSection(contents);
   const [sideOpen, setSideOpen] = useSidebarOpen();
 
@@ -1270,103 +1413,121 @@ function EntityArticle({
           </Suspense>
         )}
 
-        {page.stub && (
-          <p className="note" data-testid="stub-note">
-            {page.name.name} is a stub: no document of {page.pronouns?.possessive ?? 'its'} own yet. This page
-            is made from {page.pronouns?.possessive ?? 'its'} facts and the passages that mention{' '}
-            {page.pronouns?.object ?? 'it'}.
-          </p>
-        )}
+        {/* R2.2 (ADR 0152): the descriptions stand where the stub notice was (which is gone). */}
+        <Descriptions page={page} />
 
         {page.lives.length > 1 && <LifeSwitcher page={page} onSwitch={switchLife} />}
 
-        <div
-          ref={tabBar}
-          className="tabs tabs-wrap"
-          role="tablist"
-          aria-label={`${page.name.name}: documents and views`}
-        >
-          {tabs.map((t, i) => (
-            <Fragment key={t.key}>
-              {/* The generated tabs start a row of their own; each row wraps onto more lines, never sideways. */}
-              {i === page.documents.length && i > 0 && <span className="tabs-break" role="presentation" />}
-              {renaming === t.key && t.doc ? (
-                <RenameDocument
-                  doc={t.doc}
-                  onDone={() => {
-                    setRenaming(null);
-                    refs.current[i]?.focus();
-                  }}
-                />
-              ) : (
-                <button
-                  ref={(el) => {
-                    refs.current[i] = el;
-                  }}
-                  type="button"
-                  role="tab"
-                  id={`tab-${t.key}`}
-                  aria-selected={t === current}
-                  aria-controls="tab-panel"
-                  tabIndex={t === current ? 0 : -1}
-                  className={`tab ${t === current ? 'tab-current' : ''} ${t.routing ? 'tab-routing' : ''} ${t.life ? 'tab-life' : ''}${dragged === t.key ? ' tab-dragged' : ''}`}
-                  onClick={() => select(t)}
-                  onKeyDown={(e) => onKey(e, i)}
-                  // R2.1 (ADR 0152, part 3): the owner drags a document's tab among its entity's documents.
-                  draggable={writable && t.doc ? true : undefined}
-                  onDragStart={
-                    writable && t.doc
-                      ? (e) => {
-                          e.dataTransfer.effectAllowed = 'move';
-                          e.dataTransfer.setData('text/plain', t.doc!.name);
-                          setDragged(t.key);
-                        }
-                      : undefined
-                  }
-                  onDragEnd={writable && t.doc ? () => setDragged(null) : undefined}
-                  onDragOver={
-                    writable && t.doc
-                      ? (e) => {
-                          const from = tabs.find((x) => x.key === draggedRef.current)?.doc;
-                          if (from && from.entity === t.doc!.entity && from.uid !== t.key) e.preventDefault();
-                        }
-                      : undefined
-                  }
-                  onDrop={
-                    writable && t.doc
-                      ? (e) => {
-                          e.preventDefault();
-                          const from = tabs.find((x) => x.key === draggedRef.current)?.doc;
-                          setDragged(null);
-                          if (!from || from.entity !== t.doc!.entity) return;
-                          const next = droppedOnto(groupOf(from.entity), from.uid, t.key);
-                          if (next) void order.save(from.entity, next);
-                        }
-                      : undefined
-                  }
-                  data-testid={t.doc ? 'document-tab' : undefined}
-                >
-                  {t.label}
-                </button>
-              )}
-              {t === current && t.doc && renaming !== t.key && (
-                <DocumentTabMenu
-                  doc={t.doc}
-                  group={groupOf(t.doc.entity)}
-                  onRename={() => setRenaming(t.key)}
-                  onDelete={() => setDeleting(t.doc!)}
-                  onMove={(next) => {
-                    void order.save(t.doc!.entity, next).then(() => refs.current[i]?.focus());
-                  }}
-                />
-              )}
-            </Fragment>
-          ))}
-          <AddDocument
-            entity={page.uid}
-            onMade={(doc) => go(`/w/${encodeURIComponent(address)}/${doc}`, { ...carry, edit: doc })}
-          />
-        </div>
+        {/* R2.2 (ADR 0152, part 7): one tab's worth is a headed section, with no tab bar. */}
+        {single && current && (
+          <div className="single-section-head">
+            <h2 id={`tab-${current.key}`} data-testid="single-section">
+              {current.label}
+            </h2>
+            {current.doc && renaming !== current.key && (
+              <DocumentTabMenu
+                doc={current.doc}
+                group={groupOf(current.doc.entity)}
+                onRename={() => setRenaming(current.key)}
+                onDelete={() => setDeleting(current.doc!)}
+                onMove={() => undefined}
+              />
+            )}
+            {renaming === current.key && current.doc && (
+              <RenameDocument doc={current.doc} onDone={() => setRenaming(null)} />
+            )}
+          </div>
+        )}
+        {!single && current && (
+          <div
+            ref={tabBar}
+            className="tabs tabs-wrap"
+            role="tablist"
+            aria-label={`${page.name.name}: documents and views`}
+          >
+            {tabs.map((t, i) => (
+              <Fragment key={t.key}>
+                {/* The generated tabs start a row of their own; each row wraps onto more lines, never sideways. */}
+                {i === page.documents.length && i > 0 && <span className="tabs-break" role="presentation" />}
+                {renaming === t.key && t.doc ? (
+                  <RenameDocument
+                    doc={t.doc}
+                    onDone={() => {
+                      setRenaming(null);
+                      refs.current[i]?.focus();
+                    }}
+                  />
+                ) : (
+                  <button
+                    ref={(el) => {
+                      refs.current[i] = el;
+                    }}
+                    type="button"
+                    role="tab"
+                    id={`tab-${t.key}`}
+                    aria-selected={t === current}
+                    aria-controls="tab-panel"
+                    tabIndex={t === current ? 0 : -1}
+                    className={`tab ${t === current ? 'tab-current' : ''} ${t.routing ? 'tab-routing' : ''} ${t.life ? 'tab-life' : ''}${dragged === t.key ? ' tab-dragged' : ''}`}
+                    onClick={() => select(t)}
+                    onKeyDown={(e) => onKey(e, i)}
+                    // R2.1 (ADR 0152, part 3): the owner drags a document's tab among its entity's documents.
+                    draggable={writable && t.doc ? true : undefined}
+                    onDragStart={
+                      writable && t.doc
+                        ? (e) => {
+                            e.dataTransfer.effectAllowed = 'move';
+                            e.dataTransfer.setData('text/plain', t.doc!.name);
+                            setDragged(t.key);
+                          }
+                        : undefined
+                    }
+                    onDragEnd={writable && t.doc ? () => setDragged(null) : undefined}
+                    onDragOver={
+                      writable && t.doc
+                        ? (e) => {
+                            const from = tabs.find((x) => x.key === draggedRef.current)?.doc;
+                            if (from && from.entity === t.doc!.entity && from.uid !== t.key)
+                              e.preventDefault();
+                          }
+                        : undefined
+                    }
+                    onDrop={
+                      writable && t.doc
+                        ? (e) => {
+                            e.preventDefault();
+                            const from = tabs.find((x) => x.key === draggedRef.current)?.doc;
+                            setDragged(null);
+                            if (!from || from.entity !== t.doc!.entity) return;
+                            const next = droppedOnto(groupOf(from.entity), from.uid, t.key);
+                            if (next) void order.save(from.entity, next);
+                          }
+                        : undefined
+                    }
+                    data-testid={t.doc ? 'document-tab' : undefined}
+                  >
+                    {t.label}
+                  </button>
+                )}
+                {t === current && t.doc && renaming !== t.key && (
+                  <DocumentTabMenu
+                    doc={t.doc}
+                    group={groupOf(t.doc.entity)}
+                    onRename={() => setRenaming(t.key)}
+                    onDelete={() => setDeleting(t.doc!)}
+                    onMove={(next) => {
+                      void order.save(t.doc!.entity, next).then(() => refs.current[i]?.focus());
+                    }}
+                  />
+                )}
+              </Fragment>
+            ))}
+            <AddDocument
+              entity={page.uid}
+              onMade={(doc) => go(`/w/${encodeURIComponent(address)}/${doc}`, { ...carry, edit: doc })}
+            />
+          </div>
+        )}
         {writable && (manualGroups.length > 0 || order.problem) && (
           <p className="row small-text tab-order-line" data-testid="tab-order-line">
             {manualGroups.length > 0 && <span className="muted">Arranged by hand.</span>}
@@ -1392,63 +1553,77 @@ function EntityArticle({
             onDeleted={(entity) => go(`/w/${encodeURIComponent(entity)}`, carry)}
           />
         )}
-        {/* The active document's scope, in full, wrapping like body text (not inside its tab). */}
-        {current.scope && current.scope.length > 0 && (
-          <p className="tab-scope-line" data-testid="tab-scope">
-            {current.scope.join(' · ')}
-          </p>
-        )}
-        {current.routing && (
-          <p className="muted small-text" data-testid="routing-note">
-            Made from a LegendKeeper index page: routing for the old repository, not a source of facts. It
-            will be retired during enrichment.
-          </p>
-        )}
-        {page.documents.some((d) => d.uid === current.key) && (
-          <DocumentMenu
-            key={current.key}
-            document={current.key}
-            onRetired={(entity) => go(`/w/${encodeURIComponent(entity)}`)}
-          />
-        )}
-        <ContentsDrawer entries={contents} active={active} />
-        <section
-          ref={panel}
-          id="tab-panel"
-          role="tabpanel"
-          aria-labelledby={`tab-${current.key}`}
-          className="tab-panel"
-          tabIndex={0}
-        >
-          <SwitchingPanel
-            panelKey={current.key}
-            waits={WAITING_TABS.has(current.key) || page.documents.some((d) => d.uid === current.key)}
-            onShown={onShown}
-          >
-            {current.key === 'relationships' ? (
-              <RelationshipsTab uid={page.uid} />
-            ) : current.key === 'timeline' ? (
-              <TimelineTab uid={page.uid} name={page.name.name} address={page.address} />
-            ) : current.key === 'questions' ? (
-              <QuestionsTab uid={page.uid} />
-            ) : current.key === 'mentions' ? (
-              <MentionsTab uid={page.uid} />
-            ) : current.key === 'gallery' ? (
-              <Suspense fallback={<Loading />}>
-                <GalleryTab uid={page.uid} />
-              </Suspense>
-            ) : current.key === 'image' ? (
-              <Suspense fallback={<Loading />}>
-                <ImageTab uid={page.uid} />
-              </Suspense>
-            ) : (
-              <DocumentView uid={current.key} />
+        {current && (
+          <>
+            {/* The active document's scope, in full, wrapping like body text (not inside its tab). */}
+            {current.scope && current.scope.length > 0 && (
+              <p className="tab-scope-line" data-testid="tab-scope">
+                {current.scope.join(' · ')}
+              </p>
             )}
-          </SwitchingPanel>
-        </section>
+            {current.routing && (
+              <p className="muted small-text" data-testid="routing-note">
+                Made from a LegendKeeper index page: routing for the old repository, not a source of facts. It
+                will be retired during enrichment.
+              </p>
+            )}
+            {page.documents.some((d) => d.uid === current.key) && (
+              <DocumentMenu
+                key={current.key}
+                document={current.key}
+                onRetired={(entity) => go(`/w/${encodeURIComponent(entity)}`)}
+              />
+            )}
+            <ContentsDrawer entries={contents} active={active} />
+            <section
+              ref={panel}
+              id="tab-panel"
+              role={single ? 'region' : 'tabpanel'}
+              aria-labelledby={`tab-${current.key}`}
+              className="tab-panel"
+              tabIndex={0}
+            >
+              <SwitchingPanel
+                panelKey={current.key}
+                waits={WAITING_TABS.has(current.key) || page.documents.some((d) => d.uid === current.key)}
+                onShown={onShown}
+              >
+                {current.key === 'relationships' ? (
+                  <RelationshipsTab uid={page.uid} />
+                ) : current.key === 'timeline' ? (
+                  <TimelineTab uid={page.uid} name={page.name.name} address={page.address} />
+                ) : current.key === 'questions' ? (
+                  <QuestionsTab uid={page.uid} />
+                ) : current.key === 'mentions' ? (
+                  <MentionsTab uid={page.uid} />
+                ) : current.key === 'gallery' ? (
+                  <Suspense fallback={<Loading />}>
+                    <GalleryTab uid={page.uid} />
+                  </Suspense>
+                ) : current.key === 'image' ? (
+                  <Suspense fallback={<Loading />}>
+                    <ImageTab uid={page.uid} />
+                  </Suspense>
+                ) : (
+                  <DocumentView uid={current.key} />
+                )}
+              </SwitchingPanel>
+            </section>
+          </>
+        )}
       </article>
 
-      <Sidebar page={page} open={sideOpen} setOpen={setSideOpen} />
+      <Sidebar
+        page={page}
+        open={sideOpen}
+        setOpen={setSideOpen}
+        // R2.2 (ADR 0152, part 7): with no tab bar, “+ New document” is “A document” in Add.
+        newDocument={
+          single || !current
+            ? (doc) => go(`/w/${encodeURIComponent(address)}/${doc}`, { ...carry, edit: doc })
+            : null
+        }
+      />
     </div>
   );
 }
@@ -1472,10 +1647,13 @@ function Sidebar({
   page,
   open,
   setOpen,
+  newDocument,
 }: {
   page: EntityPageData;
   open: boolean;
   setOpen: (v: boolean) => void;
+  /** R2.2: Add offers “A document” (the page has no tab bar), opening the new one with this. */
+  newDocument: ((doc: string) => void) | null;
 }) {
   const info = useReaderInfo();
   const name = page.name.name;
@@ -1630,6 +1808,9 @@ function Sidebar({
           <Suspense fallback={null}>
             <AddToTimeline entity={page.uid} name={name} />
           </Suspense>
+          {/* R2.2 (ADR 0152, part 7): what a hidden tab would have offered stays here. */}
+          <AddImage entity={page.uid} name={name} />
+          {newDocument && <AddDocument entity={page.uid} onMade={newDocument} inAdd />}
         </div>
       ),
     });

@@ -32,6 +32,7 @@ import { useProject, useProjectApi, useScopedApi } from '../project';
 import { useRoute } from '../router';
 import { useReaderInfo, useReaderParams, useTabTitle, WLink } from './common';
 import { EntityPicker } from './facts';
+import { useHeldFocus } from './owner';
 
 // ------------------------------------------------------------------------------------------- shapes
 
@@ -1207,7 +1208,7 @@ const KEYS: Record<string, Authority> = {
   '5': 'retired',
 };
 
-interface Picked {
+export interface Picked {
   uid: string;
   name: string;
 }
@@ -1300,10 +1301,16 @@ function BulkBar({ selected, onDone }: { selected: string[]; onDone: () => void 
   );
 }
 
-function ImportDialog({ onClose }: { onClose: () => void }) {
+/**
+ * The art import. R2.2 (ADR 0152): an entity page's Add opens it with the entity already named as what it depicts
+ * (`depicting`); it holds focus while open and gives it back when it closes.
+ */
+export function ImportDialog({ onClose, depicting }: { onClose: () => void; depicting?: Picked }) {
   const api = useGalleryApi();
   const [files, setFiles] = useState<File[]>([]);
-  const [depicts, setDepicts] = useState<Picked[]>([]);
+  const [depicts, setDepicts] = useState<Picked[]>(depicting ? [depicting] : []);
+  const box = useRef<HTMLDivElement>(null);
+  const onKey = useHeldFocus(box, onClose);
   const [outfit, setOutfit] = useState<Picked | null>(null);
   const [period, setPeriod] = useState('');
   const [authority, setAuthority] = useState<Authority>('unreviewed');
@@ -1371,10 +1378,13 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
   const s = status.data;
   return (
     <div
+      ref={box}
       className="lightbox"
       role="dialog"
       aria-modal="true"
       aria-label="Import art"
+      tabIndex={-1}
+      onKeyDown={onKey}
       data-testid="import-dialog"
     >
       <div className="import-dialog card">

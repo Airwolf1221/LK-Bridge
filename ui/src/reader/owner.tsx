@@ -22,6 +22,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
   type ReactNode,
+  type RefObject,
 } from 'react';
 import { useProjectApi } from '../project';
 import { useEdit, type Saved } from './editable';
@@ -176,36 +177,7 @@ export function Dialog({
   wide?: boolean;
 }) {
   const box = useRef<HTMLDivElement>(null);
-  const back = useRef<Element | null>(null);
-  useEffect(() => {
-    back.current = document.activeElement;
-    const first = box.current?.querySelector<HTMLElement>(FOCUSABLE);
-    (first ?? box.current)?.focus();
-    return () => {
-      const b = back.current as HTMLElement | null;
-      if (b && b.isConnected) b.focus();
-    };
-  }, []);
-  const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      onClose();
-      return;
-    }
-    if (e.key !== 'Tab') return;
-    const all = [...(box.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])];
-    if (!all.length) return;
-    const first = all[0]!;
-    const last = all[all.length - 1]!;
-    if (e.shiftKey && document.activeElement === first) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault();
-      first.focus();
-    }
-  };
+  const onKey = useHeldFocus(box, onClose);
   return (
     <div
       className="owner-dialog-scrim"
@@ -227,6 +199,43 @@ export function Dialog({
       </div>
     </div>
   );
+}
+
+/**
+ * A dialog's focus: it moves into the box when it opens and goes back where it was when it closes; Tab stays inside;
+ * Escape closes. Returns the box's keydown handler. R2.2: the gallery's import dialog holds focus with it too.
+ */
+export function useHeldFocus(box: RefObject<HTMLElement | null>, onClose: () => void) {
+  const back = useRef<Element | null>(null);
+  useEffect(() => {
+    back.current = document.activeElement;
+    const first = box.current?.querySelector<HTMLElement>(FOCUSABLE);
+    (first ?? box.current)?.focus();
+    return () => {
+      const b = back.current as HTMLElement | null;
+      if (b && b.isConnected) b.focus();
+    };
+  }, []);
+  return (e: KeyboardEvent<HTMLElement>) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
+      return;
+    }
+    if (e.key !== 'Tab') return;
+    const all = [...(box.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])];
+    if (!all.length) return;
+    const first = all[0]!;
+    const last = all[all.length - 1]!;
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
 }
 
 // --------------------------------------------------------------------------------------------- documents

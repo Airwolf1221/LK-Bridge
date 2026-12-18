@@ -192,10 +192,12 @@ describe('the reader', () => {
     await waitFor(() => expect(second).toHaveAttribute('aria-selected', 'true'));
     expect(second).toHaveFocus();
     expect(window.location.pathname).toBe('/ui/w/Mehrana%20al-Khalid/personality');
+    // R2.2 (ADR 0152, part 7): a generated tab shows only when it holds something (no passage elsewhere names her).
+    expect(screen.queryByRole('tab', { name: /Mentioned in/ })).toBeNull();
     await user.keyboard('{End}');
-    const last = screen.getByRole('tab', { name: /Mentioned in/ });
+    const last = screen.getByRole('tab', { name: /Unresolved/ });
     await waitFor(() => expect(last).toHaveAttribute('aria-selected', 'true'));
-    expect(await screen.findByText('No passage elsewhere mentions it yet.')).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/ui/w/Mehrana%20al-Khalid/questions');
   });
 
   it('W4c.6: the Unresolved tab shows what is not established, and apart from it the questions for the owner', async () => {

@@ -7,7 +7,7 @@ import { lazy, Suspense, useState, type FormEvent } from 'react';
 import { Badge, Empty, ErrorNote, Loading } from '../components';
 import { useRoute } from '../router';
 import { SaveAsCollection } from './collections';
-import { TYPE_NAMES, WLink, useGo, useReadApi, useReaderInfo, useTabTitle } from './common';
+import { DescriptionLine, TYPE_NAMES, WLink, useGo, useReadApi, useReaderInfo, useTabTitle } from './common';
 
 /** W5b.1 (ADR 0140): Chronology drawn, in the timelines' own chunk. */
 const ChronologyTimeline = lazy(() => import('./timeline').then((m) => ({ default: m.ChronologyTimeline })));
@@ -27,6 +27,8 @@ interface SearchData {
     since?: string;
     how: string;
     stub: boolean;
+    /** R2.2 (ADR 0152): its description, short. */
+    description?: string;
   }[];
   passages: {
     block: string;
@@ -153,6 +155,7 @@ export function SearchView() {
                       <span className="muted small-text"> · also known as “{n.matched}”</span>
                     )}
                     {n.stub && <span className="muted small-text"> · stub</span>}
+                    {n.description && <DescriptionLine text={n.description} />}
                   </li>
                 ))}
               </ul>
@@ -203,7 +206,7 @@ interface BrowseData {
   types: TypeCount[];
   total: number;
   offset: number;
-  entities: { uid: string; name: string; type: string; href: string; stub: boolean }[];
+  entities: { uid: string; name: string; type: string; href: string; stub: boolean; description?: string }[];
   facets: {
     species: { value: string; n: number }[];
     culture: { value: string; n: number }[];
@@ -342,6 +345,7 @@ export function BrowseView() {
               <WLink href={e.href}>{e.name}</WLink>
               {!f.type && <span className="muted small-text"> · {e.type}</span>}
               {e.stub && <span className="muted small-text"> · stub</span>}
+              {e.description && <DescriptionLine text={e.description} />}
             </li>
           ))}
         </ul>
