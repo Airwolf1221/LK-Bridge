@@ -71,7 +71,9 @@ export function operationWords(op: Op, say: OpNamer): string {
     case 'delete_entity':
       return op.redirect
         ? `deletes ${say.entity(op.entity)}; what refers to it, its uid and addresses will lead to ${say.entity(op.redirect)}`
-        : `deletes ${say.entity(op.entity)} (it has no documents and nothing refers to it)`;
+        : op.plain
+          ? `deletes ${say.entity(op.entity)}; what referred to it keeps its words, unlinked (facts naming it withdrawn, links and entries removed)`
+          : `deletes ${say.entity(op.entity)} (it has no documents and nothing refers to it)`;
     case 'set_fact':
       return op.fact
         ? `changes ${say.fact(op.fact)}${op.value ? ` to ${valueWords(op.value, say)}` : ''}${op.property ? ` (now ${op.property})` : ''}`

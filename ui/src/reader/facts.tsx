@@ -1935,9 +1935,11 @@ export function RetireForm({
           <h3 id="delete-document-title">Delete “{asDelete.name}”?</h3>
           <p className="small-text" data-testid="delete-document-size">
             {asDelete.chars.toLocaleString('en-GB')} character{asDelete.chars === 1 ? '' : 's'} of text
-            {preview ? ` in ${preview.document.blocks} passage${preview.document.blocks === 1 ? '' : 's'}` : ''}.
-            It leaves {preview?.document.entity.name ?? 'the page'}’s tabs, search and the reader; Revert on Wiki
-            review brings it back.
+            {preview
+              ? ` in ${preview.document.blocks} passage${preview.document.blocks === 1 ? '' : 's'}`
+              : ''}
+            . It leaves {preview?.document.entity.name ?? 'the page'}’s tabs, search and the reader; Revert on
+            Wiki review brings it back.
           </p>
         </>
       ) : (
@@ -1950,7 +1952,8 @@ export function RetireForm({
           <ul className="plain-list small-text">
             {preview.passageLinks.map((l) => (
               <li key={l.document.uid}>
-                “{l.document.name}”{l.entity ? ` of ${l.entity.name}` : ''}: {l.links} link{l.links === 1 ? '' : 's'}
+                “{l.document.name}”{l.entity ? ` of ${l.entity.name}` : ''}: {l.links} link
+                {l.links === 1 ? '' : 's'}
               </li>
             ))}
           </ul>

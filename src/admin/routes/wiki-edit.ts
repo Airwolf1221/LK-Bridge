@@ -59,6 +59,10 @@
  * - `POST edit/document/rename` `{document, version, name}`: renamed (another document's name refused, saying so).
  * - `POST edit/documents/order` `{entity, documents: [{uid, version}]} | {entity, automatic: true}`: arranged (manual
  *   order), or Sort A–Z (automatic). `edit/retire` also takes `version`.
+ * - `GET edit/entity/delete?entity=&to=`: what deleting an entity takes with it and what refers to it, grouped, with
+ *   what each choice would do in words; changes nothing.
+ * - `POST edit/entity/delete` `{entity, version, references?: send|plain, to?}`: one revision deleting it with its
+ *   documents, lives and (a map's) features; what refers to it sent to `to`, or left as plain words.
  *
  * W5c.1 (ADR 0142): a map's scale.
  *
@@ -139,6 +143,9 @@ import {
   makeTimelineSchema,
 } from '../../wiki/timelines.js';
 import {
+  deleteEntityOwner,
+  deleteEntitySchema,
+  entityDeletePreview,
   orderDocuments,
   orderDocumentsSchema,
   passageLinksTo,
@@ -450,6 +457,21 @@ export const registerWikiEdit: Register = (api, ctx) => {
     writable();
     const b = body(orderDocumentsSchema, req.body, 'The order');
     return run(() => orderDocuments(t.svc, t.slug, b));
+  });
+
+  api.get('/wiki/edit/entity/delete', (req) => {
+    const q = (req.query ?? {}) as Q & { entity?: string; to?: string };
+    const t = target(q);
+    const ref = q.entity?.trim();
+    if (!ref) throw new AdminHttpError(400, 'INVALID', 'Name the entity.');
+    return run(() => entityDeletePreview(t.svc, t.slug, ref.slice(0, 300), q.to?.trim() || undefined));
+  });
+
+  api.post('/wiki/edit/entity/delete', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable();
+    const b = body(deleteEntitySchema, req.body, 'The deletion');
+    return run(() => deleteEntityOwner(t.svc, t.slug, b));
   });
 
   api.post('/wiki/edit/collection', (req) => {

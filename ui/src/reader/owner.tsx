@@ -250,7 +250,11 @@ export function movedBy(group: readonly OwnedDocument[], uid: string, by: -1 | 1
 }
 
 /** The order of `group` with `uid` dropped onto `onto` (before it when moving left, after it when moving right). */
-export function droppedOnto(group: readonly OwnedDocument[], uid: string, onto: string): OwnedDocument[] | null {
+export function droppedOnto(
+  group: readonly OwnedDocument[],
+  uid: string,
+  onto: string,
+): OwnedDocument[] | null {
   const from = group.findIndex((d) => d.uid === uid);
   const to = group.findIndex((d) => d.uid === onto);
   if (from < 0 || to < 0 || from === to) return null;
@@ -309,7 +313,12 @@ export function DocumentTabMenu({
       items={[
         { label: 'Rename', onChoose: onRename, testid: 'document-rename' },
         { label: 'Delete…', onChoose: onDelete, danger: true, testid: 'document-delete' },
-        { label: 'Move left', onChoose: () => left && onMove(left), disabled: !left, testid: 'document-move-left' },
+        {
+          label: 'Move left',
+          onChoose: () => left && onMove(left),
+          disabled: !left,
+          testid: 'document-move-left',
+        },
         {
           label: 'Move right',
           onChoose: () => right && onMove(right),
@@ -431,7 +440,15 @@ export function DeleteDocumentDialog({
 }
 
 /** Sort A–Z: shown only while the entity's order is manual. */
-export function SortAZ({ entity, label, onSort }: { entity: string; label?: string; onSort: (entity: string) => void }) {
+export function SortAZ({
+  entity,
+  label,
+  onSort,
+}: {
+  entity: string;
+  label?: string;
+  onSort: (entity: string) => void;
+}) {
   const { writable } = useEdit();
   if (!writable) return null;
   return (

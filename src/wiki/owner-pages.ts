@@ -11,6 +11,7 @@
  */
 import * as z from 'zod';
 import { normName } from './checks/names.js';
+import { mapRuns, type BlockContent } from './content.js';
 import { applyOwner } from './owner-facts.js';
 import type { ApplyResult } from './revisions.js';
 import type { WikiService } from './service.js';
@@ -203,4 +204,402 @@ export function passageLinksTo(
     out.set(r.duid, cur);
   }
   return [...out.values()];
+}
+
+// ------------------------------------------------------------------------------------------------ deleting an entity
+
+interface Named {
+  readonly uid: string;
+  readonly name: string;
+}
+
+/** R2.1 (ADR 0152, part 4): what deleting an entity takes with it, and what refers to it (grouped). */
+export interface EntityDeletePreview {
+  readonly entity: Named & { readonly type: string; readonly typeLabel: string; readonly version: number };
+  readonly goes: {
+    readonly documents: readonly (Named & { readonly chars: number; readonly of: string })[];
+    readonly facts: number;
+    readonly names: readonly string[];
+    readonly lives: readonly Named[];
+    readonly points: number;
+    /** For a map: its features (they go with it; its art stays in the library). */
+    readonly features: readonly (Named & { readonly type: string })[];
+  };
+  readonly refers: {
+    readonly mentions: readonly { document: Named; entity: Named | null; count: number }[];
+    readonly facts: readonly { subject: Named; property: string; count: number }[];
+    readonly links: readonly { from: Named; rel: string }[];
+    readonly collections: readonly Named[];
+    readonly timelines: readonly Named[];
+    readonly features: readonly (Named & { readonly map: Named })[];
+    readonly maps: readonly Named[];
+    readonly images: readonly Named[];
+  };
+  /** Open questions and rulings naming it: they refuse plain text (send them elsewhere, or settle them). */
+  readonly held: { readonly questions: number; readonly rulings: number };
+  /** Something refers to it: the owner chooses send-to or plain text. */
+  readonly referred: boolean;
+  /** Mentions of one of its lives (send-to is not offered for those: a life is merged, not redirected). */
+  readonly lifeReferences: number;
+  /** What happens, in a sentence, for each choice. */
+  readonly words: { readonly plain: string; readonly send: string | null; readonly simple: string };
+}
+
+const plural = (n: number, one: string, many = `${one}s`) =>
+  `${n.toLocaleString('en-GB')} ${n === 1 ? one : many}`;
+
+function entityIn(svc: WikiService, slug: string, ref: string) {
+  const w = svc.wiki(slug);
+  const e = svc.store.entity(svc.entity(slug, ref).uid);
+  if (e.wiki_id !== w.id || e.deleted) throw new WikiError('NOT_FOUND', `No entity ${ref}.`);
+  return e;
+}
+
+/** What deleting `ref` would do (see EntityDeletePreview); changes nothing. */
+export function entityDeletePreview(
+  svc: WikiService,
+  slug: string,
+  ref: string,
+  to?: string,
+): EntityDeletePreview {
+  const e = entityIn(svc, slug, ref);
+  const w = svc.wiki(slug);
+  const db = svc.db;
+  const lives = db
+    .prepare<[number], { id: number; uid: string; display_name: string }>(
+      'SELECT id, uid, display_name FROM entities WHERE person_id = ? AND deleted = 0 ORDER BY ordinal, id',
+    )
+    .all(e.id);
+  const family = [e.id, ...lives.map((l) => l.id)];
+  const marks = family.map(() => '?').join(', ');
+  const name = (id: number): Named => {
+    const x = svc.store.entity(id);
+    return { uid: x.uid, name: x.display_name };
+  };
+  const documents = db
+    .prepare<number[], { uid: string; name: string; chars: number | null; of: string }>(
+      `SELECT d.uid, d.name, x.display_name AS of,
+              (SELECT SUM(length(b.text)) FROM blocks b WHERE b.document_id = d.id AND b.deleted = 0) AS chars
+         FROM documents d JOIN entities x ON x.id = d.entity_id
+        WHERE d.entity_id IN (${marks}) AND d.deleted = 0 ORDER BY d.entity_id <> ?, d.name`,
+    )
+    .all(...family, e.id)
+    .map((d) => ({ uid: d.uid, name: d.name, chars: d.chars ?? 0, of: d.of }));
+  const ownDocs = new Set(
+    db
+      .prepare<number[], { id: number }>(`SELECT id FROM documents WHERE entity_id IN (${marks})`)
+      .all(...family)
+      .map((r) => r.id),
+  );
+  const facts = db
+    .prepare<number[], { n: number }>(
+      `SELECT COUNT(*) AS n FROM facts WHERE subject_id IN (${marks}) AND deleted = 0 AND property <> 'name'`,
+    )
+    .get(...family)!.n;
+  const names = db
+    .prepare<number[], { v: string }>(
+      `SELECT DISTINCT value_text AS v FROM facts WHERE subject_id IN (${marks}) AND deleted = 0 AND property = 'name' AND value_text IS NOT NULL ORDER BY id`,
+    )
+    .all(...family)
+    .map((r) => r.v);
+  const points = db
+    .prepare<number[], { n: number }>(
+      `SELECT COUNT(*) AS n FROM points WHERE entity_id IN (${marks}) AND state <> 'withdrawn'`,
+    )
+    .get(...family)!.n;
+  const isMap = db
+    .prepare<[number], { x: number }>('SELECT 1 AS x FROM maps WHERE entity_id = ? AND deleted = 0')
+    .get(e.id);
+  const ownFeatures = isMap
+    ? db
+        .prepare<[number], { uid: string; name: string; type: string }>(
+          'SELECT uid, name, type FROM map_features WHERE map_id = ? AND deleted = 0 ORDER BY name, id',
+        )
+        .all(e.id)
+    : [];
+
+  // What refers to it (or one of its lives), from outside what goes with it.
+  const mentionRows = db
+    .prepare<number[], { doc: number; entity: number | null; content: string }>(
+      `SELECT DISTINCT b.id, b.document_id AS doc, d.entity_id AS entity, b.content FROM refs r
+         JOIN blocks b ON b.id = r.from_id AND b.deleted = 0 JOIN documents d ON d.id = b.document_id AND d.deleted = 0
+        WHERE r.from_kind = 'block' AND r.to_kind = 'entity' AND r.rel = 'mention' AND r.to_id IN (${marks})`,
+    )
+    .all(...family)
+    .filter((r) => !ownDocs.has(r.doc));
+  // Each mention counted (a passage may hold several), those of a life apart.
+  const familyUids = new Map(family.map((id) => [svc.store.entity(id).uid, id]));
+  const mentionCounts = new Map<number, { entity: number | null; count: number }>();
+  let lifeReferences = 0;
+  for (const r of mentionRows) {
+    const c = mentionCounts.get(r.doc) ?? { entity: r.entity, count: 0 };
+    mapRuns(JSON.parse(r.content) as BlockContent, (run) => {
+      for (const i of run)
+        if (i.type === 'mention' && familyUids.has(i.entity)) {
+          c.count++;
+          if (i.entity !== e.uid) lifeReferences++;
+        }
+      return run;
+    });
+    mentionCounts.set(r.doc, c);
+  }
+  const mentions = [...mentionCounts.entries()].map(([doc, c]) => {
+    const d = svc.store.document(doc);
+    return {
+      document: { uid: d.uid, name: d.name },
+      entity: c.entity !== null ? name(c.entity) : null,
+      count: c.count,
+    };
+  });
+  const factRows = db
+    .prepare<number[], { subject: number; property: string; type: string; target: number }>(
+      `SELECT f.subject_id AS subject, f.property, s.type_key AS type, COALESCE(f.value_entity, f.side_entity) AS target
+         FROM facts f JOIN entities s ON s.id = f.subject_id
+        WHERE f.deleted = 0 AND (f.value_entity IN (${marks}) OR f.side_entity IN (${marks}))
+       UNION ALL
+       SELECT f.subject_id, f.property, s.type_key, r.to_id FROM refs r JOIN facts f ON f.id = r.from_id AND f.deleted = 0
+         JOIN entities s ON s.id = f.subject_id
+        WHERE r.from_kind = 'fact' AND r.to_kind = 'entity' AND r.to_id IN (${marks})
+          AND f.value_entity IS NOT r.to_id AND f.side_entity IS NOT r.to_id`,
+    )
+    .all(...family, ...family, ...family)
+    .filter((r) => !family.includes(r.subject));
+  const images = new Map<number, Named>();
+  const factGroups = new Map<string, { subject: Named; property: string; count: number }>();
+  for (const r of factRows) {
+    if (r.target !== e.id) lifeReferences++;
+    if (r.type === 'image' && r.property === 'depicts') {
+      images.set(r.subject, name(r.subject));
+      continue;
+    }
+    const k = `${r.subject}|${r.property}`;
+    const g = factGroups.get(k) ?? { subject: name(r.subject), property: r.property, count: 0 };
+    g.count++;
+    factGroups.set(k, g);
+  }
+  const links = db
+    .prepare<number[], { from: number; rel: string }>(
+      `SELECT from_entity AS "from", rel FROM links WHERE to_entity IN (${marks}) AND from_entity NOT IN (${marks})
+       UNION ALL SELECT l.from_entity, l.rel FROM links l JOIN documents d ON d.id = l.to_document
+        WHERE d.entity_id IN (${marks}) AND d.deleted = 0 AND l.from_entity NOT IN (${marks})`,
+    )
+    .all(...family, ...family, ...family, ...family)
+    .map((l) => ({ from: name(l.from), rel: l.rel }));
+  const like = (table: 'collections' | 'timelines', col: string) =>
+    db
+      .prepare<[number], { uid: string; title: string; text: string }>(
+        `SELECT uid, title, ${col} AS text FROM ${table} WHERE wiki_id = ? AND deleted = 0`,
+      )
+      .all(w.id)
+      .filter((r) => r.text && [e.uid, ...lives.map((l) => l.uid)].some((u) => r.text.includes(u)))
+      .map((r) => ({ uid: r.uid, name: r.title }));
+  const collections = like('collections', "CASE WHEN kind = 'list' THEN items ELSE '' END");
+  const timelines = like('timelines', 'lanes');
+  const features = db
+    .prepare<number[], { uid: string; name: string; map: number }>(
+      `SELECT uid, name, map_id AS map FROM map_features WHERE entity_id IN (${marks}) AND deleted = 0 AND map_id <> ? ORDER BY map_id, name`,
+    )
+    .all(...family, e.id)
+    .map((f) => ({ uid: f.uid, name: f.name || '(unnamed)', map: name(f.map) }));
+  const maps = db
+    .prepare<number[], { id: number }>(
+      `SELECT entity_id AS id FROM maps WHERE place_id IN (${marks}) AND deleted = 0`,
+    )
+    .all(...family)
+    .map((m) => name(m.id));
+  const held = {
+    questions: db
+      .prepare<number[], { n: number }>(
+        `SELECT COUNT(*) AS n FROM question_items qi JOIN questions q ON q.id = qi.question_id
+          WHERE qi.item_kind = 'entity' AND qi.item_id IN (${marks}) AND q.state = 'open'`,
+      )
+      .get(...family)!.n,
+    rulings: db
+      .prepare<number[], { n: number }>(
+        `SELECT COUNT(*) AS n FROM ruling_scope WHERE item_kind = 'entity' AND item_id IN (${marks})`,
+      )
+      .get(...family)!.n,
+  };
+  const refers = {
+    mentions,
+    facts: [...factGroups.values()],
+    links,
+    collections,
+    timelines,
+    features,
+    maps,
+    images: [...images.values()],
+  };
+  const mentionCount = mentions.reduce((n, m) => n + m.count, 0);
+  const parts = [
+    mentionCount ? `${plural(mentionCount, 'mention')} in ${plural(mentions.length, 'document')}` : '',
+    refers.facts.length
+      ? plural(
+          refers.facts.reduce((n, f) => n + f.count, 0),
+          'fact',
+        )
+      : '',
+    links.length ? plural(links.length, 'link') : '',
+    collections.length ? plural(collections.length, 'collection entry', 'collection entries') : '',
+    timelines.length ? plural(timelines.length, 'timeline lane') : '',
+    features.length ? plural(features.length, 'map feature') : '',
+    maps.length ? plural(maps.length, 'map', 'maps') : '',
+    images.size ? plural(images.size, 'image') : '',
+  ].filter(Boolean);
+  const referred = parts.length > 0;
+  const goesWords = [
+    documents.length ? `${plural(documents.length, 'document')}` : '',
+    lives.length ? plural(lives.length, 'life', 'lives') : '',
+    ownFeatures.length ? plural(ownFeatures.length, 'feature') : '',
+  ].filter(Boolean);
+  const head = `Deletes ${e.display_name}${goesWords.length ? ` with its ${list(goesWords)}` : ''}`;
+  const plainDetail = [
+    mentionCount
+      ? `${plural(mentionCount, 'mention')} in ${plural(mentions.length, 'document')} become plain text`
+      : '',
+    refers.facts.length || images.size
+      ? `${plural(refers.facts.reduce((n, f) => n + f.count, 0) + images.size, 'fact')} naming it ${refers.facts.reduce((n, f) => n + f.count, 0) + images.size === 1 ? 'is' : 'are'} withdrawn`
+      : '',
+    links.length || collections.length || timelines.length
+      ? `${list([links.length ? plural(links.length, 'link') : '', collections.length ? plural(collections.length, 'collection entry', 'collection entries') : '', timelines.length ? plural(timelines.length, 'timeline lane') : ''].filter(Boolean))} removed`
+      : '',
+    features.length || maps.length
+      ? `${list([features.length ? plural(features.length, 'map feature') : '', maps.length ? plural(maps.length, 'map') : ''].filter(Boolean))} unlinked`
+      : '',
+  ].filter(Boolean);
+  const target = to
+    ? (() => {
+        try {
+          return entityIn(svc, slug, to);
+        } catch {
+          return null;
+        }
+      })()
+    : null;
+  return {
+    entity: {
+      uid: e.uid,
+      name: e.display_name,
+      type: e.type_key,
+      typeLabel: svc.store.typeDef(w.id, e.type_key)?.label ?? e.type_key,
+      version: e.version,
+    },
+    goes: {
+      documents,
+      facts,
+      names,
+      lives: lives.map((l) => ({ uid: l.uid, name: l.display_name })),
+      points,
+      features: ownFeatures.map((f) => ({ uid: f.uid, name: f.name || '(unnamed)', type: f.type })),
+    },
+    refers,
+    held,
+    referred,
+    lifeReferences,
+    words: {
+      simple: `${head}. Nothing refers to it.`,
+      plain: `${head}; ${plainDetail.length ? list(plainDetail) : 'nothing refers to it'}.`,
+      send: referred
+        ? `${head}; ${list(parts)} ${parts.length === 1 && !/s$/.test(parts[0]!) ? 'is' : 'are'} sent to ${target ? target.display_name : 'the entity you choose'}.`
+        : null,
+    },
+  };
+}
+
+function list(xs: readonly string[]): string {
+  if (xs.length <= 1) return xs.join('');
+  return `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
+}
+
+export const deleteEntitySchema = z
+  .object({
+    entity: z.string().regex(ENTITY),
+    version: z.number().int().positive(),
+    /** Only when something refers to it: send it to another entity, or keep the words as plain text. */
+    references: z.enum(['send', 'plain']).optional(),
+    to: z.string().regex(ENTITY).optional(),
+  })
+  .strict()
+  .refine((o) => o.references !== 'send' || o.to !== undefined, {
+    message: 'choose the entity to send them to',
+  });
+
+/**
+ * One owner revision deleting an entity with everything that goes with it: a map's features and its map; a person's
+ * lives (each the same way); its documents (retired, any typed links to them following the entity); then the entity,
+ * what refers to it sent to another entity (the existing redirect) or left as plain words. Revert restores it all.
+ */
+export function deleteEntityOwner(
+  svc: WikiService,
+  slug: string,
+  input: z.infer<typeof deleteEntitySchema>,
+): OwnerSaved & { words: string } {
+  const p = entityDeletePreview(svc, slug, input.entity, input.to);
+  const e = svc.store.entity(p.entity.uid);
+  if (p.referred && !input.references)
+    throw new WikiError(
+      'INVALID',
+      `Things refer to ${e.display_name}: choose whether to send them to another entity or keep their words as plain text.`,
+    );
+  const mode = p.referred ? input.references! : 'plain';
+  let to: string | null = null;
+  if (mode === 'send') {
+    const t = entityIn(svc, slug, input.to!);
+    if (t.id === e.id) throw new WikiError('INVALID', 'Choose another entity to send them to.');
+    if (t.type_key === 'image' || e.type_key === 'image')
+      throw new WikiError(
+        'INVALID',
+        'An image’s references cannot be sent to another entity: keep the words as plain text.',
+      );
+    if (p.lifeReferences)
+      throw new WikiError(
+        'INVALID',
+        `${plural(p.lifeReferences, 'reference')} name${p.lifeReferences === 1 ? 's' : ''} one of ${e.display_name}’s lives, and a life’s references cannot be sent to another entity here: keep the words as plain text, or merge the person.`,
+      );
+    to = t.uid;
+  }
+  const ops: unknown[] = [];
+  const db = svc.db;
+  const retireAll = (entityId: number) => {
+    for (const d of db
+      .prepare<[number], { id: number; uid: string }>(
+        'SELECT id, uid FROM documents WHERE entity_id = ? AND deleted = 0 ORDER BY id',
+      )
+      .all(entityId)) {
+      const linked = db
+        .prepare<[number], { x: number }>('SELECT 1 AS x FROM links WHERE to_document = ? LIMIT 1')
+        .get(d.id);
+      ops.push({
+        op: 'retire_document',
+        document: d.uid,
+        ...(linked ? { redirect: svc.store.entity(entityId).uid } : {}),
+      });
+    }
+  };
+  if (
+    p.goes.features.length ||
+    db.prepare('SELECT 1 FROM maps WHERE entity_id = ? AND deleted = 0').get(e.id)
+  ) {
+    for (const f of p.goes.features) ops.push({ op: 'delete_feature', feature: f.uid });
+    ops.push({ op: 'delete_map', map: e.uid });
+  }
+  for (const l of p.goes.lives) {
+    retireAll(svc.store.entity(l.uid).id);
+    ops.push({ op: 'delete_entity', entity: l.uid, plain: true });
+  }
+  retireAll(e.id);
+  ops.push(
+    to
+      ? { op: 'delete_entity', entity: e.uid, redirect: to }
+      : { op: 'delete_entity', entity: e.uid, plain: true },
+  );
+  const words = !p.referred ? p.words.simple : mode === 'send' ? p.words.send! : p.words.plain;
+  const r = applyOwnerPlain(
+    svc,
+    slug,
+    ops,
+    { [`entity:${e.uid}`]: input.version },
+    `${words.replace(/\.$/, '')} (in the reader)`,
+  );
+  return { ...saved(r, `Deleted ${e.display_name}`), words };
 }

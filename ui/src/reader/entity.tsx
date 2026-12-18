@@ -1066,7 +1066,9 @@ function EntityArticle({
     ...page.generated.map((g) => ({ key: g.key, label: g.label })),
   ];
   // R2.1 (ADR 0152): a document is also found by a name it had before (its old address keeps working after a rename).
-  const formerly = tab ? page.documents.find((d) => d.formerSlugs.includes(tab) && d.slug !== tab) : undefined;
+  const formerly = tab
+    ? page.documents.find((d) => d.formerSlugs.includes(tab) && d.slug !== tab)
+    : undefined;
   const wanted = tab
     ? (tabs.find((t) => t.key === tab) ??
       tabs.find((t) => page.documents.find((d) => d.uid === t.key)?.slug === tab) ??
@@ -1331,11 +1333,14 @@ function EntityArticle({
         </div>
         {writable && (manualGroups.length > 0 || order.problem) && (
           <p className="row small-text tab-order-line" data-testid="tab-order-line">
-            {manualGroups.length > 0 && (
-              <span className="muted">Arranged by hand.</span>
-            )}
+            {manualGroups.length > 0 && <span className="muted">Arranged by hand.</span>}
             {manualGroups.map((e) => (
-              <SortAZ key={e} entity={e} label={sortLabel(e)} onSort={(x) => void order.save(x, 'automatic')} />
+              <SortAZ
+                key={e}
+                entity={e}
+                label={sortLabel(e)}
+                onSort={(x) => void order.save(x, 'automatic')}
+              />
             ))}
             {order.problem && (
               <span className="date-problem" role="alert">

@@ -25,6 +25,8 @@ import type { Database } from 'better-sqlite3';
 import {
   anchorTextIn,
   blockContentSchema,
+  mapRuns,
+  type Inline,
   fromTokens,
   mapReferences,
   normalContent,
@@ -57,6 +59,7 @@ import {
   revertCollections,
   stateOf,
   writeCollection,
+  type CollectionRow,
   type CollectionQuery,
 } from './collection-store.js';
 import {
@@ -67,6 +70,7 @@ import {
   timelineRow,
   timelineStateOf,
   writeTimeline,
+  type TimelineRow,
 } from './timeline-store.js';
 import type { LaneSpec } from './timeline-lanes.js';
 import { merge3 } from './merge.js';
@@ -90,6 +94,8 @@ import {
   styleSchema,
   writeFeature,
   writeMap,
+  type FeatureRow,
+  type MapRow,
   type FeatureState,
   type MapState,
 } from './maps/model.js';
@@ -297,7 +303,22 @@ export const opSchema = z.discriminatedUnion('op', [
    * to it (mentions, facts, links, tags, questions, rulings) refuses the deletion, unless `redirect` names an entity:
    * then each is re-pointed there (a mention keeps its words), and the deleted entity's uid and addresses lead there.
    */
-  z.object({ op: z.literal('delete_entity'), entity: ref, redirect: ref.optional() }).strict(),
+  /**
+   * R2.1 (ADR 0152, part 4): `plain: true` deletes it although things refer to it, keeping their words: each mention
+   * becomes its own words, unlinked; facts naming it (their value, side or dates) are withdrawn; links to it and its
+   * collection entries are removed; a timeline lane following it is removed; map features linked to it are unlinked and
+   * a map showing it shows no place. Its own unresolved points are withdrawn. Open questions and rulings naming it still
+   * refuse it (send them elsewhere with `redirect`, or settle them first). Revert restores everything exactly.
+   */
+  z
+    .object({
+      op: z.literal('delete_entity'),
+      entity: ref,
+      redirect: ref.optional(),
+      plain: z.literal(true).optional(),
+    })
+    .strict()
+    .refine((o) => !(o.redirect && o.plain), { message: 'redirect or plain, not both' }),
   /**
    * W4d.3 (ADR 0130): an entity becomes another type (an artefact or equipment that is a ship becomes a vessel). Each of
    * its facts keeps its field where the new type has it, or moves to the field `fields` names ({old: new}); one that fits
@@ -2108,7 +2129,9 @@ class Applier {
       case 'delete_entity':
         return o.redirect
           ? this.mergeEntities(this.u(o.entity), this.u(o.redirect), true, 'redirect')
-          : this.deleteEntity(o.entity);
+          : o.plain
+            ? this.deleteEntityPlain(o.entity)
+            : this.deleteEntity(o.entity);
       case 'set_fact':
         return this.setFact(o);
       case 'retract_fact': {
@@ -4652,6 +4675,144 @@ class Applier {
     }
     this.dropRows('tags', 'entity_id', e.id);
     this.dropRows('links', 'from_entity', e.id);
+    this.store.writeEntity(this.wiki, this.rev, e.id, { ...this.store.entityState(e), deleted: true });
+  }
+
+  /** R2.1 (ADR 0152, part 4): deletes an entity, leaving what referred to it as plain words (see the operation). */
+  private deleteEntityPlain(entity: string): void {
+    const e = this.store.entity(this.u(entity));
+    if (e.wiki_id !== this.wiki || e.deleted) throw new WikiError('NOT_FOUND', `No entity ${e.uid}.`);
+    const docs = this.db
+      .prepare<[number], { name: string }>(
+        'SELECT name FROM documents WHERE entity_id = ? AND deleted = 0 ORDER BY name',
+      )
+      .all(e.id);
+    if (docs.length)
+      throw new WikiError(
+        'IN_USE',
+        `${e.display_name} still has ${docs.length} document${docs.length === 1 ? '' : 's'} (${docs.map((d) => d.name).join(', ')}): retire them first, in the same revision.`,
+      );
+    const count = (sql: string, ...p: number[]) => this.db.prepare<number[], { n: number }>(sql).get(...p)!.n;
+    const lives = count('SELECT COUNT(*) AS n FROM entities WHERE person_id = ? AND deleted = 0', e.id);
+    if (lives)
+      throw new WikiError(
+        'IN_USE',
+        `${e.display_name} still has ${lives} li${lives === 1 ? 'fe' : 'ves'}: delete them first, in the same revision.`,
+      );
+    const protectedBy: [string, number][] = [
+      [
+        'open questions',
+        count(
+          `SELECT COUNT(*) AS n FROM question_items qi JOIN questions q ON q.id = qi.question_id
+            WHERE qi.item_kind = 'entity' AND qi.item_id = ? AND q.state = 'open'`,
+          e.id,
+        ),
+      ],
+      [
+        'rulings',
+        count("SELECT COUNT(*) AS n FROM ruling_scope WHERE item_kind = 'entity' AND item_id = ?", e.id),
+      ],
+    ];
+    const held = protectedBy.filter(([, n]) => n > 0);
+    if (held.length)
+      throw new WikiError(
+        'IN_USE',
+        `${held.map(([k, n]) => `${n} ${k}`).join(' and ')} name ${e.display_name}: send what refers to it to another entity instead, or settle ${held.length === 1 && held[0]![1] === 1 ? 'it' : 'them'} first.`,
+        { references: Object.fromEntries(held) },
+      );
+    const retract = (id: number) => {
+      const f = this.store.fact(id);
+      if (f.deleted) return;
+      this.store.writeFact(
+        this.wiki,
+        this.rev,
+        id,
+        { ...this.store.factState(f), deleted: true },
+        this.touched,
+      );
+    };
+    // 1. Prose: each mention of it becomes its own words, with the marks they were written in.
+    const unlink = (run: Inline[]): Inline[] =>
+      run.map((i) =>
+        i.type === 'mention' && i.entity === e.uid
+          ? ({ type: 'text', text: i.words, ...(i.marks?.length ? { marks: [...i.marks] } : {}) } as Inline)
+          : i,
+      );
+    for (const r of this.db
+      .prepare<[number], { from_id: number }>(
+        "SELECT DISTINCT from_id FROM refs WHERE from_kind = 'block' AND to_kind = 'entity' AND to_id = ? AND rel = 'mention'",
+      )
+      .all(e.id)) {
+      const b = this.store.block(r.from_id);
+      if (b.deleted) continue;
+      const st = this.store.blockState(b);
+      this.store.writeBlock(this.wiki, this.rev, b.id, {
+        ...st,
+        content: normalContent(mapRuns(st.content, unlink)),
+      });
+    }
+    // 2. Facts naming it (other entities'): their value, their side, their dates or a reference in them. Its own facts.
+    for (const { id } of this.db
+      .prepare<[number, number, number, number], { id: number }>(
+        `SELECT id FROM facts WHERE deleted = 0 AND (subject_id = ? OR value_entity = ? OR side_entity = ?)
+         UNION SELECT from_id FROM refs WHERE from_kind = 'fact' AND to_kind = 'entity' AND to_id = ?`,
+      )
+      .all(e.id, e.id, e.id, e.id))
+      retract(id);
+    // 3. Links to and from it, and its tags; its own unresolved points withdrawn.
+    this.dropRows('links', 'to_entity', e.id);
+    this.dropRows('links', 'from_entity', e.id);
+    this.dropRows('tags', 'entity_id', e.id);
+    for (const p of this.db
+      .prepare<[number], { id: number; state: string }>(
+        "SELECT id, state FROM points WHERE entity_id = ? AND state <> 'withdrawn'",
+      )
+      .all(e.id))
+      this.side(
+        { sql: "UPDATE points SET state = 'withdrawn' WHERE id = ?", params: [p.id] },
+        { sql: 'UPDATE points SET state = ? WHERE id = ?', params: [p.state, p.id] },
+      );
+    // 4. Its collection entries, the timeline lanes following it, map features linked to it and maps showing it.
+    for (const c of this.db
+      .prepare<[number, string], CollectionRow>(
+        "SELECT * FROM collections WHERE wiki_id = ? AND deleted = 0 AND kind = 'list' AND items LIKE ?",
+      )
+      .all(this.wiki, `%${e.uid}%`)) {
+      const st = stateOf(c);
+      const items = st.items.filter((i) => i.entity !== e.uid);
+      if (items.length !== st.items.length)
+        writeCollection(this.store, this.wiki, this.rev, c.id, { ...st, items });
+    }
+    for (const t of this.db
+      .prepare<[number, string], TimelineRow>(
+        'SELECT * FROM timelines WHERE wiki_id = ? AND deleted = 0 AND lanes LIKE ?',
+      )
+      .all(this.wiki, `%${e.uid}%`)) {
+      const st = timelineStateOf(t);
+      const lanes = st.lanes.filter(
+        (l) => !(l.kind === 'entity' && l.entity === e.uid) && !(l.kind === 'all' && l.participant === e.uid),
+      );
+      if (lanes.length === st.lanes.length) continue;
+      writeTimeline(
+        this.store,
+        this.wiki,
+        this.rev,
+        t.id,
+        lanes.length ? { ...st, lanes } : { ...st, deleted: true },
+      );
+    }
+    for (const f of this.db
+      .prepare<[number], FeatureRow>('SELECT * FROM map_features WHERE entity_id = ? AND deleted = 0')
+      .all(e.id))
+      writeFeature(this.store, this.wiki, this.rev, f.id, {
+        ...featureStateOf(f),
+        entity: null,
+        meaning: null,
+      });
+    for (const m of this.db
+      .prepare<[number], MapRow>('SELECT * FROM maps WHERE place_id = ? AND deleted = 0')
+      .all(e.id))
+      writeMap(this.store, this.wiki, this.rev, m.entity_id, { ...mapStateOf(m), place: null });
     this.store.writeEntity(this.wiki, this.rev, e.id, { ...this.store.entityState(e), deleted: true });
   }
 
