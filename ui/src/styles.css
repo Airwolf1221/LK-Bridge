@@ -3292,6 +3292,12 @@ img.ProseMirror-separator {
 .map-head h1 {
   margin-bottom: 0.1rem;
 }
+/* R2.1 (ADR 0152): the map's name with the owner's ⋯ menu beside it. */
+.map-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
 .map-toolbar {
   display: flex;
   flex-wrap: wrap;

@@ -47,6 +47,7 @@ import {
 } from './map-editor';
 import { Loading } from '../components';
 import { useProjectApi } from '../project';
+import { MapOwnerMenu } from './map-owner';
 import { useRoute } from '../router';
 import {
   FactValue,
@@ -944,7 +945,19 @@ function Viewer({
   return (
     <section className="map-page" aria-labelledby="map-h">
       <header className="map-head">
-        <h1 id="map-h">{data.name}</h1>
+        <div className="map-title">
+          <h1 id="map-h">{data.name}</h1>
+          {info?.writable && (
+            <MapOwnerMenu
+              data={data}
+              onChanged={(message) => {
+                setSaid({ bad: false, text: message });
+                reload();
+              }}
+              onDeleted={() => go('/w/maps')}
+            />
+          )}
+        </div>
         <p className="muted small-text">
           {data.place && (
             <>

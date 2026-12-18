@@ -78,9 +78,26 @@
  * - `POST edit/map/moment` `{map, from, at}`: a political layer copied to a new date.
  * - `POST edit/map/new` `{name, image, place?}`: a map of an image the wiki holds; its tiles are cut in the background.
  * - `POST edit/map/painted` `{map, version, image, name, start, end?}`: a painted political image with its period.
+ *
+ * R2.1 (ADR 0152, part 5): a map's art, each change one owner revision made with the map's version.
+ *
+ * - `GET edit/map/art?map=&image=&painted=`: what replacing the base image (or painted image `painted`) would do, and
+ *   a warning when the new image's shape differs.
+ * - `POST edit/map/art` `{map, version, image, painted?}`: replaces it; with a new base image the features are moved
+ *   with the frame.
+ * - `POST edit/map/painted/remove` `{map, version, painted}`: takes a painted image off the map (it stays in the
+ *   Gallery).
  */
 import * as z from 'zod';
-import { setMapScale, setScaleSchema } from '../../wiki/maps/owner.js';
+import {
+  mapArtPreview,
+  mapArtSchema,
+  removePainted,
+  removePaintedSchema,
+  replaceMapArt,
+  setMapScale,
+  setScaleSchema,
+} from '../../wiki/maps/owner.js';
 import {
   addPainted,
   addPaintedSchema,
@@ -563,5 +580,33 @@ export const registerWikiEdit: Register = (api, ctx) => {
     writable();
     const b = body(addPaintedSchema, req.body, 'The painted image');
     return run(() => addPainted(t.svc, t.slug, b));
+  });
+
+  api.get('/wiki/edit/map/art', (req) => {
+    const q = (req.query ?? {}) as Q & { map?: string; image?: string; painted?: string };
+    const t = target(q);
+    const map = q.map?.trim();
+    const image = q.image?.trim();
+    if (!map || !image) throw new AdminHttpError(400, 'INVALID', 'Name the map and the new image.');
+    const painted = q.painted === undefined || q.painted === '' ? undefined : Number(q.painted);
+    if (painted !== undefined && !(Number.isInteger(painted) && painted >= 0))
+      throw new AdminHttpError(400, 'INVALID', 'painted is the index of one of the map’s painted images.');
+    return run(() =>
+      mapArtPreview(t.svc, t.slug, { map: map.slice(0, 300), image: image.slice(0, 300), painted }),
+    );
+  });
+
+  api.post('/wiki/edit/map/art', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable();
+    const b = body(mapArtSchema, req.body, 'The new image');
+    return run(() => replaceMapArt(t.svc, t.slug, b));
+  });
+
+  api.post('/wiki/edit/map/painted/remove', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable();
+    const b = body(removePaintedSchema, req.body, 'The painted image');
+    return run(() => removePainted(t.svc, t.slug, b));
   });
 };
