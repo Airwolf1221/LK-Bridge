@@ -300,7 +300,9 @@ describe('the contents of the open document', () => {
     const user = userEvent.setup();
     installApi(routes());
     renderApp('/ui/w/Arka');
-    await user.click(await screen.findByRole('tab', { name: /The annals of Arka/ }));
+    // R2.2 (ADR 0152, part 7): its one document is a headed section, with no tab bar.
+    expect(await screen.findByTestId('single-section')).toHaveTextContent('The annals of Arka');
+    expect(screen.queryByRole('tablist')).toBeNull();
     const column = await screen.findByTestId('contents-column');
     await waitFor(() => expect(within(column).getAllByRole('link').length).toBeGreaterThan(20));
     return { user, column };
@@ -338,7 +340,7 @@ describe('the contents of the open document', () => {
     // Opened again in this browser (not through renderApp, which forgets).
     cleanup();
     render(<App session={SESSION} createSource={factory} />);
-    await user.click(await screen.findByRole('tab', { name: /The annals of Arka/ }));
+    await screen.findByTestId('single-section');
     const again = await screen.findByTestId('contents-column');
     expect(await within(again).findByRole('button', { name: 'Show the contents' })).toBeInTheDocument();
     expect(within(again).queryAllByRole('link')).toHaveLength(0);

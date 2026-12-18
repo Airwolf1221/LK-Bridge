@@ -208,7 +208,7 @@ as the facts change. Collections replace navigation-only pages, and one only exi
 - Header: the current name, with earlier names one click away; the main portrait from the approved references; the type
   and key identity facts. All of these are generated and follow the as-of date.
 - Tabs: one for each document, plus generated tabs for the Gallery, Relationships, the lived timeline and open
-  questions.
+  questions (each only when it holds something: R2.2).
 - Sidebar: memberships, offices held, dependencies, and the workstreams active on the entity.
 - A person's lives share the person's page (the owner's decision, 18 December 2026; ADR 0151). A switcher above the
   tabs lists each life by name and dates, the life the reader's date falls in first; the open life's identity facts
@@ -228,6 +228,16 @@ as the facts change. Collections replace navigation-only pages, and one only exi
   art from its page; each change is a revision with Revert (18 December 2026; ADR 0152).
 - Art opens at full size: every tile is a link to the file as uploaded, and the viewer has “Full size” (18 December
   2026; ADR 0152).
+- Every entity has a description: one to three sentences saying what it is, at most 1,000 characters, prose with
+  mentions, checks and Revert, kept as a document of its own kind and never a tab. It heads the page (the person's,
+  then the open life's), is edited in place, and shows as a muted line in search and lists; with none, the owner sees
+  “Add a description” and readers nothing. An entity with one is not a stub (18 December 2026; ADR 0152, R2.2).
+- Generated tabs show only when they hold something; one tab's worth is a headed section with no tab bar; what a tab
+  offered moves to the sidebar's Add (“An image”, “A document”). There is no stub notice (18 December 2026; ADR 0152,
+  R2.2).
+- On desktop, resting the pointer on a link to an entity shows a card after a pause: name, type, span, portrait and
+  description; never on touch, Escape closes it, it never covers the line being read (18 December 2026; ADR 0152,
+  R2.2).
 
 **E.** Finding things.
 

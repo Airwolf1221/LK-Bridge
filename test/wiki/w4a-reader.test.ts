@@ -167,12 +167,12 @@ describe('the entity page as of a date', () => {
       ['Biography', 'biography', ['Both lives']],
       ['Personality', 'personality', ['Second life']],
     ]);
+    // R2.2 (ADR 0152, part 7): only the generated tabs that hold something (no passage elsewhere mentions Mehrana).
     expect(page.generated.map((g) => g.label)).toEqual([
       'Gallery',
       'Relationships',
       'Lived timeline',
       'Unresolved',
-      'Mentioned in',
     ]);
     expect(page.stub).toBe(false);
 

@@ -1027,7 +1027,9 @@ export function newDocument(
   const name = input.name.trim();
   if (!name) throw new WikiError('INVALID', 'Give the document a title.');
   const taken = svc.db
-    .prepare<[number], { name: string }>('SELECT name FROM documents WHERE entity_id = ? AND deleted = 0')
+    .prepare<[number], { name: string }>(
+      "SELECT name FROM documents WHERE entity_id = ? AND deleted = 0 AND kind = 'entity'",
+    )
     .all(e.id)
     .some((d) => normName(d.name) === normName(name));
   if (taken) throw new WikiError('INVALID', `${e.display_name} already has a document called “${name}”.`);

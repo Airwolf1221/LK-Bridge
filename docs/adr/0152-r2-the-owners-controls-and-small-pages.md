@@ -6,7 +6,8 @@ amended here). It builds on the reader of R1.1 ([ADR 0151](0151-r1-a-reader-that
 it is; the Gallery and image pages of W5a ([ADR 0134](0134-w5a2-the-gallery-thumbnails-and-art-import.md)); retiring a document of
 W4e ([ADR 0132](0132-w4e-retiring-documents.md)); and the maps of W5c ([ADR 0142](0142-w5c1-maps.md),
 [ADR 0143](0143-w5c2-the-map-editor-wiki-map-the-map-block-and-the-map-finding.md)). R2.1, this record as first written, is the owner's controls and full-size art;
-R2.2 (descriptions and small pages) amends it. **No migration** (0035 was reserved and is not used).
+R2.2 (descriptions and small pages) amends it. R2.1 has **no migration**; R2.2 is wiki migration **0035** (0032 is
+held for E1 and 0034 for R1.2).
 
 ## Context
 
@@ -16,7 +17,8 @@ The owner, 18 December 2026, with three screenshots:
   the viewer gives the page's menu, not the image's;
 - documents can't be renamed or deleted from the page, and the tabs come in the order they were made;
 - an entity can't be deleted from its page, and a map's name, place and art can't be changed from its page;
-- a ceremony stub (Ahd al-Shuala) shows a notice, five empty tabs and “+ New document” (R2.2).
+- a ceremony stub (Ahd al-Shuala) shows a notice, five empty tabs and “+ New document” (R2.2);
+- a link says nothing about where it goes until it is followed, and search and lists give a name and type only (R2.2).
 
 What the reader did: the image page's and viewer's notes layer covered the whole picture and caught every right-click; a
 tile was a button around a 320-pixel thumbnail, and the viewer showed the 1,280-pixel version. Documents were ordered by
@@ -121,13 +123,78 @@ Every owner change is a revision on Wiki review, made with the version read, ref
 since the page was read… Nothing was saved: reload the page and try again.”), undone by Revert, and never a deletion
 outright. Owner controls show only on a writable page.
 
+## Decisions (R2.2), amending this record
+
+The owner's decisions of 18 December 2026, the second half of the brief.
+
+### 6. A description on every entity
+
+- **What it is.** One to three sentences saying what the entity is, at most **1,000 characters**: anything longer is
+  refused, saying so (“Tarek Voss’s description is 1,214 characters: a description is one to three sentences, at most
+  1,000 characters. Shorten it (nothing was saved).”), checked when a revision is applied, whoever writes it.
+- **It is prose.** Mentions, live checks (lifespan, prose, deduction, identity), its revisions with Revert, exactly as
+  any passage.
+- **Storage — a document of its own kind.** `documents.kind = 'description'`, with the entity's `entity_id`, named
+  “Description”, no `position`. At most one live description per entity (the person and each life may have one). It is
+  never a tab: the tab bar, the document order, `order_documents`, a document's name check and the documents
+  `wiki_entity` lists all read `kind = 'entity'`; the canon checks read both kinds. Deleting and merging an entity carry
+  its description as they carry its documents: deleted, its description is retired with it; merged, it moves to the
+  entity kept unless that one has its own (then it is retired); redirected, it is retired. Migration 0035 rebuilds
+  `documents` to widen the `kind` check, keeping every row. _Considered:_ a column on `entities` (no blocks, so no
+  mentions, checks or Revert of its own); a fact (a value, not prose); an ordinary document named “Description” (it
+  would be a tab, and a name the owner could already have used).
+- **On the page.** At the top, where the stub notice was: the person's, then the open life's beneath it (“This life:
+  Mehrana al-Khalid”). The owner edits it in place like a section (Ctrl+S saves); one that doesn't exist yet is made
+  empty on the first click (`POST /wiki/edit/description`, an owner revision) and opens in the editor. With no
+  description a reader sees nothing and the owner sees “Add a description”.
+- **Not a stub.** An entity with a description that has words in it (for a life, its own or its person's) is no longer a
+  stub and has no Stub badge. An empty description (made and not yet written) doesn't count.
+- **In search and lists** as a muted line under the name, cut at the end of a sentence (at most 200 characters, else at
+  a word with “…”): the reader's search (names and passages, a description's own passage opening the entity's page at
+  it), Browse, a collection's members, a type's list; `wiki_search` (160 characters).
+- **The link preview.** On desktop, a pointer resting on a link to an entity for **450 ms** shows a card: name, type,
+  span (born–died, or its date), portrait thumbnail and the description (300 characters; a life without one shows its
+  person's). Never on touch: only a mouse pointer (`pointerType`) on a device that hovers with a fine pointer. Escape,
+  scrolling, a click or the pointer leaving the link closes it. It is placed below the link, or above it when there
+  isn't room, never over the line being read, and kept inside the window. Previews are kept for the page's life (a cache
+  by address and date), so a second hover is immediate. `GET /wiki/read/preview?ref=&date=`.
+
+### 7. Tabs only when they hold something
+
+- **Generated tabs show only when non-empty**: Gallery (an image depicts the entity or a life), Relationships, Lived
+  timeline (an event it took part in, or a date of its own), Unresolved (a point or an open question about it), and
+  Mentioned in (a passage on another entity's page mentions it). Each is an indexed `EXISTS`, inside the page's budget
+  (the perf test measures them: under 10 ms for the five together).
+- **No action is hidden with a tab.** What only a tab offered moves to the sidebar's Add: “An image” (the import dialog,
+  the new image depicting this entity), and “A document” when “+ New document” isn't shown.
+- **One tab's worth is a section.** With a single tab, its name is a heading (with its ⋯ menu for a document) and there
+  is no tab bar; “+ New document” becomes “A document” in Add. With none, the page is its header and description.
+- **The stub notice is gone**; the Stub badge stays for an entity with no words at all.
+
+### 8. Agents
+
+- `wiki_entity` returns `description` (`text`, `document`, and its blocks with versions, or null) and the documents in
+  the page's order (`documentOrder`: automatic or manual).
+- `wiki_search` results carry the entity's description, short (160 characters).
+- `wiki_create` takes `description`.
+- `wiki_edit` edits a description as a passage: `description` (the entity) and the whole text, made if there is none.
+- `wiki_edit` `documentOrder`: the order set, or `automatic: true` to return to it, on the owner's instruction only.
+- `wiki_delete` gains `plainText` (references kept as plain words; not with `redirect`) and says it is only for when
+  the owner has said so in the conversation.
+- `wiki_guide` gains the topic `descriptions`: every entity should have one, written from canon only (for a stub, what
+  the passages mentioning it say); what it is comes first; no design history, no dates or claims canon doesn't hold.
+  Enrichment does the description first; the nightly sweep gives one to an entity it reviews without one, if canon
+  says enough; deletion only when the owner said so in this conversation.
+
 ## Accessibility
 
 Each ⋯ menu is a button (`aria-haspopup="menu"`, `aria-expanded`) opening a `menu` of `menuitem`s: ArrowDown opens it
 on the first item, the arrows, Home and End move, Escape closes it and returns focus to the button, Tab closes it.
 Dragging a tab has a keyboard alternative (Move left, Move right), after which focus returns to the tab. Dialogs are
 modal, take focus on their first control, hold it (Tab cycles inside), and return it on closing. Focus is visible
-throughout.
+throughout. R2.2: “Add a description” and the Add links are buttons; the import dialog holds and returns focus as the
+others do; the preview card is a `tooltip`, adds nothing a keyboard needs (the link itself is reachable and followed as
+before) and closes on Escape.
 
 ## Tests
 
@@ -148,9 +215,26 @@ throughout.
   document renamed, its old address; a tab dragged, then Sort A–Z; an entity deleted as plain text, then reverted on
   Wiki review; screenshots light and dark, wide and narrow.
 
+R2.2:
+
+- `test/wiki/r2-descriptions.test.ts`: the 1,000-character limit; mentions and the live checks; Revert; a person's and
+  a life's; made empty and found again; search and list lines.
+- `test/wiki/r2-small-pages.test.ts`: each generated tab hidden when empty and shown when not; the Ahd al-Shuala
+  fixture end to end (no tabs, made, described, no longer a stub); the preview's fields.
+- `test/wiki/r2-agents.test.ts`: `wiki_entity`'s description and order, `wiki_search`'s line, `wiki_create` and
+  `wiki_edit` with a description, `documentOrder`, `wiki_delete` with `plainText`, the guide's text.
+- `test/ui/r2-small-pages-ui.test.tsx`: the one-section layout, Add carrying An image and A document, Add a description
+  for the owner and nothing for a reader, the preview card (hover after the pause, none on touch, Escape, the cache).
+- `test/wiki/perf/w4a.perf.ts`: the page's budget with the tab counts, and a preview.
+- `test/e2e/wiki-small-pages.spec.ts`: Ahd al-Shuala written from its page; the preview card wide and narrow, and none
+  on a phone; screenshots light and dark, wide and narrow.
+
 ## Consequences
 
 - Every page's tabs re-sort on deploy: what was creation order is now a Core document first, then A–Z.
 - `wiki_entity` returns documents in the page's order. New ops: `order_documents`, and `delete_entity {plain: true}`.
   The agents' tools gain them in R2.2 (on the owner's instruction only).
 - The design record's topic 4 D gains the owner's controls and the order.
+- R2.2: migration 0035 rebuilds `documents` (every row kept; no once-only pass). Pages lose their empty generated tabs
+  and the stub notice; stubs show the Stub badge until described. Topic 4 D gains the description, the small page and
+  the preview; topic 4 E the description line.

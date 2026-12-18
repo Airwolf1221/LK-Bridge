@@ -309,7 +309,7 @@ export function previewRetire(store: WikiStore, wikiId: number, input: RetireInp
     { kind: 'entity', ...named(owner) },
     ...db
       .prepare<[number, number], { uid: string; name: string }>(
-        'SELECT uid, name FROM documents WHERE entity_id = ? AND deleted = 0 AND id <> ? ORDER BY id',
+        "SELECT uid, name FROM documents WHERE entity_id = ? AND deleted = 0 AND kind = 'entity' AND id <> ? ORDER BY id",
       )
       .all(owner.id, doc.id)
       .map((d) => ({ kind: 'document' as const, uid: d.uid, name: d.name })),

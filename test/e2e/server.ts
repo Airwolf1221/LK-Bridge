@@ -20,6 +20,7 @@ import { WikiService } from '../../src/wiki/service.js';
 import {
   addLargeDocument,
   addLongDocument,
+  addAhdAlShuala,
   addManyDocuments,
   buildReaderWorld,
   type ReaderWorld,
@@ -70,6 +71,8 @@ const wikiPaths = {
     const world = buildReaderWorld(w, slug, { portraitSha: sha });
     readerWorld = world;
     addManyDocuments(w, slug, world);
+    // R2.2 (ADR 0152): a ceremony that is a stub with nothing, for test/e2e/wiki-small-pages.spec.ts.
+    addAhdAlShuala(w, slug);
     // W4c.4: the world's largest document, for the editor's panels deep in a long page.
     addLongDocument(w, slug, world);
     // R1.1 (ADR 0151): a document the size of Arkona's largest, for the cached switch's budget and the contents.

@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased — R2.2 Descriptions and small pages
+
+Your decisions of 18 December 2026 ([ADR 0152](adr/0152-r2-the-owners-controls-and-small-pages.md), amended).
+
+- **Descriptions.** Every entity can have one: one to three sentences saying what it is (at most 1,000 characters; a
+  longer one is refused, saying so). It's prose like any passage — links, live checks, history and Revert — and heads
+  the page where the stub notice was: a person's, then the open life's beneath it. Click it to edit it in place. With
+  none, you see “Add a description” and readers see nothing. An entity with a description is no longer a stub.
+- **Descriptions everywhere you look for things.** A muted line under each name in search, Browse, a collection and a
+  type's list, cut at the end of a sentence.
+- **Link previews.** Rest the mouse on a link to an entity and, after a moment, a card shows its name, type, dates,
+  portrait and description. It never covers the line you're reading; Escape closes it; it's quick the second time.
+  Never on a phone or tablet.
+- **Small pages.** Gallery, Relationships, Lived timeline, Unresolved and Mentioned in show only when they hold
+  something. A page with one tab's worth shows it as a section with a heading and no tab bar. The sidebar's Add now
+  offers “An image” and, where the tabs don't show “+ New document”, “A document”. Ahd al-Shuala is now its name, its
+  facts and Add.
+- **Agents.** `wiki_entity` returns the description and the documents in the page's order; `wiki_search` results carry
+  a short description; `wiki_create` and `wiki_edit` write descriptions; `wiki_edit` sets a document order, or returns
+  it to automatic, only on your word; `wiki_delete` can keep the words as plain text, only on your word. `wiki_guide`
+  has a `descriptions` topic: from canon only, what it is first, no design history; enrichment does the description
+  first, and the nightly sweep adds one where canon says enough.
+- **Deploy:** wiki migration 0035 rebuilds the `documents` table to allow the new kind (every row kept; no once-only
+  pass, nothing logged beyond the migration). Pages lose their empty generated tabs and the stub notice. No new
+  setting.
+
 ## Unreleased — R1.2 The vertical timeline and event categories
 
 Your decisions of 18 December 2026 ([ADR 0151](adr/0151-r1-a-reader-thats-easier-to-use.md), amended).

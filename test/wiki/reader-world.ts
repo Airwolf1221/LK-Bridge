@@ -511,3 +511,16 @@ export function buildYueBailu(svc: WikiService, slug: string): string {
   ]).refs;
   return r.$p!;
 }
+
+/**
+ * R2.2 (ADR 0152): Ahd al-Shuala, a ceremony as the owner found it (the brief's screenshot): a stub with no document,
+ * no fact but its name, no image, no relationship, no point or question, and named in no passage. Before R2.2 its page
+ * said it was a stub and showed five empty tabs and “+ New document”; now it shows its header alone, with “Add a
+ * description” for the owner, and Add carries “An image” and “A document”. Added on top of `buildReaderWorld`.
+ */
+export function addAhdAlShuala(svc: WikiService, slug: string): string {
+  const r = svc.edit(slug, { author: 'importer' }, [
+    { op: 'create_entity', ref: '$ahd', type: 'event', name: 'Ahd al-Shuala' },
+  ]);
+  return r.refs.$ahd!;
+}
