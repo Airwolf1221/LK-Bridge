@@ -181,6 +181,13 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/wiki/edit/map/painted': { kind: 'no' },
   // W4e (ADR 0132): retiring a document, one owner revision in the wiki (revertible; no LegendKeeper request).
   'POST /api/admin/wiki/edit/retire': { kind: 'no' },
+  // R2.1 (ADR 0152): the owner's controls in the reader, each one owner revision in the wiki made with the version read
+  // (revertible; no LegendKeeper request, never a credential change).
+  'POST /api/admin/wiki/edit/document/rename': { kind: 'no' },
+  'POST /api/admin/wiki/edit/documents/order': { kind: 'no' },
+  'POST /api/admin/wiki/edit/entity/delete': { kind: 'no' },
+  'POST /api/admin/wiki/edit/map/art': { kind: 'no' },
+  'POST /api/admin/wiki/edit/map/painted/remove': { kind: 'no' },
   // W5a.2 (ADR 0134): the gallery's owner edits (one revision each) and the art import; never a credential change.
   'POST /api/admin/wiki/gallery/note': { kind: 'no' },
   'POST /api/admin/wiki/gallery/link': { kind: 'no' },
