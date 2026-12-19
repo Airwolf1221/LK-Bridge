@@ -131,5 +131,15 @@ it('carries every finding of an imported wiki forward, and then takes the new ki
   expect(
     db.prepare<[], { n: number }>("SELECT COUNT(*) AS n FROM findings WHERE kind = 'map'").get()!.n,
   ).toBe(1);
+  // F1.1 widens the same table again. Upgrade the populated file with all
+  // the foreign keys above still pointing at their original rows.
+  const beforeSequence = all('findings');
+  expect(runMigrations(db, wikiMigrationsDir()).applied).toContainEqual(expect.stringMatching(/^0036/));
+  expect(all('findings')).toEqual(beforeSequence);
+  expect(all('finding_revisions')).toEqual(links);
+  expect(all('sweep_reviews')).toEqual(reviews);
+  expect(all('same_event_distinct')).toEqual(distinct);
+  expect(db.pragma('foreign_key_check')).toEqual([]);
+  expect(db.pragma('integrity_check', { simple: true })).toBe('ok');
   db.close();
 });

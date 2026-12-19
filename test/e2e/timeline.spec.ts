@@ -71,7 +71,7 @@ test('an entity’s timeline: marks in date order by keyboard, the panel, zoom, 
   expect(labels.some((l) => /^The Long Ride, .*\(approximate\)/.test(l))).toBe(true);
   expect(labels.some((l) => /^The Disputed Duel, .*contested/.test(l))).toBe(true);
   expect(labels.some((l) => /^Siege of the Ford, .*as defender, on the side of the Ward/.test(l))).toBe(true);
-  expect(labels.some((l) => /^Ashar City, .*possibly/.test(l))).toBe(true);
+  expect(labels.some((l) => /^(Ashar City|Warden of Red Ford|Kael Dorn),/.test(l))).toBe(false);
 
   // Tab visits the marks in date order: the first mark, then on with the arrow key, each one later or the same.
   const lane = chart.getByTestId('timeline-lane').first();
@@ -274,7 +274,6 @@ function heavyView(lo: number, hi: number) {
         name: 'Every event',
         bands: [],
         rows: [row('Marks', { marks }), row('Counted', { marks: [], bins })],
-        switches: [],
         extent: { lo, hi },
       },
     ],

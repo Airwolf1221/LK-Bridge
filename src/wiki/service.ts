@@ -10,6 +10,7 @@ import type { RecurringSpec } from './recurring.js';
 import { fieldRows, nameOrder, orderOf, type NameOrder, type OrderStanding } from './name-order.js';
 import { collectionChangeWords } from './collection-store.js';
 import { mapChangeWords } from './maps/model.js';
+import { linksOf, eventSequence, type EventLinks } from './sequence.js';
 import { timelineChangeWords } from './timeline-store.js';
 import { typeChangeWords } from './type-changes.js';
 import { previewConvert, type ConvertPreview } from './convert-field.js';
@@ -121,7 +122,7 @@ export interface FactView {
 
 export interface FactAt extends FactView, Judgement {}
 
-export interface EntityView {
+export interface EntityView extends EventLinks {
   readonly uid: string;
   readonly type: string;
   readonly name: string;
@@ -914,6 +915,7 @@ export class WikiService {
       type: e.type_key,
       name: e.display_name,
       address: e.slug,
+      ...(e.type_key === 'event' ? linksOf(this.store, w.id, e.uid) : {}),
       formerAddresses: this.db
         .prepare<[number, string], { slug: string }>(
           'SELECT slug FROM addresses WHERE entity_id = ? AND slug != ? ORDER BY slug',
@@ -1417,7 +1419,7 @@ export class WikiService {
            JOIN facts d ON d.subject_id = ev.id AND d.property = 'date' AND d.deleted = 0
           WHERE p.property = 'participant' AND p.deleted = 0 AND p.value_entity IN (${marks})
             AND ev.type_key = 'event' AND ev.deleted = 0 AND d.value_lo < ? AND d.value_hi > ?
-          ORDER BY d.value_lo, ev.display_name`,
+          ORDER BY d.value_lo, ev.id`,
       )
       .all(...ids, q.hi, q.lo)
       .map((r) => {
@@ -1790,14 +1792,15 @@ export class WikiService {
     const total = (
       this.db.prepare<[number], { n: number }>(`SELECT COUNT(*) AS n ${dated}`).get(w.id) ?? { n: 0 }
     ).n;
+    const sequence = eventSequence(this.store, w.id);
     const rows = this.db
-      .prepare<
-        [number, number, number],
-        { id: number; uid: string; display_name: string; value_date: string }
-      >(
-        `SELECT ev.id, ev.uid, ev.display_name, d.value_date ${dated} ORDER BY d.value_lo, d.value_hi, ev.display_name LIMIT ? OFFSET ?`,
+      .prepare<[number], { id: number; uid: string; display_name: string; value_date: string; lo: number }>(
+        `SELECT ev.id, ev.uid, ev.display_name, d.value_date,d.value_lo lo ${dated} ORDER BY ev.id,d.id`,
       )
-      .all(w.id, limit, offset);
+      .all(w.id)
+      .map((r) => ({ ...r, ...sequence.info(r.uid) }))
+      .sort((a, b) => (a.sequencePos ?? a.lo) - (b.sequencePos ?? b.lo) || a.sequence - b.sequence)
+      .slice(offset, offset + limit);
     const parts = this.db.prepare<[number], { display_name: string }>(
       `SELECT e.display_name FROM facts f JOIN entities e ON e.id = f.value_entity
         WHERE f.subject_id = ? AND f.property = 'participant' AND f.deleted = 0 AND e.deleted = 0 ORDER BY e.display_name`,
@@ -1807,7 +1810,7 @@ export class WikiService {
         `SELECT ev.display_name FROM entities ev WHERE ev.wiki_id = ? AND ev.type_key = 'event' AND ev.deleted = 0
            AND NOT EXISTS (SELECT 1 FROM facts d WHERE d.subject_id = ev.id AND d.property = 'date' AND d.deleted = 0
                            AND d.value_lo IS NOT NULL AND json_extract(d.value_date, '$.kind') <> 'unknown')
-         ORDER BY ev.display_name`,
+         ORDER BY ev.id`,
       )
       .all(w.id)
       .map((r) => r.display_name);

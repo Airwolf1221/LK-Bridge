@@ -92,8 +92,9 @@ import { TimelineList } from './timeline-list';
 // ------------------------------------------------------------------------------------------------- the chart
 
 export interface ChartProps {
+  saved?: string | undefined;
   lanes: readonly LaneSpec[];
-  /** The lanes changed (a row switched, a lane narrowed or removed). */
+  /** The lanes changed (a lane narrowed or removed). */
   onLanes?: (lanes: LaneSpec[]) => void;
   /** Lanes may be removed (the Timelines page). */
   removable?: boolean;
@@ -123,7 +124,18 @@ interface Tip {
   y: number;
 }
 
-function Chart({ lanes, onLanes, removable, from, to, label, embedded, cal, scale }: ChartProps & Built) {
+function Chart({
+  lanes,
+  saved,
+  onLanes,
+  removable,
+  from,
+  to,
+  label,
+  embedded,
+  cal,
+  scale,
+}: ChartProps & Built) {
   const { query } = useRoute();
   const setAddress = useSetAddress();
   const outer = useEdit();
@@ -161,7 +173,9 @@ function Chart({ lanes, onLanes, removable, from, to, label, embedded, cal, scal
       : `timeline-view?${laneQ}${initial.current.from ? `&from=${encodeURIComponent(initial.current.from)}` : ''}${
           initial.current.to ? `&to=${encodeURIComponent(initial.current.to)}` : ''
         }&width=${width}`;
-  const r = useReadApi<ViewData>(apiPath);
+  const r = useReadApi<ViewData>(
+    apiPath && saved ? apiPath + '&saved=' + encodeURIComponent(saved) : apiPath,
+  );
   // What is drawn stays while the next window loads.
   const [data, setData] = useState<ViewData | null>(null);
   useEffect(() => {
@@ -581,7 +595,11 @@ function LaneView({
     });
     // Labels: inside a bar wide enough, else after the mark when the row has room before the next.
     const byRow = new Map<number, typeof out>();
-    for (const p of out) byRow.set(p.row, [...(byRow.get(p.row) ?? []), p]);
+    for (const p of out) {
+      const row = byRow.get(p.row);
+      if (row) row.push(p);
+      else byRow.set(p.row, [p]);
+    }
     const labels = new Map<string, { x: number; inside: boolean }>();
     for (const ps of byRow.values()) {
       ps.sort((a, b) => a.x0 - b.x0);
@@ -603,11 +621,25 @@ function LaneView({
         }
       });
     }
-    out.sort((a, b) => a.m.sort - b.m.sort || a.row - b.row);
+    out.sort(
+      (a, b) =>
+        (a.m.sequencePos ?? a.m.sort) - (b.m.sequencePos ?? b.m.sort) ||
+        (a.m.sequence ?? 0) - (b.m.sequence ?? 0) ||
+        a.row - b.row,
+    );
     return { out, labels };
   }, [lane, v, scale]);
-  const bins = lane.rows.flatMap((row, i) => (row.bins ?? []).map((b) => ({ b, row: i })));
-  const most = Math.max(1, ...bins.map((x) => x.b.count));
+  // Only the horizontal positions change while panning and zooming.
+  const bins = useMemo(() => {
+    const all = lane.rows.flatMap((row, i) => (row.bins ?? []).map((b) => ({ b, row: i })));
+    const most = Math.max(1, ...all.map((x) => x.b.count));
+    return all.map(({ b, row }) => {
+      const h = 3 + (MARK_H - 3) * (Math.log10(1 + b.count) / Math.log10(1 + most));
+      const y = row * ROW_H + MARK_TOP + (MARK_H - h);
+      const words = `${b.count} ${b.count === 1 ? 'item' : 'items'}${b.names.length ? `: ${b.names.join(', ')}${b.count > b.names.length ? '…' : ''}` : ''}`;
+      return { b, h, y, words, title: <title>{words}</title> };
+    });
+  }, [lane]);
   const undated = lane.rows.filter((r) => r.undated.length > 0);
   return (
     <section className="tl-lane" aria-label={`Lane: ${lane.name}`} data-testid="timeline-lane">
@@ -657,15 +689,16 @@ function LaneView({
             </g>
           ))}
           {cursor && <Cursor s={scale} v={v} cursor={cursor} top={0} height={height} />}
-          {bins.map(({ b, row }, k) => {
+          {bins.map(({ b, h, y, words, title }, k) => {
             const a = X(b.lo);
             const z = Math.max(X(b.hi), a + 2);
             if (z < 0 || a > v.width) return null;
-            const h = 3 + (MARK_H - 3) * (Math.log10(1 + b.count) / Math.log10(1 + most));
-            const y = row * ROW_H + MARK_TOP + (MARK_H - h);
-            const words = `${b.count} ${b.count === 1 ? 'item' : 'items'}${b.names.length ? `: ${b.names.join(', ')}${b.count > b.names.length ? '…' : ''}` : ''}`;
             return (
-              <g
+              <rect
+                x={a}
+                y={y}
+                width={z - a}
+                height={h}
                 key={`bin${k}`}
                 className="tl-bin"
                 tabIndex={0}
@@ -680,9 +713,8 @@ function LaneView({
                   }
                 }}
               >
-                <title>{words}</title>
-                <rect x={a} y={y} width={z - a} height={h} />
-              </g>
+                {title}
+              </rect>
             );
           })}
           {placed.out.map(({ m, row, x0 }) => {
@@ -737,7 +769,7 @@ function LaneView({
   );
 }
 
-/** A lane's name, its rows to switch, and (on the Timelines page) Remove. */
+/** A lane's name and (on the Timelines page) Remove. */
 function LaneHeader({
   lane,
   onChange,
@@ -747,28 +779,13 @@ function LaneHeader({
   onChange?: (l: LaneSpec | null) => void;
   removable: boolean;
 }) {
-  const [open, setOpen] = useState(false);
   const spec = lane.spec;
-  const toggle = (key: string, on: boolean) => {
-    if (!onChange || spec.kind === 'all') return;
-    onChange({ ...spec, rows: { ...(spec.rows ?? {}), [key]: on } });
-  };
   return (
     <div className="tl-lane-head">
       <h3 className="small-heading">
         {lane.href ? <WLink href={lane.href}>{lane.name}</WLink> : lane.name}
         {lane.type && <span className="muted small-text"> · {lane.type}</span>}
       </h3>
-      {onChange && spec.kind !== 'all' && lane.switches.length > 0 && (
-        <button
-          type="button"
-          className="small link-button"
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-        >
-          Rows
-        </button>
-      )}
       {onChange && spec.kind === 'all' && <NarrowAll spec={spec} onChange={onChange} />}
       {removable && onChange && (
         <button
@@ -779,17 +796,6 @@ function LaneHeader({
         >
           Remove
         </button>
-      )}
-      {open && (
-        <fieldset className="tl-switches">
-          <legend className="offscreen">Rows of {lane.name}</legend>
-          {lane.switches.map((s) => (
-            <label key={s.key} className="small-text">
-              <input type="checkbox" checked={s.on} onChange={(e) => toggle(s.key, e.target.checked)} />{' '}
-              {s.label} <span className="muted">({s.count})</span>
-            </label>
-          ))}
-        </fieldset>
       )}
     </div>
   );
@@ -951,6 +957,7 @@ export function EntityTimeline({ uid, name }: { uid: string; name: string }) {
 
 /** Chronology: the whole wiki's events, as the list (R1.2) or the chart. */
 export function ChronologyTimeline() {
+  const { query } = useRoute();
   const fallback = useMemo<LaneSpec[]>(() => [{ kind: 'all' }], []);
   const [lanes, setLanes] = useLanes(fallback);
   const chart = useChartView();
@@ -960,7 +967,12 @@ export function ChronologyTimeline() {
       {chart ? (
         <TimelineChart lanes={lanes} onLanes={setLanes} label="Every dated event in the wiki" />
       ) : (
-        <TimelineList lanes={lanes} label="Every dated event in the wiki" />
+        <TimelineList
+          lanes={lanes}
+          from={query.get('from')}
+          to={query.get('to')}
+          label="Every dated event in the wiki"
+        />
       )}
     </>
   );
@@ -1134,6 +1146,7 @@ function RangeForm({ onRange }: { onRange: (from: string, to: string) => void })
 
 /** The lanes and range being worked on, with the chart: shared by a new timeline and a saved one. */
 function Workbench({
+  saved,
   lanes,
   setLanes,
   from,
@@ -1141,6 +1154,7 @@ function Workbench({
   label,
 }: {
   lanes: LaneSpec[];
+  saved?: string;
   setLanes: (l: LaneSpec[]) => void;
   from?: string | null;
   to?: string | null;
@@ -1167,6 +1181,7 @@ function Workbench({
       <ViewSwitch chart={chart} />
       {chart ? (
         <TimelineChart
+          saved={saved}
           key={round}
           lanes={lanes}
           onLanes={setLanes}
@@ -1177,6 +1192,7 @@ function Workbench({
         />
       ) : (
         <TimelineList
+          saved={saved}
           key={round}
           lanes={lanes}
           onLanes={setLanes}
@@ -1437,7 +1453,7 @@ function Saved({ t, reload }: { t: SavedData; reload: () => void }) {
           {error}
         </p>
       )}
-      <Workbench lanes={lanes} setLanes={setLanes} from={t.from} to={t.to} label={t.title} />
+      <Workbench saved={t.uid} lanes={lanes} setLanes={setLanes} from={t.from} to={t.to} label={t.title} />
     </article>
   );
 }

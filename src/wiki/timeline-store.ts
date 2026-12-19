@@ -27,6 +27,7 @@ export interface TimelineState {
 }
 
 export interface TimelineRow {
+  legacy_rows: number;
   id: number;
   uid: string;
   wiki_id: number;
@@ -124,8 +125,8 @@ export function writeTimeline(
       db
         .prepare(
           `INSERT INTO timelines (uid, wiki_id, slug, title, description, lanes, range_from, range_to, version, deleted,
-             created_rev, updated_rev, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
+             created_rev, updated_rev, created_at, updated_at, legacy_rows)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, 0)`,
         )
         .run(
           uid ?? store.uid('tl'),

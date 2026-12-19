@@ -26,6 +26,7 @@ import {
   type ReaderWorld,
 } from '../wiki/reader-world.js';
 import { addTimelineWorld, type TimelineWorld } from '../wiki/w5b1-timeline-world.js';
+import { textDate } from '../../src/wiki/written-dates.js';
 import { makeTimeline } from '../../src/wiki/timelines.js';
 import { seedReviewed, withCategories } from '../wiki/r1-timeline-world.js';
 import { EVENT_CATEGORIES, runUpgrades } from '../../src/wiki/upgrades.js';
@@ -158,6 +159,30 @@ createServer((req, res) => {
         [{ op: 'create_entity', type: 'place', name: 'E2E Harbour', distinct: true }],
       );
       res.end(JSON.stringify({ revision: r.revision }));
+    } else if (url.pathname === '/wiki-event-day') {
+      const w = runtime.wiki?.wiki();
+      if (!w) throw new Error('no wiki');
+      const d = textDate(w.calendar('test'), 'Malakh 9th, 3A 95');
+      if ('why' in d) throw new Error(d.why);
+      const names = [
+        'Bailu defeats Ren Guji at Tianzhang',
+        'Ren Guji attacks Tianzhang',
+        'Skysplitter chooses to remain under Bailu’s protection',
+        'Skysplitter consents to surrender and chooses Bailu’s protection',
+      ];
+      for (const [i, name] of names.entries()) {
+        w.edit('test', { author: 'importer' }, [
+          { op: 'create_entity', type: 'event', name, ref: '$e', distinct: true },
+          { op: 'set_fact', subject: '$e', property: 'date', value: { date: d.date } },
+          {
+            op: 'set_fact',
+            subject: '$e',
+            property: 'category',
+            value: { enum: i < 2 ? 'Military' : 'Personal' },
+          },
+        ]);
+      }
+      res.end(JSON.stringify(names));
     } else if (url.pathname === '/wiki-timeline-world') {
       // W5b.1 (ADR 0140): the timeline world's people, places and events (test/wiki/w5b1-timeline-world.ts), added once
       // to the reader's world for the timeline's browser test.

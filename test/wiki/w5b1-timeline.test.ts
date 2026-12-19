@@ -39,10 +39,19 @@ const mark = (l: Lane, label: string): Mark => {
   throw new Error(`no mark ${label} in ${l.name}`);
 };
 
+// Only a saved view can still use the W5b.1 row defaults. Keep their drawing tests.
+function legacyView(
+  svc: Parameters<typeof timelineView>[0],
+  slug: string,
+  r: Parameters<typeof timelineView>[2],
+) {
+  return timelineView(svc, slug, { ...r, saved: { legacy: true, lanes: r.lanes } });
+}
+
 describe('lanes', () => {
-  it('a person with two lives: each life a band, a death that ended leaves a gap, events with role and side', () => {
+  it('saved rows — a person with two lives: each life a band, a death that ended leaves a gap, events with role and side', () => {
     const { svc, w } = world();
-    const [lane] = timelineView(svc, WIKI, {
+    const [lane] = legacyView(svc, WIKI, {
       lanes: [{ kind: 'entity', entity: 'Kael Dorn' }],
       asOf: at(svc),
     }).lanes;
@@ -59,9 +68,9 @@ describe('lanes', () => {
     expect(siege).toMatchObject({ role: 'defender', side: 'the Ward', life: 'Kael Dorn', kind: 'event' });
     // Rows by the defaults: life, events, office, title, residence (relationships when it has one); race is off.
     expect(lane!.rows.map((r) => r.key)).toEqual(['life', 'events', 'residence', 'title', 'office']);
-    expect(lane!.switches.find((s) => s.key === 'species')).toMatchObject({ on: false, count: 1 });
+    expect(row(lane!, 'species')).toBeUndefined();
     // A switch turns a row on: race, undated but lifelong, drawn across the life.
-    const on = timelineView(svc, WIKI, {
+    const on = legacyView(svc, WIKI, {
       lanes: [{ kind: 'entity', entity: w.kael, rows: { species: true, events: false } }],
       asOf: at(svc),
     }).lanes[0]!;
@@ -71,9 +80,9 @@ describe('lanes', () => {
     expect(race.date).toBe('lifelong (not dated)');
   });
 
-  it('a single life is a lane of its own; the undated is listed beside it, never placed', () => {
+  it('saved rows — a single life is a lane of its own; the undated is listed beside it, never placed', () => {
     const { svc, w } = world();
-    const lane = timelineView(svc, WIKI, {
+    const lane = legacyView(svc, WIKI, {
       lanes: [{ kind: 'entity', entity: w.kael1, rows: { culture: true } }],
       asOf: at(svc),
     }).lanes[0]!;
@@ -86,9 +95,9 @@ describe('lanes', () => {
     expect(culture.undated[0]).toMatchObject({ label: 'Culture: Ashari', reason: 'not dated' });
   });
 
-  it('a polity’s control changing hands: one row, one span after another', () => {
+  it('saved rows — a polity’s control changing hands: one row, one span after another', () => {
     const { svc, w } = world();
-    const lane = timelineView(svc, WIKI, { lanes: [{ kind: 'entity', entity: w.keep }], asOf: at(svc) })
+    const lane = legacyView(svc, WIKI, { lanes: [{ kind: 'entity', entity: w.keep }], asOf: at(svc) })
       .lanes[0]!;
     const control = row(lane, 'controlled_by')!;
     expect(control.marks.map((m) => [m.label, m.date])).toEqual([
@@ -96,17 +105,17 @@ describe('lanes', () => {
       ['Salahad Republic', '5A 905 – the present'],
     ]);
     // The polity's lane: what it controls is a row of its own, off at first.
-    const ashar = timelineView(svc, WIKI, {
+    const ashar = legacyView(svc, WIKI, {
       lanes: [{ kind: 'entity', entity: w.ashar, rows: { 'in:controlled_by': true } }],
       asOf: at(svc),
     }).lanes[0]!;
     expect(row(ashar, 'in:controlled_by')!.marks.map((m) => m.label)).toEqual(['Red Ford Keep']);
-    expect(ashar.switches.find((s) => s.key === 'in:member_of')).toMatchObject({ on: false });
+    expect(row(ashar, 'in:member_of')).toBeUndefined();
   });
 
-  it('a relationship’s phases show on each participant’s lane, and the relationship is a lane of its own', () => {
+  it('saved rows — a relationship’s phases show on each participant’s lane, and the relationship is a lane of its own', () => {
     const { svc, w } = world();
-    const v = timelineView(svc, WIKI, {
+    const v = legacyView(svc, WIKI, {
       lanes: [
         { kind: 'entity', entity: w.mehrana },
         { kind: 'entity', entity: w.tarek },
@@ -212,9 +221,9 @@ describe('drawing: never more precise than stored', () => {
     expect(duel[0]!.reason).toMatch(/The chronicles disagree/);
   });
 
-  it('a fact’s start and end: an open end runs to its subject’s end, an unknown start leads in faded', () => {
+  it('saved rows — a fact’s start and end: an open end runs to its subject’s end, an unknown start leads in faded', () => {
     const { svc, w } = world();
-    const lane = timelineView(svc, WIKI, { lanes: [{ kind: 'entity', entity: w.kael }], asOf: at(svc) })
+    const lane = legacyView(svc, WIKI, { lanes: [{ kind: 'entity', entity: w.kael }], asOf: at(svc) })
       .lanes[0]!;
     const title = mark(lane, 'Lord of the Ford');
     expect(title.shape).toMatchObject({ kind: 'span', open: 'subject' });
@@ -225,9 +234,9 @@ describe('drawing: never more precise than stored', () => {
     expect(home.reason).toMatch(/its start is unknown \(by 5A 830\)/);
   });
 
-  it('a number shows its value at its date; a recurring date its occurrences, or its words when too many', () => {
+  it('saved rows — a number shows its value at its date; a recurring date its occurrences, or its words when too many', () => {
     const { svc, w } = world();
-    const lane = timelineView(svc, WIKI, { lanes: [{ kind: 'entity', entity: w.keep }], asOf: at(svc) })
+    const lane = legacyView(svc, WIKI, { lanes: [{ kind: 'entity', entity: w.keep }], asOf: at(svc) })
       .lanes[0]!;
     expect(row(lane, 'garrison')!.marks[0]!.shape).toMatchObject({ kind: 'value', value: '300' });
     const fest = row(lane, 'festival')!.marks[0]!;
@@ -342,9 +351,9 @@ describe('the address', () => {
 });
 
 describe('together', () => {
-  it('says where lanes’ stretches overlap, certain or possible', () => {
+  it('saved rows — says where lanes’ stretches overlap, certain or possible', () => {
     const { svc, w } = world();
-    const v = timelineView(svc, WIKI, {
+    const v = legacyView(svc, WIKI, {
       lanes: [
         { kind: 'entity', entity: w.mehrana },
         { kind: 'entity', entity: w.kael },

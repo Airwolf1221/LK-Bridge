@@ -180,7 +180,8 @@ describe('the vertical timeline', () => {
   it('is the Timeline tab’s default: in date order, the undated last, Ages and lives as dividers', async () => {
     const { list } = await openKael();
     const shown = titles(list);
-    expect(shown.indexOf('Warden of Red Ford')).toBeLessThan(shown.indexOf('Founding of the Ward'));
+    expect(shown).not.toContain('Warden of Red Ford');
+    expect(shown).not.toContain('Ashar City');
     expect(shown.indexOf('Founding of the Ward')).toBeLessThan(shown.indexOf('Muster of Isar'));
     expect(shown.indexOf('Muster of Isar')).toBeLessThan(shown.indexOf('The Long Ride'));
     expect(shown.indexOf('The Long Ride')).toBeLessThan(shown.indexOf('Siege of the Ford'));
@@ -211,13 +212,8 @@ describe('the vertical timeline', () => {
   it('says the gap since the item before, at the coarser precision, and none where a date is too uncertain', async () => {
     const { list } = await openKael();
     const when = (title: string) => card(list, title).querySelector('.tl-when')!;
-    expect(when('Warden of Red Ford')).toHaveTextContent('5A 820' + '20 years later');
-    expect(when('Founding of the Ward')).toHaveTextContent('Isar 3rd, 5A 821' + '1 year later');
-    // Month precision against the year before: whole years.
+    expect(when('Founding of the Ward')).toHaveTextContent(/^Isar 3rd, 5A 821$/);
     expect(when('Muster of Isar')).toHaveTextContent(/years later$/);
-    // A start known only as “unknown (by 5A 830)”: said so, and no gap either side of it.
-    expect(when('Ashar City')).toHaveTextContent(/^by 5A 830$/);
-    expect(when('Year of the Flood').querySelector('.tl-gap')).toBeNull();
     // Approximate: “c.” and faded; bounded: its years and a bracket; neither has a gap after it.
     expect(when('The Long Ride')).toHaveTextContent(/^c\. 5A 840$/);
     expect(card(list, 'The Long Ride')).toHaveClass('tl-faded');
@@ -225,13 +221,12 @@ describe('the vertical timeline', () => {
     expect(card(list, 'The Quiet Treaty').querySelector('.tl-marker-bounded')).not.toBeNull();
     expect(card(list, 'The Quiet Treaty')).toHaveTextContent('between 5A 841 and 5A 845');
     expect(when('Siege of the Ford').querySelector('.tl-gap')).toBeNull();
-    // A span: from and to, and how long it lasted; “possibly” labelled.
+    // A span: from and to, and how long it lasted .
     expect(card(list, 'Siege of the Ford')).toHaveTextContent('5A 846 – 5A 848');
     expect(card(list, 'Siege of the Ford')).toHaveTextContent('for 2 years');
-    expect(within(card(list, 'Ashar City')).getByText(/^possibly/)).toBeInTheDocument();
   });
 
-  it('marks each item with its track: a category in its colour, uncategorised neutral, a fact’s kind outlined', async () => {
+  it('marks each item with its track: a category in its colour, uncategorised neutral', async () => {
     const { list } = await openKael();
     const chip = (title: string) => card(list, title).querySelector<HTMLElement>('.tl-chip')!;
     const military = SEED_CATEGORIES.find((c) => c.name === 'Military')!.colour;
@@ -239,8 +234,7 @@ describe('the vertical timeline', () => {
     expect(chip('Siege of the Ford').style.background).toBe(rgb(military));
     expect(chip('Siege of the Ford').style.color).toBe(rgb(checkColour(military).text));
     expect(chip('The Quiet Treaty')).toHaveTextContent('Uncategorised');
-    expect(chip('Warden of Red Ford')).toHaveTextContent('Office held');
-    expect(chip('Warden of Red Ford')).toHaveClass('tl-chip-kind');
+    expect(list.querySelector('.tl-chip-kind')).toBeNull();
     // The filter chips, with their counts (the uncategorised count includes the undated event).
     const filters = within(screen.getByRole('group', { name: 'Show or hide by track' }));
     expect(filters.getByRole('button', { name: 'Military 4' })).toHaveAttribute('aria-pressed', 'true');
@@ -261,7 +255,7 @@ describe('the vertical timeline', () => {
     window.history.replaceState(null, '', '/ui/w/Kael%20Dorn/timeline');
     render(<App session={SESSION} createSource={factory} />);
     const again = { user, list: await screen.findByTestId('timeline-vertical', {}, { timeout: 4000 }) };
-    await waitFor(() => expect(again.list.querySelectorAll('.tl-item').length).toBeGreaterThan(5));
+    await waitFor(() => expect(again.list.querySelectorAll('.tl-item').length).toBe(5));
     await waitFor(() =>
       expect(new URLSearchParams(window.location.search).getAll('hide')).toEqual(['c.Military']),
     );
@@ -428,7 +422,6 @@ describe('a long timeline', () => {
           rows: [
             { id: 'events', key: 'events', label: 'Events', marks, total: N, undated: [], undatedTotal: 0 },
           ],
-          switches: [],
           extent: null,
         },
       ],

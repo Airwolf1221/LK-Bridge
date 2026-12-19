@@ -12,6 +12,7 @@
  * - The generated tabs (`relationshipsTab`, `timelineTab`, `questionsTab`, `mentionsTab`), `search`, `browse`,
  *   `geography`.
  */
+import { eventSequence } from './sequence.js';
 import { pronounForms, type PronounForms } from './pronouns.js';
 import { describer, distinctNames } from './asof.js';
 import type { BlockContent } from './content.js';
@@ -625,6 +626,12 @@ export function entityPage(
       belongs,
       containedIn: containedIn(svc, w.id, e.id, q),
       links: [
+        ...(view.followedBy ?? []).map((l) => ({
+          rel: 'Followed by',
+          direction: 'incoming' as const,
+          name: l.name,
+          href: readerHref(svc.store.entity(l.uid).slug),
+        })),
         ...links.outgoing.map((l) => ({
           ...linkWords(svc, l),
           direction: 'outgoing' as const,
@@ -651,8 +658,7 @@ export function entityPage(
 /**
  * R2.2 (ADR 0152, part 7): the generated tabs that hold something, each worked out with one indexed look (`EXISTS`),
  * so a small page shows no empty tab. An image's own page always shows; Gallery when an image depicts it (or a life);
- * Relationships when one holds at the date; Lived timeline when it (or a life) took part in an event or has a birth,
- * death or date; Unresolved when a point or an open question is about it; Mentioned in when a passage elsewhere names
+ * Relationships when one holds at the date; Lived timeline when it (or a life) took part in an event; Unresolved when a point or an open question is about it; Mentioned in when a passage elsewhere names
  * it.
  */
 export function generatedTabs(
@@ -672,17 +678,12 @@ export function generatedTabs(
       WHERE d.property = 'depicts' AND d.deleted = 0 AND d.value_entity IN (${m}) AND i.deleted = 0`,
     ...ids,
   );
-  const timeline =
-    any(
-      `SELECT 1 FROM facts p JOIN entities ev ON ev.id = p.subject_id
+  const timeline = any(
+    `SELECT 1 FROM facts p JOIN entities ev ON ev.id = p.subject_id
         WHERE p.property = 'participant' AND p.deleted = 0 AND p.value_entity IN (${m})
           AND ev.type_key = 'event' AND ev.deleted = 0`,
-      ...ids,
-    ) ||
-    any(
-      `SELECT 1 FROM facts WHERE subject_id IN (${m}) AND property IN ('born', 'died', 'date') AND deleted = 0`,
-      ...ids,
-    );
+    ...ids,
+  );
   const questions =
     any(`SELECT 1 FROM points WHERE entity_id IN (${m}) AND state <> 'withdrawn'`, ...ids) ||
     any(
@@ -1086,6 +1087,7 @@ export function timelineTab(svc: WikiService, slug: string, ref: string) {
         via: number;
         value_date: string | null;
         date_fact: string | null;
+        lo: number | null;
       }
     >(
       `SELECT ev.uid, ev.display_name, ev.slug, p.role, p.value_entity AS via,
@@ -1095,23 +1097,30 @@ export function timelineTab(svc: WikiService, slug: string, ref: string) {
          FROM facts p JOIN entities ev ON ev.id = p.subject_id
         WHERE p.property = 'participant' AND p.deleted = 0 AND p.value_entity IN (${marks})
           AND ev.type_key = 'event' AND ev.deleted = 0
-        ORDER BY lo IS NULL, lo, ev.display_name`,
+        ORDER BY lo IS NULL, lo, ev.id`,
     )
     .all(...ids);
-  const events = rows.map((r) => {
-    const spec = r.value_date ? (JSON.parse(r.value_date) as DateSpec) : null;
-    return {
-      uid: r.uid,
-      name: r.display_name,
-      href: readerHref(r.slug),
-      role: r.role,
-      date: spec ? say.date(spec) : null,
-      precision: spec ? PRECISION[spec.kind] : 'undated',
-      ...(spec?.kind === 'span' ? { lasts: true as const } : {}),
-      ...(r.date_fact ? { dateFact: r.date_fact } : {}),
-      ...(r.via !== e.id ? { life: svc.store.entity(r.via).display_name } : {}),
-    };
-  });
+  const sequence = eventSequence(svc.store, w.id);
+  const events = rows
+    .map((r) => ({ ...r, ...sequence.info(r.uid) }))
+    .sort(
+      (a, b) =>
+        (a.sequencePos ?? a.lo ?? Infinity) - (b.sequencePos ?? b.lo ?? Infinity) || a.sequence - b.sequence,
+    )
+    .map((r) => {
+      const spec = r.value_date ? (JSON.parse(r.value_date) as DateSpec) : null;
+      return {
+        uid: r.uid,
+        name: r.display_name,
+        href: readerHref(r.slug),
+        role: r.role,
+        date: spec ? say.date(spec) : null,
+        precision: spec ? PRECISION[spec.kind] : 'undated',
+        ...(spec?.kind === 'span' ? { lasts: true as const } : {}),
+        ...(r.date_fact ? { dateFact: r.date_fact } : {}),
+        ...(r.via !== e.id ? { life: svc.store.entity(r.via).display_name } : {}),
+      };
+    });
   return { events };
 }
 

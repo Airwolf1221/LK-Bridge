@@ -62,18 +62,18 @@ describe('wiki_timeline', () => {
     ]);
   });
 
-  it('says what overlaps: who was alive while another held an office', async () => {
+  it('never manufactures life rows, even with an old field filter', async () => {
     const { tools } = world();
     const r = await call(tools, 'wiki_timeline', {
       action: 'read',
       entities: ['Mehrana the Twice-Born', 'Kael Dorn'],
       fields: ['life'],
     });
-    expect(r.body.together).toContain('Mehrana alive while Kael the Returned alive: 5A 907–5A 930');
-    expect(r.body.lanes[1].rows.map((x: { row: string }) => x.row)).toEqual(['Life']);
+    expect(r.body.together).toEqual([]);
+    expect(r.body.lanes[1].rows.map((x: { row: string }) => x.row)).toEqual(['Events']);
   });
 
-  it('pages, and a field filter keeps only those rows', async () => {
+  it('pages, and a field filter cannot bring back an office', async () => {
     const { tools } = world();
     const first = await call(tools, 'wiki_timeline', { action: 'read', entities: ['Kael Dorn'], limit: 3 });
     expect(first.body.marks).toHaveLength(3);
@@ -90,9 +90,8 @@ describe('wiki_timeline', () => {
       entities: ['Kael Dorn'],
       fields: ['office'],
     });
-    expect(office.body.marks.map((m: { name: string; row: string }) => [m.row, m.name])).toEqual([
-      ['Office held: Warden of Red Ford', 'Warden of Red Ford'],
-    ]);
+    expect(office.body.marks.length).toBeGreaterThan(0);
+    expect(office.body.marks.every((m: { row: string }) => m.row === 'Events')).toBe(true);
   });
 
   it('reads the whole wiki narrowed, and a collection', async () => {

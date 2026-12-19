@@ -1636,12 +1636,15 @@ function Sidebar({
       </aside>
     );
   const deps = page.sidebar.links.filter((l) => l.rel === 'Depends on');
-  const related = page.sidebar.links.filter((l) => l.rel !== 'Depends on');
+  const related = page.sidebar.links.filter((l) => l.rel !== 'Depends on' && l.rel !== 'Followed by');
+  const following = page.sidebar.links.filter((l) => l.rel === 'Followed by');
   const linkRows = (ls: typeof page.sidebar.links) => (
     <ul className="plain-list side-rows">
       {ls.map((l, i) => (
         <li key={i}>
-          {l.direction === 'incoming' && <span className="muted small-text">(from) </span>}
+          {l.direction === 'incoming' && l.rel !== 'Followed by' && (
+            <span className="muted small-text">(from) </span>
+          )}
           <WLink href={l.href}>{l.name}</WLink>
           {l.document && l.document !== l.name && <span className="muted small-text"> · {l.document}</span>}
           {l.link && (
@@ -1749,6 +1752,8 @@ function Sidebar({
     });
   if (deps.length)
     after.push({ id: 'dependencies', title: 'Dependencies', count: deps.length, body: linkRows(deps) });
+  if (following.length)
+    after.push({ id: 'following', title: 'Followed by', count: following.length, body: linkRows(following) });
   if (related.length)
     after.push({ id: 'related', title: 'Related sources', count: related.length, body: linkRows(related) });
   if (info?.writable)

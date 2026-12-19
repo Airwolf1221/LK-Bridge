@@ -10,6 +10,7 @@
  *   read) or automatic (Sort A–Z).
  */
 import * as z from 'zod';
+import { eventSequence } from './sequence.js';
 import { normName } from './checks/names.js';
 import { mapRuns, type BlockContent } from './content.js';
 import { applyOwner } from './owner-facts.js';
@@ -52,6 +53,32 @@ export const saved = (r: ApplyResult, words: string): OwnerSaved => ({
   message: `${words} as ${r.revision}: Revert on Wiki review undoes it.`,
   findings: (r.findings ?? []).map((f) => ({ uid: f.uid, kind: f.kind, text: f.text })),
 });
+
+export const moveEventSchema = z
+  .object({
+    event: z.string().regex(ENTITY),
+    direction: z.enum(['earlier', 'later']),
+    neighbour: z.string().regex(ENTITY),
+  })
+  .strict();
+
+export function moveEvent(
+  svc: WikiService,
+  slug: string,
+  input: z.infer<typeof moveEventSchema>,
+): OwnerSaved {
+  const seq = eventSequence(svc.store, svc.wiki(slug).id);
+  const e = seq.events.get(input.event);
+  if (!e?.day || seq.info(e.uid).moves?.[input.direction] !== input.neighbour)
+    throw new WikiError('CONFLICT', STALE_WORDS);
+  const events = seq.days.get(e.day)!.map((x) => x.uid);
+  const i = events.indexOf(e.uid),
+    j = events.indexOf(input.neighbour);
+  events[i] = input.neighbour;
+  events[j] = e.uid;
+  const summary = `Moved “${e.name}” ${input.direction} in the day`;
+  return saved(applyOwnerPlain(svc, slug, [{ op: 'order_day', events }], {}, summary), summary);
+}
 
 function liveDocument(svc: WikiService, slug: string, uid: string) {
   const w = svc.wiki(slug);

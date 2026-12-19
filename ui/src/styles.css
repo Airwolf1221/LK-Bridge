@@ -3045,15 +3045,6 @@ img.ProseMirror-separator {
 .tl-lane-head h3 {
   margin: 0.2rem 0;
 }
-.tl-switches {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.2rem 0.9rem;
-  border: 0;
-  padding: 0;
-  margin: 0;
-  width: 100%;
-}
 .tl-narrow,
 .tl-add {
   display: flex;
@@ -3178,11 +3169,9 @@ img.ProseMirror-separator {
   stroke-width: 3px;
   stroke-linejoin: round;
 }
-.tl-bin rect {
+.tl-bin {
   fill: var(--accent);
   opacity: 0.6;
-}
-.tl-bin {
   cursor: zoom-in;
 }
 .tl-tip {
@@ -4050,28 +4039,63 @@ img.ProseMirror-separator {
 .tl-undated-list li {
   padding: 0.2rem 0;
 }
-/* Long timelines: each entry at its place, at a fixed height. */
+/* Rows size to their content. VirtualLine anchors the first visible row itself. */
+.tl-line-virtual {
+  overflow-anchor: none;
+}
 .tl-line-virtual > .tl-placed {
   position: absolute;
-  left: 0;
+  inset-inline: 0;
+}
+.tl-line .tl-chip,
+.tl-card-date,
+.tl-when,
+.tl-divider-label {
+  overflow-wrap: anywhere;
+  white-space: normal;
+  min-width: 0;
+}
+.tl-card-head .tl-chip {
+  flex: 0 0 auto;
+  max-width: 100%;
+}
+.tl-card-head {
+  position: relative;
+  flex-wrap: wrap;
+  padding-right: 1.6rem;
+}
+.tl-card-head .tl-more {
+  position: absolute;
   right: 0;
-  overflow: hidden;
+  top: 0;
 }
-.tl-line-virtual .tl-item,
-.tl-line-virtual .tl-divider {
-  height: 100%;
-  box-sizing: border-box;
+.tl-card-title {
+  flex: 1 1 auto;
+  min-width: 0;
 }
-.tl-line-virtual .tl-card-title,
-.tl-line-virtual .tl-card-date {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.tl-list-wrap {
+  container-type: inline-size;
 }
-.tl-open-panel {
-  position: sticky;
-  top: 0.5rem;
-  z-index: 3;
+@container (max-width: 26rem) {
+  .tl-line {
+    --tl-margin: 0rem;
+  }
+  .tl-line .tl-item {
+    grid-template-columns: 1.1rem minmax(0, 1fr);
+  }
+  .tl-line .tl-when {
+    grid-column: 2;
+    text-align: left;
+    padding: 0 0 0.25rem;
+  }
+  .tl-when .tl-gap,
+  .tl-when .tl-when-date {
+    display: inline;
+    margin-right: 0.5rem;
+  }
+  .tl-line .tl-divider-label {
+    margin-left: 1.5rem;
+  }
 }
 @media (max-width: 640px) {
   .tl-line {

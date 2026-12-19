@@ -310,9 +310,14 @@ falls behind the schema; the owner's prompt only points there.
 - A timeline is shown first as a vertical list, the chart a click away (the owner's decision, 18 December 2026: the
   horizontal timeline is “a pain in my ass to use”; ADR 0151). A card per item down a line, the date and the gap since
   the item before in the margin, the uncertain shown as uncertain (“c.” and faded, “between A and B” with a bracket, a
-  span's length, “possibly”, the undated last), Ages and lives as dividers in the contents. Tracks are dated facts by
-  kind and events by category; filter chips with counts, and with several lanes a lane filter, in the address and
-  remembered per timeline.
+  span's length, “possibly”, the undated last), Ages and lives as dividers in the contents.
+- Generated timelines show only event entities, including participation through a life, with role and side.
+  Filter by event category and lane. Saved timelines retain their rows. Long lists measure the cards as they wrap
+  (the owner's decisions of 18 and 19 December 2026, ADR 0153).
+- Dates come first. For ties and overlapping dates an event can record several `after` facts, each meaning that it
+  began after the other ended or happened. The other end shows “Followed by”. Record only what the owner or the prose
+  gives. The owner can order a day by hand pending links. Creation order breaks any remaining ties. The margin says
+  “then” or “the same day, order not known”. Sequence findings flag cycles, links against dates and provisional orders.
 - Events have categories (18 December 2026; ADR 0151): a per-wiki list with names, colours and an order, the event
   type's `category` field, edited on the Types page; each change a revision with Revert, a chat changing it only with
   the owner's words. Seeded once: Historical, Political, Military, Personal, Religious & Divine, Magical,

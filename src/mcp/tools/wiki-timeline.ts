@@ -25,7 +25,7 @@ const quoted = (w: string) => `“${w.length > 120 ? `${w.slice(0, 119)}…` : w
 const written = (what: string) => z.string().min(1).max(100).describe(what);
 
 export const WIKI_TIMELINE_DESCRIPTION =
-  'Timelines. read: lanes for entities (uid or any name; a person’s lives each a band), a collection, a saved timeline, or all (the whole wiki’s dated events, narrowed by type, participant or text), over from–to (any date form), optionally only some fields; paged. Each mark: uid, date as written, precision, truth and reason, role and side; together lists overlaps (“Mehrana alive while Soraya reigned: 4A 520–4A 600”). list: the saved timelines. save, change, delete: ONLY when the owner asked in this conversation, with ownerWords; change and delete name the version. Each a revision on Review with Revert; not canon. Guide: wiki_guide topic timelines. Cost: none (the wiki only).';
+  'Timelines. read: lanes for entities (uid or any name; a person’s lives each a band), a collection, a saved timeline, or all (the whole wiki’s dated events, narrowed by type, participant or text), over from–to (any date form), events only except for saved rows, paged. Each mark: uid, date as written, precision, truth and reason, role and side, after and followedBy. together lists overlaps. list: the saved timelines. save, change, delete: ONLY when the owner asked in this conversation, with ownerWords; change and delete name the version. Each a revision on Review with Revert; not canon. Guide: wiki_guide topic timelines. Cost: none (the wiki only).';
 
 export function wikiTimelineTool(
   _deps: ToolDeps,
@@ -70,7 +70,7 @@ export function wikiTimelineTool(
         .array(z.string().min(1).max(60))
         .max(20)
         .optional()
-        .describe('read: only these rows (field keys, or events, life, relationships, in:controlled_by …).'),
+        .describe('read a saved timeline: keep only these stored rows.'),
       from: written('The range’s start, in any date form (default: the whole span).').optional(),
       to: written('The range’s end.').optional(),
       asOf: written('A saved query’s members as of this date (default: the world’s present).').optional(),
@@ -119,18 +119,13 @@ export function wikiTimelineTool(
 
       if (a.action === 'read')
         return kit.read(a, (c) => {
-          let lanes = lanesOf(c, true);
+          const lanes = lanesOf(c, true);
+          const saved = a.timeline ? rowIn(c.svc, c.slug, a.timeline) : null;
           if (!lanes.length)
             throw new WikiError(
               'INVALID',
               'read needs lanes: entities, a collection, a saved timeline or all.',
             );
-          if (a.fields?.length) {
-            const on = Object.fromEntries(a.fields.map((f) => [f, true]));
-            lanes = lanes.map((l) =>
-              l.kind === 'entity' || l.kind === 'collection' ? { ...l, rows: on } : l,
-            );
-          }
           const asOf = readDate(c.svc, c.slug, a.asOf);
           const own =
             a.timeline && !a.from && !a.to
@@ -142,20 +137,22 @@ export function wikiTimelineTool(
           const lo = a.from ? c.svc.asOfRange(c.slug, readDate(c.svc, c.slug, a.from).spec).lo : own.lo;
           const hi = a.to ? c.svc.asOfRange(c.slug, readDate(c.svc, c.slug, a.to).spec).hi : own.hi;
           const view = timelineView(c.svc, c.slug, {
+            ...(saved ? { saved: { lanes: timelineStateOf(saved).lanes, legacy: !!saved.legacy_rows } } : {}),
             lanes,
             ...(lo !== undefined ? { lo } : {}),
             ...(hi !== undefined ? { hi } : {}),
             width: 4000,
             asOf,
           });
-          const shown = a.fields?.length
-            ? {
-                ...view,
-                lanes: view.lanes.map((l) =>
-                  l.kind === 'entity' ? { ...l, rows: l.rows.filter((r) => a.fields!.includes(r.key)) } : l,
-                ),
-              }
-            : view;
+          const shown =
+            saved && a.fields?.length
+              ? {
+                  ...view,
+                  lanes: view.lanes.map((l) =>
+                    l.kind === 'entity' ? { ...l, rows: l.rows.filter((r) => a.fields!.includes(r.key)) } : l,
+                  ),
+                }
+              : view;
           const { items, binned, undated } = timelineItems(shown);
           const offset = a.offset ?? 0;
           const limit = a.limit ?? TIMELINE_PAGE;
@@ -174,10 +171,19 @@ export function wikiTimelineTool(
                 row: r.member?.name ?? r.label,
                 marks: r.total,
                 ...(r.undatedTotal ? { undated: r.undated.map((u) => `${u.label} (${u.reason})`) } : {}),
+                ...(r.undated.some((u) => u.after || u.followedBy)
+                  ? {
+                      undatedLinks: r.undated
+                        .filter((u) => u.after || u.followedBy)
+                        .map((u) => ({
+                          uid: u.entity,
+                          name: u.label,
+                          after: u.after,
+                          followedBy: u.followedBy,
+                        })),
+                    }
+                  : {}),
               })),
-              ...(l.switches.length
-                ? { otherRows: l.switches.filter((s) => !s.on && s.count > 0).map((s) => s.key) }
-                : {}),
             })),
             total: items.length,
             offset,

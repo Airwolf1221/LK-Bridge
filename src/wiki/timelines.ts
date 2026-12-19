@@ -151,6 +151,7 @@ export function readTimeline(
       ? { lanes: [], range: { lo: own.lo ?? POS_MIN, hi: own.hi ?? POS_MAX }, cursor: null }
       : timelineView(svc, slug, {
           lanes: s.lanes,
+          saved: { lanes: s.lanes, legacy: !!r.legacy_rows },
           ...(o.lo !== undefined ? { lo: o.lo } : own.lo !== undefined ? { lo: own.lo } : {}),
           ...(o.hi !== undefined ? { hi: o.hi } : own.hi !== undefined ? { hi: own.hi } : {}),
           ...(o.width !== undefined ? { width: o.width } : {}),
