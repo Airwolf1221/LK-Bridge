@@ -10,12 +10,13 @@
  *   owner its date to edit) and “Add to timeline”.
  * - **Honest uncertainty**: approximate is “c.” and faded; bounded is “between A and B” with a bracket marker; a span
  *   says from and to and how long it lasted; “possibly” is labelled; the undated come last, under “Undated”.
- * - **Filters**: a chip per track with its count, and a chip per lane where there are several (lanes interleave by date,
+ * - **Filters**: a chip per event category with its count, and a chip per lane where there are several (lanes interleave by date,
  *   each card saying its lane). The filters are in the address and remembered per timeline in this browser.
  * - **Dividers**: each Age, and each of a person's lives (“Life: Mehrana al-Azraq”), marked for the contents column.
  * - **Long timelines** (1,000 entries or more) draw only what is near the screen.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useProjectApi } from '../project';
 import { ApiError } from '../api';
 import { Empty, ErrorNote, Loading } from '../components';
 import { useRoute } from '../router';
@@ -31,7 +32,6 @@ import {
   NarrowAll,
   useScale,
   useSetAddress,
-  type Lane,
   type Undated,
   type ViewData,
 } from './timeline-common';
@@ -110,9 +110,9 @@ export function buildList(data: ListData, cal: WikiCalendar) {
     return key;
   };
   let rowRank = 1000;
-  const rowTrack = (lane: Lane, key: string, label: string) => {
+  const rowTrack = (key: string, label: string) => {
     const k = trackOfRow(key);
-    const named = lane.switches.find((s) => s.key === key)?.label ?? label.split(':')[0] ?? label;
+    const named = label.split(':')[0] ?? label;
     trackFor(k, key === 'life' ? 'Lives' : named, null, key === 'life' ? 5000 : rowRank++);
     return k;
   };
@@ -136,7 +136,7 @@ export function buildList(data: ListData, cal: WikiCalendar) {
         const track =
           m.kind === 'event'
             ? eventTrack(m.category)
-            : rowTrack(lane, m.kind === 'life' ? 'life' : row.key, row.label);
+            : rowTrack(m.kind === 'life' ? 'life' : row.key, row.label);
         const had = byId.get(m.id);
         if (had) {
           if (!had.lanes.includes(li)) had.lanes.push(li);
@@ -149,7 +149,7 @@ export function buildList(data: ListData, cal: WikiCalendar) {
           lanes: [li],
           track,
           place: placeOf(cal, m.shape),
-          sort: m.sort,
+          sort: m.sequencePos ?? m.sort,
           gap: null,
         });
       }
@@ -161,15 +161,15 @@ export function buildList(data: ListData, cal: WikiCalendar) {
           rowKey: row.key,
           lane: li,
           track:
-            row.key === 'events' || lane.kind === 'all'
+            row.key === 'events' || lane.kind === 'all' || row.key === 'member'
               ? eventTrack(u.category)
-              : rowTrack(lane, row.key, row.label),
+              : rowTrack(row.key, row.label),
         }),
       );
     }
   });
   const items = [...byId.values()].sort(
-    (a, b) => a.sort - b.sort || a.mark.label.localeCompare(b.mark.label),
+    (a, b) => a.sort - b.sort || (a.mark.sequence ?? 0) - (b.mark.sequence ?? 0),
   );
   return {
     items,
@@ -222,7 +222,17 @@ export function arrange(
       entries.push(lives[li++]!);
     }
     enter(item.sort);
-    entries.push({ ...item, gap: before ? gapWords(cal, before.place, item.place) : null });
+    let gap = before ? gapWords(cal, before.place, item.place) : null;
+    if (gap === 'the same day' && before?.mark.kind === 'event' && item.mark.kind === 'event') {
+      const a = before.mark,
+        b = item.mark;
+      const timed = a.shape.kind === 'point' && b.shape.kind === 'point' && a.shape.hi <= b.shape.lo;
+      gap =
+        timed || (a.byHand && b.byHand) || (a.entity && b.knownAfter?.includes(a.entity))
+          ? 'then'
+          : 'the same day, order not known';
+    }
+    entries.push({ ...item, gap });
     before = item;
   }
   while (li < lives.length) {
@@ -279,6 +289,7 @@ function useFilters(storeKey: string, embedded: boolean): [Filters, (f: Filters)
 // ------------------------------------------------------------------------------------------------- the list
 
 export interface ListProps {
+  saved?: string | undefined;
   lanes: readonly LaneSpec[];
   /** What it shows, for a screen reader. */
   label: string;
@@ -302,6 +313,7 @@ export function TimelineList(props: ListProps) {
 }
 
 function List({
+  saved,
   lanes,
   label,
   from,
@@ -317,7 +329,11 @@ function List({
   const params = lanes.map(laneParam);
   const laneQ = params.map((p) => `lane=${encodeURIComponent(p)}`).join('&');
   const range = `${from ? `&from=${encodeURIComponent(from)}` : ''}${to ? `&to=${encodeURIComponent(to)}` : ''}`;
-  const r = useReadApi<ListData>(lanes.length ? `timeline-view?${laneQ}&list=1${range}` : null);
+  const r = useReadApi<ListData>(
+    lanes.length
+      ? `timeline-view?${laneQ}&list=1${range}${saved ? '&saved=' + encodeURIComponent(saved) : ''}`
+      : null,
+  );
   const [filters, setFilters] = useFilters(params.join('|'), embedded);
   const hide = useMemo(() => new Set(filters.hide), [filters.hide.join('\n')]);
   const hideLanes = useMemo(() => new Set(filters.hideLanes), [filters.hideLanes.join('\n')]);
@@ -363,9 +379,11 @@ function List({
           />
         )}
         <div className="tl-filters" role="group" aria-label="Show or hide by track">
-          {shown.tracks.map((t) => (
-            <TrackChip key={t.key} track={t} on={!hide.has(t.key)} onToggle={() => toggle('hide', t.key)} />
-          ))}
+          {shown.tracks
+            .filter((t) => t.colour !== null)
+            .map((t) => (
+              <TrackChip key={t.key} track={t} on={!hide.has(t.key)} onToggle={() => toggle('hide', t.key)} />
+            ))}
           {anyHidden && (
             <button
               type="button"
@@ -411,7 +429,6 @@ function List({
                 embedded={embedded}
                 open={open === e.key}
                 onOpen={(o) => setOpen(o ? e.key : null)}
-                compact
               />
             )}
             label={label}
@@ -432,7 +449,6 @@ function List({
             ))}
           </ol>
         )}
-        {virtual && open && <OpenPanel entries={shown.entries} open={open} onClose={() => setOpen(null)} />}
         {shown.undated.length > 0 && (
           <UndatedSection undated={shown.undated} tracks={built.tracks} embedded={embedded} />
         )}
@@ -528,7 +544,6 @@ function EntryView({
   embedded,
   open,
   onOpen,
-  compact = false,
 }: {
   e: Entry;
   cal: WikiCalendar;
@@ -537,7 +552,6 @@ function EntryView({
   embedded: boolean;
   open: boolean;
   onOpen: (open: boolean) => void;
-  compact?: boolean;
 }) {
   if (e.kind !== 'item') {
     // Marked for the contents column (never in a document's own: a block's dividers are not the page's sections).
@@ -565,9 +579,7 @@ function EntryView({
   const lasted = lastedWords(cal, s);
   return (
     <li
-      className={['tl-item', `tl-at-${s.kind}`, faded ? 'tl-faded' : '', compact ? 'tl-compact' : '']
-        .filter(Boolean)
-        .join(' ')}
+      className={['tl-item', `tl-at-${s.kind}`, faded ? 'tl-faded' : ''].filter(Boolean).join(' ')}
       data-track={e.track}
     >
       <div className="tl-when">
@@ -588,6 +600,7 @@ function EntryView({
               ))}
             </span>
           )}
+          <div className="tl-card-title">{m.href ? <WLink href={m.href}>{m.label}</WLink> : m.label}</div>
           <button
             type="button"
             className="tl-more"
@@ -598,7 +611,6 @@ function EntryView({
             ⋮
           </button>
         </div>
-        <div className="tl-card-title">{m.href ? <WLink href={m.href}>{m.label}</WLink> : m.label}</div>
         <div className="tl-card-date small-text">
           {m.date} <span className="muted">({m.precision})</span>
           {lasted && <span className="muted"> · {lasted}</span>}
@@ -607,7 +619,7 @@ function EntryView({
           {m.role && <span className="muted"> · as {m.role}</span>}
           {m.side && <span className="muted"> · on the side of {m.side}</span>}
         </div>
-        {open && !compact && <ItemPanel mark={m} onClose={() => onOpen(false)} embedded={embedded} />}
+        {open && <ItemPanel mark={m} onClose={() => onOpen(false)} embedded={embedded} />}
       </div>
     </li>
   );
@@ -639,6 +651,7 @@ function ItemPanel({ mark, onClose, embedded }: { mark: Mark; onClose: () => voi
   return (
     <div className="tl-item-panel">
       <MarkPanel mark={mark} onClose={onClose} />
+      {!embedded && mark.moves && mark.entity && <DayMoves mark={mark} onClose={onClose} />}
       {!embedded && mark.kind === 'event' && mark.entity && (
         <AddToTimelineLazy entity={mark.entity} name={mark.label} />
       )}
@@ -659,13 +672,42 @@ function AddToTimelineLazy({ entity, name }: { entity: string; name: string }) {
   return C ? <C entity={entity} name={name} /> : null;
 }
 
-/** In a long list the chosen item's panel stands above the line (its card keeps its height). */
-function OpenPanel({ entries, open, onClose }: { entries: Entry[]; open: string; onClose: () => void }) {
-  const item = entries.find((e): e is Item => e.kind === 'item' && e.key === open);
-  if (!item) return null;
+function DayMoves({ mark, onClose }: { mark: Mark; onClose: () => void }) {
+  const api = useProjectApi();
+  const { writable, saved } = useEdit();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  if (!writable) return null;
+  const move = async (direction: 'earlier' | 'later') => {
+    setBusy(true);
+    try {
+      const result = await api.post<Saved>('/wiki/edit/timeline/move', {
+        event: mark.entity,
+        direction,
+        neighbour: mark.moves?.[direction],
+      });
+      saved(result);
+      onClose();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
-    <div className="tl-open-panel">
-      <ItemPanel mark={item.mark} onClose={onClose} embedded={false} />
+    <div className="form-actions">
+      {(['earlier', 'later'] as const).map((direction) => (
+        <button
+          type="button"
+          className="small"
+          key={direction}
+          disabled={busy || !mark.moves?.[direction]}
+          onClick={() => void move(direction)}
+        >
+          Move {direction} in the day
+        </button>
+      ))}
+      {error && <p role="alert">{error}</p>}
     </div>
   );
 }
@@ -686,23 +728,60 @@ function VirtualLine({
   label: string;
 }) {
   const box = useRef<HTMLOListElement>(null);
+  const [heights] = useState(() => new Map<string, number>());
+  const [version, setVersion] = useState(0);
+  const adjustment = useRef(0);
   const tops = useMemo(() => {
     const out: number[] = [];
     let y = 0;
     for (const e of entries) {
       out.push(y);
-      y += e.kind === 'item' ? ITEM_H : DIVIDER_H;
+      y += heights.get(e.key) ?? (e.kind === 'item' ? ITEM_H : DIVIDER_H);
     }
     out.push(y);
     return out;
-  }, [entries]);
+  }, [entries, heights, version]);
   const [win, setWin] = useState<[number, number]>([0, 0]);
+  // Measure natural (including wrapped and expanded) rows before paint and again
+  // after fonts, zoom or width change. Compensate only for changes above the
+  // first visible row, after the new total height has reached the DOM.
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    if (adjustment.current) {
+      window.scrollBy(0, adjustment.current);
+      adjustment.current = 0;
+    }
+    const rows = Array.from(el.querySelectorAll<HTMLElement>(':scope > .tl-placed'));
+    const measureRows = () => {
+      const z = zoom(el);
+      const anchor = upper(tops, -el.getBoundingClientRect().top / z) - 1;
+      let changed = false;
+      for (const row of rows) {
+        const i = Number(row.dataset.row);
+        const e = entries[i]!;
+        const h = row.getBoundingClientRect().height / z;
+        if (!h) continue;
+        const delta = h - (heights.get(e.key) ?? (e.kind === 'item' ? ITEM_H : DIVIDER_H));
+        if (Math.abs(delta) < 0.01) continue;
+        heights.set(e.key, h);
+        if (i < anchor) adjustment.current += delta * z;
+        changed = true;
+      }
+      if (changed) setVersion((v) => v + 1);
+    };
+    measureRows();
+    if (typeof ResizeObserver !== 'function') return;
+    const observer = new ResizeObserver(measureRows);
+    rows.forEach((row) => observer.observe(row, { box: 'border-box' }));
+    return () => observer.disconnect();
+  }, [entries, heights, tops, win]);
   useLayoutEffect(() => {
     const measure = () => {
       const el = box.current;
       if (!el) return;
-      const top = -el.getBoundingClientRect().top - OVERSCAN;
-      const bottom = top + (window.innerHeight || 800) + 2 * OVERSCAN;
+      const top = -el.getBoundingClientRect().top / zoom(el) - OVERSCAN;
+      const bottom = top + (window.innerHeight || 800) / zoom(el) + 2 * OVERSCAN;
       const first = Math.max(0, upper(tops, top) - 1);
       const last = Math.min(entries.length, upper(tops, bottom));
       setWin((w) => (w[0] === first && w[1] === last ? w : [first, last]));
@@ -725,9 +804,9 @@ function VirtualLine({
     >
       {entries.map((e, i) =>
         (i >= win[0] && i < win[1]) || e.kind !== 'item' ? (
-          <Placed key={e.key} top={tops[i]!} height={tops[i + 1]! - tops[i]!}>
+          <div className="tl-placed" data-row={i} key={e.key} style={{ top: tops[i]! }}>
             {render(e)}
-          </Placed>
+          </div>
         ) : null,
       )}
     </ol>
@@ -746,12 +825,8 @@ function upper(tops: readonly number[], y: number): number {
   return lo;
 }
 
-function Placed({ top, height, children }: { top: number; height: number; children: ReactNode }) {
-  return (
-    <div className="tl-placed" style={{ top, height }}>
-      {children}
-    </div>
-  );
+function zoom(el: HTMLElement) {
+  return (el as HTMLElement & { currentCSSZoom?: number }).currentCSSZoom || 1;
 }
 
 // ------------------------------------------------------------------------------------------------- undated

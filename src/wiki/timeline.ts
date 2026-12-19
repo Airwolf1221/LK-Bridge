@@ -3,11 +3,8 @@
  * (src/wiki/timeline-lanes.ts), each a stack of rows, each row a run of marks. The reader draws them (ui/src/reader/
  * timeline.tsx) and the agents read them (`wiki_timeline`); both ask this module.
  *
- * - **Rows.** An entity's lane has its life (a person's lives as bands: birth to the last death without an end, a death
- *   with an end leaving a gap; a founding to a dissolution for a type with a lifecycle), the events it or its lives took
- *   part in (with role and side), one row per field of its dated facts (one per value for a field with many values), its
- *   relationships (each one's phases), and the facts that name it (`in:controlled_by`: the places it controls). Rows
- *   switch on and off against each type's defaults.
+ * - **Rows (ADR 0153).** Generated lanes show events with role and side. Lives remain as bands.
+ *   Saved lanes alone can also hold dated fields, relationship phases and incoming facts.
  * - **Marks.** A mark is never drawn more precisely than stored: its `shape` follows the date as written (a day is a
  *   point, a month or a year the extent it falls within, an approximate date a faded bar about its centre, a bounded one
  *   brackets, a relative one bounded by its events, a span a bar from its start to its end, each end at its own
@@ -18,11 +15,11 @@
  * - **Many marks.** A row with more marks in the range than {@link MAX_ROW_MARKS} comes as bins (counts over the
  *   overview's scale, with a few names each) rather than marks: the whole wiki at overview is never 7,000 elements.
  *
- * Everything comes from the stored positions and the as-of index (`facts_when`, `facts_value_when`); nothing loads the
- * world.
+ * The sequence index uses event positions and links. Individual marks use the as-of indexes.
  */
 import { POS_MAX, POS_MIN, rangeOf, type DateSpec, type Range } from './dates.js';
 import { describer, type Describer, type UndatedContext } from './asof.js';
+import { eventSequence, type EventLinks } from './sequence.js';
 import { LifeSpans } from './checks/live.js';
 import { readerHref } from './render.js';
 import { occurrences, type RecurringSpec } from './recurring.js';
@@ -125,7 +122,12 @@ export type Shape =
 
 export type Standing = 'true' | 'possibly' | 'unresolved' | 'contested';
 
-export interface Mark {
+export interface Mark extends EventLinks {
+  readonly sequencePos?: number;
+  readonly sequence?: number;
+  readonly moves?: { earlier?: string; later?: string };
+  readonly knownAfter?: string[];
+  readonly byHand?: boolean;
   /** Unique in its row: the fact's uid (an event's: its date fact's, else the event's own). */
   readonly id: string;
   readonly kind: 'event' | 'fact' | 'life';
@@ -162,7 +164,7 @@ export interface Bin {
   readonly names: readonly string[];
 }
 
-export interface Undated {
+export interface Undated extends EventLinks {
   readonly label: string;
   /** An event's uid (the owner's “Add its date”), or the fact's subject. */
   readonly entity?: string;
@@ -176,7 +178,7 @@ export interface Undated {
 export interface Row {
   /** Unique in its lane. */
   readonly id: string;
-  /** The switch it answers to (a field's key, `events`, `life`, `relationships`, `in:<field>`). */
+  /** Its row key (a field's key, `events`, `life`, `relationships`, `in:<field>`). */
   readonly key: string;
   readonly label: string;
   readonly marks: readonly Mark[];
@@ -204,8 +206,6 @@ export interface Lane {
   /** A person's lives, as bands. */
   readonly bands: readonly { uid: string; name: string; from: Edge | null; to: Edge | null }[];
   readonly rows: readonly Row[];
-  /** Every row it could show, on or off, with how many marks each has. */
-  readonly switches: readonly { key: string; label: string; on: boolean; count: number }[];
   /** Its dated extent, every row's (null: nothing dated). */
   readonly extent: Range | null;
   /** Members past {@link MAX_MEMBERS}, or a list's entries no longer in the wiki. */
@@ -261,7 +261,7 @@ const INCOMING: Readonly<Record<string, string>> = {
 /** Properties drawn elsewhere, or never as a row of their own. */
 const NOT_ROWS = new Set(['born', 'died', 'date', 'participant', 'main_portrait']);
 
-/** Each type's rows on at first (switchable): the owner's defaults of 17 December 2026. */
+/** Reconstruct implicit rows only for timelines saved before migration 0036. */
 function defaultOn(type: string, key: string, fieldDated: boolean): boolean {
   if (key === 'life' || key === 'events') return true;
   switch (type) {
@@ -282,6 +282,8 @@ function defaultOn(type: string, key: string, fieldDated: boolean): boolean {
 // ------------------------------------------------------------------------------------------------------ context
 
 interface Ctx {
+  readonly sequence: ReturnType<typeof eventSequence>;
+  readonly saved?: TimelineRequest['saved'];
   readonly svc: WikiService;
   readonly slug: string;
   readonly wikiId: number;
@@ -295,7 +297,7 @@ interface Ctx {
   readonly width: number;
   /** R1.2: an event's category by its id (absent: none), read once per event. */
   readonly category: (eventId: number) => string | undefined;
-  /** R1.2: every row on and no bins (the list), up to {@link LIST_MAX_MARKS} marks a row. */
+  /** R1.2: no bins for the list, up to {@link LIST_MAX_MARKS} marks a row. */
   readonly list: boolean;
 }
 
@@ -770,6 +772,7 @@ function eventMarks(
       r.side_entity !== null ? nameOfEntity(c, r.side_entity).display_name : (r.side_text ?? undefined);
     const category = c.category(r.eid);
     const extra = {
+      ...c.sequence.info(r.euid),
       ...(r.role ? { role: r.role } : {}),
       ...(side ? { side } : {}),
       ...(r.via !== self ? { life: c.svc.store.entity(r.via).display_name } : {}),
@@ -793,6 +796,7 @@ function eventMarks(
         entity: r.euid,
         fact: d.uid,
         href,
+        ...extra,
         reason: spec ? `${c.say.date(spec)}: it cannot be placed` : 'it has no date',
         ...(category ? { category } : {}),
       });
@@ -856,12 +860,12 @@ function eventMarks(
         did: d.id,
       });
   }
-  marks.sort((a, b) => a.sort - b.sort || a.label.localeCompare(b.label));
+
   return { marks, undated };
 }
 
 /** Every row an entity's lane can have (on or off), unfiltered by range. */
-function entityRows(c: Ctx, e: EntityRow): { drafts: Draft[]; bands: Lane['bands'] } {
+function entityRows(c: Ctx, e: EntityRow, saved: boolean): { drafts: Draft[]; bands: Lane['bands'] } {
   const store = c.svc.store;
   const ids = selfAndLives(c, e.id);
   const lives = ids.slice(1).map((id) => store.entity(id));
@@ -886,13 +890,14 @@ function entityRows(c: Ctx, e: EntityRow): { drafts: Draft[]; bands: Lane['bands
         bands.push({ uid: x.uid, name: x.display_name, from: l.mark.shape.from, to: l.mark.shape.to });
     }
   }
-  drafts.push(life);
+  if (saved || bands.length) drafts.push(life);
 
   // Events.
   const ev = eventMarks(c, ids, e.id, e);
   drafts.push({ id: 'events', key: 'events', label: 'Events', ...ev });
 
-  // Its own facts, by field.
+  if (!saved) return { drafts, bands };
+  // Only a saved timeline may still hold field, relationship and incoming rows.
   const m = ids.map(() => '?').join(', ');
   const facts = c.svc.db
     .prepare<number[], FactRow>(
@@ -1052,7 +1057,12 @@ const inRange = (c: Ctx, m: Mark) => {
 };
 
 function finish(c: Ctx, d: Draft): Row {
-  const marks = d.marks.filter((m) => inRange(c, m)).sort((a, b) => a.sort - b.sort);
+  const marks = d.marks
+    .filter((m) => inRange(c, m))
+    .sort(
+      (a, b) =>
+        (a.sequencePos ?? a.sort) - (b.sequencePos ?? b.sort) || (a.sequence ?? 0) - (b.sequence ?? 0),
+    );
   const base = {
     id: d.id,
     key: d.key,
@@ -1093,21 +1103,6 @@ function switched(type: string, d: Draft, rows: RowSwitches | undefined): boolea
   return defaultOn(type, d.key, d.marks.length > 0);
 }
 
-function switchesOf(type: string, drafts: readonly Draft[], rows: RowSwitches | undefined): Lane['switches'] {
-  const out = new Map<string, { key: string; label: string; on: boolean; count: number }>();
-  for (const d of drafts) {
-    const had = out.get(d.key);
-    const label =
-      d.key === d.id ? d.label : d.key === 'relationships' ? 'Relationships' : d.label.split(':')[0]!;
-    const on = switched(type, d, rows);
-    if (had) {
-      had.count += d.marks.length;
-      had.on = had.on || on;
-    } else out.set(d.key, { key: d.key, label, on, count: d.marks.length });
-  }
-  return [...out.values()];
-}
-
 // ------------------------------------------------------------------------------------------------------ lanes
 
 function entityLane(c: Ctx, spec: Extract<LaneSpec, { kind: 'entity' }>): Lane {
@@ -1126,7 +1121,6 @@ function entityLane(c: Ctx, spec: Extract<LaneSpec, { kind: 'entity' }>): Lane {
         gone: 'no longer in the wiki',
         bands: [],
         rows: [],
-        switches: [],
         extent: null,
       };
     throw err;
@@ -1141,11 +1135,21 @@ function entityLane(c: Ctx, spec: Extract<LaneSpec, { kind: 'entity' }>): Lane {
       gone: 'no longer in the wiki',
       bands: [],
       rows: [],
-      switches: [],
       extent: null,
     };
-  const { drafts, bands } = entityRows(c, e);
+  // The lane parameter includes its row choices. A saved id on an unrelated
+  // request must never enable extra rows, even for the same entity.
+  const saved =
+    c.saved?.lanes.some((l) => laneParam(l) === param) === true &&
+    (c.saved.legacy || Object.keys(spec.rows ?? {}).some((k) => k !== 'events'));
+  const { drafts, bands } = entityRows(c, e, saved);
   const type = e.type_key;
+  const enabled = (d: Draft) =>
+    !saved
+      ? d.key === 'events'
+      : c.saved?.legacy
+        ? switched(type, d, spec.rows)
+        : (spec.rows?.[d.key] ?? d.key === 'events');
   return {
     param,
     spec,
@@ -1155,17 +1159,14 @@ function entityLane(c: Ctx, spec: Extract<LaneSpec, { kind: 'entity' }>): Lane {
     href: readerHref(e.slug),
     type,
     bands,
-    // R1.2: the list takes every row (its filters are the reader's), the chart the rows switched on.
-    rows: drafts
-      .filter((d) => (c.list || switched(type, d, spec.rows)) && (d.marks.length || d.undated.length))
-      .map((d) => finish(c, d)),
-    switches: switchesOf(type, drafts, spec.rows),
-    extent: extentOfDrafts(drafts.filter((d) => switched(type, d, spec.rows))),
+    // The chart and list show the same rows.
+    rows: drafts.filter((d) => enabled(d) && (d.marks.length || d.undated.length)).map((d) => finish(c, d)),
+    extent: extentOfDrafts(drafts.filter((d) => enabled(d) || d.key === 'life')),
   };
 }
 
 /** A member's row: its life and its events. */
-function memberRow(c: Ctx, e: EntityRow): Draft {
+function memberRow(c: Ctx, e: EntityRow, legacy: boolean): Draft {
   const ids = selfAndLives(c, e.id);
   const d: Draft = {
     id: `m:${e.uid}`,
@@ -1175,11 +1176,11 @@ function memberRow(c: Ctx, e: EntityRow): Draft {
     undated: [],
     member: { uid: e.uid, name: e.display_name, href: readerHref(e.slug) },
   };
-  const lives = ids.slice(1).map((id) => c.svc.store.entity(id));
-  for (const x of lives.length ? lives : [e]) {
-    const l = lifeMark(c, x, lives.length ? x.display_name : e.display_name);
-    if (l && 'mark' in l) d.marks.push(l.mark);
-  }
+  if (legacy)
+    for (const x of ids.length > 1 ? ids.slice(1).map((id) => c.svc.store.entity(id)) : [e]) {
+      const l = lifeMark(c, x, x.display_name);
+      if (l && 'mark' in l) d.marks.push(l.mark);
+    }
   const ev = eventMarks(c, ids, e.id, e);
   d.marks.push(...ev.marks);
   d.undated.push(...ev.undated);
@@ -1195,7 +1196,8 @@ function membersLane(
   more: number,
   goneMembers: number,
 ): Lane {
-  const drafts = members.map((m) => memberRow(c, m));
+  const legacy = c.saved?.legacy === true && c.saved.lanes.some((l) => laneParam(l) === laneParam(spec));
+  const drafts = members.map((m) => memberRow(c, m, legacy));
   return {
     param: laneParam(spec),
     spec,
@@ -1204,7 +1206,6 @@ function membersLane(
     ...(uid ? { uid } : {}),
     bands: [],
     rows: drafts.map((d) => finish(c, d)),
-    switches: [],
     extent: extentOfDrafts(drafts),
     ...(more > 0 ? { more } : {}),
     ...(goneMembers > 0 ? { goneMembers } : {}),
@@ -1227,7 +1228,6 @@ function collectionLane(c: Ctx, spec: Extract<LaneSpec, { kind: 'collection' }>,
       gone: 'no longer in the wiki',
       bands: [],
       rows: [],
-      switches: [],
       extent: null,
     };
   const s = stateOf(r);
@@ -1338,7 +1338,7 @@ function allLane(c: Ctx, spec: Extract<LaneSpec, { kind: 'all' }>): Lane {
   if (total > (c.list ? LIST_MAX_MARKS : MAX_ROW_MARKS)) {
     const items = c.svc.db
       .prepare(
-        `SELECT d.value_lo AS lo, d.value_hi AS hi, ev.display_name AS name ${base} AND ${inRangeSql} ORDER BY d.value_lo`,
+        `SELECT d.value_lo AS lo, d.value_hi AS hi, ev.display_name AS name ${base} AND ${inRangeSql} ORDER BY d.value_lo, ev.id`,
       )
       .all(params) as { lo: number; hi: number; name: string }[];
     out = {
@@ -1353,7 +1353,7 @@ function allLane(c: Ctx, spec: Extract<LaneSpec, { kind: 'all' }>): Lane {
     };
   } else {
     const rows = c.svc.db
-      .prepare(`SELECT d.id ${base} AND ${inRangeSql} ORDER BY d.value_lo, ev.display_name`)
+      .prepare(`SELECT d.id ${base} AND ${inRangeSql} ORDER BY d.value_lo, ev.id`)
       .all(params) as { id: number }[];
     for (const { id } of rows) {
       const d = c.svc.store.fact(id);
@@ -1363,6 +1363,7 @@ function allLane(c: Ctx, spec: Extract<LaneSpec, { kind: 'all' }>): Lane {
       if (!shape) continue;
       const category = c.category(ev.id);
       row.marks.push({
+        ...c.sequence.info(ev.uid),
         ...(category ? { category } : {}),
         id: d.uid,
         kind: 'event',
@@ -1396,12 +1397,13 @@ function allLane(c: Ctx, spec: Extract<LaneSpec, { kind: 'all' }>): Lane {
   const undated = (
     c.svc.db
       .prepare(
-        `SELECT ev.id, ev.uid, ev.display_name AS name, ev.slug ${undatedWhere} ORDER BY ev.display_name COLLATE NOCASE LIMIT ${c.list ? LIST_MAX_UNDATED : MAX_UNDATED}`,
+        `SELECT ev.id, ev.uid, ev.display_name AS name, ev.slug ${undatedWhere} ORDER BY ev.id LIMIT ${c.list ? LIST_MAX_UNDATED : MAX_UNDATED}`,
       )
       .all(uParams) as { id: number; uid: string; name: string; slug: string }[]
   ).map((r) => {
     const category = c.category(r.id);
     return {
+      ...c.sequence.info(r.uid),
       label: r.name,
       entity: r.uid,
       href: readerHref(r.slug),
@@ -1416,7 +1418,6 @@ function allLane(c: Ctx, spec: Extract<LaneSpec, { kind: 'all' }>): Lane {
     name: `Every event${words.length ? ` ${words.join(', ')}` : ''}`,
     bands: [],
     rows: [{ ...out, undated, undatedTotal }],
-    switches: [],
     extent: ext.lo !== null && ext.hi !== null ? { lo: ext.lo, hi: ext.hi } : null,
   };
 }
@@ -1494,6 +1495,8 @@ export function timelineScale(svc: WikiService, slug: string): { info: TimelineS
 // ------------------------------------------------------------------------------------------------------ the view
 
 export interface TimelineRequest {
+  /** Only lanes read from an owner's saved timeline may draw its previous rows. */
+  readonly saved?: { lanes: readonly LaneSpec[]; legacy: boolean };
   readonly lanes: readonly LaneSpec[];
   /** The range shown, as positions (default: the whole overview). */
   readonly lo?: number;
@@ -1503,7 +1506,7 @@ export interface TimelineRequest {
   /** The reader's date: a saved query's members are those as of it. */
   readonly asOf: ReaderDate;
   /**
-   * R1.2 (ADR 0151): for the list: every row of an entity's lane (on or off: the reader filters), and every mark of a
+   * R1.2 (ADR 0151): for the list: every mark of a
    * row up to {@link LIST_MAX_MARKS} rather than bins. The marks themselves are the same.
    */
   readonly list?: boolean;
@@ -1530,6 +1533,8 @@ export function timelineView(svc: WikiService, slug: string, r: TimelineRequest)
   const hi = r.hi !== undefined && Number.isFinite(r.hi) ? Math.min(r.hi, scale.hi) : scale.hi;
   const range = hi > lo ? { lo, hi } : { lo: scale.lo, hi: scale.hi };
   const c: Ctx = {
+    sequence: eventSequence(svc.store, w.id),
+    saved: r.saved,
     svc,
     slug,
     wikiId: w.id,
@@ -1743,7 +1748,7 @@ function participantsInPanel(
 
 // ------------------------------------------------------------------------------------------------------ for agents
 
-export interface TimelineItem {
+export interface TimelineItem extends EventLinks {
   readonly lane: string;
   readonly row: string;
   readonly uid: string;
@@ -1783,6 +1788,8 @@ export function timelineItems(v: TimelineView): { items: TimelineItem[]; binned:
           precision: m.precision,
           truth: m.truth,
           ...(m.reason ? { reason: m.reason } : {}),
+          ...(m.after ? { after: m.after } : {}),
+          ...(m.followedBy ? { followedBy: m.followedBy } : {}),
           ...(m.role ? { role: m.role } : {}),
           ...(m.side ? { side: m.side } : {}),
           ...(m.life ? { life: m.life } : {}),

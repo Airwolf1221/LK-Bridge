@@ -29,6 +29,7 @@ export const FINDING_KINDS = [
   'same_event',
   // W5c.2 (ADR 0143, migration 0031): a map feature that disagrees with the facts (src/wiki/maps/findings.ts).
   'map',
+  'sequence',
 ] as const;
 /** W4e (ADR 0132): the reason an open finding on a retired document's block is resolved with. */
 export const RETIRED_FINDING_REASON = 'document retired';

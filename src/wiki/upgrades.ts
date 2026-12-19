@@ -18,7 +18,8 @@ import { overlapFindings, singleFieldFacts, undatedOverlapText } from './checks/
 import { NAME_FIELDS, namesOneAtATime } from './names-one-at-a-time.js';
 import { yearDate } from './written-dates.js';
 import { anchorTextIn, withoutAnchorText } from './content.js';
-import { MAP, VESSEL } from './types.js';
+import { timelineView, type LaneSpec } from './timeline.js';
+import { AFTER_FIELD, MAP, VESSEL } from './types.js';
 import { PRONOUNS_FIELD } from './pronouns.js';
 import { convertTextOutfits } from './outfits.js';
 import { SEED_CHECKLISTS } from './checklists.js';
@@ -1336,6 +1337,63 @@ export const CHECKLISTS_SEEDED: Upgrade = {
   },
 };
 
+export const EVENT_AFTER: Upgrade = {
+  name: 'f1-event-after',
+  words: 'added the after field to event types that lacked it',
+  run(svc) {
+    const revisions: string[] = [];
+    for (const w of svc.db.prepare<[], { id: number; slug: string }>('SELECT id,slug FROM wikis').all()) {
+      const def = svc.store.typeDef(w.id, 'event');
+      if (!def || def.fields.some((f) => f.key === 'after')) continue;
+      const { entityTypes: types, ...field } = AFTER_FIELD;
+      revisions.push(
+        svc.edit(
+          w.slug,
+          { author: 'bridge (f1-event-after)', summary: 'Add before-and-after links to events (ADR 0153)' },
+          [{ op: 'add_field', type: 'event', field: { ...field, types } }],
+        ).revision,
+      );
+    }
+    return { seeded: revisions.length, revisions };
+  },
+};
+
+export const SAVED_FACT_ROWS: Upgrade = {
+  name: 'f1-saved-fact-rows',
+  words: 'counted saved timelines with fact rows',
+  run(svc) {
+    let withFactRows = 0;
+    const rows = svc.db
+      .prepare<[], { slug: string; lanes: string; legacy_rows: number }>(
+        `SELECT w.slug,t.lanes,t.legacy_rows FROM timelines t JOIN wikis w ON w.id=t.wiki_id WHERE t.deleted=0`,
+      )
+      .all();
+    for (const r of rows) {
+      const lanes = (JSON.parse(r.lanes) as LaneSpec[]).filter((l) => l.kind === 'entity');
+      if (!lanes.length) continue;
+      // An explicitly saved row counts even while it has no dated marks.
+      if (
+        lanes.some((l) =>
+          Object.entries(l.rows ?? {}).some(([k, on]) => on && k !== 'events' && k !== 'life'),
+        )
+      ) {
+        withFactRows++;
+        continue;
+      }
+      // Only older timelines can also hold implicit rows from their type defaults.
+      if (!r.legacy_rows) continue;
+      const view = timelineView(svc, r.slug, {
+        lanes,
+        saved: { lanes, legacy: true },
+        asOf: { text: '', spec: { kind: 'unknown' }, present: false, presentText: null },
+      });
+      if (view.lanes.some((l) => l.rows.some((row) => row.key !== 'events' && row.key !== 'life')))
+        withFactRows++;
+    }
+    return { saved: rows.length, withFactRows };
+  },
+};
+
 export const UPGRADES: Upgrade[] = [
   SPANS_FROM_TIMELINE_RANGES,
   CONTESTS_RECALCULATED,
@@ -1370,6 +1428,8 @@ export const UPGRADES: Upgrade[] = [
   DATES_RECHECKED,
   EVENT_CATEGORIES,
   CHECKLISTS_SEEDED,
+  EVENT_AFTER,
+  SAVED_FACT_ROWS,
 ];
 
 /** Runs each upgrade the file has not had yet, in order, each in its own transaction; returns those run now. */

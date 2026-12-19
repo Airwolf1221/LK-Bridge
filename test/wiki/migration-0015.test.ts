@@ -49,6 +49,7 @@ it('adds collections to an imported wiki, carrying every record forward', () => 
     expect.stringMatching(/^0015/),
     expect.stringMatching(/^0029/),
     expect.stringMatching(/^0035/),
+    expect.stringMatching(/^0036/),
   ]);
   expect(snapshot()).toEqual(was);
   expect(db.pragma('foreign_key_check')).toEqual([]);

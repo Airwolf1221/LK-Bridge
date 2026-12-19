@@ -111,6 +111,16 @@ const personFields: FieldDef[] = [
   PRONOUNS_FIELD_DEF,
 ];
 
+export const AFTER_FIELD: FieldDef = {
+  key: 'after',
+  label: 'After',
+  value: 'entity',
+  entityTypes: ['event'],
+  single: false,
+  about:
+    'This event began after the other ended or happened. Record each predecessor only where the prose (“then”, “after the battle”, “following”) or the owner gives the order. Never guess.',
+};
+
 /**
  * The starting types of a new wiki: a draft for the owner to approve and change, never fixed in code. Everything about
  * Arkona specifically arrives with the structural import (W2).
@@ -136,6 +146,7 @@ export const STARTER_TYPES: Readonly<Record<string, TypeDefinition>> = {
     label: 'Event',
     fields: [
       { key: 'date', label: 'Date', value: 'date' },
+      AFTER_FIELD,
       { key: 'participant', label: 'Participant', value: 'entity' },
       { key: 'place', label: 'Place', value: 'entity' },
     ],

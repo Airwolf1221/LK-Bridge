@@ -239,6 +239,8 @@ export function wikiTools(
               }
             : {}),
           entity: e.uid,
+          ...(e.after ? { after: e.after } : {}),
+          ...(e.followedBy ? { followedBy: e.followedBy } : {}),
           type: e.type,
           name: e.name,
           // W4d.1 (ADR 0128, item 6): asked as of a date, the name it lived under then, beside its present name.
@@ -780,7 +782,9 @@ export function wikiTools(
       kind: z
         .enum(FINDING_KINDS)
         .optional()
-        .describe('lifespan, prose, deduction, sweep, unlinked_name or same_event (identity_copy: retired).'),
+        .describe(
+          'lifespan, prose, deduction, sweep, unlinked_name, sequence or same_event (identity_copy: retired).',
+        ),
       group: z
         .enum(['pairs', 'occasions'])
         .optional()

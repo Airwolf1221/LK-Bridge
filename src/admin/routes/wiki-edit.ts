@@ -163,6 +163,8 @@ import {
   deleteEntityOwner,
   deleteEntitySchema,
   entityDeletePreview,
+  moveEvent,
+  moveEventSchema,
   orderDocuments,
   orderDocumentsSchema,
   newDescription,
@@ -477,6 +479,13 @@ export const registerWikiEdit: Register = (api, ctx) => {
     writable();
     const b = body(renameDocumentSchema, req.body, 'The new name');
     return run(() => renameDocument(t.svc, t.slug, b));
+  });
+
+  api.post('/wiki/edit/timeline/move', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable();
+    const b = body(moveEventSchema, req.body, 'The move');
+    return run(() => moveEvent(t.svc, t.slug, b));
   });
 
   api.post('/wiki/edit/documents/order', (req) => {

@@ -10,6 +10,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { markReviewed, reviewList } from '../../src/wiki/review.js';
 import type { WikiService } from '../../src/wiki/service.js';
 import { frozenWiki, worldFor } from '../wiki/frozen/worlds.js';
 import { reviewSeededChecklists } from '../wiki/helpers.js';
@@ -40,6 +41,15 @@ beforeAll(async () => {
   // R1.2 (ADR 0151): the start seeds the event categories as a revision of the bridge's, on Review; marked reviewed
   // here, so the list holds only what these tests make.
   seedReviewed(w, slug);
+  // F1.1 (ADR 0153) adds the event type's after field in one reviewable revision on this older wiki.
+  const after = reviewList(w, slug, { author: 'bridge (f1-event-after)' });
+  expect(
+    markReviewed(
+      w,
+      slug,
+      after.items.map((item) => item.revision),
+    ),
+  ).toBe(1);
   const place = (n: string, who: { author: string; tool?: string; summary?: string } = AGENT) =>
     w.edit(slug, { summary: `Make ${n}`, ...who }, [
       { op: 'create_entity', type: 'place', name: n, distinct: true },

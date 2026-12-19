@@ -125,6 +125,7 @@ import { wikiChanged } from './events.js';
 import { stillCompeting } from './contests.js';
 import { checkMapFeatures, featuresConcerned } from './maps/findings.js';
 import { overlapFindings, overlapsOf, type Overlap } from './checks/overlaps.js';
+import { eventSequence, orderDay } from './sequence.js';
 import { eventsChanged, reconcileSameEvents } from './checks/same-event.js';
 import { between, spread } from './order.js';
 import { Findings, type FindingRow } from './checks/findings.js';
@@ -271,6 +272,13 @@ export const opSchema = z.discriminatedUnion('op', [
        * given in order as `names`; absent: the names.
        */
       field: z.string().min(1).max(60).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      op: z.literal('order_day'),
+      events: z.array(ref).min(2),
+      ownerWords: z.string().trim().min(1).max(2000).optional(),
     })
     .strict(),
   /**
@@ -1403,6 +1411,9 @@ export class Revisions {
     // recalculated (a reverting revision's contests were put back by the revert itself).
     if (rev.reverts === null) run.recalculateContests();
     const settled = this.store.settle(rev.wiki_id, rev.id, run.touched);
+    // Evaluate after dates have settled, including dates anchored to another event. The hand
+    // ranks disappear in the very revision that makes them redundant, so Revert recovers them.
+    const sequence = this.sequenceChanges(rev);
     const changes =
       this.db
         .prepare<[number], { n: number }>('SELECT COUNT(*) AS n FROM changes WHERE revision_id = ?')
@@ -1433,7 +1444,7 @@ export class Revisions {
     // W3b (ADR 0114): the live checks, once per revision, in this transaction.
     const live =
       this.store.liveChecks && rev.author !== UNCHECKED_AUTHOR
-        ? this.check(rev, run, housekeeping, preview)
+        ? this.check(rev, run, housekeeping, preview, sequence)
         : null;
     const changesNow = live
       ? (this.db
@@ -1525,12 +1536,52 @@ export class Revisions {
     );
   }
 
+  private sequenceChanges(rev: RevisionRow) {
+    const db = this.db;
+    // A quick indexed check keeps ordinary edits (and databases before 0036) off this path.
+    if (
+      !db.prepare("SELECT 1 FROM sqlite_master WHERE name='event_day_order'").get() ||
+      !db
+        .prepare(
+          `SELECT 1 FROM changes WHERE revision_id=? AND
+        ((item_kind='entity' AND (json_extract(after,'$.type')='event' OR json_extract(before,'$.type')='event'))
+         OR (item_kind='fact' AND (json_extract(after,'$.property') IN ('after','date') OR json_extract(before,'$.property') IN ('after','date')))) LIMIT 1`,
+        )
+        .get(rev.id)
+    )
+      return null;
+    if (
+      !db
+        .prepare(
+          `SELECT 1 FROM event_day_order
+          UNION ALL SELECT 1 FROM facts WHERE wiki_id=? AND property='after' AND deleted=0
+          UNION ALL SELECT 1 FROM findings WHERE wiki_id=? AND kind='sequence' AND state='open' LIMIT 1`,
+        )
+        .get(rev.wiki_id, rev.wiki_id)
+    )
+      return null;
+    const seq = eventSequence(this.store, rev.wiki_id);
+    if (rev.reverts === null)
+      for (const x of seq.clear) {
+        const e = this.store.entity(x.id);
+        const { dayOrder: _old, ...rest } = this.store.entityState(e);
+        this.store.writeEntity(rev.wiki_id, rev.id, e.id, rest);
+      }
+    return seq.found;
+  }
+
   /**
    * W3b (ADR 0114): the names phase (prose added or changed: every proper name linked, made a stub or marked not an
    * entity), then integrity (refuses), then the checks that find (life spans, prose against facts, deductions), whose
    * findings are reconciled with those already open.
    */
-  private check(rev: RevisionRow, run: Applier, housekeeping: boolean, preview: boolean) {
+  private check(
+    rev: RevisionRow,
+    run: Applier,
+    housekeeping: boolean,
+    preview: boolean,
+    sequence: ReturnType<Revisions['sequenceChanges']>,
+  ) {
     const dict = new NameDictionary(this.db, rev.wiki_id);
     let names: UnresolvedName[] = [];
     let alsoUnlinked: AlsoUnlinked[] = [];
@@ -1671,6 +1722,26 @@ export class Revisions {
         ...maps.found,
       ],
     );
+    if (sequence) {
+      // A link or date can change the order of other events too. Reconcile new and
+      // vanished keys without attributing unrelated, unchanged findings to this edit.
+      const open = this.db
+        .prepare<[number], { key: string; entity_id: number; text: string }>(
+          "SELECT key,entity_id,text FROM findings WHERE wiki_id=? AND kind='sequence' AND state='open'",
+        )
+        .all(rev.wiki_id);
+      const prior = new Map(open.map((f) => [f.key, f.text]));
+      const keys = new Set(sequence.map((f) => f.key));
+      const items = new Set(open.filter((f) => !keys.has(f.key)).map((f) => 'entity:' + f.entity_id));
+      const r = new Findings(this.store).reconcile(
+        rev.wiki_id,
+        rev.id,
+        { kinds: ['sequence'], items },
+        sequence.filter((f) => items.has('entity:' + f.entity) || prior.get(f.key) !== f.text),
+      );
+      rec.raised.push(...r.raised);
+      rec.resolved.push(...r.resolved);
+    }
     // W5b.2 (ADR 0141): likely duplicate events, among the events whose date, name or participants changed and those
     // their open findings pair them with. Reconciled on its own: its scope is each event examined, whole.
     const events = eventsChanged(this.store, changed);
@@ -1846,6 +1917,8 @@ function touchedBy(op: Op): [ItemKind, string][] {
     case 'rename_entity':
     case 'retype':
       return [['entity', op.entity]];
+    case 'order_day':
+      return op.events.map((e) => ['entity', e]);
     case 'order_lives':
       return [['entity', op.person], ...op.lives.map((l) => ['entity', l] as [ItemKind, string])];
     case 'order_documents':
@@ -2166,6 +2239,18 @@ class Applier {
         return this.renameEntity(o.entity, o.name, o.start, o.retrospective === true);
       case 'order_names':
         return this.orderNames(o.entity, o.names, o.field ?? 'name');
+      case 'order_day':
+        if (this.row.author !== OWNER_AUTHOR && !o.ownerWords)
+          throw new WikiError(
+            'OWNER_WORDS_REQUIRED',
+            'Order a day by hand only on the owner’s instruction. Give ownerWords. Otherwise record after from the prose.',
+          );
+        return orderDay(
+          this.store,
+          this.wiki,
+          this.rev,
+          o.events.map((e) => this.u(e)),
+        );
       case 'order_lives':
         return this.orderLives(o.person, o.lives);
       case 'order_documents':

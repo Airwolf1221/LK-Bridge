@@ -136,6 +136,7 @@ export interface FactState {
 export type FactSide = { readonly text: string } | { readonly entity: string };
 
 export interface EntityState {
+  readonly dayOrder?: { day: string; rank: number };
   readonly type: string;
   readonly person: string | null;
   readonly ordinal: number | null;
@@ -709,10 +710,20 @@ export class WikiStore {
   }
 
   entityState(e: EntityRow): EntityState {
+    const dayOrder =
+      e.type_key === 'event' &&
+      this.db.prepare("SELECT 1 FROM sqlite_master WHERE name='event_day_order'").get()
+        ? this.db
+            .prepare<[number], { day: string; rank: number }>(
+              'SELECT day,rank FROM event_day_order WHERE event_id=?',
+            )
+            .get(e.id)
+        : undefined;
     return {
       type: e.type_key,
       person: e.person_id !== null ? this.uidOf('entity', e.person_id) : null,
       ordinal: e.ordinal,
+      ...(dayOrder ? { dayOrder } : {}),
       slug: e.slug,
       displayName: e.display_name,
       deleted: e.deleted === 1,
@@ -905,6 +916,11 @@ export class WikiStore {
           ).lastInsertRowid,
       );
     }
+    if (s.dayOrder && s.type === 'event' && !s.deleted)
+      this.db
+        .prepare('INSERT OR REPLACE INTO event_day_order (event_id,day,rank) VALUES (?,?,?)')
+        .run(rowId, s.dayOrder.day, s.dayOrder.rank);
+    else if (before?.dayOrder) this.db.prepare('DELETE FROM event_day_order WHERE event_id=?').run(rowId);
     this.stmt.insertAddress.run(wikiId, s.slug, rowId);
     const row = this.entity(rowId);
     this.record(rev, 'entity', rowId, before, this.entityState(row), prev?.version ?? null, row.version);

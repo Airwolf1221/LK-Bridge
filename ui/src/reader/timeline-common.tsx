@@ -54,7 +54,6 @@ export interface Lane {
     to: { lo: number; hi: number } | null;
   }[];
   rows: Row[];
-  switches: { key: string; label: string; on: boolean; count: number }[];
   more?: number;
   goneMembers?: number;
   /** Its dated extent (null: nothing dated). */

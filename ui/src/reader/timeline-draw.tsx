@@ -48,6 +48,11 @@ export type Shape =
 export type Standing = 'true' | 'possibly' | 'unresolved' | 'contested';
 
 export interface Mark {
+  sequencePos?: number;
+  sequence?: number;
+  moves?: { earlier?: string; later?: string };
+  knownAfter?: string[];
+  byHand?: boolean;
   id: string;
   kind: 'event' | 'fact' | 'life';
   label: string;

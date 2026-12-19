@@ -55,7 +55,7 @@ import {
   timelineView,
   type LaneSpec,
 } from '../../wiki/timeline.js';
-import { listTimelines, rangeOfTimeline, readTimeline, timelinesOf } from '../../wiki/timelines.js';
+import { listTimelines, rangeOfTimeline, readTimeline, rowIn, timelinesOf } from '../../wiki/timelines.js';
 import { Fiction } from '../../wiki/fiction.js';
 import { datelineOf, narrativeDoc } from '../../wiki/narrative.js';
 import { renderDocument } from '../../wiki/render.js';
@@ -297,7 +297,11 @@ export const registerWikiRead: Register = (api, ctx) => {
       const written = rangeOfTimeline(svc, slug, from, to);
       // R1.2 (ADR 0151): `list=1`, the list's view: every row, and every mark rather than bins, with the event
       // categories (their order and colours) for its tracks.
+      const stored = q.saved ? rowIn(svc, slug, q.saved) : null;
       const view = timelineView(svc, slug, {
+        ...(stored
+          ? { saved: { lanes: JSON.parse(stored.lanes) as LaneSpec[], legacy: !!stored.legacy_rows } }
+          : {}),
         lanes,
         ...written,
         ...range(q),

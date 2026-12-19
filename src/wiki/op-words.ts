@@ -52,6 +52,8 @@ export function operationWords(op: Op, say: OpNamer): string {
       return `creates ${op.type} “${op.name}”${op.ref ? ` as ${op.ref}` : ''}${op.uid ? ` (${op.uid})` : ''}${op.person ? `, a life of ${say.entity(op.person)}` : ''}`;
     case 'order_names':
       return `puts ${say.entity(op.entity)}’s names in order, without dates: ${op.names.map((n) => (/^f_/.test(n) ? n : `“${n}”`)).join(', then ')}`;
+    case 'order_day':
+      return `orders a day by hand: ${op.events.map((e) => say.entity(e)).join(', then ')}${op.ownerWords ? ' (the owner asked “' + op.ownerWords + '”)' : ''}`;
     case 'order_lives':
       return `renumbers ${say.entity(op.person)}’s lives, earliest first: ${op.lives.map((l) => say.entity(l)).join(', then ')}`;
     case 'order_documents':

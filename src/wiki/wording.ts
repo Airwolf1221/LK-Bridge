@@ -334,6 +334,10 @@ export function describeChange(
       if (a.displayName !== b.displayName)
         return `“${a.displayName}” is now called “${b.displayName}” (${c.uid})`;
       if (a.type !== b.type) return `“${b.displayName}” is now a ${b.type}, not a ${a.type} (${c.uid})`;
+      if (a.dayOrder?.rank !== b.dayOrder?.rank)
+        return b.dayOrder
+          ? `puts “${b.displayName}” at position ${b.dayOrder.rank} in its day by hand`
+          : `removes the hand order for “${b.displayName}”`;
       return `“${b.displayName}” changes (${c.uid})`;
     }
     case 'document': {
