@@ -150,6 +150,8 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/wiki/edit/timeline/change': { kind: 'no' },
   'POST /api/admin/wiki/edit/timeline/add': { kind: 'no' },
   'POST /api/admin/wiki/edit/timeline/delete': { kind: 'no' },
+  // F1.1 (ADR 0153): moving an event within a day is a reversible owner revision in the wiki.
+  'POST /api/admin/wiki/edit/timeline/move': { kind: 'no' },
   // W5c.2 (ADR 0143): the owner's map editor, each one owner revision.
   'POST /api/admin/wiki/edit/map/save': { kind: 'no' },
   'POST /api/admin/wiki/edit/map/moment': { kind: 'no' },
