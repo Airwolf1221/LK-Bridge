@@ -133,3 +133,18 @@ budget (about 600 ms).
   queries per serve.
 - CI's e2e job uploads desktop and phone screenshots of an entity page (`reader-screenshots`).
 - The e2e server now opens a reader world in both wikis (live and trial), so every browser test runs with the wiki on.
+
+## Amendment of 20 December 2026 — Around this person (P-09)
+
+Owner approval, 20 December 2026
+
+> Where a finding proposes changing an ADR, the owner has approved it (20 December 2026)
+
+On Relationships, the reader can open “Around this person” for the open life and the person’s own record.
+Include a life-only relationship when deciding whether to show the tab. The date control updates the roles
+and phases. Expanding one participant fetches that exact record’s relationships in one batch, keeping the
+original person visible. Expanding another replaces the previous expansion. Deduplicate by relationship uid.
+
+Show four other participations per junction before “Show remaining participants”. Offer keyboard access to
+the same paths as sentences. “Family only” matches whole recorded family role labels on both sides.
+An unrecognised role stays available under all roles. Never read kinship from a name or a passage.

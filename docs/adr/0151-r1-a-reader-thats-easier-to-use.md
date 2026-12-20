@@ -226,3 +226,14 @@ with seven categories and their colours` with `wikis`, `seeded`, `had`, `noEvent
   Show all, the lanes, by keyboard with visible focus); the category's colour; nothing off a phone's screen;
   screenshots light and dark, wide and narrow, and the Types page's categories. `test/e2e/timeline.spec.ts` opens the
   chart with `view=chart`.
+
+## Amendment of 20 December 2026 — Compare lives (P-07)
+
+Owner approval, 20 December 2026
+
+> Where a finding proposes changing an ADR, the owner has approved it (20 December 2026)
+
+Beside the switcher, “Compare lives” opens a read-only comparison on the person’s page. Fetch it on demand
+from `GET /api/admin/wiki/read/compare-lives?ref=`. Keep the switcher’s date order, but show the comparison
+in recorded life order. Put the person’s own material once above the rows. Stack each life’s name, dates,
+portrait and text on a phone. Use an approved portrait of that life within its period or leave the name alone.
