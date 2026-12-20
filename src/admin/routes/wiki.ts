@@ -24,6 +24,7 @@
  * refused (the import is what changes it).
  */
 import * as z from 'zod';
+import { questionFilters, questionOptions } from '../../wiki/question-filter.js';
 import { FINDING_KINDS, type FindingKind } from '../../wiki/checks/findings.js';
 import { WikiError } from '../../wiki/store.js';
 import {
@@ -220,25 +221,27 @@ export const registerWikiReview: Register = (api, ctx) => {
   });
 
   api.get('/wiki/questions', (req) => {
-    const q = req.query as {
-      uid?: string;
-      project?: string;
-      state?: string;
-      offset?: string;
-      limit?: string;
-    };
-    const t = target(q);
-    if (q.state !== undefined && !['open', 'answered', 'all', 'to_carry_out'].includes(q.state))
-      throw new AdminHttpError(400, 'INVALID', 'state is open, answered, all or to_carry_out.');
+    const parsed = questionFilters
+      .extend({
+        uid: z.string().optional(),
+        project: z.string().optional(),
+        limit: z.coerce.number().int().positive().max(200).optional(),
+        offset: z.coerce.number().int().nonnegative().optional(),
+      })
+      .safeParse(req.query);
+    if (!parsed.success) throw new AdminHttpError(400, 'INVALID', 'Invalid question filters or page.');
+    const { uid, project, offset, limit, ...filters } = parsed.data;
+    const t = target(project ? { project } : {});
     try {
       return {
         slug: t.slug,
         writable: isWritable(),
+        ...(filters.state === 'answered' ? { facets: t.svc.questionFacets(t.slug) } : {}),
         ...t.svc.questions(t.slug, {
-          ...(q.uid ? { uid: q.uid } : {}),
-          ...(q.state ? { state: q.state as 'open' | 'answered' | 'all' | 'to_carry_out' } : {}),
-          ...(q.offset ? { offset: Number(q.offset) } : {}),
-          ...(q.limit ? { limit: Number(q.limit) } : {}),
+          ...questionOptions(filters),
+          ...(uid ? { uid } : {}),
+          ...(offset ? { offset } : {}),
+          ...(limit ? { limit } : {}),
         }),
       };
     } catch (e) {
@@ -285,7 +288,9 @@ export const registerWikiReview: Register = (api, ctx) => {
     const t = target(req.query as { project?: string });
     const uid = (req.params as { question: string }).question;
     try {
-      const question = t.svc.answerToCarryOut(t.slug, uid);
+      const body = z.object({ reason: z.string().trim().min(1).max(1000) }).safeParse(req.body);
+      if (!body.success) throw new WikiError('INVALID', 'Give a reason of up to 1,000 characters.');
+      const question = t.svc.answerToCarryOut(t.slug, uid, body.data.reason);
       return {
         question,
         message: `Set back to carry out: agents find ${uid} in the queue again (wiki_open_questions state to_carry_out).`,

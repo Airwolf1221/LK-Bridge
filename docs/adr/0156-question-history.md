@@ -1,0 +1,11 @@
+# ADR 0156 — Finding earlier answers
+
+**Proposed, 20 December 2026.** Extends ADRs 0114, 0144 and 0154.
+
+The owner could only see the last 20 answers and 100 open questions. Keep the answering cards and give each list its own page of 50 and a total. Link directly to one question from Workstreams regardless of the saved filters.
+
+The admin route and `wiki_open_questions` use the same filters and wiki service. Count and select with the same predicates before applying the offset. Break date ties by question id in the same direction. Show the newest answers first and retain the agent queue’s oldest-first default. Group profiles by the connection shown in Review. Match literal text in either field. The dashboard includes both local calendar dates by sending an inclusive start and the exclusive start of the following day.
+
+Wiki migration 0040 links questions to entities directly and through facts, points, documents and passages. It also adds an append-only log of owner resets. In one transaction, save the owner’s reason, time and previous outcome including its evidence, then clear the current mark. Key history to the answer time as well as the question so a replacement answer starts afresh. Earlier resets deleted their evidence and cannot be reconstructed.
+
+Use the existing replayable question events and list position handling. Keep filters and offsets in the history entry. Live reads keep the current page and keyed rows. Only an explicit filter or sort change returns the answered list to its first page. Keep draft answers and reset reasons out of browser history.

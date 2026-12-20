@@ -58,7 +58,7 @@ const routes = () => ({
   },
 });
 
-const item = (uid: string) => within(document.querySelector<HTMLElement>(`li[data-question="${uid}"]`)!);
+const item = (uid: string) => within(document.querySelector<HTMLElement>(`tr[data-question="${uid}"]`)!);
 
 describe('the Wiki Questions page: answers carried out (W5b.3)', () => {
   it('shows each answer’s state, links its revisions, and sets one back', async () => {
@@ -80,6 +80,8 @@ describe('the Wiki Questions page: answers carried out (W5b.3)', () => {
     expect(item('q_2').getByRole('link', { name: 'r_b' })).toBeInTheDocument();
     expect(item('q_3').getByText('nothing to change')).toBeInTheDocument();
     expect(item('q_3').getByText(/Her page already says so/)).toBeInTheDocument();
+    await user.click(item('q_2').getByText('Set back'));
+    await user.type(item('q_2').getByLabelText('Reason'), 'Check the map.');
     await user.click(item('q_2').getByRole('button', { name: 'Set q_2 back to carry out' }));
     await waitFor(() => expect(api.find('POST', '/wiki/questions/q_2/to-carry-out')).toHaveLength(1));
     await waitFor(() =>

@@ -1,8 +1,9 @@
-import { useState, useLayoutEffect } from 'react';
+import { useState, useLayoutEffect, useMemo } from 'react';
 import { Badge, Button, Empty, ErrorNote, Loading, PageHeader, useAction } from '../components';
-import { fmtAgo } from '../format';
+import { EntityPicker } from '../reader/facts';
+import { fmtAgo, fmtTime } from '../format';
 import { useNow } from '../hooks';
-import { useActivity, questionsChanged } from './wiki-live';
+import { useActivity, questionsChanged, useListFilter } from './wiki-live';
 import { useLiveApi } from '../reader/live';
 import { useProject, useProjectApi } from '../project';
 import { Link, useRoute } from '../router';
@@ -26,6 +27,10 @@ export interface QuestionView {
   deletedItems?: string[];
   state: 'open' | 'answered';
   askedBy: string | null;
+  connection?: string;
+  workstream?: { uid: string; title: string };
+  records?: { document?: number; uid: string; name: string; deleted: number }[];
+  history?: { at: number; reason: string; previous: NonNullable<QuestionView['carryOut']> }[];
   createdAt: number;
   answer?: string;
   answeredAt?: number;
@@ -53,6 +58,7 @@ interface QuestionsPayload {
   writable: boolean;
   total: number;
   questions: QuestionView[];
+  facets?: { connections: string[]; workstreams: { uid: string; title: string }[] };
 }
 
 const KIND_WORDS: Record<string, string> = {
@@ -67,15 +73,52 @@ export function WikiQuestionsPage() {
   const linked = useRoute()
     .query.get('question')
     ?.match(/^q_\w+$/)?.[0];
-  const filter = linked ? '&uid=' + linked : '';
+  const key = selected + '.questions.' + (linked ?? '');
+  const [openOffset, setOpenOffset] = useListFilter<number>(key + '.open', 0);
+  const [offset, setOffset] = useListFilter<number>(key + '.answered', 0);
+  const [carry, setCarry] = useListFilter<string>(key + '.carry', '');
+  const [connection, setConnection] = useListFilter<string>(key + '.connection', '');
+  const [workstream, setWorkstream] = useListFilter<string>(key + '.stream', '');
+  const [entity, setEntity] = useListFilter<string>(key + '.entity', '');
+  const [name, setName] = useListFilter<string>(key + '.name', '');
+  const [from, setFrom] = useListFilter<string>(key + '.from', '');
+  const [until, setUntil] = useListFilter<string>(key + '.until', '');
+  const [text, setText] = useListFilter<string>(key + '.text', '');
+  const [order, setOrder] = useListFilter<string>(key + '.order', 'answered-desc');
+  const [sort, direction] = order.split('-');
+  const change = (set: (value: string) => void, value: string) => {
+    setOffset(0);
+    set(value);
+  };
+  const params = new URLSearchParams();
+  if (linked) params.set('uid', linked);
+  else {
+    for (const [k, v] of Object.entries({
+      carryOut: carry,
+      connection,
+      workstream,
+      entity,
+      text: text.trim(),
+      sort,
+      direction,
+    }))
+      if (v) params.set(k, v);
+    if (from) params.set('answeredFrom', new Date(from + 'T00:00:00').toISOString());
+    if (until) {
+      const end = new Date(until + 'T00:00:00');
+      end.setDate(end.getDate() + 1);
+      params.set('answeredBefore', end.toISOString());
+    }
+  }
   const open = useLiveApi<QuestionsPayload>(
-    '/wiki/questions?state=open&limit=100' + filter,
+    `/wiki/questions?state=open&limit=${PAGE}&offset=${openOffset}` + (linked ? '&uid=' + linked : ''),
     questionsChanged,
   );
   const answered = useLiveApi<QuestionsPayload>(
-    '/wiki/questions?state=answered&limit=20' + filter,
-    questionsChanged,
+    `/wiki/questions?state=answered&limit=${PAGE}&offset=${offset}&${params}`,
+    (s, d, c) => questionsChanged(s, d, c) || !!s.workstreams,
   );
+  const facets = answered.data?.facets;
   const api = useProjectApi();
   const { run, busy } = useAction();
   const now = useNow(30_000);
@@ -84,11 +127,16 @@ export function WikiQuestionsPage() {
   // The open page may roll over, or another browser may answer the
   // very question being drafted. Keep its keyed editor until dismissed.
   for (const q of drafts.values()) if (!questions.some((x) => x.question === q.question)) questions.push(q);
+  // useLiveApi keeps the previous page during a request. Change the activity
+  // key with the results so changing a filter never announces new arrivals.
+  const openPage = useMemo(() => openOffset, [open.data]);
+  const answerPage = useMemo(() => [offset, params.toString()], [answered.data]);
   const { root, notice } = useActivity(
-    'questions:' + selected,
+    JSON.stringify([key, openPage, answerPage]),
     open.data && answered.data
       ? [...open.data.questions, ...answered.data.questions].map((q) => q.question)
       : undefined,
+    answered.data,
   );
   const [status, setStatus] = useState<{ doing?: string; done?: string; failed?: boolean } | null>(null);
 
@@ -109,11 +157,14 @@ export function WikiQuestionsPage() {
   };
 
   // W5b.3 (ADR 0144): an answer recorded as carried out (or as needing no change) set back, for agents to carry out.
-  const setBack = async (q: QuestionView) => {
+  const setBack = async (q: QuestionView, reason: string) => {
     setStatus({ doing: `Setting ${q.question} back to carry out…` });
-    const r = await run(() => api.post<{ message: string }>(`/wiki/questions/${q.question}/to-carry-out`));
+    const r = await run(() =>
+      api.post<{ message: string }>(`/wiki/questions/${q.question}/to-carry-out`, { reason }),
+    );
     setStatus(r ? { done: r.message } : { done: 'It was not set back: see the message.', failed: true });
     answered.reload();
+    return Boolean(r);
   };
 
   return (
@@ -140,6 +191,7 @@ export function WikiQuestionsPage() {
           <Loading />
         ) : (
           <>
+            <Pager label="open questions" total={open.data.total} offset={openOffset} move={setOpenOffset} />
             {!open.data.writable && (
               <p className="muted" data-testid="questions-live-note">
                 The wiki is a shadow of LegendKeeper: its questions are shown here, and answered once the wiki
@@ -176,78 +228,271 @@ export function WikiQuestionsPage() {
 
       <section className="card" aria-labelledby="wqa-h">
         <h2 id="wqa-h">Answered</h2>
+        {!linked && (
+          <div className="question-filters">
+            <label>
+              Carry-out state
+              <select value={carry} onChange={(e) => change(setCarry, e.target.value)}>
+                <option value="">All</option>
+                {Object.entries(CARRY_WORDS).map(([v, label]) => (
+                  <option key={v} value={v}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Asked by
+              <select value={connection} onChange={(e) => change(setConnection, e.target.value)}>
+                <option value="">All connections</option>
+                {facets?.connections.map((c) => (
+                  <option key={c}>{c}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Workstream
+              <select value={workstream} onChange={(e) => change(setWorkstream, e.target.value)}>
+                <option value="">All workstreams</option>
+                {facets?.workstreams.map((w) => (
+                  <option key={w.uid} value={w.uid}>
+                    {w.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div>
+              Record
+              <EntityPicker
+                label="Record"
+                value={entity ? { uid: entity, name } : null}
+                onChange={(v) => {
+                  change(setEntity, v?.uid ?? '');
+                  setName(v?.name ?? '');
+                }}
+              />
+            </div>
+            <label>
+              Answered from
+              <input type="date" max={until} value={from} onChange={(e) => change(setFrom, e.target.value)} />
+            </label>
+            <label>
+              Answered to
+              <input
+                type="date"
+                min={from}
+                value={until}
+                onChange={(e) => change(setUntil, e.target.value)}
+              />
+            </label>
+            <label>
+              Question or answer
+              <input
+                type="search"
+                maxLength={500}
+                value={text}
+                onChange={(e) => change(setText, e.target.value)}
+              />
+            </label>
+            <label>
+              Sort by
+              <select value={order} onChange={(e) => change(setOrder, e.target.value)}>
+                <option value="answered-desc">Answered, newest first</option>
+                <option value="answered-asc">Answered, oldest first</option>
+                <option value="asked-desc">Asked, newest first</option>
+                <option value="asked-asc">Asked, oldest first</option>
+              </select>
+            </label>
+          </div>
+        )}
         {answered.error ? (
           <ErrorNote error={answered.error} onRetry={answered.reload} />
         ) : !answered.data ? (
           <Loading />
-        ) : answered.data.questions.length === 0 ? (
-          <Empty>Nothing answered yet.</Empty>
         ) : (
-          <ul className="answered" data-testid="answered">
-            {answered.data.questions.map((q) => (
-              <li key={q.question} data-question={q.question} data-live-row={q.question}>
-                <strong>{q.text}</strong>
-                {q.items.length > 0 && (
-                  <span className="muted">
-                    {' '}
-                    · about{' '}
-                    {q.items.map((id) => (q.deletedItems?.includes(id) ? '(deleted)' : id)).join(', ')}
-                  </span>
-                )}
-                <br />
-                <span>“{q.answer}”</span>
-                {q.ruling && (
-                  <>
-                    {' '}
-                    <Badge tone="info">ruling {q.ruling}</Badge>
-                  </>
-                )}
-                {q.answeredAt && <span className="muted"> · {fmtAgo(q.answeredAt, now)}</span>}
-                {q.carryOut && (
-                  <div className="carry-out" data-testid="carry-out" data-state={q.carryOut.state}>
-                    <Badge tone={q.carryOut.state === 'to_carry_out' ? 'warn' : 'ok'}>
-                      {CARRY_WORDS[q.carryOut.state]}
-                    </Badge>
-                    {q.carryOut.revisions && q.carryOut.revisions.length > 0 && (
-                      <>
-                        {' by '}
-                        {q.carryOut.revisions.map((r, i) => (
-                          <span key={r}>
-                            {i > 0 && ', '}
-                            <Link to={`/review?revision=${r}`}>{r}</Link>
-                          </span>
-                        ))}
-                      </>
-                    )}
-                    {q.carryOut.reason && <span> · “{q.carryOut.reason}”</span>}
-                    {q.carryOut.by && (
-                      <span className="muted">
-                        {' '}
-                        · {authorText(q.carryOut.by)}
-                        {q.carryOut.at ? `, ${fmtAgo(q.carryOut.at, now)}` : ''}
-                      </span>
-                    )}
-                    {q.carryOut.state !== 'to_carry_out' && (
-                      <>
-                        {' '}
-                        <Button
-                          busy={busy}
-                          className="small"
-                          onClick={() => void setBack(q)}
-                          aria-label={`Set ${q.question} back to carry out`}
-                        >
-                          To carry out
-                        </Button>
-                      </>
-                    )}
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
+          <>
+            <Pager label="answered questions" total={answered.data.total} offset={offset} move={setOffset} />
+            {!answered.data.questions.length ? (
+              <Empty>No matching answers.</Empty>
+            ) : (
+              <div className="table-wrap">
+                <table className="question-table" data-testid="answered">
+                  <thead>
+                    <tr>
+                      {[
+                        'Question',
+                        'Your answer',
+                        'Asked',
+                        'Answered',
+                        'Asked by',
+                        'Records',
+                        'Carry-out state',
+                      ].map((h) => (
+                        <th key={h}>{h}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {answered.data.questions.map((q) => (
+                      <AnswerRow key={q.question} q={q} busy={busy} reset={(reason) => setBack(q, reason)} />
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </>
         )}
       </section>
     </div>
+  );
+}
+
+const PAGE = 50;
+function Pager({
+  label,
+  total,
+  offset,
+  move,
+}: {
+  label: string;
+  total: number;
+  offset: number;
+  move: (n: number) => void;
+}) {
+  return (
+    <nav className="question-pages" aria-label={label}>
+      <strong>
+        {total} {label}
+      </strong>
+      {(offset > 0 || total > PAGE) && (
+        <>
+          <Button disabled={!offset} onClick={() => move(offset - PAGE)}>
+            Previous
+          </Button>
+          <span>
+            Page {offset / PAGE + 1}
+            {offset < total && ' of ' + Math.ceil(total / PAGE)}
+          </span>
+          <Button disabled={offset + PAGE >= total} onClick={() => move(offset + PAGE)}>
+            Next
+          </Button>
+        </>
+      )}
+    </nav>
+  );
+}
+
+function Outcome({ value }: { value: NonNullable<QuestionView['carryOut']> }) {
+  return (
+    <div className="carry-out" data-testid="carry-out" data-state={value.state}>
+      <Badge tone={value.state === 'to_carry_out' ? 'warn' : 'ok'}>{CARRY_WORDS[value.state]}</Badge>
+      {value.revisions?.map((r) => (
+        <div key={r}>
+          <Link to={'/review?revision=' + r}>{r}</Link>
+        </div>
+      ))}
+      {value.reason && <div>“{value.reason}”</div>}
+      {value.by && (
+        <div className="muted">
+          {authorText(value.by)} {fmtTime(value.at)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AnswerRow({
+  q,
+  busy,
+  reset,
+}: {
+  q: QuestionView;
+  busy: boolean;
+  reset: (reason: string) => Promise<boolean>;
+}) {
+  const [reason, setReason] = useState('');
+  return (
+    <tr data-question={q.question} data-live-row={q.question}>
+      <td>
+        <details>
+          <summary>{q.text.length > 95 ? q.text.slice(0, 94) + '…' : q.text}</summary>
+          {q.text.length > 95 && <p>{q.text}</p>}
+          {q.context && <p>{q.context}</p>}
+          {q.sides?.join(' / ')}
+          <div className="muted">{q.question}</div>
+        </details>
+      </td>
+      <td>
+        <span>“{q.answer}”</span>
+        {q.ruling && <Badge tone="info">ruling {q.ruling}</Badge>}
+      </td>
+      <td>{fmtTime(q.createdAt)}</td>
+      <td>{fmtTime(q.answeredAt)}</td>
+      <td>
+        {q.connection ?? (q.askedBy ? authorText(q.askedBy) : 'Unknown')}
+        {q.workstream && (
+          <div>
+            <Link to={'/workstreams/' + q.workstream.uid}>{q.workstream.title}</Link>
+          </div>
+        )}
+      </td>
+      <td>
+        {q.records?.length
+          ? q.records.map((r) => (
+              <div key={r.uid}>
+                {r.deleted ? (
+                  '(deleted)'
+                ) : (
+                  <Link to={(r.document ? '/w/doc/' : '/w/') + r.uid}>{r.name}</Link>
+                )}
+              </div>
+            ))
+          : q.items.join(', ') || '–'}
+      </td>
+      <td>
+        {q.carryOut ? (
+          <>
+            <Outcome value={q.carryOut} />
+            {q.carryOut.state !== 'to_carry_out' && (
+              <details>
+                <summary>Set back</summary>
+                <label>
+                  Reason
+                  <textarea maxLength={1000} value={reason} onChange={(e) => setReason(e.target.value)} />
+                </label>
+                <Button
+                  busy={busy}
+                  disabled={!reason.trim()}
+                  aria-label={`Set ${q.question} back to carry out`}
+                  onClick={() =>
+                    void reset(reason.trim()).then((saved) => {
+                      if (saved) setReason('');
+                    })
+                  }
+                >
+                  To carry out
+                </Button>
+              </details>
+            )}
+            {q.history?.length ? (
+              <details>
+                <summary>History ({q.history.length})</summary>
+                {q.history.map((h, i) => (
+                  <div key={i}>
+                    <Outcome value={h.previous} />
+                    <p>
+                      You set this back to carry out on {fmtTime(h.at)}. {h.reason}
+                    </p>
+                  </div>
+                ))}
+              </details>
+            ) : null}
+          </>
+        ) : (
+          'Not applicable'
+        )}
+      </td>
+    </tr>
   );
 }
 

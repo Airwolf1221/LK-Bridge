@@ -64,7 +64,9 @@ import {
 } from './revisions.js';
 import { operationWords, type OpNamer } from './op-words.js';
 import { Findings, type FindingKind, type FindingRow } from './checks/findings.js';
-import { Answers, TO_CARRY_OUT, type AnswerOutcome } from './answers.js';
+import type { QuestionOptions } from './question-filter.js';
+import { whoOf } from './review.js';
+import { Answers, CARRIES_OUT, TO_CARRY_OUT, type AnswerOutcome, type AnswerReset } from './answers.js';
 import { DIFFERENT_EVENTS, reconcileSameEvents } from './checks/same-event.js';
 import {
   WikiError,
@@ -407,6 +409,10 @@ export interface FindingView {
 
 /** W3b (ADR 0114): a question for the owner, with its answer once given (and the ruling it became). */
 export interface QuestionView {
+  readonly history?: AnswerReset[];
+  readonly records?: { document: number; uid: string; name: string; deleted: number }[];
+  readonly workstream?: { uid: string; title: string };
+  readonly connection?: string;
   readonly question: string;
   readonly kind: string;
   readonly text: string;
@@ -2087,23 +2093,33 @@ export class WikiService {
       }));
   }
 
+  private questionAuthors(wikiId: number) {
+    return this.db
+      .prepare<[number], { author: string }>(
+        'SELECT DISTINCT v.author FROM questions q JOIN revisions v ON v.id=q.created_rev WHERE q.wiki_id=? AND q.became_point IS NULL',
+      )
+      .all(wikiId)
+      .map(({ author }) => ({ author, connection: whoOf(author, false).connection }));
+  }
+
+  questionFacets(wiki: string) {
+    const id = this.wiki(wiki).id;
+    return {
+      connections: [...new Set(this.questionAuthors(id).map((a) => a.connection))].sort(),
+      workstreams: this.db
+        .prepare<[number], { uid: string; title: string }>(
+          'SELECT DISTINCT w.uid,w.title FROM questions q JOIN workstreams w ON w.id=q.workstream_id WHERE q.wiki_id=? AND q.became_point IS NULL ORDER BY w.title',
+        )
+        .all(id),
+    };
+  }
+
   /**
    * W3b (ADR 0114; W3 part 9): the wiki's questions for the owner, every kind (an agent's `wiki_ask`, a revert's overlap,
    * a date the calendar could not keep), open first then the latest answered, each with its sides and context, the
    * records it names, and its answer and the ruling the answer became.
    */
-  questions(
-    wiki: string,
-    o: {
-      state?: 'open' | 'answered' | 'all' | 'to_carry_out';
-      /** W5b.3 (ADR 0144), to_carry_out: only the answers given before this time (ms). */
-      answeredBefore?: number;
-      /** Only this question (by uid). */
-      uid?: string;
-      offset?: number;
-      limit?: number;
-    } = {},
-  ): { total: number; questions: QuestionView[] } {
+  questions(wiki: string, o: QuestionOptions = {}): { total: number; questions: QuestionView[] } {
     const w = this.wiki(wiki);
     const state = o.state ?? 'open';
     // W4c.6 (ADR 0127): the import's questions that became unresolved points are not questions.
@@ -2115,15 +2131,48 @@ export class WikiService {
         : state === 'answered'
           ? "q.state = 'answered' AND q.became_point IS NULL"
           : 'q.became_point IS NULL';
-    const where = queue
-      ? ` AND ${TO_CARRY_OUT}${o.answeredBefore !== undefined ? ' AND q.answered_at < ?' : ''}`
-      : ` AND ${filter}${o.uid !== undefined ? ' AND q.uid = ?' : ''}`;
-    const params: (string | number)[] = queue
-      ? [w.id, ...(o.answeredBefore !== undefined ? [o.answeredBefore] : [])]
-      : [w.id, ...(o.uid !== undefined ? [o.uid] : [])];
+    const clauses = [queue ? TO_CARRY_OUT : filter];
+    const params: (string | number)[] = [w.id];
+    const add = (condition: string, ...args: (string | number)[]) => {
+      clauses.push(condition);
+      params.push(...args);
+    };
+    if (o.uid) add('q.uid=?', o.uid);
+    if (o.answeredFrom !== undefined) add('q.answered_at >= ?', o.answeredFrom);
+    if (o.answeredBefore !== undefined) add('q.answered_at < ?', o.answeredBefore);
+    if (o.text) add('(instr(lower(q.text),lower(?)) OR instr(lower(q.answer),lower(?)))', o.text, o.text);
+    if (o.connection) {
+      const authors = this.questionAuthors(w.id)
+        .filter((a) => a.connection === o.connection)
+        .map((a) => a.author);
+      add('v.author IN (SELECT value FROM json_each(?))', JSON.stringify(authors));
+    }
+    if (o.workstream) add('ws.uid=?', o.workstream);
+    if (o.entity)
+      add(
+        'EXISTS (SELECT 1 FROM question_entities i JOIN entities e ON e.id=i.entity_id WHERE i.question_id=q.id AND e.uid=?)',
+        o.entity,
+      );
+    if (o.carryOut === 'to_carry_out') add(TO_CARRY_OUT);
+    else if (o.carryOut)
+      add(
+        `${CARRIES_OUT} AND EXISTS (SELECT 1 FROM answer_outcomes a WHERE a.question_id=q.id AND a.answered_at=q.answered_at AND a.outcome=?)`,
+        o.carryOut,
+      );
+    const source =
+      'FROM questions q LEFT JOIN revisions v ON v.id=q.created_rev LEFT JOIN workstreams ws ON ws.id=q.workstream_id';
+    const where = ' AND ' + clauses.join(' AND ');
+    const direction = (o.direction ?? (queue ? 'asc' : 'desc')) === 'asc' ? 'ASC' : 'DESC';
+    const date =
+      o.sort === 'asked' || state === 'open'
+        ? 'q.created_at'
+        : state === 'all'
+          ? 'COALESCE(q.answered_at,q.created_at)'
+          : 'q.answered_at';
+    const first = state === 'all' ? "q.state = 'open' AND qw.question_id IS NULL DESC, " : '';
     const total = this.db
       .prepare<(string | number)[], { n: number }>(
-        `SELECT COUNT(*) AS n FROM questions q WHERE q.wiki_id = ?${where}`,
+        `SELECT COUNT(*) AS n ${source} WHERE q.wiki_id = ?${where}`,
       )
       .get(...params)!.n;
     const rows = this.db
@@ -2144,18 +2193,20 @@ export class WikiService {
           point: string | null;
           point_text: string | null;
           point_state: PointView['state'] | null;
+          stream: string | null;
+          title: string | null;
           withdrawn_by: string | null;
           withdrawn_at: number | null;
         }
       >(
         `SELECT q.id, q.uid, q.kind, q.text, q.details, q.state, q.answer, q.answered_at, q.created_at,
                 r.uid AS ruling, v.author, p.uid AS point, p.text AS point_text, p.state AS point_state,
-                wr.uid AS withdrawn_by, qw.withdrawn_at
-           FROM questions q LEFT JOIN rulings r ON r.id = q.ruling_id LEFT JOIN revisions v ON v.id = q.created_rev
+                wr.uid AS withdrawn_by, qw.withdrawn_at, ws.uid AS stream, ws.title
+           ${source} LEFT JOIN rulings r ON r.id = q.ruling_id
                 LEFT JOIN points p ON p.id = q.point_id
                 LEFT JOIN question_withdrawals qw ON qw.question_id = q.id LEFT JOIN revisions wr ON wr.id = qw.revision_id
           WHERE q.wiki_id = ?${where}
-          ORDER BY ${queue ? 'q.answered_at, q.id' : "q.state = 'open' AND qw.question_id IS NULL DESC, COALESCE(q.answered_at, q.created_at) DESC, q.id DESC"} LIMIT ? OFFSET ?`,
+          ORDER BY ${first}${date} ${direction}, q.id ${direction} LIMIT ? OFFSET ?`,
       )
       .all(...params, Math.min(Math.max(1, o.limit ?? 50), 200), Math.max(0, o.offset ?? 0));
     const items = this.db.prepare<
@@ -2164,6 +2215,17 @@ export class WikiService {
     >(
       `SELECT item_kind, item_id FROM question_items WHERE question_id = ?
        UNION SELECT 'fact', f.id FROM facts f JOIN questions q2 ON q2.point_id = f.point_id WHERE q2.id = ? AND f.deleted = 0`,
+    );
+    const records = this.db.prepare<
+      [number, number],
+      { document: number; uid: string; name: string; deleted: number }
+    >(
+      `SELECT 0 AS document,e.uid,e.display_name AS name,e.deleted FROM question_entities i
+        JOIN entities e ON e.id=i.entity_id WHERE i.question_id=?
+       UNION SELECT 1,d.uid,d.name,d.deleted FROM question_items i
+        LEFT JOIN blocks b ON i.item_kind='block' AND b.id=i.item_id
+        JOIN documents d ON d.id=CASE WHEN i.item_kind='document' THEN i.item_id ELSE b.document_id END
+        WHERE i.question_id=? AND d.entity_id IS NULL ORDER BY name`,
     );
     const answers = new Answers(this.store);
     return {
@@ -2175,6 +2237,8 @@ export class WikiService {
           .filter((i) => i.item_kind === 'entity' && this.store.entity(i.item_id).deleted)
           .map((i) => this.store.uidOf(i.item_kind, i.item_id));
         const carryOut = q.state === 'answered' ? answers.outcomeOfId(q.id) : undefined;
+        const history = carryOut ? answers.history(q.id, q.answered_at!) : [];
+        const named = q.state === 'answered' ? records.all(q.id, q.id) : [];
         return {
           question: q.uid,
           kind: q.kind,
@@ -2191,6 +2255,10 @@ export class WikiService {
           ...(q.ruling ? { ruling: q.ruling } : {}),
           ...(q.point ? { point: { uid: q.point, text: q.point_text!, state: q.point_state! } } : {}),
           ...(carryOut ? { carryOut } : {}),
+          ...(history.length ? { history } : {}),
+          ...(named.length ? { records: named } : {}),
+          ...(q.author ? { connection: whoOf(q.author, false).connection } : {}),
+          ...(q.stream ? { workstream: { uid: q.stream, title: q.title! } } : {}),
           ...(q.withdrawn_by
             ? {
                 withdrawn: {
@@ -2233,9 +2301,9 @@ export class WikiService {
   }
 
   /** W5b.3 (ADR 0144): the owner sets an answer back to carry out (on the Questions page). */
-  answerToCarryOut(wiki: string, question: string): QuestionView {
+  answerToCarryOut(wiki: string, question: string, reason: string): QuestionView {
     const w = this.wiki(wiki);
-    new Answers(this.store).setBack(w.id, question);
+    new Answers(this.store).setBack(w.id, question, reason);
     const scope = new RevisionScope(this.store);
     scope.tryRead(() => scope.question(this.store.question(question).id));
     wikiChanged({ wiki, change: 'question', scope: scope.result });

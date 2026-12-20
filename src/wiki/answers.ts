@@ -32,6 +32,12 @@ export interface AnswerOutcome {
   readonly at?: number;
 }
 
+export interface AnswerReset {
+  at: number;
+  reason: string;
+  previous: AnswerOutcome;
+}
+
 /** SQL: an answered question whose answer is the owner's to carry out (alias `q`). */
 export const CARRIES_OUT = `q.state = 'answered' AND ${NOT_WITHDRAWN} AND q.became_point IS NULL AND q.kind <> 'revert_overlap'
   AND q.answered_at IS NOT NULL AND COALESCE(q.answer, '') <> '${DATES_PLACED_AGAIN.replace(/'/g, "''")}'`;
@@ -217,20 +223,35 @@ export class Answers {
     return r.id;
   }
 
-  /** The owner sets an answer back to carry out: what was recorded about it is forgotten. */
-  setBack(wikiId: number, uid: string): AnswerOutcome {
-    const q = this.question(wikiId, uid);
-    const now = this.outcome(q);
-    if (!now || now.state === 'to_carry_out')
-      throw new WikiError(
-        'INVALID',
-        `The answer to ${uid} is not recorded as carried out: there is nothing to set back.`,
-      );
-    this.db.transaction(() => {
+  history(id: number, answeredAt: number): AnswerReset[] {
+    return this.db
+      .prepare<[number, number], { at: number; reason: string; previous: string }>(
+        'SELECT reset_at AS at, reason, previous FROM answer_resets WHERE question_id=? AND answered_at=? ORDER BY id DESC',
+      )
+      .all(id, answeredAt)
+      .map((row) => ({ ...row, previous: JSON.parse(row.previous) as AnswerOutcome }));
+  }
+
+  setBack(wikiId: number, uid: string, reason: string): AnswerOutcome {
+    if (!reason.trim() || reason.length > 1000)
+      throw new WikiError('INVALID', 'Give a reason of up to 1,000 characters.');
+    return this.db.transaction(() => {
+      const q = this.question(wikiId, uid);
+      const now = this.outcome(q);
+      if (!now || now.state === 'to_carry_out')
+        throw new WikiError(
+          'INVALID',
+          `The answer to ${uid} is not recorded as carried out: there is nothing to set back.`,
+        );
+      this.db
+        .prepare(
+          'INSERT INTO answer_resets(question_id,answered_at,reset_at,reason,previous) VALUES (?,?,?,?,?)',
+        )
+        .run(q.id, q.answered_at, this.store.now(), reason.trim(), JSON.stringify(now));
       this.db.prepare('DELETE FROM answer_outcome_revisions WHERE question_id = ?').run(q.id);
       this.db.prepare('DELETE FROM answer_outcomes WHERE question_id = ?').run(q.id);
+      return this.outcome(q)!;
     })();
-    return this.outcome(q)!;
   }
 
   /**

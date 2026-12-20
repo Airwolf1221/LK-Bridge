@@ -82,6 +82,8 @@ it('adds the answers’ records to an imported wiki, and the passes log their co
       counts: { wikis: 1, carriedOut: 1, revisions: 1, toDo: 0, ms: expect.any(Number) as unknown },
     },
   ]);
+  // Keep the pass on the historical schema. Today's Questions reader also needs 0040.
+  runMigrations(db, wikiMigrationsDir());
   expect(svc.questions('arkona', { state: 'all', uid: asked }).questions[0]!.carryOut).toMatchObject({
     state: 'carried_out',
     by: 'bridge (w5b3-answers-carried-out-2)',

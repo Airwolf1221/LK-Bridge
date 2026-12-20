@@ -212,6 +212,80 @@ createServer((req, res) => {
         );
       }
       res.end('{}');
+    } else if (url.pathname === '/question-fixture') {
+      const author = 'mcp:Claude desktop/writer';
+      const mark = url.searchParams.get('mark');
+      const answer = url.searchParams.get('answer');
+      if (answer) {
+        live.answerQuestion('test', answer, { answer: 'The light is visible at low tide.' });
+        res.end('{}');
+      } else if (mark) {
+        const revision = live.edit('test', { author, summary: 'Record the sheltered anchorage' }, [
+          { op: 'create_entity', type: 'place', name: 'Sheltered Anchorage', distinct: true },
+        ]).revision;
+        live.markAnswer('test', mark, { outcome: 'carried_out', author, revisions: [revision] });
+        res.end(JSON.stringify({ revision }));
+      } else {
+        const workstream = live.workstream('test', 'Coastal survey', author);
+        const places = [
+          'Coral Haven',
+          'Lantern Bay',
+          'Stormwatch',
+          'Pearl Inlet',
+          'Grey Sound',
+          'Kestrel Point',
+        ];
+        const records = live.edit(
+          'test',
+          { author, workstream },
+          places.map((name, i) => ({
+            op: 'create_entity',
+            type: 'place',
+            name,
+            distinct: true,
+            ref: '$port' + i,
+          })),
+        ).refs;
+        const topics = [
+          ['Can ships anchor here in winter?', 'Yes, inside the breakwater.'],
+          ['Does the ferry call here?', 'Only on market days.'],
+          ['Who maintains the beacon?', 'The harbour master.'],
+          ['Is the old quay still in use?', 'It serves the fishing fleet.'],
+          ['Where does the coastal road end?', 'At the customs house.'],
+          ['Is there a toll for visitors?', 'Only for merchant vessels.'],
+          ['Which flag marks the shoals?', 'A red pennant.'],
+          ['Are pilots required at night?', 'Yes, from dusk until dawn.'],
+          ['When does the market open?', 'At first light.'],
+          ['Is the channel buoyed?', 'Only on the eastern side.'],
+        ] as const;
+        for (let i = 0; i < 60; i++) {
+          const [text, answer] = topics[Math.floor(i / 6)]!;
+          const question = live.edit('test', { author, workstream }, [
+            {
+              op: 'open_question',
+              ref: '$q',
+              text: places[i % 6] + ' — ' + text,
+              items: [records['$port' + (i % 6)]!],
+            },
+          ]).refs.$q!;
+          live.answerQuestion('test', question, { answer });
+          if (i % 5 === 2)
+            live.markAnswer('test', question, {
+              author,
+              outcome: 'nothing_to_change',
+              reason: 'Already in the harbour notes.',
+            });
+        }
+        const pending = live.edit('test', { author, workstream }, [
+          {
+            op: 'open_question',
+            ref: '$q',
+            text: 'When is the harbour light visible?',
+            items: [records.$port0!],
+          },
+        ]).refs.$q!;
+        res.end(JSON.stringify({ pending }));
+      }
     } else if (url.pathname === '/workstream-fixture') {
       const author = 'mcp:Claude desktop/writer';
       const title = 'Harbours of the western coast';
