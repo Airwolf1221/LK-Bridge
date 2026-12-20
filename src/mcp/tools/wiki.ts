@@ -133,6 +133,7 @@ function factLine(f: FactView & { truth?: string; reason?: string; reasons?: rea
   return {
     fact: f.fact,
     property: f.property,
+    ...(f.nameKind ? { nameKind: f.nameKind } : {}),
     ...(f.role ? { role: f.role } : {}),
     value: typeof v === 'object' && 'entity' in v ? { entity: v.entity, name: v.name } : valueText(v),
     ...(f.start ? { start: f.start } : {}),
@@ -213,7 +214,10 @@ export function wikiTools(
         const pronouns = svc.pronounsAsOf(at);
         const links = svc.links(slug, e.uid);
         // W4c.6 (ADR 0127): its unresolved points (and its lives'), and apart from them the questions for the owner.
-        const points = svc.points(slug, { entities: [e.uid, ...e.incarnations.map((l) => l.uid)] }).points;
+        const points = svc.points(slug, {
+          state: 'all',
+          entities: [e.uid, ...e.incarnations.map((l) => l.uid)],
+        }).points;
         const questions = svc
           .openQuestions(slug)
           .filter(
@@ -283,9 +287,15 @@ export function wikiTools(
           // into use, never as “formerly”.
           names: e.names.map((n) =>
             n.retrospective
-              ? { name: n.name, retrospective: true, ...(n.start ? { inUseFrom: n.start } : {}) }
+              ? {
+                  name: n.name,
+                  ...(n.nameKind ? { nameKind: n.nameKind } : {}),
+                  retrospective: true,
+                  ...(n.start ? { inUseFrom: n.start } : {}),
+                }
               : {
                   name: n.name,
+                  ...(n.nameKind ? { nameKind: n.nameKind } : {}),
                   // W4f (ADR 0135, FB-028): in an order of names, each after the one before it, no date claimed; a name
                   // with neither a date nor a place in the order is also known as.
                   ...(n.current ? {} : n.alsoKnownAs ? { alsoKnownAs: true } : { formerly: true }),
@@ -332,6 +342,7 @@ export function wikiTools(
                     .map((f) => ({
                       fact: f.fact,
                       name: f.value,
+                      ...(f.nameKind ? { nameKind: f.nameKind } : {}),
                       start: f.start,
                       end: f.end,
                       truth: f.truth,
@@ -355,6 +366,10 @@ export function wikiTools(
             text: p.text,
             // W4g (ADR 0136, FB-045): every point says its state, open ones too.
             state: p.state,
+            recordedIn: p.recordedIn,
+            ...(p.narrowedIn ? { narrowedIn: p.narrowedIn } : {}),
+            ...(p.settledIn ? { settledIn: p.settledIn } : {}),
+            ...(p.withdrawnIn ? { withdrawnIn: p.withdrawnIn } : {}),
             ...(p.items.length ? { about: p.items } : {}),
             ...(p.settlement ? { settledBy: p.settlement } : {}),
           })),

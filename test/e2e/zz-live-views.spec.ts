@@ -141,3 +141,42 @@ test('a new event arrives in Chronology and Review, and a half-read list returns
     await reader.close();
   }
 });
+
+test('Browse keeps each name with its description across columns, including a type list', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const entities = [1, 8, 3].map((count, i) => ({
+    uid: 'e_browse' + i,
+    name: 'Harbour ' + i,
+    type: 'place',
+    href: '/w/Harbour' + i,
+    description: 'A sheltered bay near the western road. '.repeat(count).trim(),
+  }));
+  await page.route('**/wiki/read/browse**', (route) =>
+    route.fulfill({
+      json: {
+        entities,
+        types: [{ key: 'place', label: 'Place', count: 3 }],
+        facets: { species: [], culture: [], lifeState: [], memberOf: [] },
+        total: 3,
+        offset: 0,
+      },
+    }),
+  );
+  await signIn(page, 'w/browse');
+  for (const type of [false, true]) {
+    if (type) await page.goto('/ui/w/browse?type=place');
+    const rows = page.getByTestId('browse-list').locator('li');
+    await expect(rows).toHaveCount(3);
+    const columns = await rows.evaluateAll((items) =>
+      items.map((item) => {
+        const name = item.querySelector('a')!.getBoundingClientRect();
+        const lines = Array.from(item.querySelector('.description-line')!.getClientRects());
+        return [name.left, ...lines.map((line) => line.left)];
+      }),
+    );
+    expect(new Set(columns.map((c) => c[0])).size).toBeGreaterThan(1);
+    for (const [left, ...lines] of columns) expect(lines).toEqual([left]);
+  }
+});

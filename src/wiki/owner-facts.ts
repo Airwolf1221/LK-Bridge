@@ -18,6 +18,7 @@
  * - **New entities** (`newEntity`) and **documents** (`newDocument`). A name close to an existing entity's is asked
  *   about first (“Is this the same as …?”); the owner may go on (`distinct`). A stub is an entity with no documents.
  */
+import { NAME_KINDS, type NameKind } from './name-kind.js';
 import * as z from 'zod';
 import { describer } from './asof.js';
 import type { RecurringSpec } from './recurring.js';
@@ -401,6 +402,7 @@ export interface FactForm {
   readonly levels: readonly Level[];
   readonly field: FieldInfo;
   readonly value: FormValue;
+  readonly nameKind?: NameKind;
   readonly role: string | null;
   readonly start: FormDate | null;
   readonly end: FormDate | null;
@@ -504,6 +506,7 @@ export function factForm(svc: WikiService, slug: string, uid: string): FactForm 
         },
     value: formValue(svc, slug, f),
     role: f.role,
+    ...(f.name_kind ? { nameKind: f.name_kind } : {}),
     start: start ? formDate(svc, slug, start) : null,
     end: end ? formDate(svc, slug, end) : null,
     status: f.status,
@@ -537,6 +540,7 @@ export const factChangeSchema = z
     subject: z.string().max(300).optional(),
     property: z.string().min(1).max(60).optional(),
     value: valueInputSchema.optional(),
+    nameKind: z.enum(NAME_KINDS).nullable().optional(),
     role: z.string().min(1).max(60).nullable().optional(),
     start: dateInputSchema.nullable().optional(),
     end: dateInputSchema.nullable().optional(),
@@ -702,6 +706,7 @@ export function planFacts(
         op: 'set_fact',
         fact: existing.uid,
         ...(value !== undefined ? { value } : {}),
+        ...(c.nameKind !== undefined ? { nameKind: c.nameKind } : {}),
         ...(c.role !== undefined ? { role: c.role } : {}),
         ...(start !== undefined ? { start } : {}),
         ...(end !== undefined ? { end } : {}),
@@ -736,6 +741,7 @@ export function planFacts(
     if (v === undefined) throw new WikiError('INVALID', `Give the ${field.label.toLowerCase()}.`);
     const s = start !== undefined ? start : (was?.start ?? null);
     const e = end !== undefined ? end : (was?.end ?? null);
+    const nameKind = c.nameKind === undefined ? was?.nameKind : c.nameKind;
     const role = c.role !== undefined ? c.role : (was?.role ?? null);
     const note = c.note !== undefined ? c.note?.trim() || null : (was?.note ?? null);
     ops.push({
@@ -744,6 +750,7 @@ export function planFacts(
       subject: subject.uid,
       property,
       value: v,
+      ...(nameKind ? { nameKind } : {}),
       ...(role ? { role } : {}),
       ...(s ? { start: s } : {}),
       ...(e ? { end: e } : {}),
@@ -839,6 +846,7 @@ export const renameSchema = z
     entity: z.string().min(1).max(300),
     name: z.string().min(1).max(300),
     /** W4g.2 (FB-055): not for an image (its name is an undated catalogue title). */
+    nameKind: z.enum(NAME_KINDS).optional(),
     from: dateInputSchema.optional(),
   })
   .strict();
@@ -856,7 +864,7 @@ export function renameEntity(
     const r = applyOwner(
       svc,
       slug,
-      [{ op: 'rename_entity', entity: e.uid, name }],
+      [{ op: 'rename_entity', entity: e.uid, name, nameKind: input.nameKind }],
       {},
       `Retitled ${e.display_name} “${name}” (an image’s title is undated)`,
     );
@@ -867,7 +875,7 @@ export function renameEntity(
   const r = applyOwner(
     svc,
     slug,
-    [{ op: 'rename_entity', entity: e.uid, name, start: from.date }],
+    [{ op: 'rename_entity', entity: e.uid, name, nameKind: input.nameKind, start: from.date }],
     {},
     `Renamed ${e.display_name} “${name}” from ${from.words}`,
   );

@@ -571,7 +571,7 @@ function NameRows({ names }: { names: EntityPageData['names'] }) {
           <EditableFact nameActions fact={n.fact} label={`the name ${n.name}`}>
             {n.retrospective && <span className="muted small-text">later known as </span>}
             {n.alsoKnownAs && <span className="muted small-text">also known as </span>}
-            <strong>{n.name}</strong>{' '}
+            <strong>{n.name}</strong> {n.nameKind && <Badge>{n.nameKind}</Badge>}{' '}
             <span className="muted small-text">
               {n.retrospective
                 ? n.start
@@ -804,7 +804,31 @@ function TimelineTab({ uid, name }: { uid: string; name: string; address: string
   );
 }
 
+function PointHistory({ point: p }: { point: UnresolvedPoint }) {
+  return (
+    <span className="small-text muted">
+      {[
+        ['recorded', p.recordedIn],
+        ['narrowed', p.narrowedIn],
+        ['settled', p.settledIn],
+        ['withdrawn', p.withdrawnIn],
+      ].map(
+        ([action, revision]) =>
+          revision && (
+            <span key={action}>
+              {' '}
+              {action} in <Link to={'/review?revision=' + revision}>{revision}</Link>
+            </span>
+          ),
+      )}
+    </span>
+  );
+}
+
 interface UnresolvedPoint {
+  recordedIn: string | null;
+  narrowedIn?: string;
+  withdrawnIn?: string;
   point: string;
   entity: { uid: string; name: string };
   text: string;
@@ -839,6 +863,7 @@ function QuestionsTab({ uid }: { uid: string }) {
   const points = r.data.points ?? [];
   const open = points.filter((p) => p.state === 'open');
   const settled = points.filter((p) => p.state === 'settled');
+  const withdrawn = points.filter((p) => p.state === 'withdrawn');
   const { questions } = r.data;
   if (!points.length && !questions.length)
     return <Empty>Nothing is recorded as unresolved about it, and no question about it waits for you.</Empty>;
@@ -861,6 +886,7 @@ function QuestionsTab({ uid }: { uid: string }) {
                     : ''}
                   {p.questions.some((q) => q.state === 'open') ? '; asked about' : ''})
                 </span>
+                <PointHistory point={p} />
                 {p.retired?.length ? (
                   <span className="muted small-text" data-testid="in-retired">
                     {' '}
@@ -873,6 +899,18 @@ function QuestionsTab({ uid }: { uid: string }) {
             ))}
           </ul>
         )}
+        {withdrawn.length > 0 && (
+          <details>
+            <summary>Withdrawn ({withdrawn.length})</summary>
+            <ul className="plain-list">
+              {withdrawn.map((p) => (
+                <li key={p.point} className="card-lite muted">
+                  {p.text} ({p.point})<PointHistory point={p} />
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
         {settled.length > 0 && (
           <details>
             <summary>Settled ({settled.length})</summary>
@@ -880,11 +918,8 @@ function QuestionsTab({ uid }: { uid: string }) {
               {settled.map((p) => (
                 <li key={p.point} className="card-lite muted">
                   {p.text} <Badge tone="ok">settled</Badge>
-                  {p.settlement ? <> {p.settlement}</> : null}{' '}
-                  <span className="small-text">
-                    ({p.point}
-                    {p.settledIn ? `, by ${p.settledIn}` : ''})
-                  </span>
+                  {p.settlement ? <> {p.settlement}</> : null} <span className="small-text">({p.point})</span>
+                  <PointHistory point={p} />
                 </li>
               ))}
             </ul>

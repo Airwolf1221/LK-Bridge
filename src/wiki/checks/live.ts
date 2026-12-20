@@ -744,7 +744,7 @@ export function vocabulary(
        JOIN entities e ON e.id = n.subject_id AND e.deleted = 0
       WHERE n.wiki_id = ? AND n.property = 'name' AND n.deleted = 0 AND n.value_text = ? AND a.value_text IS NOT NULL`,
   );
-  for (const property of IDENTITY_PROPERTIES)
+  for (const field of [...IDENTITY_PROPERTIES, 'naming_culture'])
     for (const { value_text, entity } of db
       .prepare<[number, string], { value_text: string; entity: number | null }>(
         `SELECT DISTINCT COALESCE(f.value_text, v.display_name) AS value_text, f.value_entity AS entity
@@ -752,7 +752,8 @@ export function vocabulary(
            JOIN entities s ON s.id = f.subject_id AND s.deleted = 0
           WHERE f.wiki_id = ? AND f.property = ? AND f.deleted = 0 AND COALESCE(f.value_text, v.display_name) IS NOT NULL`,
       )
-      .all(wikiId, property)) {
+      .all(wikiId, field)) {
+      const property = field === 'naming_culture' ? 'culture' : field;
       const v = value_text.trim();
       if (!v || v.length > 60) continue;
       const byEntity = entity !== null || dict.lookup(v).some((e) => !NOT_VOCABULARY.has(e.type));
@@ -1239,7 +1240,7 @@ export function checkProse(
     for (const s of selves(store, id))
       for (let f of store.db
         .prepare<[number], FactRow>(
-          "SELECT * FROM facts WHERE subject_id = ? AND deleted = 0 AND property IN ('culture', 'species', 'life_state', 'name', 'alias', 'given_name', 'surname', 'born')",
+          "SELECT * FROM facts WHERE subject_id = ? AND deleted = 0 AND property IN ('culture','naming_culture', 'species', 'life_state', 'name', 'alias', 'given_name', 'surname', 'born')",
         )
         .all(s)) {
         if (f.property === 'born') {
@@ -1457,7 +1458,19 @@ export function checkProse(
               return j === 'true' && r.status !== 'established' ? 'possibly' : j;
             };
             const judged = hit.list.map(({ property, value }) => {
-              const all = identityOf(ref.entity).values.get(property) ?? [];
+              const values = identityOf(ref.entity).values;
+              let all = values.get(property) ?? [];
+              if (property === 'culture') {
+                // Only replace belonging for the life and period with naming evidence.
+                const naming = (values.get('naming_culture') ?? []).filter(
+                  (v) => !when || truth(v.row) !== 'false',
+                );
+                if (naming.length)
+                  all = [
+                    ...naming,
+                    ...all.filter((v) => !naming.some((n) => n.row.subject_id === v.row.subject_id)),
+                  ];
+              }
               const same = (v: { value: string }) => sameValue(v.value, value, vocab, property);
               // A fact possibly holding then (or not established) never contradicts; one that may hold then and
               // agrees settles it.
@@ -2377,11 +2390,11 @@ export function proseRecheck(store: WikiStore, changed: readonly Changed[]): num
   for (const c of changed) {
     if (c.kind !== 'fact') continue;
     const f = store.fact(c.id);
-    if (['culture', 'species', 'life_state', 'name', 'alias'].includes(f.property)) {
+    if (['culture', 'naming_culture', 'species', 'life_state', 'name', 'alias'].includes(f.property)) {
       const e = store.entity(f.subject_id);
       const ids = [e.id, ...(e.person_id !== null ? [e.person_id] : [])];
       for (const id of ids) subjects.add(id);
-      if ((IDENTITY_PROPERTIES as readonly string[]).includes(f.property))
+      if (f.property === 'naming_culture' || (IDENTITY_PROPERTIES as readonly string[]).includes(f.property))
         for (const id of ids) valued.add(id);
     }
   }

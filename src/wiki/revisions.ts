@@ -9,6 +9,7 @@
  * words; any overlap becomes a question for the owner and nothing is overwritten; later work that depends on the
  * reverted change is listed.
  */
+import { NAME_KINDS, type NameKind } from './name-kind.js';
 import { OPEN_QUESTION, SET_WITHDRAWAL_REASON } from './question-state.js';
 import { checkNameParts } from './checks/name-parts.js';
 import { eventFolds, combinedRole, datesDisagree, type Fold } from './event-facts.js';
@@ -249,6 +250,7 @@ export const opSchema = z.discriminatedUnion('op', [
   z
     .object({
       op: z.literal('rename_entity'),
+      nameKind: z.enum(NAME_KINDS).optional(),
       entity: ref,
       name: z.string().min(1),
       /** When the new name begins; W4g.2 (FB-055): none for an image, whose name is a catalogue title. */
@@ -357,6 +359,7 @@ export const opSchema = z.discriminatedUnion('op', [
   z
     .object({
       op: z.literal('set_fact'),
+      nameKind: z.enum(NAME_KINDS).nullable().optional(),
       ref: local.optional(),
       /** An existing fact to change; absent: a new fact (subject, property and value required). */
       fact: ref.optional(),
@@ -885,7 +888,7 @@ function valueHint(issues: readonly { path: readonly PropertyKey[] }[]): string 
 const HOUSEKEEPING_OPS = new Set<Op['op']>(['insert_block', 'edit_block', 'delete_block', 'move_block']);
 
 /** Internal to the F1.2 start-up passes. No agent or dashboard operation accepts these. */
-type Repair = { folds: Fold[] } | { titles: string[] } | { names: Found[] };
+type Repair = { folds: Fold[] } | { titles: string[] } | { names: Found[] } | { staleNames: number[] };
 /** The import's revisions are not checked live: it has its own report (and records identity-copy findings itself). */
 const UNCHECKED_AUTHOR = 'importer';
 
@@ -909,6 +912,7 @@ export const OWNER_AUTHOR = 'owner';
 
 /** A recorded statement (W3a side effects): its SQL and parameters. */
 interface Stmt {
+  readonly finding?: { id: number; reopening: boolean };
   /** Keep the words as withdrawn, even after Revert and a later edit. */
   readonly withdrawnPoint?: { uid: string; text: string };
   readonly sql: string;
@@ -1478,6 +1482,21 @@ export class Revisions {
       this.store.liveChecks && rev.author !== UNCHECKED_AUTHOR
         ? this.check(rev, run, housekeeping, preview, sequence)
         : null;
+    if (repair && 'staleNames' in repair) {
+      for (const id of repair.staleNames)
+        run.side(
+          {
+            finding: { id, reopening: false },
+            sql: "UPDATE findings SET state='resolved',closed_rev=?,closed_at=?,reason=? WHERE id=? AND state='open'",
+            params: [rev.id, this.store.now(), rev.summary, id],
+          },
+          {
+            finding: { id, reopening: true },
+            sql: "UPDATE OR IGNORE findings SET state='open',closed_rev=NULL,closed_at=NULL,reason=NULL WHERE id=? AND state='resolved' AND closed_rev=?",
+            params: [id, rev.id],
+          },
+        );
+    }
     if (repair && 'names' in repair) {
       const batch = new Findings(this.store).reconcile(
         rev.wiki_id,
@@ -2315,7 +2334,7 @@ class Applier {
         return;
       }
       case 'rename_entity':
-        return this.renameEntity(o.entity, o.name, o.start, o.retrospective === true);
+        return this.renameEntity(o.entity, o.name, o.start, o.retrospective === true, o.nameKind);
       case 'order_names':
         return this.orderNames(o.entity, o.names, o.field ?? 'name');
       case 'order_day':
@@ -2489,7 +2508,7 @@ class Applier {
       }
       case 'edit_point':
       case 'narrow_point': {
-        const p = this.openPoint(this.u(o.point));
+        const p = this.openPoint(this.u(o.point), o.op === 'edit_point');
         const text = o.text?.trim();
         if (text !== undefined && text !== p.text)
           this.side(
@@ -2497,6 +2516,8 @@ class Applier {
             { sql: 'UPDATE points SET text = ? WHERE id = ?', params: [p.text, p.id] },
           );
         if (o.op === 'narrow_point') {
+          const mark = 'UPDATE points SET narrowed_rev = ? WHERE id = ?';
+          this.side({ sql: mark, params: [this.rev, p.id] }, { sql: mark, params: [p.narrowed_rev, p.id] });
           const want = this.pointItems(o.items);
           const key = (k: string, i: number) => `${k}:${i}`;
           const has = this.db
@@ -3458,7 +3479,10 @@ class Applier {
    * contest's subject, a knowledge holder, an image record) and records the statement that undoes it, for a revert.
    */
   side(doStmt: Stmt, undoStmt: Stmt): void {
-    this.db.prepare(doStmt.sql).run(...doStmt.params);
+    const applied = this.db.prepare(doStmt.sql).run(...doStmt.params);
+    // Closing or restoring a finding also changes whether its originating revisions are clear.
+    if (applied.changes && doStmt.finding)
+      new Findings(this.store).refreshRevisions(doStmt.finding.id, doStmt.finding.reopening);
     // These reversible changes have no ItemState. Their last parameter identifies the row on both paths.
     const scope = this.store.scope;
     if (scope) {
@@ -4571,9 +4595,19 @@ class Applier {
     return same.length === 1 ? same[0] : undefined;
   }
 
-  private renameEntity(entity: string, name: string, start: DateSpec | undefined, retrospective = false) {
+  private renameEntity(
+    entity: string,
+    name: string,
+    start: DateSpec | undefined,
+    retrospective = false,
+    nameKind?: NameKind,
+  ) {
     const e = this.store.entity(this.u(entity));
-    if (e.type_key === IMAGE_TYPE) return this.retitleImage(e, name);
+    if (e.type_key === IMAGE_TYPE) {
+      if (nameKind) throw new WikiError('INVALID', 'An image title has no nameKind.');
+      return this.retitleImage(e, name);
+    }
+    const classification = nameKind ? { nameKind } : {};
     if (!start)
       throw new WikiError(
         'INVALID',
@@ -4585,14 +4619,18 @@ class Applier {
         this.wiki,
         this.rev,
         null,
-        { ...this.newFact(e.uid, 'name', { kind: 'text', text: name }, when), role: RETROSPECTIVE },
+        {
+          ...this.newFact(e.uid, 'name', { kind: 'text', text: name }, when),
+          ...classification,
+          role: RETROSPECTIVE,
+        },
         this.touched,
       );
       return;
     }
     const same = this.undatedName(e.uid, name);
     if (same) {
-      this.setFact({ op: 'set_fact', fact: same.uid, start: when });
+      this.setFact({ op: 'set_fact', fact: same.uid, start: when, ...classification });
       return;
     }
     // The name in use ends where the new one begins; nothing earlier is rewritten (design 1C). W4i (ADR 0150, the
@@ -4616,7 +4654,7 @@ class Applier {
       this.wiki,
       this.rev,
       null,
-      this.newFact(e.uid, 'name', { kind: 'text', text: name }, when),
+      { ...this.newFact(e.uid, 'name', { kind: 'text', text: name }, when), ...classification },
       this.touched,
     );
   }
@@ -5201,11 +5239,14 @@ class Applier {
       if (o.of !== undefined) this.factOf(f, o.of, 'change');
       if (o.subject !== undefined) this.factOf(f, o.subject, 'move');
       const cur = this.store.factState(f);
-      const { note: curNote, side: curSide, ...rest } = cur;
+      const { note: curNote, side: curSide, nameKind: curKind, ...rest } = cur;
+      const nameKind =
+        o.nameKind === undefined && (o.property ?? cur.property) === 'name' ? curKind : o.nameKind;
       const note = o.note === undefined ? curNote : (o.note ?? undefined);
       const side = o.side === undefined ? curSide : (this.sideOf(o.side) ?? undefined);
       const next: FactState = {
         ...rest,
+        ...(nameKind ? { nameKind } : {}),
         ...(note !== undefined ? { note } : {}),
         ...(side !== undefined ? { side } : {}),
         ...(o.subject !== undefined ? { subject: this.u(o.subject) } : {}),
@@ -5238,6 +5279,7 @@ class Applier {
     const s: FactState = {
       ...this.newFact(this.u(o.subject), o.property, this.value(o.value), this.date(o.start)),
       role: o.role ?? null,
+      ...(o.nameKind ? { nameKind: o.nameKind } : {}),
       end: this.date(o.end),
       status: o.status ?? 'established',
       point: this.citedPoint(o, this.u(o.subject)),
@@ -5343,11 +5385,11 @@ class Applier {
       throw new WikiError('NOT_FOUND', `No unresolved point ${s.point}.`);
   }
 
-  /** W4c.6 (ADR 0127): an open point of this wiki (only an open one is edited, narrowed or settled). */
-  private openPoint(uid: string) {
+  /** W4c.6 (ADR 0127): an open point of this wiki (a settled one still permits a wording correction). */
+  private openPoint(uid: string, wordingOnly = false) {
     const p = this.store.point(uid);
     if (p.wiki_id !== this.wiki) throw new WikiError('NOT_FOUND', `No unresolved point ${uid}.`);
-    if (p.state !== 'open')
+    if (p.state !== 'open' && !(wordingOnly && p.state === 'settled'))
       throw new WikiError(
         'INVALID',
         `Point ${uid} is ${p.state === 'settled' ? 'already settled' : 'withdrawn'}: record a new point, or revert the revision that ${p.state === 'settled' ? 'settled' : 'withdrew'} it.`,

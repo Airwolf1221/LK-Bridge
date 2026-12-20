@@ -370,7 +370,7 @@ test('the owner’s facts in place, and a new entity', async ({ page }) => {
   await row.getByRole('button', { name: /^Edit / }).click();
   const form = page.getByTestId('fact-editor');
   await expect(form).toBeVisible();
-  const value = form.getByRole('textbox', { name: 'Naming culture' });
+  const value = form.getByRole('textbox', { name: 'Cultural belonging' });
   await value.fill('Mehrani of the Reach');
   await expect(form.getByTestId('new-value')).toBeVisible();
   await form.getByRole('combobox', { name: 'From: precision' }).selectOption('year');

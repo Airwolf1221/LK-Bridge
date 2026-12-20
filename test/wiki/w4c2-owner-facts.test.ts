@@ -258,7 +258,7 @@ describe('saving facts', () => {
     }
     expect(err).toBeInstanceOf(FactConflictError);
     expect((err as FactConflictError).conflicts).toEqual([
-      { fact, now: 'Mehrana’s naming culture: Qoreshi', by: 'mcp:test/agent' },
+      { fact, now: 'Mehrana’s cultural belonging: Qoreshi', by: 'mcp:test/agent' },
     ]);
     expect(factForm(svc, W, fact).value).toEqual({ text: 'Qoreshi' });
     // Saved again against what it says now: the owner's goes in.

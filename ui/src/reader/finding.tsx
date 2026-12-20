@@ -254,7 +254,7 @@ export function SearchView() {
                 {r.data.names
                   .map((n) => ({ ...n, ...labels.get(n.uid) }))
                   .map((n) => (
-                    <li key={n.uid}>
+                    <li className="entity-entry" key={n.uid}>
                       <WLink href={n.href}>{n.name}</WLink> <Badge>{n.type}</Badge>
                       {n.formerly && <span className="muted small-text"> · formerly “{n.matched}”</span>}
                       {n.retrospective && (
@@ -401,7 +401,7 @@ export function BrowseView() {
       </nav>
       <div className="filter-row">
         {facet('species', 'Race')}
-        {facet('culture', 'Naming culture')}
+        {facet('culture', 'Cultural belonging')}
         {facet('lifeState', 'Life state')}
         {d.facets.memberOf.length > 0 && (
           <label>
@@ -464,7 +464,7 @@ export function BrowseView() {
           {d.entities
             .map((e) => ({ ...e, ...labels.get(e.uid) }))
             .map((e) => (
-              <li key={e.uid}>
+              <li className="entity-entry" key={e.uid}>
                 <WLink href={e.href}>{e.name}</WLink>
                 {!f.type && <span className="muted small-text"> · {e.type}</span>}
                 {e.stub && <span className="muted small-text"> · stub</span>}

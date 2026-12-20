@@ -21,7 +21,7 @@ On 19 December the owner added “I would also like to see headers actually serv
 
 Date a matching undated name in place, preserving the fact id and evidence. Bound an unknown start by the name's own end when displaying it. A known name or name part can end at a possessive. The parts check skips explicit absences. “The former name” and an institution's retirement can be in-world history. Keep the archive and supersession checks, and require retirement wording to identify design material. Preserve the C1.1 list as an earlier generation for existing settings.
 
-**Proposal for the owner.** The current name fact distinguishes aliases and retrospective names. It has no independent classification for regnal names, titles and assumed identities. Add an optional `nameKind` on each name fact with choices `personal`, `regnal`, `title` and `assumed`. Keep an unset value for existing names. The owner or an agent with evidence would set it per name and period. Check given name and surname for personal and unclassified names as today, skipping explicit non-personal uses. Keep editorial history and aliases separate. This proposal adds no field yet and makes no inference from spelling. The examples in the log do not establish a reliable classification rule.
+**Owner’s decision of 20 December 2026.** A name fact may carry `nameKind`. The owner sets it in the names panel and agents use `wiki_set_facts` or `wiki_rename`. Leave existing names unclassified. Omission preserves a classification on edit and null clears it. Never infer one from spelling, role or date. Check personal and unclassified dated names against the given name and surname certainly held on the same day in that life. For a person without lives use that person’s own facts. Skip regnal names, titles and assumed identities (`regnal`, `title` and `assumed`). Aliases and retrospective names keep their existing roles.
 
 A tool fix may settle a sweep finding without changing canon. Keep its reason and a null closing revision and expose `resolvedWithoutRevision`. Supplied revisions still undergo validation. A role-only change in Review shows the previous and new role.
 
@@ -48,3 +48,12 @@ The optional scope gains `events`, `reviews` and `progress`. They use the existi
 ## FB-090 amendment of 20 December
 
 A draft that creates the short description says “writes the description of” and names the entity. A subsequent edit says “changes the description of” and retains the prose diff in Review. The flag on creation and the stored document kind distinguish this from an ordinary tab that the owner has called “Description”.
+
+### R3.2 follow-up of 20 December
+
+- Browse, including a list filtered by type, Search and collection members keep each name and description together across column breaks.
+- FB-095 allows `edit_point` to correct settled wording. The settlement and its revision stand. Revert of the correction restores the previous wording. Only open points can be narrowed or settled. The reader and `wiki_entity` expose `recordedIn` and, where applicable, `narrowedIn`, `settledIn` and `withdrawnIn`. Review links open the corresponding revisions.
+- FB-096 separates cultural belonging (`culture`) from the naming customs a life follows (`naming_culture`, one culture entity at a time). For a given life and date the prose check uses naming culture where present and falls back to belonging. Agents and the nightly sweep move individual facts only with evidence from canon.
+- Wiki migration `0038_name_kinds_and_points.sql` adds nullable `facts.name_kind` and `points.narrowed_rev`, fills earlier narrowings from applied revisions and indexes withdrawals in the reversible journal.
+- FB-097 runs `r32-recheck-name-parts` once. It logs `wiki upgrade: rechecked open name findings and closed stale ones` with `checked`, `closed` and `revisions`. Only stale open findings close, in one revertible revision per affected wiki.
+- `r32-naming-culture` logs `wiki upgrade: seeded the naming culture field on character lives` with `seeded`, `had`, `skipped` and `revisions`. The type edit is revertible and moves no facts. Both passes record completion even when no revision was needed.

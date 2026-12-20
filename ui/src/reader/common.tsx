@@ -3,6 +3,7 @@
  * parameters (`wiki` and `asOf`, carried from page to page so a shared link keeps them), links that keep them, and how a
  * fact's truth is said.
  */
+import type { NameKind } from '../../../src/wiki/name-kind';
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent, ReactNode } from 'react';
 import { createContext, useCallback, useContext, useEffect, useId, useState } from 'react';
 import { BASE, useRoute } from '../router';
@@ -74,6 +75,7 @@ export interface EntityPageData {
     reason?: string;
     mismatch?: string;
     fact?: string;
+    nameKind?: NameKind;
     retrospective?: boolean;
     /** W4f (ADR 0135, FB-028): in an order of names, the name it came after. */
     after?: string;

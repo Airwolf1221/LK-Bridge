@@ -214,7 +214,7 @@ export function describeQuery(q: CollectionQuery): string {
     q.type ? (TYPE_NAMES[q.type] ?? q.type).toLowerCase() : 'any type',
     ...(q.text ? [`names with “${q.text}”`] : []),
     ...(q.species ? [`race ${q.species}`] : []),
-    ...(q.culture ? [`naming culture ${q.culture}`] : []),
+    ...(q.culture ? [`cultural belonging ${q.culture}`] : []),
     ...(q.lifeState ? [`life state ${q.lifeState}`] : []),
     ...(q.memberOf ? ['members of the chosen entity'] : []),
     ...(q.hideStubs ? ['no stubs'] : []),
@@ -488,7 +488,7 @@ export function CollectionView({ uid }: { uid: string }) {
           {c.members.map((m) => {
             const i = indexOf(m);
             return (
-              <li key={m.uid} data-live-row={m.uid}>
+              <li className="entity-entry" key={m.uid} data-live-row={m.uid}>
                 <div className="member-head">
                   <WLink href={m.href}>{m.name}</WLink>{' '}
                   <span className="muted small-text">
@@ -767,7 +767,7 @@ function QueryForm({
         </select>
       </label>
       {choose('species', 'Race')}
-      {choose('culture', 'Naming culture')}
+      {choose('culture', 'Cultural belonging')}
       {choose('lifeState', 'Life state')}
       <label>
         Member of{' '}

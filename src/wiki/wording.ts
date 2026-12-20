@@ -264,7 +264,7 @@ function factWords(f: FactState, say: Sayer): string {
   const side = f.side
     ? ` (on the side of ${'entity' in f.side ? say.entityName(f.side.entity) : f.side.text})`
     : '';
-  return `${valueWords(f.value, say)}${side}${when ? `, ${when}` : ''}${f.status !== 'established' ? ` (${f.status})` : ''}`;
+  return `${valueWords(f.value, say)}${f.nameKind ? ` (${f.nameKind})` : ''}${side}${when ? `, ${when}` : ''}${f.status !== 'established' ? ` (${f.status})` : ''}`;
 }
 
 /** W3a: one version of a record in words (an overlap question's two sides on the Wiki review page). */

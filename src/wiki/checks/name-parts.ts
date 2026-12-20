@@ -34,7 +34,14 @@ export function checkNameParts(store: WikiStore, wiki: number, changed?: readonl
   const found: Found[] = [];
   if (changed) {
     for (const c of changed) {
-      if (c.kind === 'entity' && c.before?.deleted !== c.after.deleted) subjects.add(c.id);
+      if (
+        c.kind === 'entity' &&
+        (c.before?.deleted !== c.after.deleted || c.before?.person !== c.after.person)
+      ) {
+        subjects.add(c.id);
+        for (const state of [c.before, c.after])
+          if (typeof state?.person === 'string') subjects.add(store.entity(state.person).id);
+      }
       if (c.kind !== 'fact') continue;
       for (const s of [c.before, c.after])
         if (s && ['name', 'given_name', 'surname'].includes(String(s.property))) {
@@ -57,6 +64,8 @@ export function checkNameParts(store: WikiStore, wiki: number, changed?: readonl
   const rows = store.db.prepare<[number], FactRow>(
     "SELECT * FROM facts WHERE subject_id=? AND property IN ('name','given_name','surname') AND deleted=0 ORDER BY id",
   );
+  // A label across lives is not the name used in any one life. Never pool subjects.
+  const hasLife = store.db.prepare('SELECT 1 FROM entities WHERE person_id=? AND deleted=0 LIMIT 1');
   const say = describer(store, wiki);
   const cal = store.calendar(wiki);
   const present = store.wikiById(wiki).present;
@@ -65,7 +74,7 @@ export function checkNameParts(store: WikiStore, wiki: number, changed?: readonl
     const facts = rows.all(id).filter((f) => f.value_text && !NOT_ONE_AT_A_TIME_ROLES.has(f.role ?? ''));
     const names = facts.filter((f) => f.property === 'name');
     for (const n of names) items.add('fact:' + n.id);
-    if (store.entity(id).deleted || !facts.some((f) => f.property === 'surname')) continue;
+    if (store.entity(id).deleted || hasLife.get(id) || !facts.some((f) => f.property === 'surname')) continue;
     // Truth can change only at a boundary. Sample those days, never every
     // day of a life. An undated part alone cannot establish a historical name.
     const days = new Set<number>();
@@ -99,6 +108,7 @@ export function checkNameParts(store: WikiStore, wiki: number, changed?: readonl
       for (const n of held) {
         if (
           n.property !== 'name' ||
+          (n.name_kind && n.name_kind !== 'personal') ||
           (n.start_lo === POS_MIN && (n.end_lo === POS_MIN || n.end_lo === POS_MAX))
         )
           continue;

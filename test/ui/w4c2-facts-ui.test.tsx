@@ -152,7 +152,7 @@ describe('facts in place', () => {
     const api = installApi(routes());
     renderApp('/ui/w/Mehrana%20al-Khalid');
     const form = await openFact('Mehrani');
-    const input = within(form).getByRole('textbox', { name: 'Naming culture' });
+    const input = within(form).getByRole('textbox', { name: 'Cultural belonging' });
     expect(input).toHaveValue('Mehrani');
     await user.clear(input);
     await user.type(input, 'Qoreshi of the Sands');
@@ -251,7 +251,7 @@ describe('facts in place', () => {
     const form = await openFact('Mehrani');
     const fact = factOf(x.life2, 'culture');
     // The form has read the fact (and its version) before the agent changes it.
-    const input = await within(form).findByRole('textbox', { name: 'Naming culture' });
+    const input = await within(form).findByRole('textbox', { name: 'Cultural belonging' });
     await waitFor(() => expect(input).toHaveValue('Mehrani'));
     svc.edit(W, { author: 'mcp:chat/writer' }, [{ op: 'set_fact', fact, value: { text: 'Lanthi' } }]);
     await user.clear(input);
@@ -348,6 +348,7 @@ it('shows an open life first, including a name mismatch, and edits the exact hea
   expect(all).toHaveTextContent('Shahrazad al-Misir');
   fireEvent.click(screen.getByRole('button', { name: 'Edit the displayed name Shahrazad al-Misir' }));
   const edit = await screen.findByTestId('fact-editor');
+  fireEvent.change(within(edit).getByLabelText(/Name kind/), { target: { value: 'personal' } });
   fireEvent.change(within(edit).getByDisplayValue('Shahrazad al-Misir'), {
     target: { value: 'Shahrazad al-Awal' },
   });
@@ -355,6 +356,7 @@ it('shows an open life first, including a name mismatch, and edits the exact hea
   await screen.findByTestId('saved-note');
   await waitFor(() => expect(screen.getByTestId('entity-name')).toHaveTextContent('Shahrazad al-Awal'));
   expect(svc.store.fact(exact).value_text).toBe('Shahrazad al-Awal');
+  expect(svc.store.fact(exact).name_kind).toBe('personal');
   expect(svc.store.fact(personName.fact).value_text).toBe(personName.name);
   const rev = svc.store.fact(exact).updated_rev!;
   svc.revert(
@@ -372,11 +374,13 @@ it('adds a new name to the open life, with a separate choice across lives', asyn
   expect(screen.getByText('A new name across all lives')).toBeVisible();
   fireEvent.click(screen.getByText('A new name from a date'));
   fireEvent.change(await screen.findByLabelText('New name'), { target: { value: 'Aria' } });
+  fireEvent.change(screen.getByLabelText(/Name kind/), { target: { value: 'assumed' } });
   fireEvent.change(screen.getByLabelText('From', { selector: 'input' }), { target: { value: '5A 925' } });
   fireEvent.click(screen.getByText('Save the name'));
   await screen.findByTestId('saved-note');
   expect(api.find('POST', '/wiki/edit/rename')[0]!.body).toMatchObject({ entity: x.life2 });
-  expect(svc.entity(W, x.life2).names.some((n) => n.name === 'Aria')).toBe(true);
+  expect(svc.entity(W, x.life2).names.some((n) => n.name === 'Aria' && n.nameKind === 'assumed')).toBe(true);
+  expect(await screen.findByText('assumed')).toBeVisible();
   expect(svc.entity(W, x.mehrana).names.some((n) => n.name === 'Aria')).toBe(false);
 });
 
