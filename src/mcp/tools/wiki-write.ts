@@ -679,15 +679,21 @@ export function wikiWriteTools(
     title: 'Edit a wiki document as annotated Markdown',
     access: 'write',
     description:
-      'Edits a document by sending back annotated Markdown as wiki_read gave it: one block, a run of blocks, a section (section: its heading) or the whole document (section: the document). Kept anchors are edits, blocks without one inserts, a new order moves, and in a section edit a left-out block is deleted. A mention names its entity by any name it has had; a name that means more than one entity, or none, is refused with the candidates (write the uid). To link names only, leave markdown out and give names with blocks. An entity’s description: description (the entity) instead of document, the Markdown its whole text (made when it has none; at most 1,000 characters). documentOrder sets an entity’s document order or returns it to automatic, only when the owner asked. Applied at once as a revision of its own unless revision is given. Cost: none (the wiki only).',
+      'Edits a document by sending back annotated Markdown as wiki_read gave it: one block, a run of blocks, a section (section: its heading) or the whole document (section: the document). Kept anchors are edits, blocks without one inserts, a new order moves, and in a section edit a left-out block is deleted. A mention names its entity by any name it has had; a name that means more than one entity, or none, is refused with the candidates (write the uid). To link names only, leave markdown out and give names with blocks. To write a description, give entity and description text, or give description as the entity and markdown as its whole text (at most 1,000 characters). documentOrder sets an entity’s document order or returns it to automatic, only when the owner asked. Applied at once as a revision of its own unless revision is given. Cost: none (the wiki only).',
     inputSchema: markdownEdit.extend({
       // R2.2 (ADR 0152): a description is named by its entity instead.
       document: markdownEdit.shape.document.optional(),
       // W4h (ADR 0147, FB-066): optional when names are given, so a call may only link names in place.
       markdown: markdownEdit.shape.markdown.optional(),
-      description: ref(
-        'Instead of document: the entity (uid, address or name) whose description the Markdown is, written whole (made when it has none). One to three sentences, at most 1,000 characters; see wiki_guide topic descriptions.',
-      ).optional(),
+      entity: ref('With description text, the entity whose description to write.').optional(),
+      description: z
+        .string()
+        .min(1)
+        .max(400000)
+        .optional()
+        .describe(
+          'With entity, the whole description as Markdown. Alternatively give the entity here and the text in markdown. One to three sentences, at most 1,000 characters.',
+        ),
       documentOrder: z
         .object({
           entity: ref('The entity whose documents these are.'),
@@ -714,6 +720,26 @@ export function wikiWriteTools(
     annotations: WRITE_ANNOTATIONS,
     handler: (a, ctx) =>
       write(a, (c) => {
+        if (
+          a.entity !== undefined &&
+          (a.description === undefined || a.markdown !== undefined || a.document !== undefined)
+        )
+          throw new WikiError('INVALID', 'With entity, give the description text in description alone.');
+        const description = a.entity ?? a.description;
+        const markdown = a.entity !== undefined ? a.description : a.markdown;
+        if (a.document)
+          for (const n of a.names ?? [])
+            for (const uid of n.blocks ?? []) {
+              const b = c.svc.store.block(uid);
+              const doc = c.svc.store.document(b.document_id);
+              if (doc.deleted || b.deleted || doc.wiki_id !== c.svc.wiki(c.slug).id)
+                throw new WikiError('NOT_FOUND', `No block ${uid}.`);
+              if (doc.uid !== a.document)
+                throw new WikiError(
+                  'INVALID',
+                  `Block ${uid} belongs to “${doc.name}” (${doc.uid}). Choose a block in ${a.document}.`,
+                );
+            }
         const names = nameOps(c, a.names, a.revision);
         // R2.2 (ADR 0152, part 8): document order, on the owner's instruction only.
         const order = a.documentOrder
@@ -726,9 +752,9 @@ export function wikiWriteTools(
               },
             ]
           : [];
-        if (a.description !== undefined && a.document !== undefined)
+        if (description !== undefined && a.document !== undefined)
           throw new WikiError('INVALID', 'Give document or description, not both.');
-        if (a.markdown === undefined) {
+        if (markdown === undefined) {
           if (!names.length && !order.length)
             throw new WikiError(
               'INVALID',
@@ -740,8 +766,8 @@ export function wikiWriteTools(
           };
         }
         // R2.2 (ADR 0152, part 8): a description, written whole; made (its own kind of document) when it has none.
-        if (a.description !== undefined) {
-          const who = entityOf(c, a.description, a.revision);
+        if (description !== undefined) {
+          const who = entityOf(c, description, a.revision);
           const had = who.startsWith('$')
             ? undefined
             : c.svc.db
@@ -751,11 +777,7 @@ export function wikiWriteTools(
                 )
                 .get(who);
           if (had) {
-            const plan = markdownOps(
-              c,
-              { document: had.uid, section: had.uid, markdown: a.markdown },
-              a.revision,
-            );
+            const plan = markdownOps(c, { document: had.uid, section: had.uid, markdown }, a.revision);
             return run(c, ctx, [...plan.ops, ...order, ...names], a);
           }
           const taken = new Set<string>();
@@ -765,7 +787,7 @@ export function wikiWriteTools(
             ...c.svc.planMarkdownNew(
               c.slug,
               doc,
-              a.markdown,
+              markdown,
               `${doc.slice(1)}_`,
               entityLocals(c, a.revision, []),
             ).ops,
@@ -774,7 +796,7 @@ export function wikiWriteTools(
         }
         if (a.document === undefined)
           throw new WikiError('INVALID', 'Name the document (d_…), or the entity whose description this is.');
-        const plan = markdownOps(c, { ...a, document: a.document, markdown: a.markdown }, a.revision);
+        const plan = markdownOps(c, { ...a, document: a.document, markdown }, a.revision);
         if (plan.ops.length === 0) {
           if (!names.length)
             return {
@@ -1369,33 +1391,7 @@ export function wikiWriteTools(
     description:
       'The short wiki guide: finding, reading before writing, editing by block or section, resolving names, revisions and $ refs, regrouping (rehome, merge, fold-in), canon statuses, dates and time, findings and questions, workstreams, the order of enrichment (with type: that type’s checklist and fields), the nightly sweep, fiction (stories and chapters), the wiki’s types with their fields (types), identifying art (gallery), importing and placing it (art), timelines (timelines), likely duplicate events (same-event), and maps (maps). Start with overview. Cost: none.',
     inputSchema: z.object({
-      topic: z
-        .enum([
-          'overview',
-          'finding',
-          'markdown',
-          'names',
-          'revisions',
-          'operations',
-          'operations-model',
-          'structure',
-          'canon',
-          'time',
-          'order',
-          'findings',
-          'workstreams',
-          'enrichment',
-          'nightly',
-          'fiction',
-          'types',
-          'feedback',
-          'gallery',
-          'art',
-          'timelines',
-          'same-event',
-          'maps',
-        ])
-        .optional(),
+      topic: z.enum(['types', ...Object.keys(WIKI_GUIDE)]).optional(),
       type: z
         .string()
         .min(1)
@@ -1485,10 +1481,10 @@ export const WIKI_GUIDE: Record<string, string> = {
   markdown:
     'Read before you write: wiki_read gives annotated Markdown, each block after its anchor line <!-- b_… -->, which may carry the block’s attributes as JSON (containers, an image’s file, a shape). Edit by block (block: b_…) or by section (section: the heading, or the document for all of it), and send it back with the anchors kept: a kept anchor is an edit of that block (only if its words changed), a block without an anchor is new, a new order moves blocks, and in a section edit a block left out is deleted. Mentions: [[Entity name|words written]] or [[e_…|words]]; [[Name]] alone when the words are the name; |follow makes the words follow renames. A mention’s words are plain text: a mention inside another’s words, or two that overlap, is refused; never escape one. A name that means more than one entity, or none, is refused with the candidates: write the uid. Fact references {{f_…|value}} keep the fact; the value is regenerated. Containers are block quotes opened by > [!NOTE] (a callout; also INFO, WARNING, …), > **▸ Title** (an expand) or > **Secret**; a new block written inside one continues it. A table read by rows (<!-- b_… rows 3–40 of 900 -->) is edited by those rows only. A block read in parts by character cannot be edited from a part. An image: ![caption](e_… the image’s uid), a paragraph of its own (topic art). A timeline, on a line of its own: ::timeline {"timeline":"tl_…","caption":"…"} (a saved one) or {"lanes":["e:Name","all:type=person"],"from":"5A 800","to":"5A 900"}. A map likewise: ::map {"map":"e_…","caption":"…","date":"4A 300"} (topic maps).',
   names:
-    'Every named thing is its own entity. Each proper name in prose you add or change must be a mention ([[…]]) or resolved in the same revision, with names: [{name, entity}] (link it), {name, stub: type} (a new stub, linked; draw out a named figure this way) or {name, notEntity: reason} (a month, a title, a phrase; remembered for the wiki). A revision with a name still open is refused, listing each with the entities it might be; a preview lists them too. Only the names you add or change are asked about: a name already in the block’s words that you leave as it was is listed as information (alsoUnlinked), never refused, and a block whose mentions were only re-pointed (a fold-in, merge or redirect) is not changed prose. Candidates come best first, with type and why: the document’s subject, then what it mentions (Viceroy after HMS Viceroy), then others, images last; you choose. A possessive ends a name (Alvina Su’s name is two people), but one inside a name stays (Tarihm’s Honour). Ranks alone, document labels (Biography), adjectives (Tianluan) and Ages are not asked about. A new entity whose name is near an existing one is refused (say distinct: true if it really is another). After a split (a region rehomed into a new entity) the result’s toLink lists the mentions of the entity it left whose words name the new one, and the unlinked text naming it: link them in a later edit. To link a name already in blocks’ words, never resend them: names {name, entity, blocks: [b_…]} links it in place (wiki_edit with no markdown), keeping its bold; a call’s longest names go first.',
+    'A full name contains the given name and surname held on the same day, in either order. Each proper name in prose you add or change must be a mention ([[…]]) or resolved in the same revision, with names: [{name, entity}] (link it), {name, stub: type} (a new stub, linked; draw out a named figure this way) or {name, notEntity: reason} (a month, a title, a phrase; remembered for the wiki). A revision with a name still open is refused, listing each with the entities it might be; a preview lists them too. Names left unchanged are information only (alsoUnlinked), and a block whose mentions were only re-pointed (a fold-in, merge or redirect) is not changed prose. Candidates come best first, with type and why: the document’s subject, then what it mentions (Viceroy after HMS Viceroy), then others, images last; you choose. A possessive ends a name (Alvina Su’s name is two people), but one inside a name stays (Tarihm’s Honour). Ranks alone, document labels (Biography), adjectives (Tianluan) and Ages are not asked about. A new entity whose name is near an existing one is refused (say distinct: true if it really is another). After a split (a region rehomed into a new entity) the result’s toLink lists the mentions of the entity it left whose words name the new one, and the unlinked text naming it: link them in a later edit. To link a name already in blocks’ words, never resend them: names {name, entity, blocks: [b_…]} links it in place (wiki_edit with no markdown), keeping its bold; a call’s longest names go first.',
   // R2.2 (ADR 0152, part 8).
   descriptions:
-    'Every entity should have a description: what it is, in one to three sentences, at most 1,000 characters, shown at the top of its page, in search and in lists, and in a link’s preview. Write it from canon only: the entity’s own documents and facts, or for a stub what the passages mentioning it say (wiki_entity, wiki_impact, wiki_search). Say what it is first (“A desert polity of the Third Age, ruled from Ashar.”), then what most marks it. No design history (how the owner or the import made it), and no date or claim canon does not hold; when canon says too little, write none and leave it. It is prose like any other: mentions and the names check, live checks, a revision with Revert. wiki_entity gives it (description: its text, document and blocks; null when none). Write it with wiki_edit (description: the entity; markdown: the whole text, replacing what was there) or with wiki_create (description). A person has one, and each life may have its own (the page shows the person’s, the open life’s beneath it). An entity with a description is no longer a stub. Enrichment writes the description first; the nightly sweep gives one to an entity it reviews without one, if canon says enough.',
+    'Every entity should have a description: what it is, in one to three sentences, at most 1,000 characters, shown at the top of its page, in search and in lists, and in a link’s preview. Write it from canon only: the entity’s own documents and facts, or for a stub what the passages mentioning it say (wiki_entity, wiki_impact, wiki_search). Say what it is first (“A desert polity of the Third Age, ruled from Ashar.”), then what most marks it. No design history (how the owner or the import made it), and no date or claim canon does not hold; when canon says too little, write none and leave it. It is prose like any other: mentions and the names check, live checks, a revision with Revert. wiki_entity gives it (description: its text, document and blocks; null when none). Write it with wiki_edit (entity and description text, or description as the entity and markdown as the text, with revision to stage it in a draft) or with wiki_create (description). A person has one, and each life may have its own (the page shows the person’s, the open life’s beneath it). An entity with a description is no longer a stub. Enrichment writes the description first; the nightly sweep gives one to an entity it reviews without one, if canon says enough.',
   revisions:
     'wiki_revision open → add (operations or markdown edits; the other write tools take revision) → preview → apply. add checks each operation at once (field names, value kinds, refs) and adds nothing if one fails; remove or replace one by its number (index). show lists a draft’s operations in words. The high-level tools return the refs of what they create in the draft ($desert), and later calls may name it by that ref or by its name. preview says what would change in words, what depends on it, the uids apply will make, and whether it is housekeeping (formatting, whitespace, link targets or spelling only: decided by the wiki from what changed, never claimed). On a conflict (another change touched a block or fact the revision read) nothing is applied, in preview or apply: the error shows the block as it is now; re-read it and redo the edit. wiki_revert undoes a revision; reverting a revert is safe and brings entities back with their original uids. If a later revision is in the way, the result names it: revert it first, or both at once (together). If another writer made an entity your draft creates, remove what you no longer want (allowed while the draft fails; stillFails says what does) and replace the create_entity with use_entity {ref, entity}.',
   operations:
@@ -1499,7 +1495,7 @@ export const WIKI_GUIDE: Record<string, string> = {
     'Three ways to regroup. Rehome (wiki_rehome) moves a document to another entity, keeping its uid; to {type, name} creates that entity in the same revision (a region split out of a polity); its facts move (the default) or stay. Merge (wiki_merge) says two entities are one: documents, facts, names (as aliases), references (their words kept), links, tags, questions and rulings all go to the target, and the merged uid redirects; Kulu Menkhet’s pages are one person, so they merge (a separate incarnation is an identity, not a merge). Fold-in (wiki_merge as: documents) says an entity was only ever a page of another: its documents and their facts move, references and links redirect, its uid and addresses redirect, but its names are not added; each document takes its distinguishing title (Devlet-i Aliyye-i Mehraniye Census and Territorial Records folds into the Devlet as “Census and Territorial Records”). wiki_delete, only when the owner said so in this conversation, removes an entity with no documents (references need redirect or plainText), or retires a document (preview first; kept in history). Links to it need a redirect (a document, or the entity); its facts move (factsTo, else the entity); findings resolve. Check wiki_impact first. Places nest by contained_in (a fact: the region a place lies in), not by documents; control and sovereignty are separate, dated facts. All of these are revertible. Collections (wiki_collection) are the owner’s lists and saved queries, not structure: read them freely; make or change one only when the owner asked in this conversation.',
   canon:
     'A fact has a status. established: the owner wrote or said it (the default). deduction: a necessary deduction from established facts; give its sources, and a finding opens if they change. unresolved: explicitly not established; it cites an unresolved point (point, or pointText to record one with wiki_set_facts). A point records what isn’t established about an entity (its words, the facts or blocks it concerns where known); a question asks the owner to decide (wiki_ask). They are different things: never open a question just to record that something is unknown, and never invent past a point. When the work needs a point settled, ask about it (wiki_ask with point): the owner’s answer can settle it. Points are recorded, reworded (edit_point), narrowed to the facts or blocks they concern (narrow_point) and settled with what settled them (settle_point: the owner’s ruling, or what canon now establishes) in revisions, each revertible; wiki_entity lists them. Never present a guess as established. A ruling (wiki_ruling) records the owner’s decision, made in this conversation, with its words and the records it settles; an answer the owner marks as settling canon becomes one.',
-  time: 'Dates are in the world’s calendar, at the precision known: “3A 91”, “Surion, 3A 91”, “Surion 17th, 3A 91”, or a day with its time, “Surion 17th, 3A 91, 14:30” (to the second, “14:30:15”); calendar_date reads and orders them (never assume the months’ order). Arkona’s day has 30 hours (0–29) of 60 minutes, each of 60 seconds; its year 716 days in 21 months; its week eight days. A date that comes round is a recurring value: “every year on Azah 16th”, “every week on Naelia, 08:00–20:00”; its fact’s start and end say when it was kept. A span lasted from one date to another (“Surion 17th - 27th, 3A 91”: true throughout), while “between A and B” is one moment known only to fall between them. Every form the wiki shows a date in reads back as input: “c. 3A 91 (± 5 years)”, “unknown (by 3A 91)” or “by 3A 91”, “at <event>”, “after <event>”, “before <event>”. Set category from the event (topic types). Set after with wiki_set_facts only where prose (“then”, “after the battle”, “following”) or the owner gives the order. Never guess.  Write an event that lasted as a span, never as its beginning alone; a fact’s start and end are each one moment, and a birth or a death is a moment. An end known only to come before a date is end “before X”: it ended between start and X. A death may have an end, its resuscitation (end on the died fact), the last moment dead: from the next moment the death is still true, and undone. A life ends at its last death without one. Topic order: names in order, periods, overlaps, as-of.',
+  time: 'Dates are in the world’s calendar, at the precision known: “3A 91”, “Surion, 3A 91”, “Surion 17th, 3A 91”, or a day with its time, “Surion 17th, 3A 91, 14:30” (to the second, “14:30:15”); calendar_date reads and orders them (never assume the months’ order). Arkona’s day has 30 hours (0–29) of 60 minutes, each of 60 seconds; its year 716 days in 21 months; its week eight days. A date that comes round is a recurring value: “every year on Azah 16th”, “every week on Naelia, 08:00–20:00”; its fact’s start and end say when it was kept. A span lasted from one date to another (“Surion 17th - 27th, 3A 91”: true throughout), while “between A and B” is one moment known only to fall between them. Dates read back as input: “c. 3A 91 (± 5 years)”, “unknown (by 3A 91)” or “by 3A 91”, “at <event>”, “after <event>”, “before <event>”. In wiki_set_facts, end “unknown after 3A 91” means true through that year, possibly afterwards. Set after with wiki_set_facts only where prose (“then”, “after the battle”, “following”) or the owner gives the order. Never guess.  Write an event that lasted as a span, never as its beginning alone; a fact’s start and end are each one moment, and a birth or a death is a moment. An end known only to come before a date is end “before X”: it ended between start and X. An end on a died fact is its last moment dead before resuscitation. The death stays true, and undone. A life ends at its last death without one. Topic order: names in order, periods, overlaps, as-of.',
   // W4g (ADR 0136): split from time (each topic under 1,600 characters).
   order:
     'A name others gave later (a posthumous regnal number) is retrospective (wiki_rename retrospective: true), never lived under; one recorded as lived under is marked so with wiki_set_facts (role retrospective), reopening the name it ended (end null). Values known in order but not dated: order_names {entity, field (default name; or any one-at-a-time field, a culture), names: [earliest … latest]}; no date is written, and an order the dates contradict is refused. Each by its words or fact uid (in a field of entities, also the entity’s uid). The last not ended is current, earlier ones before it (possibly, at a past date: placed only by the order); names show formerly and also known as. A name, given name or surname is one at a time: a new one ends the old the day before (or put undated ones in order with order_names); names used alongside one another are aliases. An undated fact of a lifelong field (species, soul) holds for its subject’s whole life; any other undated fact holds at the present and possibly before (not dated: known only by the present). A period includes its end day: a fact that ends on Isar 1st holds that day, so a reign that ends as the next begins ends the day before. Two overlapping facts of a one-at-a-time property (a name, a sovereign) are warned of in the preview and raised as an overlap finding at apply, never refused; the same value twice is a duplicate: retract one. As of a date (wiki_entity asOf, wiki_as_of) each fact is true, possibly (its dates may or may not reach the date) or false, and nameAsOf is the name it lived under then.',

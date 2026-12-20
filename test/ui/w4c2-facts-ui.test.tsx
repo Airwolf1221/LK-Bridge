@@ -24,6 +24,7 @@ import {
   newDocument,
   newEntity,
   readDateInput,
+  renameEntity,
   saveFacts,
   typeFields,
   vocabularyOf,
@@ -117,6 +118,7 @@ const routes = () => ({
   'GET /wiki/edit/close-names': (c: Call) => answer(() => closeNames(svc, W, query(c).name!, query(c).type!)),
   'POST /wiki/edit/date': (c: Call) =>
     answer(() => readDateInput(svc, W, (c.body as { input: never }).input)),
+  'POST /wiki/edit/rename': (c: Call) => answer(() => renameEntity(svc, W, c.body as never)),
   'POST /wiki/edit/facts': (c: Call) => answer(() => saveFacts(svc, W, c.body as never)),
   'POST /wiki/edit/entity': (c: Call) => answer(() => newEntity(svc, W, c.body as never)),
   'POST /wiki/edit/document': (c: Call) => answer(() => newDocument(svc, W, c.body as never)),
@@ -299,4 +301,101 @@ describe('new pages', () => {
       .get()!.uid;
     expect(window.location.search).toContain(`edit=${doc}`);
   });
+});
+
+it('shows an open life first, including a name mismatch, and edits the exact header fact and both records', async () => {
+  const start = readDate(svc, W, '5A 925').spec;
+  svc.edit(W, { author: 'owner' }, [
+    { op: 'rename_entity', entity: x.life2, name: 'Shahrazad al-Misir', start },
+    { op: 'set_fact', subject: x.life2, property: 'given_name', value: { text: 'Shahrazad' }, start },
+    { op: 'set_fact', subject: x.life2, property: 'surname', value: { text: 'al-Awal' }, start },
+  ]);
+  const personName = svc.entity(W, x.mehrana).names.find((n) => n.current)!;
+  const api = installApi(routes());
+  renderApp('/ui/w/Mehrana%20al-Khalid');
+  const header = await screen.findByTestId('entity-name');
+  expect(header).toHaveTextContent('Shahrazad al-Misir');
+  header.focus();
+  expect(header).toHaveAccessibleDescription(/life record, from 5A 925/);
+  const exact = svc.entity(W, x.life2).names.find((n) => n.name === 'Shahrazad al-Misir')!.fact;
+  const check = async (label: string, uid: string) => {
+    fireEvent.click(screen.getByRole('button', { name: label }));
+    const form = await screen.findByTestId('fact-editor');
+    expect(query(api.find('GET', '/wiki/edit/fact').at(-1)!).uid).toBe(uid);
+    fireEvent.click(within(form).getByRole('button', { name: 'Cancel' }));
+  };
+  await check('Edit the displayed name Shahrazad al-Misir', exact);
+  fireEvent.click(screen.getByRole('button', { name: /Every name/ }));
+  const life = screen.getByTestId('life-names');
+  expect(life).toHaveTextContent('al-Awal');
+  expect(life).toHaveTextContent('true');
+  expect(screen.getAllByTestId('names-list')[0]).toBe(within(life).getByTestId('names-list'));
+  await check('Edit the name Shahrazad al-Misir', exact);
+  await check('End the name Shahrazad al-Misir', exact);
+  await check('Retract the name Shahrazad al-Misir', exact);
+  await check('Edit the name Mehrana the Twice-Born', personName.fact);
+  fireEvent.click(screen.getByRole('button', { name: 'Names across all lives' }));
+  const all = screen.getByRole('region', { name: 'Names across all lives' });
+  expect(
+    within(all)
+      .getAllByRole('heading')
+      .map((h) => h.textContent),
+  ).toEqual([
+    expect.stringMatching(/^Life 1/),
+    expect.stringMatching(/^Life 2/),
+    expect.stringMatching(/^Person/),
+  ]);
+  expect(all).toHaveTextContent('Shahrazad al-Misir');
+  fireEvent.click(screen.getByRole('button', { name: 'Edit the displayed name Shahrazad al-Misir' }));
+  const edit = await screen.findByTestId('fact-editor');
+  fireEvent.change(within(edit).getByDisplayValue('Shahrazad al-Misir'), {
+    target: { value: 'Shahrazad al-Awal' },
+  });
+  fireEvent.click(within(edit).getByRole('button', { name: 'Save' }));
+  await screen.findByTestId('saved-note');
+  await waitFor(() => expect(screen.getByTestId('entity-name')).toHaveTextContent('Shahrazad al-Awal'));
+  expect(svc.store.fact(exact).value_text).toBe('Shahrazad al-Awal');
+  expect(svc.store.fact(personName.fact).value_text).toBe(personName.name);
+  const rev = svc.store.fact(exact).updated_rev!;
+  svc.revert(
+    W,
+    svc.db.prepare<[number], { uid: string }>('SELECT uid FROM revisions WHERE id=?').get(rev)!.uid,
+    { author: 'owner' },
+  );
+  expect(svc.store.fact(exact).value_text).toBe('Shahrazad al-Misir');
+});
+
+it('adds a new name to the open life, with a separate choice across lives', async () => {
+  const api = installApi(routes());
+  renderApp('/ui/w/Mehrana%20al-Khalid');
+  fireEvent.click(await screen.findByRole('button', { name: /Every name/ }));
+  expect(screen.getByText('A new name across all lives')).toBeVisible();
+  fireEvent.click(screen.getByText('A new name from a date'));
+  fireEvent.change(await screen.findByLabelText('New name'), { target: { value: 'Aria' } });
+  fireEvent.change(screen.getByLabelText('From', { selector: 'input' }), { target: { value: '5A 925' } });
+  fireEvent.click(screen.getByText('Save the name'));
+  await screen.findByTestId('saved-note');
+  expect(api.find('POST', '/wiki/edit/rename')[0]!.body).toMatchObject({ entity: x.life2 });
+  expect(svc.entity(W, x.life2).names.some((n) => n.name === 'Aria')).toBe(true);
+  expect(svc.entity(W, x.mehrana).names.some((n) => n.name === 'Aria')).toBe(false);
+});
+
+it('offers Unknown after only on the end, saves it and opens it again', async () => {
+  const user = userEvent.setup();
+  installApi(routes());
+  renderApp('/ui/w/Mehrana%20al-Khalid');
+  const form = await openFact('Mehrani');
+  const from = within(form).getByTestId('date-start');
+  expect(within(from).queryByText('Unknown after')).toBeNull();
+  await user.selectOptions(within(from).getByRole('combobox'), 'year');
+  await user.type(within(from).getByLabelText('From', { selector: 'input' }), '5A 910');
+  const end = within(form).getByTestId('date-end');
+  await user.selectOptions(within(end).getByRole('combobox'), 'unknown_after');
+  await user.type(within(end).getByRole('textbox'), '5A 920');
+  await user.click(within(form).getByRole('button', { name: 'Save' }));
+  await screen.findByTestId('saved-note');
+  const fact = factOf(x.life2, 'culture');
+  expect(factForm(svc, W, fact).end?.words).toBe('unknown after 5A 920');
+  const reopened = await openFact('Mehrani');
+  expect(within(reopened).getByLabelText('Until (last known date)')).toHaveValue('5A 920');
 });

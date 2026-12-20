@@ -4203,3 +4203,36 @@ img.ProseMirror-separator {
 .types-form textarea {
   width: 100%;
 }
+
+/* Keep the heading itself stable when the life or date changes. */
+.heading-name {
+  position: relative;
+}
+.heading-name h1 {
+  display: inline;
+}
+.heading-name .fact-edit {
+  opacity: 1;
+  margin-inline-start: 0.5rem;
+}
+.heading-name #name-source {
+  display: none;
+  position: absolute;
+  inset-inline-start: 0;
+  top: 100%;
+  z-index: 5;
+  max-width: 100%;
+  padding: 0.45rem 0.7rem;
+  background: var(--panel, white);
+  color: var(--ink, #252526);
+  border: 1px solid currentColor;
+  border-radius: 0.25rem;
+  font-size: 0.92rem;
+}
+.heading-name h1:is(:hover, :focus) + #name-source,
+.heading-name #name-source:hover {
+  display: block;
+}
+.names-list button {
+  margin-inline-start: 0.35rem;
+}

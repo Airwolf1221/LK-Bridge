@@ -42,22 +42,24 @@ function clickedOnText(e: MouseEvent<HTMLElement>): boolean {
 export function EditableFact({
   fact,
   children,
+  nameActions = false,
   label,
 }: {
   fact: string | undefined;
   children: ReactNode;
+  nameActions?: boolean;
   /** What the Edit button says it edits, for a screen reader. */
   label: string;
 }) {
   const { writable, saved } = useEdit();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState<false | 'edit' | 'end' | 'retract'>(false);
   if (!writable || !fact) return <>{children}</>;
   return (
     <>
       <span
         className="fact-editable"
         onClick={(e) => {
-          if (clickedOnText(e)) setOpen(true);
+          if (clickedOnText(e)) setOpen('edit');
         }}
       >
         {children}{' '}
@@ -65,15 +67,36 @@ export function EditableFact({
           type="button"
           className="link-button fact-edit"
           aria-label={`Edit ${label}`}
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
+          aria-expanded={!!open}
+          onClick={() => setOpen(open ? false : 'edit')}
         >
           Edit
         </button>
+        {nameActions && !open && (
+          <>
+            <button
+              type="button"
+              className="link-button small-text"
+              aria-label={'End ' + label}
+              onClick={() => setOpen('end')}
+            >
+              End
+            </button>{' '}
+            <button
+              type="button"
+              className="link-button small-text"
+              aria-label={'Retract ' + label}
+              onClick={() => setOpen('retract')}
+            >
+              Retract
+            </button>
+          </>
+        )}
       </span>
       {open && (
         <Suspense fallback={opening}>
           <FactForm
+            action={open}
             target={{ fact }}
             onDone={(s) => {
               setOpen(false);
@@ -126,11 +149,13 @@ export function AddName({
   entity,
   name,
   possessive,
+  across = false,
   undated = false,
 }: {
   entity: string;
   name: string;
   possessive?: string;
+  across?: boolean;
   /** W4g.2 (FB-055): an image's catalogue title, retitled without a date. */
   undated?: boolean;
 }) {
@@ -152,7 +177,7 @@ export function AddName({
     </Suspense>
   ) : (
     <button type="button" className="link-button small-text" onClick={() => setOpen(true)}>
-      {undated ? 'A new title' : 'A new name from a date'}
+      {undated ? 'A new title' : across ? 'A new name across all lives' : 'A new name from a date'}
     </button>
   );
 }

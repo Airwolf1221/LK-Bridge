@@ -4,6 +4,9 @@
  * per wiki file, and is recorded in `wiki_upgrades` (migration 0018) by name with what it did, in counts. Nothing here
  * needs a re-import: each carries the live data forward.
  */
+import { checkNameParts } from './checks/name-parts.js';
+import { eventFolds } from './event-facts.js';
+import type { FactRow } from './store.js';
 import { DateProblem, rangeOf, type DateSpec } from './dates.js';
 import { recalculateContests } from './contests.js';
 import { Findings, type Found, type FindingRow } from './checks/findings.js';
@@ -1394,6 +1397,98 @@ export const SAVED_FACT_ROWS: Upgrade = {
   },
 };
 
+function repairEventFacts(pass: 'roles' | 'dates', words: string): Upgrade {
+  return {
+    name: 'f1-event-' + pass,
+    words,
+    run(svc) {
+      const revisions: string[] = [];
+      let combined = 0;
+      for (const w of svc.db.prepare<[], { id: number }>('SELECT id FROM wikis').all()) {
+        const filter =
+          pass === 'roles'
+            ? "f.property IN ('participant','place')"
+            : "f.property='date' AND f.contest_id IN (SELECT id FROM contests WHERE state='open')";
+        const rows = svc.db
+          .prepare<[number], FactRow>(
+            `SELECT f.* FROM facts f JOIN entities e ON e.id=f.subject_id
+           WHERE e.type_key='event' AND e.deleted=0 AND f.deleted=0 AND f.wiki_id=?
+             AND ${filter} ORDER BY f.id`,
+          )
+          .all(w.id);
+        const folds = eventFolds(rows, pass);
+        if (!folds.length) continue;
+        revisions.push(svc.revisions.repair(w.id, this.name, words, { folds }));
+        combined += folds.length;
+      }
+      return { combined, revisions };
+    },
+  };
+}
+export const EVENT_ROLES = repairEventFacts('roles', 'combined duplicate event participants and places');
+export const EVENT_DATES = repairEventFacts('dates', 'combined compatible contested event dates');
+
+export const PAGE_TITLES: Upgrade = {
+  name: 'f1-page-titles',
+  words: 'retracted imported page titles kept as names',
+  run(svc) {
+    const revisions: string[] = [],
+      first: string[] = [];
+    let retracted = 0;
+    for (const w of svc.db.prepare<[], { id: number }>('SELECT id FROM wikis').all()) {
+      const rows = svc.db
+        .prepare<[number, string, string], { uid: string; value_text: string }>(
+          `
+            SELECT f.uid, f.value_text FROM facts f
+            JOIN entities e ON e.id=f.subject_id
+            JOIN revisions c ON c.id=f.created_rev JOIN revisions u ON u.id=f.updated_rev
+            WHERE f.wiki_id=? AND c.author=? AND u.author=? AND e.deleted=0 AND f.deleted=0
+              AND f.property IN ('name','alias') AND (f.role IS NULL OR f.role='alias')
+              AND f.status='established' AND f.contest_id IS NULL AND instr(f.value_text,' - ')>1
+              -- The importer wrote its own unknown bounds on aliases and former names.
+              AND (f.start_date IS NULL OR (json_extract(f.start_date,'$.kind')='unknown'
+                   AND json_extract(f.start_date,'$.after') IS NULL))
+              AND (f.end_date IS NULL OR (json_extract(f.end_date,'$.kind')='unknown'
+                   AND json_extract(f.end_date,'$.after') IS NULL))
+              AND NOT EXISTS (SELECT 1 FROM facts successor WHERE successor.subject_id=f.subject_id
+                  AND successor.deleted=0 AND successor.role='after:'||f.uid)
+              AND EXISTS (
+                SELECT 1 FROM facts n WHERE n.subject_id=f.subject_id AND n.deleted=0 AND n.property='name'
+                  AND n.id<>f.id AND n.value_text=substr(f.value_text,1,instr(f.value_text,' - ')-1)
+                  AND (substr(f.value_text,length(n.value_text)+4) IN ('Reference','Index','Character Core')
+                    OR EXISTS (SELECT 1 FROM documents d WHERE d.entity_id=e.id AND d.deleted=0
+                      AND substr(f.value_text,length(n.value_text)+4) IN
+                        (d.name, d.name||' Reference', d.name||' Index', d.name||' Core'))))
+            ORDER BY f.id`,
+        )
+        .all(w.id, IMPORTER, IMPORTER);
+      if (!rows.length) continue;
+      revisions.push(svc.revisions.repair(w.id, this.name, this.words, { titles: rows.map((f) => f.uid) }));
+      retracted += rows.length;
+      first.push(...rows.slice(0, 20 - first.length).map((f) => f.value_text));
+    }
+    return { retracted, first, revisions };
+  },
+};
+
+export const NAME_PARTS: Upgrade = {
+  name: 'f1-name-parts',
+  words: 'checked dated names against their given names and surnames',
+  run(svc) {
+    let raised = 0;
+    const revisions: string[] = [];
+    const known = svc.db.prepare<[number, string]>(
+      "SELECT 1 FROM findings WHERE wiki_id=? AND key=? AND state IN ('open','dismissed')",
+    );
+    for (const w of svc.db.prepare<[], { id: number }>('SELECT id FROM wikis').all()) {
+      const names = checkNameParts(svc.store, w.id)?.found.filter((f) => !known.get(w.id, f.key)) ?? [];
+      if (!names.length) continue;
+      revisions.push(svc.revisions.repair(w.id, this.name, this.words, { names }));
+      raised += names.length;
+    }
+    return { raised, revisions };
+  },
+};
 export const UPGRADES: Upgrade[] = [
   SPANS_FROM_TIMELINE_RANGES,
   CONTESTS_RECALCULATED,
@@ -1430,6 +1525,10 @@ export const UPGRADES: Upgrade[] = [
   CHECKLISTS_SEEDED,
   EVENT_AFTER,
   SAVED_FACT_ROWS,
+  EVENT_ROLES,
+  EVENT_DATES,
+  PAGE_TITLES,
+  NAME_PARTS,
 ];
 
 /** Runs each upgrade the file has not had yet, in order, each in its own transaction; returns those run now. */

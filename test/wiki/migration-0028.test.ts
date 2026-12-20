@@ -87,10 +87,11 @@ it('adds the history’s indexes to a wiki as Arkona holds it, and the renamed p
     expect.stringMatching(/^0028/),
     expect.stringMatching(/^0035/),
     expect.stringMatching(/^0036/),
+    expect.stringMatching(/^0037/),
   ]);
   for (const [t, rows] of Object.entries(kept)) expect(all(t), t).toEqual(rows);
-  // 0036 widens the finding kinds only.
-  expect(findingsSql().replace(", 'sequence'", '')).toBe(findingsBefore);
+  // 0036 and 0037 widen the finding kinds only.
+  expect(findingsSql().replace(", 'sequence', 'name'", '')).toBe(findingsBefore);
   expect(
     db
       .prepare<string[], { name: string }>(

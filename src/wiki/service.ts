@@ -875,11 +875,9 @@ export class WikiService {
 
   // --------------------------------------------------------------------------------------------- reading
 
-  /** An entity found by uid, by any address it has had, or by any name it has ever had. */
-  entity(wiki: string, ref: string): EntityView {
-    const w = this.wiki(wiki);
-    const e = this.entityRow(w, ref);
-    const say = describer(this.store, w.id);
+  /** The ordered name facts without loading a life's documents, links and description. */
+  namesOf(e: EntityRow): EntityView['names'] {
+    const say = describer(this.store, e.wiki_id);
     // W4f (ADR 0135, FB-028): names in an order are listed in it, each with the name it came after.
     const order = nameOrder(this.db, e.id);
     const place = new Map(order.sequence.map((r, i) => [r.id, i]));
@@ -893,7 +891,7 @@ export class WikiService {
         (a, b) =>
           (place.get(a.id) ?? 1e9) - (place.get(b.id) ?? 1e9) || a.start_lo - b.start_lo || a.id - b.id,
       );
-    const names = rows.map((f) => {
+    return rows.map((f) => {
       const standing = order.ordered ? order.standing.get(f.id) : undefined;
       const after = order.after.get(f.id);
       return {
@@ -909,6 +907,13 @@ export class WikiService {
         ...(standing === 'aka' ? { alsoKnownAs: true as const } : {}),
       };
     });
+  }
+
+  /** An entity found by uid, by any address it has had, or by any name it has ever had. */
+  entity(wiki: string, ref: string): EntityView {
+    const w = this.wiki(wiki);
+    const e = this.entityRow(w, ref);
+    const names = this.namesOf(e);
     const person = e.person_id !== null ? this.store.entity(e.person_id) : null;
     return {
       uid: e.uid,
@@ -2627,7 +2632,7 @@ export class WikiService {
         // W3b.2: what a split leaves to link, while the new entity is there.
         toLink = this.splitFollowUp(rev.wiki_id, one);
         const say = this.sayer(rev.wiki_id);
-        return describeChanges(one, say);
+        return [...describeChanges(one, say), ...this.pointEdits(rev.id)];
       });
     } catch (e) {
       // W3b amendment: a conflict reads the same as at apply, with what the record says now.
@@ -2648,6 +2653,21 @@ export class WikiService {
       ...(retirements.length ? { retirements } : {}),
       result: p.result,
     };
+  }
+
+  /** FB-081. Point wording is recorded as reversible side effects. Read both
+   * ends of the recorded edit, even if another revision has since changed it. */
+  pointEdits(rev: number): string[] {
+    return this.db
+      .prepare<[number], { uid: string; was: string; now: string }>(
+        `
+      SELECT p.uid,json_extract(s.undo_stmt,'$.params[0]') was,json_extract(s.do_stmt,'$.params[0]') now
+      FROM side_effects s JOIN points p ON p.id=json_extract(s.do_stmt,'$.params[1]')
+      WHERE s.revision_id=? AND json_extract(s.do_stmt,'$.sql')='UPDATE points SET text = ? WHERE id = ?'
+      ORDER BY s.seq`,
+      )
+      .all(rev)
+      .map((p) => `Point ${p.uid} changed from “${p.was}” to “${p.now}”.`);
   }
 
   /** W4e (ADR 0132): what retiring a document would do (nothing is changed). */
@@ -2780,6 +2800,7 @@ export class WikiService {
     // W4c.3 (ADR 0124): collections keep their own changes; said after the records'.
     const changes = [
       ...describeChanges(one, say),
+      ...this.pointEdits(rev.id),
       ...collectionChangeWords(this.store, rev.id, (uid) => {
         try {
           return this.store.follow(this.store.entity(uid)).display_name;

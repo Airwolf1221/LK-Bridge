@@ -295,6 +295,12 @@ export function writtenDateSpec(
   const world = o.world ?? 'The world';
   const one = (x: string) => singleDate(cal, x, world);
   if (/^unknown$/iu.test(t)) return { date: { kind: 'unknown' } };
+  const last = /^unknown after (.+)$/iu.exec(t);
+  if (last) {
+    const p = one(last[1]!);
+    if ('why' in p) return { why: `the last date known: ${p.why}` };
+    return { date: { kind: 'unknown', after: p.date } };
+  }
   const by = /^(?:unknown \(by (.+)\)|by (.+))$/iu.exec(t);
   if (by) {
     const p = one((by[1] ?? by[2])!);
