@@ -7,6 +7,7 @@
  * The wiki for a project is the one whose slug is the project's name (the importer names it so).
  */
 import * as z from 'zod';
+import { questionFilters, questionOptions } from '../../wiki/question-filter.js';
 import type { BlockContent, Frame } from '../../wiki/content.js';
 import type { DateSpec } from '../../wiki/dates.js';
 import { blockMarkdown, blocksToMarkdown, tableLines, type MarkdownContext } from '../../wiki/markdown.js';
@@ -705,13 +706,7 @@ export function wikiTools(
     description: `The wiki's questions for the owner (wiki_ask's, a revert's overlap, a date a calendar change could not keep, the import's; never an unresolved point: see wiki_entity), each with its sides, context and the records it names, open first; and the owner's answers, each with its ruling when it settles canon and carryOut: to_carry_out, carried_out or nothing_to_change. state: open (the default; the latest answers come too), answered, all, or to_carry_out: the answers not yet carried out, oldest first (answeredBefore: only those given before a time, such as your run's start). Paged. Action mark, once you have carried an answer out: question, outcome carried_out with the revisions (r_…), or nothing_to_change with reason (canon already says it). Not a revision; the owner may set it back.${SHADOW} Cost: none.`,
     inputSchema: z.object({
       action: z.enum(['list', 'mark']).optional().describe('list (the default), or mark an answer.'),
-      state: z.enum(['open', 'answered', 'all', 'to_carry_out']).optional(),
-      answeredBefore: z
-        .string()
-        .min(4)
-        .max(40)
-        .optional()
-        .describe('to_carry_out: only answers given before this time (ISO 8601, e.g. 2026-12-17T02:00:00Z).'),
+      ...questionFilters.shape,
       question: z.string().min(1).max(100).optional().describe('mark: the question (q_…).'),
       outcome: z
         .enum(['carried_out', 'nothing_to_change'])
@@ -763,22 +758,15 @@ export function wikiTools(
       return call(a, ({ svc, slug }) => {
         const offset = a.offset ?? 0;
         const state = a.state ?? 'open';
-        let before: number | undefined;
-        if (a.answeredBefore !== undefined) {
-          if (state !== 'to_carry_out')
-            throw new WikiError('INVALID', 'answeredBefore goes with state to_carry_out.');
-          before = Date.parse(a.answeredBefore);
-          if (Number.isNaN(before))
-            throw new WikiError('INVALID', `answeredBefore “${a.answeredBefore}” is not a time (ISO 8601).`);
-        }
+        const filters = questionOptions(questionFilters.parse(a));
         const r = svc.questions(slug, {
-          state,
+          ...filters,
           offset,
           limit: a.limit ?? 50,
-          ...(before !== undefined ? { answeredBefore: before } : {}),
         });
         // W3b (ADR 0114): with the open questions, the latest answers, so an agent that asked sees what the owner said.
-        const answered = state === 'open' ? svc.questions(slug, { state: 'answered', limit: 10 }) : null;
+        const answered =
+          state === 'open' ? svc.questions(slug, { ...filters, state: 'answered', limit: 10 }) : null;
         return {
           total: r.total,
           offset,

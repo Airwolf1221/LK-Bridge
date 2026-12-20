@@ -61,6 +61,14 @@ describe('answers carried out', () => {
     expect(r.isError).toBe(false);
     expect((r.body.questions as { question: string }[]).map((q) => q.question)).toEqual([q2, q3]);
     expect(r.body.note).toMatch(/citing the question in each revision, then mark it/);
+    const filtered = await call(tools, 'wiki_open_questions', {
+      state: 'answered',
+      text: 'grandmother',
+      carryOut: 'to_carry_out',
+      sort: 'asked',
+      direction: 'asc',
+    });
+    expect(filtered.body).toMatchObject({ total: 1, questions: [{ question: q2 }] });
     const bad = await call(tools, 'wiki_open_questions', { state: 'to_carry_out', answeredBefore: 'soon' });
     expect(bad.isError).toBe(true);
   });
@@ -127,7 +135,8 @@ describe('answers carried out', () => {
     });
     expect(again.text).toMatch(/already recorded/);
     // A reverted revision carries nothing out.
-    svc.answerToCarryOut(WIKI, q1);
+    const reset = svc.answerToCarryOut(WIKI, q1, 'Check the source again.');
+    expect(reset.history?.[0]?.previous.revisions).toContain(fix.revision);
     svc.revert(WIKI, fix.revision, { author: 'owner' });
     const reverted = await call(tools, 'wiki_open_questions', {
       action: 'mark',
@@ -154,10 +163,10 @@ describe('answers carried out', () => {
     const a = svc.answerQuestion(WIKI, q1, { answer: 'Rangawan by birth.' });
     svc.markAnswer(WIKI, q1, { outcome: 'nothing_to_change', reason: 'Canon says so.', author: 'mcp:a' });
     expect(queue(svc)).toEqual([]);
-    const back = svc.answerToCarryOut(WIKI, q1);
+    const back = svc.answerToCarryOut(WIKI, q1, 'Check the source again.');
     expect(back.carryOut).toEqual({ state: 'to_carry_out' });
     expect(queue(svc)).toEqual([q1]);
-    expect(() => svc.answerToCarryOut(WIKI, q1)).toThrow(/nothing to set back/);
+    expect(() => svc.answerToCarryOut(WIKI, q1, 'Check the source again.')).toThrow(/nothing to set back/);
     // Marked, then the answer reverted and given again: the new answer is to carry out.
     svc.markAnswer(WIKI, q1, { outcome: 'nothing_to_change', reason: 'Canon says so.', author: 'mcp:a' });
     svc.revert(WIKI, a.revision, { author: 'owner' });

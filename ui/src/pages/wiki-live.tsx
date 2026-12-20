@@ -10,13 +10,15 @@ export const feedbackChanged = (_s: WikiScope, _data: unknown, c: WikiChange) =>
 
 /** Count arrivals by id, not by notifications. A status change or a replay
  * must not be counted as a new report. Wait for all sections before restoring. */
-export function useActivity(key: string, ids: string[] | undefined) {
+export function useActivity(key: string, ids: string[] | undefined, content?: unknown) {
   const root = useRef<HTMLDivElement>(null);
   const previous = useRef<{ key: string; ids: Set<string> } | undefined>(undefined);
   const [count, setCount] = useState(0);
   const signature = ids?.join(',');
   const rows = useMemo(() => (ids ? new Set(ids) : null), [signature]);
-  useListPlace(key, root, rows);
+  // A changed outcome may resize a row without changing any ids.
+  const layout = useMemo(() => rows && { rows, content }, [rows, content]);
+  useListPlace(key, root, layout);
   useLayoutEffect(() => {
     if (!rows) return;
     const old = previous.current;

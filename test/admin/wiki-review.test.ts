@@ -249,6 +249,67 @@ describe('the Wiki review routes', () => {
     expect((await stack.get('/api/admin/wiki/findings?state=resolved&different=1')).json.total).toBe(0);
   });
 
+  it('filters the complete history before counting and paging, with stable ties', async () => {
+    const author = 'mcp:Atlas/nightly';
+    const workstream = w.workstream(name, 'Trade routes', author);
+    const entity = w.entity(name, 'Tarek Voss').uid;
+    const ids = ['Winter', 'Spring', 'Summer'].map(
+      (season, i) =>
+        w.edit(name, { author: i === 1 ? 'mcp:Atlas/writer' : author, workstream }, [
+          { op: 'open_question', ref: '$q', text: season + ' voyage?', items: i === 1 ? [] : [entity] },
+        ]).refs.$q!,
+    );
+    const list = async (query: string, state = 'answered') => {
+      const r = await stack.get('/api/admin/wiki/questions?state=' + state + '&' + query);
+      expect(r.status, r.text).toBe(200);
+      return r.json as { total: number; questions: { question: string }[] };
+    };
+    const stream = 'workstream=' + workstream;
+    const open = await list(stream + '&limit=1&offset=1', 'open');
+    expect(open.total).toBe(3);
+    expect(open.questions).toHaveLength(1);
+    for (const [i, id] of ids.entries()) {
+      w.answerQuestion(name, id, { answer: i === 1 ? 'By river.' : 'By sea.' });
+      w.db
+        .prepare('UPDATE questions SET created_at=?, answered_at=? WHERE uid=?')
+        .run(100 + i, 1000 + (i === 0 ? 1 : 0), id);
+    }
+    w.markAnswer(name, ids[1]!, { outcome: 'nothing_to_change', reason: 'Already recorded.' });
+    const revision = w.edit(name, { author }, [{ op: 'open_question', text: 'A follow-up?' }]).revision;
+    w.markAnswer(name, ids[2]!, { outcome: 'carried_out', revisions: [revision] });
+    const match = async (query: string, expected: string[]) => {
+      const r = await list(stream + '&' + query);
+      expect(r.total).toBe(expected.length);
+      expect(r.questions.map((q: { question: string }) => q.question)).toEqual(expected);
+    };
+    await match('', [ids[0]!, ids[2]!, ids[1]!]);
+    await match('sort=asked&direction=asc', ids);
+    await match('sort=asked&direction=desc', [...ids].reverse());
+    await match('sort=answered&direction=asc', [ids[1]!, ids[2]!, ids[0]!]);
+    await match('carryOut=to_carry_out', [ids[0]!]);
+    await match('carryOut=nothing_to_change', [ids[1]!]);
+    await match('carryOut=carried_out', [ids[2]!]);
+    await match('connection=Atlas', [ids[0]!, ids[2]!, ids[1]!]);
+    await match('connection=Elsewhere', []);
+    await match('entity=' + entity, [ids[0]!, ids[2]!]);
+    await match('text=RIVER', [ids[1]!]);
+    await match('text=winter', [ids[0]!]);
+    await match('answeredFrom=1970-01-01T00:00:01.001Z', [ids[0]!]);
+    await match('answeredBefore=1970-01-01T00:00:01.001Z', [ids[2]!, ids[1]!]);
+    const page = await list(stream + '&connection=Atlas&entity=' + entity + '&text=sea&offset=1&limit=1');
+    expect(page.total).toBe(2);
+    expect(page.questions).toMatchObject([
+      { question: ids[2], records: [{ uid: entity }], workstream: { uid: workstream } },
+    ]);
+    const back = await stack.post('/api/admin/wiki/questions/' + ids[2] + '/to-carry-out', {
+      reason: 'Check the tide.',
+    });
+    expect(back.json.question.history).toMatchObject([
+      { reason: 'Check the tide.', previous: { revisions: [revision] } },
+    ]);
+    await match('carryOut=to_carry_out', [ids[0]!, ids[2]!]);
+  });
+
   it('shows whether each answer has been carried out, and the owner sets one back (W5b.3)', async () => {
     const tarek = w.entity(name, 'Tarek Voss').uid;
     const q = w.edit(name, { author: 'mcp:Claude desktop/writer' }, [
@@ -270,7 +331,15 @@ describe('the Wiki review routes', () => {
       state: 'nothing_to_change',
       reason: 'His page says the elder.',
     });
-    const r = await stack.post(`/api/admin/wiki/questions/${q}/to-carry-out`, {});
+    expect((await stack.post(`/api/admin/wiki/questions/${q}/to-carry-out`, { reason: ' ' })).status).toBe(
+      400,
+    );
+    const r = await stack.post(`/api/admin/wiki/questions/${q}/to-carry-out`, {
+      reason: 'Check his birth date.',
+    });
+    expect(r.json.question.history).toMatchObject([
+      { reason: 'Check his birth date.', previous: { reason: 'His page says the elder.' } },
+    ]);
     expect(r.status, r.text).toBe(200);
     expect(r.json.question.carryOut).toEqual({ state: 'to_carry_out' });
     expect((await stack.post(`/api/admin/wiki/questions/${q}/to-carry-out`, {})).status).toBe(400);
