@@ -57,6 +57,10 @@ export function operationWords(op: Op, say: OpNamer): string {
       return `orders a day by hand: ${op.events.map((e) => say.entity(e)).join(', then ')}${op.ownerWords ? ' (the owner asked “' + op.ownerWords + '”)' : ''}`;
     case 'order_lives':
       return `renumbers ${say.entity(op.person)}’s lives, earliest first: ${op.lives.map((l) => say.entity(l)).join(', then ')}`;
+    case 'add_tag':
+      return `tags ${say.entity(op.entity)} ‘${op.tag}’`;
+    case 'remove_tag':
+      return `removes ‘${op.tag}’ from ${say.entity(op.entity)}`;
     case 'order_documents':
       return op.automatic
         ? `returns ${say.entity(op.entity)}’s documents to automatic order (a Core document first, then A–Z)`

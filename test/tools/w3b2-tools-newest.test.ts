@@ -66,13 +66,87 @@ describe('the stage each tool arrived in', () => {
     }
   });
 
-  it('the newest are those of the latest stage: FB-072’s; before them W5b.3’s, W5c.2’s maps, W5b.2’s, W5b.1’s timelines, W5a.3’s, W4f’s, W5a’s, W4e’s, W4d’s, W4c’s and W4b’s', () => {
+  it('E-24 announces options only for visible tools and keeps earlier stages discoverable', () => {
+    const tools = everyTool();
+    expect(newestOfAll(tools)?.stage).toBe('December review');
+    expect(newestOfAll(tools)?.words.join(' ')).toMatch(
+      /showGaps.*related.*includeLives.*answerVersion.*revisionAfter.*undatedAfter.*tags.*add_tag/,
+    );
+    expect(newestOfAll([tool('wiki_search')])?.words).toEqual([
+      'wiki_search continuation, missing with showGaps, tag and tags',
+    ]);
+    expect(newestOfAll([tool('wiki_feedback')])?.stage).toBe('ADR 0155');
+    const earlier = LATER_OPTIONS.filter((o) => o.stage !== 'December review');
+    expect(newestOfAll(tools, earlier)?.stage).toBe('ADR 0156');
+    expect(newestOfAll([tool('wiki_workstream')], earlier)?.words[0]).toContain('retire');
+  });
+  it('E-24 schema change: should a new action or filter be announced in LATER_OPTIONS?', () => {
+    const inputs = everyTool()
+      .map((t) => {
+        const schema = z.toJSONSchema(t.inputSchema, { io: 'input', unrepresentable: 'any' });
+        const fields = schema.properties ?? {};
+        return [t.name, Object.keys(fields).sort().join(' '), JSON.stringify(fields.action)].join(' ');
+      })
+      .sort();
+    expect(inputs).toMatchInlineSnapshot(`
+   [
+     "bridge_errors_recent grouped limit project sinceMinutes ",
+     "bridge_info project ",
+     "bridge_job_status jobId project wait_seconds ",
+     "calendar_date date detail endMinutes kcy minutes project ",
+     "list_projects  ",
+     "wiki_as_of date entity includeFalse project ",
+     "wiki_ask about context point project question revision sides ",
+     "wiki_chapter_check chapter continuity number project story ",
+     "wiki_chapter_context chapter continuity date number project story ",
+     "wiki_chapter_insert act at continuity project story summary title ",
+     "wiki_chapter_move act continuity from project story summary to ",
+     "wiki_chapter_plan act continuity gate markdown number plannedDate pov project questions status story summary title ",
+     "wiki_chapter_save act chapter charactersPresent continuity inWorldDate locations markdown number overrideGate place pov project status story summary title ",
+     "wiki_collection action add asOf collection delete description entity list offset project query remove summary title {"type":"string","enum":["list","read","make","change"]}",
+     "wiki_create description distinct documents facts name nameFrom names person project revision summary type ",
+     "wiki_delete document documentName entity factsTo plainText preview project redirect revision summary ",
+     "wiki_edit after before block description document documentOrder entity markdown names project revision section summary tags ",
+     "wiki_entity asOf entity project questions ",
+     "wiki_feedback action canon confidence did differentFrom entry expected fixedIn happened item items kind limit of offset open ownerWords project severity status text title tool workaround workstream {"type":"string","enum":["report","note","status","edit","list","read"]}",
+     "wiki_findings action entity finding group kind limit offset project reason revision revisions state {"description":"list (the default) or resolve (a sweep or same_event finding).","type":"string","enum":["list","resolve"]}",
+     "wiki_guide page project topic type ",
+     "wiki_image asOf batch cursor entity file import limit prepare project queue retired unreviewed ",
+     "wiki_impact depth item limit project ",
+     "wiki_map action asOf at certainty end entity feature from group map meaning name offset path project start summary to type version {"type":"string","enum":["read","where","at","held","distance","link","date","rename"]}",
+     "wiki_merge allowTypeChange as from into project revision summary ",
+     "wiki_open_questions action answerVersion answeredBefore answeredFrom carryOut connection direction entity includeLives limit offset outcome project question reason revisions sort state text workstream {"description":"list (the default), or mark an answer.","type":"string","enum":["list","mark"]}",
+     "wiki_promote_from_chapter chapter continuity items names number ownerAsked project story ",
+     "wiki_read block document documentName from fromChar fromRow maxChars project section ",
+     "wiki_rehome document facts project revision summary to ",
+     "wiki_rename document entity from name nameKind project retrospective revision summary ",
+     "wiki_revert project revision summary together ",
+     "wiki_revision action index markdown names operations project revision summary workstream {"type":"string","enum":["open","add","remove","replace","preview","apply","abandon","show"]}",
+     "wiki_ruling decidedOn project revision scope summary supersedes words ",
+     "wiki_search after continuation limit missing offset project showGaps stubs tag tags text type ",
+     "wiki_set_facts entity facts project revision summary ",
+     "wiki_story continuity project story ",
+     "wiki_story_create acts continuity newContinuity principal project span summary title ",
+     "wiki_sweep action entity left limit note outcome project questions revisions run {"type":"string","enum":["next","record","summary"]}",
+     "wiki_timeline action all asOf clearRange collection description entities fields from limit offset ownerWords project summary timeline title to undatedAfter version {"type":"string","enum":["read","list","save","change","delete"]}",
+     "wiki_type change ownerWords preview project revision settles summary ",
+     "wiki_why fact project ",
+     "wiki_workstream action decision decisionId limit offset project revisionAfter state summary title workstream {"type":"string","enum":["list","open","decide","retire","show","close","reopen"]}",
+   ]
+ `);
+  });
+  it('earlier stages: FB-072’s; before them W5b.3’s, W5c.2’s maps, W5b.2’s, W5b.1’s timelines, W5a.3’s, W4f’s, W5a’s, W4e’s, W4d’s, W4c’s and W4b’s', () => {
     // FB-072 (ADR 0149): wiki_image's file, prepare and upload.
-    expect(newestOfAll(everyTool())).toEqual({
+    expect(
+      newestOfAll(
+        everyTool(),
+        LATER_OPTIONS.filter((o) => stageIndex(o.stage) <= stageIndex('FB-072')),
+      ),
+    ).toEqual({
       stage: 'FB-072',
       words: ['wiki_image’s file (ChatGPT’s attachment), prepare and import’s upload; either may be a ZIP'],
     });
-    const lo = LATER_OPTIONS.filter((o) => o.stage !== 'FB-072');
+    const lo = LATER_OPTIONS.filter((o) => stageIndex(o.stage) < stageIndex('FB-072'));
     // W5b.3 (ADR 0144): occasions listed apart, and the queue of answers to carry out with its mark.
     expect(newestOfAll(everyTool(), lo)).toEqual({
       stage: 'W5b.3',

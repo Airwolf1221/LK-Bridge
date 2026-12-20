@@ -26,7 +26,7 @@ import { gapWords, lastedWords, marginDate, placeOf, type Placed } from '../../.
 import { laneParam, type LaneSpec } from '../../../src/wiki/timeline-lanes';
 import type { AgeBand } from '../../../src/wiki/timescale';
 import { useListPlace } from './list-place';
-import { remembered, Truth, useReaderInfo, WLink } from './common';
+import { remembered, Truth, useReaderParams, useReaderInfo, WLink } from './common';
 import { AddFact, EditableFact, EditContext, useEdit, type Saved } from './editable';
 import {
   MarkPanel,
@@ -157,7 +157,7 @@ export function buildList(data: ListData, cal: WikiCalendar) {
       }
       row.undated.forEach((u, i) =>
         undated.push({
-          key: `${li}:${row.id}:${u.fact ?? u.entity ?? i}`,
+          key: `${li}:${row.id}:${u.entity ?? u.fact ?? i}:${u.fact ?? ''}:${u.via ?? ''}`,
           u,
           row: row.label,
           rowKey: row.key,
@@ -331,16 +331,53 @@ function List({
   const params = lanes.map(laneParam);
   const laneQ = params.map((p) => `lane=${encodeURIComponent(p)}`).join('&');
   const range = `${from ? `&from=${encodeURIComponent(from)}` : ''}${to ? `&to=${encodeURIComponent(to)}` : ''}`;
-  const r = useTimeline<ListData>(
-    lanes.length
-      ? `timeline-view?${laneQ}&list=1${range}${saved ? '&saved=' + encodeURIComponent(saved) : ''}`
-      : null,
-    lanes,
-  );
+  const path = `timeline-view?${laneQ}&list=1${range}${saved ? '&saved=' + encodeURIComponent(saved) : ''}`;
+  const r = useTimeline<ListData>(lanes.length ? path : null, lanes);
+  const api = useProjectApi();
+  const { asOf } = useReaderParams();
+  const [extended, setExtended] = useState<{ base: ListData; data: ListData } | null>(null);
+  const data = extended && extended.base === r.data ? extended.data : r.data;
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  async function append(li: number, id: string, next: string) {
+    if (!data || !r.data) return;
+    setBusy(true);
+    setProblem('');
+    try {
+      const result = await api.get<ListData>(
+        '/wiki/read/' +
+          path +
+          '&' +
+          new URLSearchParams({ undatedAfter: next, ...(asOf ? { asOf } : {}) }).toString(),
+      );
+      const page = result.lanes[li]?.rows.find((row) => row.id === id);
+      if (!page) throw new Error('The timeline changed. Refresh it to continue.');
+      setExtended({
+        base: r.data,
+        data: {
+          ...data,
+          lanes: data.lanes.map((lane, i) =>
+            i !== li
+              ? lane
+              : {
+                  ...lane,
+                  rows: lane.rows.map((row) =>
+                    row.id !== id ? row : { ...page, undated: [...row.undated, ...page.undated] },
+                  ),
+                },
+          ),
+        },
+      });
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
   const [filters, setFilters] = useFilters(params.join('|'), embedded);
   const hide = useMemo(() => new Set(filters.hide), [filters.hide.join('\n')]);
   const hideLanes = useMemo(() => new Set(filters.hideLanes), [filters.hideLanes.join('\n')]);
-  const built = useMemo(() => (r.data ? buildList(r.data, cal) : null), [r.data, cal]);
+  const built = useMemo(() => (data ? buildList(data, cal) : null), [data, cal]);
   const shown = useMemo(
     () => (built ? arrange(built, cal, ages, hide, hideLanes) : null),
     [built, cal, ages, hide, hideLanes],
@@ -459,6 +496,30 @@ function List({
         {shown.undated.length > 0 && (
           <UndatedSection undated={shown.undated} tracks={built.tracks} embedded={embedded} />
         )}
+        {data?.lanes.map(
+          (lane, li) =>
+            !hideLanes.has(lane.param) &&
+            lane.rows.map(
+              (row) =>
+                row.undatedNext && (
+                  <div className="tl-undated-more" key={lane.param + row.id}>
+                    <span aria-live="polite">
+                      {lane.name} · {row.label} · {row.undated.length} of {row.undatedTotal} undated
+                      loaded{' '}
+                    </span>
+                    <button
+                      type="button"
+                      className="small"
+                      disabled={busy}
+                      onClick={() => void append(li, row.id, row.undatedNext!)}
+                    >
+                      Show more undated
+                    </button>
+                  </div>
+                ),
+            ),
+        )}
+        {problem && <p role="alert">{problem}</p>}
         {!items && !shown.undated.length && (
           <Empty>Nothing to show{anyHidden ? ' with these filters' : ''}.</Empty>
         )}
@@ -872,7 +933,16 @@ function UndatedSection({
         {undated.map(({ key, u, row, rowKey, track }) => (
           <li key={key} data-live-row={key}>
             <Chip track={trackOf(tracks, track)} />{' '}
-            {u.fact ? (
+            {u.dates?.length ? (
+              <>
+                {u.href ? <WLink href={u.href}>{u.label}</WLink> : u.label}
+                {u.dates.map((d) => (
+                  <EditableFact key={d.fact} fact={d.fact} label={d.date}>
+                    <span> · {d.date}</span>
+                  </EditableFact>
+                ))}
+              </>
+            ) : u.fact ? (
               <EditableFact fact={u.fact} label={u.label}>
                 {u.href ? <WLink href={u.href}>{u.label}</WLink> : u.label}
               </EditableFact>
@@ -884,9 +954,9 @@ function UndatedSection({
             <span className="muted">
               {' '}
               · {rowKey === 'events' ? '' : `${row}: `}
-              {u.reason}
+              {u.dates?.length ? 'cannot be placed' : u.reason}
             </span>
-            {rowKey === 'events' && u.entity && !u.fact && (
+            {rowKey === 'events' && u.entity && !u.fact && !u.dates?.length && (
               <AddFact
                 target={{ entity: u.entity, property: 'date', fixed: true, title: `The date of ${u.label}` }}
                 className="inline-add"

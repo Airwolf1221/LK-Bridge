@@ -78,15 +78,17 @@ budget (arkona): writes 0/120·min …
 
 `access` (`read` or `write`) is what the policy layer filters on: a connection whose profile has scope `read` sees only
 `read` tools, and a direct call to a hidden `write` tool is refused with the read-only message ([policy.md](policy.md)).
-Annotations are what Claude and ChatGPT use to decide what to auto-approve: read tools are `readOnlyHint: true`; write
-tools are `readOnlyHint: false`. None of them sends a request to LegendKeeper.
+Claude and ChatGPT use annotations to decide what to auto-approve. Only tools that never write
+have `readOnlyHint: true`. The access column gives the minimum scope for listing. None of these
+tools sends a request to LegendKeeper.
 
 | Tool                                                                                 | Access | Annotations (read-only / destructive / idempotent / open-world) |
 | ------------------------------------------------------------------------------------ | ------ | --------------------------------------------------------------- |
 | `bridge_info`, `list_projects`, `bridge_job_status`, `bridge_errors_recent`          | read   | true / false / true / false                                     |
 | `calendar_date`                                                                      | read   | true / false / true / false                                     |
 | `wiki_entity`, `wiki_read`, `wiki_search`, `wiki_as_of`, `wiki_impact`, `wiki_why`   | read   | true / false / true / false                                     |
-| `wiki_open_questions`, `wiki_findings`, `wiki_guide`, `wiki_story`                   | read   | true / false / true / false                                     |
+| `wiki_open_questions`, `wiki_findings`                                               | read   | false / false / false / false                                   |
+| `wiki_guide`, `wiki_story`                                                           | read   | true / false / true / false                                     |
 | `wiki_chapter_context`, `wiki_chapter_check`                                         | read   | true / false / true / false                                     |
 | `wiki_image`                                                                         | write  | false / false / false / **true**                                |
 | `wiki_merge`, `wiki_delete`                                                          | write  | false / **true** / false / false                                |
@@ -3887,3 +3889,21 @@ Codes: `UPLOAD_SOURCE_INVALID`, `UPLOAD_TOO_LARGE`, `UPLOAD_NOT_AN_IMAGE`, `UPLO
 `undated_event_report` takes a page id, a block id or sidebar field, an exact quote and an optional note. Pass `reports` for an atomic batch of 1–100. Each accepted report records its authenticated principal. A repeated submission of the same quote by the same principal updates its note.
 
 `undated_event_resolve` takes a key, a decision and an optional note. Supply a calendar date for `dated`, or the other key in `duplicateOf` for `duplicate`. The other choices are `unresolved` (deliberately unresolved) and `not_event`. A dated decision returns suggestions. Submit any chosen edit separately through the indicated chronology or page tool with a proposal-scope connection.
+
+## December 2026 review and editable tags
+
+- `wiki_search` with `type` returns a `continuation` for the same filters. Use it instead of
+  `after` (still accepted with the last uid). Completing the last hit is safe. Renames may move
+  results across the boundary. Revisit earlier additions on a later pass.
+- With `missing`, add `showGaps: true` to see the subjects, including life ids, names and numbers.
+  The test is “no unretracted entry without an end date”. Check evidence before writing.
+- Use `wiki_search` with `tags: true` for counts or `tag: "Continent"` for members. Both take
+  `limit` and `offset`. Use `wiki_edit` with `entity` and `tags: {add: ["Continent"], remove: ["Region"]}`.
+  In a draft use `add_tag` or `remove_tag` with `entity` and `tag`. Check `newTags` for new spellings.
+- `wiki_entity` with `questions: "related"` includes passage and life matches and quotes up to three
+  answers. Pass `relatedQuestions.historyFilter` to `wiki_open_questions` for the full history.
+  Listing questions and findings needs read access. Marking or resolving needs propose or write access.
+- `wiki_workstream` confirms a mutation briefly. Use `show` for decisions and revisions, then
+  pass `next.revisionAfter` as `revisionAfter` for older revisions.
+- `wiki_timeline` keeps unknown dates with their facts. For each row, pass `undatedNext` as
+  `undatedAfter` to continue its unplaced entries independently of the marks offset.

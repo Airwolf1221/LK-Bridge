@@ -9,6 +9,7 @@ interface Query {
   readonly params: readonly Value[];
 }
 export interface Stmt extends Query {
+  readonly tagChange?: string;
   readonly finding?: { id: number; reopening: boolean };
   readonly withdrawnPoint?: { uid: string; text: string };
 }
@@ -98,6 +99,16 @@ export class SideEffects {
     if (isDeepStrictEqual(before, after)) return;
     if (applied.changes && change.finding)
       new Findings(this.store).refreshRevisions(change.finding.id, change.finding.reopening);
+    // Tag edits have no changes row to trigger subject capture. Record the life
+    // and person at application time, including when replaying an inverse.
+    if (change.tagChange) {
+      const entity = Number(change.params[1]);
+      db.prepare(
+        `INSERT OR IGNORE INTO revision_entities(revision_id,entity_id,person_id)
+         SELECT ?,id,COALESCE(person_id,id) FROM entities WHERE id=?`,
+      ).run(this.rev, entity);
+      this.store.scope?.page(this.store.uidOf('entity', entity));
+    }
     const scope = this.store.scope;
     if (scope) {
       if (/^(?:INSERT INTO|DELETE FROM) links /i.test(change.sql))

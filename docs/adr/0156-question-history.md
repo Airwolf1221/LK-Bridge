@@ -19,3 +19,16 @@ Owner approval, 20 December 2026 (P-11)
 The Questions table and `wiki_open_questions` show the same warning on the current answer. Expand it to follow the original change, each revert and its overlap questions. A warning leaves the decision in place. The owner can set it back with a reason. A stale reset cannot remove a newer decision. Preserve the previous evidence and warning in the reset log.
 
 Migration 0041 ties outcomes and resets to the answering revision as well as the answer time. An answer given again within one millisecond starts afresh. For earlier answers, use an unambiguous matching journal entry where available. Otherwise retain the existing time association, scoped to that question. A new answer always has its own revision identity.
+
+## Amendment 2 (20 December 2026) — Related questions (P-06)
+
+Owner approval, 20 December 2026
+
+> Where a finding proposes changing an ADR, the owner has approved it (20 December 2026)
+
+With `questions: "related"`, `wiki_entity` uses the shared question filters and migration 0040’s
+`question_entities` for the subject and its lives. List up to 50 open matches and quote the three
+most recent answers. Count the rest. Include matched records and passage ids, any ruling and the
+carry-out state. Pass `historyFilter` to `wiki_open_questions` for history, with `state: "open"`
+for the open list. A question matching several records appears once. Keep points separate under
+ADR 0127. A similar answer about another life cannot settle a point.

@@ -231,6 +231,27 @@ const numberOf = (entry: string): number => {
   return Number(m[1]);
 };
 
+// Copied diagnostics may contain a signed link even outside the structured file argument.
+export function redactSignedLinks(text: string): string {
+  const signed = /[?&](?:amp;)?(?:sig|signature|token|access_token|x-(?:amz|goog)-signature|se)=/i;
+  return text
+    .replace(/https?:\/\/[^\s"'<>\\]+/gi, (url) => (signed.test(url) ? REDACTED : url))
+    .replace(
+      /([?&](?:amp;)?(?:sig|signature|token|access_token|x-(?:amz|goog)-signature)=)[^&\s"'<>\\]+/gi,
+      `$1${REDACTED}`,
+    );
+}
+
+function safeFeedback<T>(value: T): T {
+  return redactDeep(value, {
+    cleanString: redactSignedLinks,
+    maxString: Number.MAX_SAFE_INTEGER,
+    maxItems: Number.MAX_SAFE_INTEGER,
+    maxKeys: Number.MAX_SAFE_INTEGER,
+    maxDepth: 32,
+  }) as T;
+}
+
 /**
  * Text shaped like a credential. A report never needs one: the smallest reproduction names the tool and its arguments,
  * and a key is never one of them.
@@ -298,7 +319,7 @@ export class Feedback {
 
   /** Text as stored: the bridge's credential values replaced; a credential's shape refused; within its limit. */
   private clean(text: string, field: string, max: number = FEEDBACK_LIMITS.text): string {
-    let s = text.trim();
+    let s = field === 'did.args' ? text.trim() : redactSignedLinks(text.trim());
     if (!s) throw new WikiError('INVALID', `${field} is empty.`);
     if (s.length > max)
       throw new WikiError('INVALID', `${field} is at most ${max} characters (${s.length}).`);
@@ -317,6 +338,7 @@ export class Feedback {
     if (args === undefined) return undefined;
     // Nothing is cut here: a reproduction too long is refused below, never shortened without saying.
     const redacted = redactDeep(args, {
+      cleanString: redactSignedLinks,
       maxString: Number.MAX_SAFE_INTEGER,
       maxItems: Number.MAX_SAFE_INTEGER,
       maxKeys: Number.MAX_SAFE_INTEGER,
@@ -332,7 +354,7 @@ export class Feedback {
   }
 
   private cleanReport(r: FeedbackReport): FeedbackReport {
-    const tool = r.did.tool.trim();
+    const tool = redactSignedLinks(r.did.tool.trim());
     if (!tool || tool.length > FEEDBACK_LIMITS.tool)
       throw new WikiError(
         'INVALID',
@@ -525,11 +547,11 @@ export class Feedback {
       .get(r.id)!.n;
     return {
       entry: entryName(r.number),
-      title: r.title,
+      title: redactSignedLinks(r.title),
       kind: r.kind as FeedbackKind,
       severity: r.severity as FeedbackSeverity,
       status: shownStatus(r.status),
-      tool: r.tool,
+      tool: r.tool === null ? null : redactSignedLinks(r.tool),
       author: r.author,
       createdAt: r.created_at,
       updatedAt: r.updated_at,
@@ -589,7 +611,7 @@ export class Feedback {
       status: shownStatus(r.status),
       fixedIn: r.fixed_in,
       duplicateOf: r.duplicate_of !== null ? this.nameOfId(r.duplicate_of) : null,
-      title: r.title,
+      title: redactSignedLinks(r.title),
       kind: r.kind as FeedbackKind,
       severity: r.severity as FeedbackSeverity,
       items: this.itemUids(r.id),
@@ -887,7 +909,7 @@ export class Feedback {
     void _n;
     return {
       ...s,
-      report: JSON.parse(r.report) as FeedbackReport,
+      report: safeFeedback(JSON.parse(r.report) as FeedbackReport),
       items: items.map(
         (uid) =>
           this.resolve(uid, ITEM_PREFIX[uid.split('_')[0] ?? '']!) ?? {
@@ -913,7 +935,7 @@ export class Feedback {
         >('SELECT * FROM feedback_notes WHERE feedback_id = ? ORDER BY id')
         .all(r.id)
         .map((n) => ({
-          text: n.text,
+          text: redactSignedLinks(n.text),
           ...(n.status_from ? { statusFrom: shownStatus(n.status_from) } : {}),
           ...(n.status_to ? { statusTo: shownStatus(n.status_to) } : {}),
           author: n.author,
@@ -1004,9 +1026,9 @@ export class Feedback {
       if (shared.length > 0 || w >= SIMILAR_WORDS || (sameTool && w >= SIMILAR_WORDS_SAME_TOOL))
         out.push({
           entry: entryName(r.number),
-          title: r.title,
+          title: redactSignedLinks(r.title),
           status: shownStatus(r.status),
-          tool: r.tool,
+          tool: r.tool === null ? null : redactSignedLinks(r.tool),
           sharedItems: shared,
           words: Math.round(w * 100) / 100,
         });
@@ -1246,9 +1268,10 @@ const valuesText = (v: FeedbackValues): string =>
  * own heading, so a reader finds it by number; its kind, severity, status, tool, author and times; the report (what was
  * done, what happened, what was expected, the workaround, the effect on canon, the confidence); its items with their
  * uids and labels; its notes with author and time; and its status changes, with the owner's words where given.
- * Everything in it was redacted when it was filed (`Feedback.clean`, the dashboard's redaction of the arguments).
+ * Repeat redaction here for entries filed before signed links were handled (`Feedback.clean`, the dashboard's redaction of the arguments).
  */
 export function entryMarkdown(f: FeedbackEntry, o: { heading?: 'dash' | 'colon' } = {}): string[] {
+  f = safeFeedback(f);
   const r = f.report;
   const statusChanges = [
     ...f.notes

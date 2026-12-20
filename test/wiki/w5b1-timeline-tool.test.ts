@@ -166,3 +166,60 @@ describe('wiki_timeline', () => {
     });
   });
 });
+
+it('E-17 keeps unknown, one-sided and conflicting claims apart from absence', async () => {
+  const { svc, tools } = world();
+  for (const [name, dates] of [
+    ['Absent', []],
+    ['Unknown', ['unknown']],
+    ['Bound', ['after 4A 628']],
+    ['Conflict', ['after 4A 628', 'before 4A 500']],
+  ] as const) {
+    const entity = svc.edit(WIKI, { author: 'owner' }, [
+      { op: 'create_entity', type: 'event', name: 'Example ' + name, ref: '$e' },
+    ]).refs.$e!;
+    for (const date of dates) {
+      const result = await call(tools, 'wiki_set_facts', {
+        entity,
+        facts: [{ property: 'date', value: { date } }],
+      });
+      expect(result.isError, result.text).toBe(false);
+    }
+    const result = await call(tools, 'wiki_timeline', { action: 'read', all: { text: 'Example ' + name } });
+    const event = result.body.lanes[0].rows[0].undatedItems[0];
+    expect(event.uid).toBe(entity);
+    expect(event.dates?.length ?? 0).toBe(dates.length);
+    if (dates.length) expect(event.fact).toMatch(/^f_/);
+    else expect(event.fact).toBeUndefined();
+  }
+});
+it('E-18 pages 1,100 unplaced events exactly once independently of marks', async () => {
+  const { svc, tools } = world();
+  for (let i = 0; i < 11; i++)
+    svc.edit(
+      WIKI,
+      { author: 'owner' },
+      Array.from({ length: 100 }, (_, j) => ({
+        op: 'create_entity',
+        type: 'event',
+        name: 'Unplaced ' + (100 * i + j),
+      })),
+    );
+  const seen: string[] = [];
+  let undatedAfter: string | undefined;
+  do {
+    const result = await call(tools, 'wiki_timeline', {
+      action: 'read',
+      all: { text: 'Unplaced' },
+      undatedAfter,
+      offset: 8,
+    });
+    const row = result.body.lanes[0].rows[0];
+    expect(row.undatedTotal).toBe(1100);
+    expect(row.undatedShown).toBe(50);
+    seen.push(...row.undatedItems.map((item: { uid: string }) => item.uid));
+    undatedAfter = row.undatedNext;
+  } while (undatedAfter && seen.length <= 1100);
+  expect(seen).toHaveLength(1100);
+  expect(new Set(seen).size).toBe(1100);
+});

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — Editable tags and wiki tools
+
+- Add or remove tags on an entity page, with Review and Revert for each change. Agents can list tags and their counts, find tagged entities and edit tags directly or in drafts. See [ADR 0158](adr/0158-editable-tags.md).
+- Agents can request related questions and checklist gaps. Workstream changes return a short acknowledgement, and `show` pages through revisions.
+- Feedback redacts signed attachment links on storage and display. Chronology recognises dated events and lets you page through undated events.
+
 ## Unreleased — Safer reverts and answer history
 
 - Revert leaves later point edits and answers in place and raises overlaps for inspection. Grouped reverts undo the last applied edit first, even when an older draft was applied last.

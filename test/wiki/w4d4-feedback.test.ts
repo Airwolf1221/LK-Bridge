@@ -18,7 +18,7 @@ import type { ToolDeps } from '../../src/mcp/tools/shape.js';
 import { WIKI_FEEDBACK_DESCRIPTION } from '../../src/mcp/tools/wiki-feedback.js';
 import { WIKI_GUIDE, wikiWriteTools } from '../../src/mcp/tools/wiki-write.js';
 import { onWikiChange, type WikiChange } from '../../src/wiki/events.js';
-import { Feedback, type FeedbackReport } from '../../src/wiki/feedback.js';
+import { entryMarkdown, Feedback, type FeedbackReport } from '../../src/wiki/feedback.js';
 import type { WikiService } from '../../src/wiki/service.js';
 import type { BlockContent, Inline } from '../../src/wiki/content.js';
 import { importTypedWiki, WIKI } from './helpers.js';
@@ -468,4 +468,28 @@ describe('19. the brief and the event stream', () => {
       { wiki: WIKI, change: 'feedback', scope: { feedback: ['FB-001'] } },
     ]);
   });
+});
+
+it('E-02 strips attachment capabilities from stored JSON and old reports on export', () => {
+  const { w } = world();
+  const log = new Feedback(w, WIKI);
+  const url = 'https://example.invalid/image?sig=SYNTHETIC_ONLY';
+  const report = {
+    ...empty,
+    did: {
+      tool: 'wiki_image',
+      args: { file: { download_url: url, file_id: 'dummy' }, downloadUrl: 'https://example.invalid/private' },
+      steps: 'Failed ' + url + ' or ?sig=SYNTHETIC_ONLY',
+    },
+    happened: 'Error ' + url.replace('sig=', 'X-Amz-Signature='),
+  };
+  log.report({ kind: 'defect', severity: 'friction', title: 'Attachment refused', report }, AGENT);
+  const stored = w.db.prepare<[], { report: string }>('SELECT report FROM feedback').get()!.report;
+  expect(stored).toContain('dummy');
+  expect(stored).not.toMatch(/example.invalid|SYNTHETIC_ONLY/);
+  w.db.prepare('UPDATE feedback SET report=?').run(JSON.stringify(report));
+  const old = log.exportLog({ now: Date.now() }).open[0]!;
+  expect(JSON.stringify(old)).not.toContain('SYNTHETIC_ONLY');
+  expect(entryMarkdown({ ...old, report }).join('')).not.toMatch(/example.invalid|SYNTHETIC_ONLY/);
+  expect(entryMarkdown(old).join('')).toContain('dummy');
 });

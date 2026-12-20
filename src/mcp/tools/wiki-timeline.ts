@@ -74,6 +74,11 @@ export function wikiTimelineTool(
       from: written('The range’s start, in any date form (default: the whole span).').optional(),
       to: written('The range’s end.').optional(),
       asOf: written('A saved query’s members as of this date (default: the world’s present).').optional(),
+      undatedAfter: z
+        .string()
+        .min(1)
+        .optional()
+        .describe('read: pass a row’s undatedNext with the same lanes. Independent of marks.'),
       offset: z.number().int().min(0).optional(),
       limit: z.number().int().min(1).max(TIMELINE_PAGE).optional(),
       title: z.string().min(1).max(200).optional(),
@@ -141,6 +146,7 @@ export function wikiTimelineTool(
             lanes,
             ...(lo !== undefined ? { lo } : {}),
             ...(hi !== undefined ? { hi } : {}),
+            ...(a.undatedAfter ? { undatedAfter: a.undatedAfter } : {}),
             width: 4000,
             asOf,
           });
@@ -170,7 +176,20 @@ export function wikiTimelineTool(
               rows: l.rows.map((r) => ({
                 row: r.member?.name ?? r.label,
                 marks: r.total,
-                ...(r.undatedTotal ? { undated: r.undated.map((u) => `${u.label} (${u.reason})`) } : {}),
+                ...(r.undatedTotal
+                  ? {
+                      undatedShown: r.undated.length,
+                      undatedTotal: r.undatedTotal,
+                      undatedNext: r.undatedNext,
+                      undatedItems: r.undated.map((u) => ({
+                        uid: u.entity,
+                        fact: u.fact,
+                        dates: u.dates,
+                        label: u.label,
+                      })),
+                      undated: r.undated.map((u) => `${u.label} (${u.reason})`),
+                    }
+                  : {}),
                 ...(r.undated.some((u) => u.after || u.followedBy)
                   ? {
                       undatedLinks: r.undated
@@ -192,7 +211,9 @@ export function wikiTimelineTool(
             together: together(c.svc, c.slug, shown.lanes, 30).map((t) => t.words),
             ...(binned.length ? { binned } : {}),
             ...(undated
-              ? { undatedNote: `${undated} undated items are listed under their rows, never placed.` }
+              ? {
+                  undatedNote: `${shown.lanes.reduce((n, l) => n + l.rows.reduce((m, r) => m + r.undated.length, 0), 0)} of ${undated} undated items shown. Pass a row’s undatedNext as undatedAfter to continue.`,
+                }
               : {}),
           };
         });

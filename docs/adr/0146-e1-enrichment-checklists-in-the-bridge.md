@@ -97,3 +97,19 @@ prompt after this deploys.
   passes' budget (`test/wiki/perf/startup.perf.ts`) measures the new pass with the rest.
 - **Deploy:** nothing to do. No migration and no re-import; the pass runs once at the first start and logs what it
   seeded.
+
+## Amendment of 20 December 2026 — Enrichment searches (E-03, P-04, P-05 and E-15)
+
+Owner approval, 20 December 2026
+
+> Where a finding proposes changing an ADR, the owner has approved it (20 December 2026)
+
+A type list seeks beyond the last name (SQLite NOCASE) and uid. Give `continuation` with the same
+wiki and filters, or keep using `after` with the last uid. A completed record can leave the missing
+set without restarting the search. A missing anchor requires an explicit restart. Renames may move
+a record across the boundary. A later pass picks up earlier additions. Count the whole filtered set
+and fetch stub details and descriptions for the page alone.
+
+With `missing`, opt into `showGaps` for the subject ids and names, including life numbers where
+applicable. The test is “no unretracted entry without an end date”. Investigate the history with
+`wiki_as_of` before writing. A former residence can be recorded and the gap can be deliberate.

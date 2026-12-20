@@ -9,6 +9,7 @@
  * words; any overlap becomes a question for the owner and nothing is overwritten; later work that depends on the
  * reverted change is listed.
  */
+import { tagIndex, tagKey } from './tags.js';
 export { REVERTED_BY_SQL } from './reverted.js';
 import { SideEffects, type Stmt } from './side-effects.js';
 import { NAME_KINDS, type NameKind } from './name-kind.js';
@@ -219,6 +220,8 @@ const uidOf = (kind: string) =>
     .optional();
 
 export const opSchema = z.discriminatedUnion('op', [
+  z.object({ op: z.literal('add_tag'), entity: ref, tag: z.string().trim().min(1) }).strict(),
+  z.object({ op: z.literal('remove_tag'), entity: ref, tag: z.string().trim().min(1) }).strict(),
   /**
    * FB-040: a local ref for an entity that already exists, so a draft's later operations can name it by that ref. Put in
    * place of a create_entity (replace) when another writer has made the same entity meanwhile: nothing is changed.
@@ -971,6 +974,7 @@ export interface Authorship {
 }
 
 export interface ApplyResult {
+  readonly newTags?: string[];
   readonly revision: string;
   /** The uids the revision's local `$refs` became. */
   readonly refs: Readonly<Record<string, string>>;
@@ -1097,7 +1101,7 @@ export class Revisions {
     uid: string,
     ops: readonly unknown[],
     o: { validate?: boolean } = {},
-  ): { operations: number; refs: Record<string, string> } {
+  ): { operations: number; refs: Record<string, string>; newTags?: string[] } {
     const rev = this.revision(uid);
     if (rev.state !== 'draft')
       throw new WikiError('REVISION_STATE', `Revision ${uid} is ${rev.state}, not a draft.`);
@@ -1134,14 +1138,15 @@ export class Revisions {
     // earlier in the draft is refused, and the draft so far is tried (fields, value kinds, local refs; nothing kept).
     const added = o.validate ? parsed.map((op) => this.withUids(rev.wiki_id, op)) : parsed;
     const all = [...before, ...added];
+    let newTags: string[] = [];
     if (o.validate) {
       this.refuseDraftDuplicates(before, added);
-      this.tryOut(rev, all, before.length);
+      newTags = this.tryOut(rev, all, before.length);
     }
     this.db
       .prepare('UPDATE revisions SET ops = ?, bases = ? WHERE id = ?')
       .run(JSON.stringify(all), JSON.stringify(bases), rev.id);
-    return { operations: all.length, refs: localRefs(all) };
+    return { operations: all.length, refs: localRefs(all), ...(newTags.length ? { newTags } : {}) };
   }
 
   /**
@@ -1296,18 +1301,21 @@ export class Revisions {
     }
   }
 
-  private tryOut(rev: RevisionRow, ops: readonly Op[], firstNew: number): void {
-    this.typesKept(() => this.tryOutIn(rev, ops, firstNew));
+  private tryOut(rev: RevisionRow, ops: readonly Op[], firstNew: number): string[] {
+    return this.typesKept(() => this.tryOutIn(rev, ops, firstNew));
   }
 
-  private tryOutIn(rev: RevisionRow, ops: readonly Op[], firstNew: number): void {
+  private tryOutIn(rev: RevisionRow, ops: readonly Op[], firstNew: number): string[] {
     const rollback = new Error('try');
+    const newTags: string[] = [];
     try {
       this.db.transaction(() => {
         const run = new Applier(this.store, rev);
         ops.forEach((op, i) => {
           try {
+            const count = run.newTags.length;
             run.op(op);
+            if (i >= firstNew) newTags.push(...run.newTags.slice(count));
           } catch (e) {
             if (!(e instanceof WikiError)) throw e;
             const where =
@@ -1337,6 +1345,7 @@ export class Revisions {
     } catch (e) {
       if (e !== rollback) throw e;
     }
+    return newTags;
   }
 
   /** Applies a draft as one transaction. Throws `CONFLICT` naming each record changed since it was read. */
@@ -1537,6 +1546,7 @@ export class Revisions {
           }
         : {}),
       ...(overlaps.length ? { overlaps } : {}),
+      ...(run.newTags.length ? { newTags: run.newTags } : {}),
       ...(run.taken.length ? { taken: run.taken } : {}),
     };
     const state = live && live.raised.length + live.again.length === 0 ? 'verified' : 'applied';
@@ -2009,6 +2019,8 @@ export function alsoUnlinkedWords(list: readonly AlsoUnlinked[], max = 8): strin
 /** The existing records an operation touches (its bases). */
 function touchedBy(op: Op): [ItemKind, string][] {
   switch (op.op) {
+    case 'add_tag':
+    case 'remove_tag':
     case 'rename_entity':
     case 'retype':
       return [['entity', op.entity]];
@@ -2093,6 +2105,7 @@ class Applier {
   /** W4h: names linked in place in this revision, by block id: the name and its operation. */
   private readonly linkedIn = new Map<number, { name: string; index: number }[]>();
   /** W4h: names whose words in a block a longer name of the same call took. */
+  readonly newTags: string[] = [];
   readonly taken: { name: string; block: string; by: string }[] = [];
   /** Appends to a document's end in this revision: keys spread at once, so long runs keep short keys. */
   private readonly appendKeys = new Map<number, string[]>();
@@ -2349,6 +2362,35 @@ class Applier {
         );
       case 'order_lives':
         return this.orderLives(o.person, o.lives);
+      case 'add_tag':
+      case 'remove_tag': {
+        const e = this.store.entity(this.u(o.entity));
+        if (e.deleted || e.wiki_id !== this.wiki)
+          throw new WikiError('NOT_FOUND', 'No such entity in this wiki.');
+        const group = tagIndex(this.store, this.wiki).get(tagKey(o.tag));
+        const existing = group?.members.get(e.id);
+        const adding = o.op === 'add_tag';
+        if (adding && existing) return;
+        if (!adding && !existing)
+          throw new WikiError('NOT_FOUND', `${e.display_name} has no tag “${o.tag}”.`);
+        if (adding && !group) this.newTags.push(o.tag);
+        for (const tag of existing?.raw ?? [group?.tag ?? o.tag]) {
+          const params = [this.wiki, e.id, tag];
+          const add = {
+            sql: 'INSERT OR IGNORE INTO tags(wiki_id,entity_id,tag) VALUES(?,?,?)',
+            params,
+            tagChange: `tags ${e.display_name} ‘${tag}’`,
+          };
+          const remove = {
+            sql: 'DELETE FROM tags WHERE wiki_id=? AND entity_id=? AND tag=?',
+            params,
+            tagChange: `removes ‘${tag}’ from ${e.display_name}`,
+          };
+          if (adding) this.side(add, remove);
+          else this.side(remove, add);
+        }
+        return;
+      }
       case 'order_documents':
         return this.orderDocuments(o.entity, o.documents ?? null);
       case 'retype':

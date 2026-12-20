@@ -66,6 +66,9 @@ export const STAGES = [
   'W5c.2',
   'W5b.3',
   'FB-072',
+  'ADR 0155',
+  'ADR 0156',
+  'December review',
 ] as const;
 
 export type Stage = (typeof STAGES)[number];
@@ -201,6 +204,28 @@ export const LATER_OPTIONS: readonly {
     words: 'wiki_image’s file (ChatGPT’s attachment), prepare and import’s upload; either may be a ZIP',
     stage: 'FB-072',
   },
+  { tool: 'wiki_workstream', words: 'wiki_workstream retire by decisionId', stage: 'ADR 0155' },
+  { tool: 'wiki_feedback', words: 'wiki_feedback reports by workstream', stage: 'ADR 0155' },
+  {
+    tool: 'wiki_open_questions',
+    words: 'wiki_open_questions history by entity, workstream, connection, text, answer dates and carryOut',
+    stage: 'ADR 0156',
+  },
+  {
+    tool: 'wiki_search',
+    words: 'wiki_search continuation, missing with showGaps, tag and tags',
+    stage: 'December review',
+  },
+  { tool: 'wiki_entity', words: 'wiki_entity questions “related”', stage: 'December review' },
+  {
+    tool: 'wiki_open_questions',
+    words: 'wiki_open_questions includeLives with entity and answerVersion when marking an answer',
+    stage: 'December review',
+  },
+  { tool: 'wiki_workstream', words: 'wiki_workstream show with revisionAfter', stage: 'December review' },
+  { tool: 'wiki_timeline', words: 'wiki_timeline undatedAfter', stage: 'December review' },
+  { tool: 'wiki_edit', words: 'wiki_edit tags', stage: 'December review' },
+  { tool: 'wiki_revision', words: 'wiki_revision add_tag and remove_tag', stage: 'December review' },
 ];
 
 /** A tool's stage: its own (`since`, for tools made from data), else the table's; undefined when neither has one. */

@@ -1570,9 +1570,24 @@ export class WikiService {
   listOfType(
     wiki: string,
     type: string,
-    o: { limit?: number; after?: string; stubs?: boolean; missing?: string } = {},
+    o: {
+      limit?: number;
+      after?: string;
+      continuation?: string;
+      stubs?: boolean;
+      missing?: string;
+      showGaps?: boolean;
+    } = {},
   ): {
-    entities: { uid: string; name: string; stub?: true; description?: string }[];
+    entities: {
+      uid: string;
+      name: string;
+      stub?: true;
+      description?: string;
+      gaps?: { uid: string; name: string; ordinal?: number }[];
+    }[];
+    continuation?: string;
+    gapTest?: string;
     total: number;
     next: string | null;
   } {
@@ -1582,6 +1597,9 @@ export class WikiService {
       throw new WikiError('NOT_FOUND', `No type “${type}” in this wiki; wiki_guide topic types lists them.`);
     let filter = '';
     const params = [type];
+    let lives = '',
+      gapTest = '';
+    if (o.showGaps && !o.missing) throw new WikiError('INVALID', 'Give showGaps with missing.');
     if (o.missing !== undefined) {
       const field = fieldOf(def, o.missing);
       if (!field) {
@@ -1595,33 +1613,96 @@ export class WikiService {
       const byLife = def.incarnations && field.level === 'incarnation';
       const absent = `NOT EXISTS (SELECT 1 FROM facts f WHERE f.subject_id = ${byLife ? 'life' : 'e'}.id
                        AND f.property = ? AND f.deleted = 0 AND f.end_date IS NULL)`;
+      if (o.showGaps) {
+        gapTest =
+          field.label + ' — no unretracted entry without an end date. Investigate before adding facts.';
+        if (byLife) lives = absent;
+      }
       filter = byLife
         ? `AND EXISTS (SELECT 1 FROM entities life WHERE life.person_id = e.id AND life.deleted = 0 AND ${absent})`
         : `AND ${absent}`;
       params.push(field.key);
     }
     const limit = o.limit ?? 50;
-    const rows = this.db
-      .prepare<[number, ...string[]], { id: number; uid: string; display_name: string }>(
-        `SELECT id, uid, display_name FROM entities e WHERE wiki_id = ? AND type_key = ? AND deleted = 0
-          ${filter} ORDER BY display_name COLLATE NOCASE, uid`,
+    if (o.stubs === false)
+      filter += ` AND EXISTS (SELECT 1 FROM documents d JOIN blocks b ON b.document_id=d.id
+      WHERE d.entity_id IN (e.id, COALESCE(e.person_id,e.id)) AND d.deleted=0 AND b.deleted=0 AND (d.kind <> 'description' OR b.text <> ''))`;
+    const source = `FROM entities e WHERE wiki_id=? AND type_key=? AND deleted=0 ${filter}`;
+    const scope = JSON.stringify([w.id, wiki, type, o.missing, o.stubs !== false]);
+    const restart = new WikiError(
+      'INVALID',
+      'Cannot use that cursor. Restart the search without after or continuation.',
+    );
+    let anchor: { display_name: string; uid: string } | undefined;
+    if (o.after || o.continuation) {
+      if (o.continuation && o.after) throw restart;
+      let uid = o.after,
+        name: string | undefined;
+      if (o.continuation) {
+        let a: unknown;
+        try {
+          a = JSON.parse(Buffer.from(o.continuation, 'base64url').toString());
+        } catch {
+          throw restart;
+        }
+        if (!Array.isArray(a) || a[0] !== scope || typeof a[1] !== 'string' || typeof a[2] !== 'string')
+          throw restart;
+        name = a[1];
+        uid = a[2];
+      }
+      const row = this.db
+        .prepare<[number, string, string], { display_name: string; uid: string }>(
+          'SELECT display_name,uid FROM entities WHERE wiki_id=? AND type_key=? AND uid=? AND deleted=0',
+        )
+        .get(w.id, type, uid!);
+      if (!row) throw restart;
+      anchor = { ...row, display_name: name ?? row.display_name };
+    }
+    const total = this.db
+      .prepare<(string | number)[], { n: number }>(`SELECT count(*) n ${source}`)
+      .get(w.id, ...params)!.n;
+    const page = this.db
+      .prepare<(string | number)[], { id: number; uid: string; display_name: string }>(
+        `SELECT id,uid,display_name ${source}
+ ${anchor ? 'AND (display_name COLLATE NOCASE,uid) > (?,?)' : ''} ORDER BY display_name COLLATE NOCASE,uid LIMIT ?`,
       )
-      .all(w.id, ...params)
-      .map((r) => ({ ...r, stub: this.isStub(r.id) }))
-      .filter((r) => o.stubs !== false || !r.stub);
-    const from = o.after ? rows.findIndex((r) => r.uid === o.after) + 1 : 0;
-    const page = rows.slice(from, from + limit);
+      .all(w.id, ...params, ...(anchor ? [anchor.display_name, anchor.uid] : []), limit + 1);
+    const more = page.length > limit;
+    if (more) page.pop();
+    const last = page.at(-1);
+    const gaps = new Map<number, { uid: string; name: string; ordinal: number }[]>();
+    if (lives && page.length) {
+      const subjects = this.db
+        .prepare<[string, string], { person_id: number; uid: string; name: string; ordinal: number }>(
+          `SELECT person_id,uid,display_name name,ordinal FROM entities life WHERE life.person_id IN (SELECT value FROM json_each(?)) AND life.deleted=0 AND ${lives} ORDER BY ordinal`,
+        )
+        .all(JSON.stringify(page.map((r) => r.id)), o.missing!);
+      for (const { person_id, ...life } of subjects) {
+        const list = gaps.get(person_id) ?? [];
+        list.push(life);
+        gaps.set(person_id, list);
+      }
+    }
     // R2.2 (ADR 0152, part 6): each one's description, short.
     const short = this.shortDescriptions(page.map((r) => r.id));
     return {
       entities: page.map((r) => ({
         uid: r.uid,
         name: r.display_name,
-        ...(r.stub ? { stub: true as const } : {}),
+        ...(o.stubs !== false && this.isStub(r.id) ? { stub: true as const } : {}),
+        ...(gapTest ? { gaps: lives ? gaps.get(r.id)! : [{ uid: r.uid, name: r.display_name }] } : {}),
         ...(short.has(r.id) ? { description: short.get(r.id)! } : {}),
       })),
-      total: rows.length,
-      next: from + limit < rows.length ? page[page.length - 1]!.uid : null,
+      total,
+      ...(gapTest ? { gapTest } : {}),
+      next: more ? last!.uid : null,
+      ...(more
+        ? {
+            continuation: Buffer.from(JSON.stringify([scope, last!.display_name, last!.uid])).toString(
+              'base64url',
+            ),
+          }
+        : {}),
     };
   }
 
@@ -2145,7 +2226,9 @@ export class WikiService {
     if (o.workstream) add('ws.uid=?', o.workstream);
     if (o.entity)
       add(
-        'EXISTS (SELECT 1 FROM question_entities i JOIN entities e ON e.id=i.entity_id WHERE i.question_id=q.id AND e.uid=?)',
+        'EXISTS (SELECT 1 FROM question_entities i JOIN entities e ON e.id=i.entity_id WHERE i.question_id=q.id AND (e.uid=? OR (? AND e.deleted=0 AND e.person_id=(SELECT id FROM entities WHERE uid=?))))',
+        o.entity,
+        Number(o.includeLives === true),
         o.entity,
       );
     if (o.carryOut === 'to_carry_out') add(TO_CARRY_OUT);
@@ -2235,7 +2318,7 @@ export class WikiService {
           .map((i) => this.store.uidOf(i.item_kind, i.item_id));
         const carryOut = q.state === 'answered' ? answers.outcomeOfId(q.id) : undefined;
         const history = carryOut ? answers.history(q.id, q.answered_at!) : [];
-        const named = q.state === 'answered' ? records.all(q.id, q.id) : [];
+        const named = q.state === 'answered' || o.includeLives ? records.all(q.id, q.id) : [];
         return {
           question: q.uid,
           kind: q.kind,
@@ -2502,13 +2585,13 @@ export class WikiService {
     return openWorkstream(this, wiki, title, author);
   }
   changeWorkstream(wiki: string, uid: string, action: WorkstreamAction, author: string) {
-    changeWorkstream(this, wiki, uid, action, author);
+    return changeWorkstream(this, wiki, uid, action, author);
   }
   workstreams(wiki: string, options?: Parameters<typeof listWorkstreams>[2]) {
     return listWorkstreams(this, wiki, options);
   }
-  workstreamView(wiki: string, uid: string) {
-    return workstreamView(this, wiki, uid);
+  workstreamView(wiki: string, uid: string, page?: Parameters<typeof workstreamView>[3]) {
+    return workstreamView(this, wiki, uid, page);
   }
 
   /** W4g.2 (ADR 0138, 2g): what converting a text field to entities would map each value to (nothing changes). */
@@ -2683,7 +2766,7 @@ export class WikiService {
         // W3b.2: what a split leaves to link, while the new entity is there.
         toLink = this.splitFollowUp(rev.wiki_id, one);
         const say = this.sayer(rev.wiki_id);
-        return [...describeChanges(one, say), ...this.pointEdits(rev.id)];
+        return [...describeChanges(one, say), ...this.pointEdits(rev.id), ...this.tagEdits(rev.id)];
       });
     } catch (e) {
       // W3b amendment: a conflict reads the same as at apply, with what the record says now.
@@ -2706,6 +2789,14 @@ export class WikiService {
     };
   }
 
+  tagEdits(rev: number) {
+    return this.db
+      .prepare<[number], { words: string }>(
+        `SELECT json_extract(do_stmt,'$.tagChange') words FROM side_effects WHERE revision_id=? AND json_extract(do_stmt,'$.tagChange') IS NOT NULL ORDER BY seq`,
+      )
+      .all(rev)
+      .map((r) => r.words);
+  }
   /** FB-081. Point wording is recorded as reversible side effects. Read both
    * ends of the recorded edit, even if another revision has since changed it. */
   pointEdits(rev: number): string[] {
@@ -2860,6 +2951,7 @@ export class WikiService {
     const changes = [
       ...describeChanges(one, say),
       ...this.pointEdits(rev.id),
+      ...this.tagEdits(rev.id),
       ...collectionChangeWords(this.store, rev.id, (uid) => {
         try {
           return this.store.follow(this.store.entity(uid)).display_name;

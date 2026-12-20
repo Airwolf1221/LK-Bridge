@@ -12,7 +12,7 @@
  * - FB-008: wiki_search lists the entities of a type, paged.
  * - FB-014: a mention may name an entity the draft creates by its `$ref`.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { calendarDateAnswer } from '../../src/mcp/tools/calendar-date.js';
 import { checkProse } from '../../src/wiki/checks/live.js';
 import type { BlockContent, Inline } from '../../src/wiki/content.js';
@@ -242,7 +242,7 @@ describe('FB-008: wiki_search lists a type', () => {
     expect(two.body).toMatchObject({ total: 2, entities: [{ name: 'Treaty' }], next: null });
   });
 
-  it('lists a character once if any life lacks a current culture', async () => {
+  it('P-05 lists a character once if any life lacks a current culture', async () => {
     const w = freshWiki();
     const refs = w.edit(WIKI, OWNER, [
       { op: 'create_entity', ref: '$p', type: 'character', name: 'Leyla', firstLife: '$first' },
@@ -261,6 +261,17 @@ describe('FB-008: wiki_search lists a type', () => {
     ]).refs;
     const result = await call(toolsOf(w), 'wiki_search', { type: 'character', missing: 'culture' });
     expect(result.body).toMatchObject({ total: 1, entities: [{ uid: refs.$p }] });
+    expect(result.body.entities[0].gaps).toBeUndefined();
+    const shown = await call(toolsOf(w), 'wiki_search', {
+      type: 'character',
+      missing: 'culture',
+      showGaps: true,
+    });
+    expect(shown.body.gapTest).toContain('no unretracted entry without an end date');
+    expect(shown.body.entities[0].gaps).toMatchObject([
+      { ordinal: 2, name: 'Leyla Reborn' },
+      { ordinal: 3, uid: refs.$last },
+    ]);
     expect(w.listOfType(WIKI, 'incarnation', { missing: 'culture' }).total).toBe(2);
   });
 
@@ -396,7 +407,7 @@ describe('the second export (FB-015 to FB-023)', () => {
     expect(closed.isError, closed.text).toBe(false);
     expect(closed.body).toMatchObject({ state: 'closed' });
     expect(closed.body.summary).toBe('Linked the navy; vehicles wait for a type.');
-    expect(closed.body.decisions).toEqual([]);
+    expect(closed.body.decisions).toBeUndefined();
     const refused = await call(tools, 'wiki_revision', { action: 'open', workstream: ws });
     expect(refused.isError).toBe(true);
     expect(refused.text).toMatch(/is closed: reopen it/);
@@ -437,4 +448,51 @@ describe('FB-039: an end known only to come before a date', () => {
     expect(refused.isError).toBe(true);
     expect(refused.text).toMatch(/needs the start/);
   });
+});
+
+it('E-03 / P-04 continues after a newly dated event and breaks ties by uid', () => {
+  const w = freshWiki();
+  w.edit(
+    WIKI,
+    OWNER,
+    ['aaa', 'aab', 'aac', 'aad'].map((name) => ({ op: 'create_entity', type: 'event', name })),
+  );
+  const opts = { missing: 'date', limit: 2 };
+  const first = w.listOfType(WIKI, 'event', opts);
+  w.edit(WIKI, OWNER, [
+    { op: 'set_fact', subject: first.next!, property: 'date', value: { date: day(5900, 'jan', 1) } },
+  ]);
+  for (const cursor of [{ after: first.next! }, { continuation: first.continuation! }]) {
+    expect(w.listOfType(WIKI, 'event', { ...opts, ...cursor })).toMatchObject({
+      total: 3,
+      entities: [{ name: 'aac' }, { name: 'aad' }],
+    });
+  }
+  expect(() => w.listOfType(WIKI, 'event', { after: 'gone' })).toThrow(/Restart/);
+  expect(() => w.listOfType(WIKI, 'event', { continuation: first.continuation! })).toThrow(/Restart/);
+  w.db.prepare("UPDATE entities SET display_name='AAA' WHERE type_key='event'").run();
+  const a = w.listOfType(WIKI, 'event', { limit: 2 });
+  const b = w.listOfType(WIKI, 'event', { limit: 2, after: a.next! });
+  expect(new Set([...a.entities, ...b.entities].map((e) => e.uid)).size).toBe(4);
+});
+it('E-15 projects stubs only for the page and filters before counting', () => {
+  const w = freshWiki();
+  w.edit(WIKI, OWNER, [
+    ...Array.from({ length: 65 }, (_, i) => ({
+      op: 'create_entity',
+      type: 'event',
+      name: 'Event ' + i,
+      ref: '$e' + i,
+    })),
+    { op: 'create_document', entity: '$e9', name: 'Story', ref: '$d' },
+    { op: 'insert_block', document: '$d', content: p(t('A battle.')) },
+  ]);
+  const stub = vi.spyOn(w, 'isStub');
+  expect(w.listOfType(WIKI, 'event').total).toBe(65);
+  expect(stub).toHaveBeenCalledTimes(50);
+  expect(w.listOfType(WIKI, 'event', { stubs: false, limit: 1 })).toMatchObject({
+    total: 1,
+    entities: [{ name: 'Event 9' }],
+  });
+  expect(stub).toHaveBeenCalledTimes(50);
 });

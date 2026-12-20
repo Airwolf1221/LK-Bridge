@@ -448,7 +448,7 @@ export function reviewDetail(svc: WikiService, slug: string, revision: string): 
     return d;
   };
   const facts: FactChange[] = [];
-  const other: string[] = svc.pointEdits(rev.id);
+  const other: string[] = [...svc.pointEdits(rev.id), ...svc.tagEdits(rev.id)];
   for (const q of svc.db
     .prepare<[number, string], { uid: string; text: string; reason: string }>(
       `SELECT q.uid, q.text, json_extract(s.do_stmt,'$.params[0]') AS reason
