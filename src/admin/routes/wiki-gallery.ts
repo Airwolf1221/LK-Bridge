@@ -42,6 +42,7 @@ import {
   makeMainPortrait,
   saveImageNote,
 } from '../../wiki/gallery-page.js';
+import { dress } from '../../wiki/dress.js';
 import type { Moment } from '../../wiki/gallery.js';
 import { ArtImportError, artChoicesSchema, UPLOAD_ID } from '../../wiki/images/art-import.js';
 import { FactConflictError } from '../../wiki/owner-facts.js';
@@ -122,6 +123,15 @@ export const registerWikiGallery: Register = (api, ctx) => {
   };
 
   // ------------------------------------------------------------------------------------------- reads
+
+  api.get('/wiki/gallery/dress', (req) => {
+    const q = (req.query ?? {}) as Q;
+    const t = target(q);
+    const ref = q.ref?.trim();
+    if (!ref) throw new AdminHttpError(400, 'INVALID', 'Choose a culture.');
+    // The wardrobe opens across history unless the reader explicitly picked a date.
+    return run(() => dress(t.svc, t.slug, ref, q.asOf?.trim() ? momentOf(t.svc, t.slug, q) : null));
+  });
 
   api.get('/wiki/gallery/entity', (req) => {
     const q = (req.query ?? {}) as Q;

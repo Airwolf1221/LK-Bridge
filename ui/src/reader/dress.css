@@ -1,0 +1,62 @@
+.dress {
+  overflow-wrap: anywhere;
+}
+.dress h4,
+.dress summary {
+  font-size: 1.1rem;
+  margin: 1.5rem 0 0.6rem;
+  border-top: 1px solid var(--line);
+  padding-top: 0.8rem;
+}
+.dress summary {
+  cursor: pointer;
+}
+.dress-label {
+  display: flex;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.6rem;
+}
+.dress-grid {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr));
+  margin-bottom: 1.25rem;
+}
+.dress-pair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.dress-grid figure {
+  margin: 0;
+  min-width: 0;
+}
+.dress-grid .dress-art {
+  display: block;
+  width: 100%;
+  padding: 0;
+  overflow: hidden;
+  margin: 0.45rem 0;
+}
+.dress-art img {
+  display: block;
+  width: 100%;
+  height: 16rem;
+  object-fit: contain;
+}
+.dress-pair img {
+  height: clamp(12rem, 42vw, 32rem);
+}
+.dress-grid figcaption button {
+  margin-top: 0.5rem;
+  max-width: 100%;
+  white-space: normal;
+}
+.dress-pair figure {
+  display: grid;
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+  row-gap: 0;
+}
+.dress section[tabindex] {
+  scroll-margin-top: calc(var(--reader-header-h, 0px) + 1rem);
+}

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — P-08, Dress and adornment
+
+- On a culture, compare approved outfit references across periods, see who wore each outfit and follow the evidence back to the wearer or image. Alternatives and mood pieces open separately.
+
 ## Unreleased — Editable tags and wiki tools
 
 - Add or remove tags on an entity page, with Review and Revert for each change. Agents can list tags and their counts, find tagged entities and edit tags directly or in drafts. See [ADR 0158](adr/0158-editable-tags.md).
