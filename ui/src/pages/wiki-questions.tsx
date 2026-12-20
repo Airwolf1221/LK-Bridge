@@ -41,6 +41,9 @@ export interface QuestionView {
   carryOut?: {
     state: 'to_carry_out' | 'carried_out' | 'nothing_to_change';
     revisions?: string[];
+    decisionVersion?: string;
+    warning?: string;
+    reverted?: { revision: string; reverts: { revision: string; questions: string[] }[] }[];
     reason?: string;
     by?: string;
     at?: number;
@@ -116,7 +119,7 @@ export function WikiQuestionsPage() {
   );
   const answered = useLiveApi<QuestionsPayload>(
     `/wiki/questions?state=answered&limit=${PAGE}&offset=${offset}&${params}`,
-    (s, d, c) => questionsChanged(s, d, c) || !!s.workstreams,
+    (s, d, c) => questionsChanged(s, d, c) || c.change === 'reverted' || !!s.workstreams,
   );
   const facets = answered.data?.facets;
   const api = useProjectApi();
@@ -160,7 +163,10 @@ export function WikiQuestionsPage() {
   const setBack = async (q: QuestionView, reason: string) => {
     setStatus({ doing: `Setting ${q.question} back to carry out…` });
     const r = await run(() =>
-      api.post<{ message: string }>(`/wiki/questions/${q.question}/to-carry-out`, { reason }),
+      api.post<{ message: string }>(`/wiki/questions/${q.question}/to-carry-out`, {
+        reason,
+        decisionVersion: q.carryOut?.decisionVersion,
+      }),
     );
     setStatus(r ? { done: r.message } : { done: 'It was not set back: see the message.', failed: true });
     answered.reload();
@@ -386,11 +392,34 @@ function Outcome({ value }: { value: NonNullable<QuestionView['carryOut']> }) {
   return (
     <div className="carry-out" data-testid="carry-out" data-state={value.state}>
       <Badge tone={value.state === 'to_carry_out' ? 'warn' : 'ok'}>{CARRY_WORDS[value.state]}</Badge>
-      {value.revisions?.map((r) => (
-        <div key={r}>
-          <Link to={'/review?revision=' + r}>{r}</Link>
-        </div>
-      ))}
+      {value.warning && (
+        <details>
+          <summary className="evidence-warning">{value.warning}</summary>
+          <p>Check the current wording before setting this answer back.</p>
+          {value.reverted?.map((e) => (
+            <div key={e.revision}>
+              Change <Link to={'/review?revision=' + e.revision}>{e.revision}</Link>
+              {e.reverts.map((r) => (
+                <div key={r.revision}>
+                  Revert <Link to={'/review?revision=' + r.revision}>{r.revision}</Link>
+                  {r.questions.map((q) => (
+                    <div key={q}>
+                      Overlap <Link to={'/wiki-questions?question=' + q}>{q}</Link>
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+          ))}
+        </details>
+      )}
+      {value.revisions
+        ?.filter((r) => !value.reverted?.some((e) => e.revision === r))
+        .map((r) => (
+          <div key={r}>
+            <Link to={'/review?revision=' + r}>{r}</Link>
+          </div>
+        ))}
       {value.reason && <div>“{value.reason}”</div>}
       {value.by && (
         <div className="muted">
@@ -398,6 +427,40 @@ function Outcome({ value }: { value: NonNullable<QuestionView['carryOut']> }) {
         </div>
       )}
     </div>
+  );
+}
+
+// A new decision clears only its reset form. Keep the reader’s question expanded.
+function ResetDecision({
+  question,
+  busy,
+  reset,
+}: {
+  question: string;
+  busy: boolean;
+  reset: (reason: string) => Promise<boolean>;
+}) {
+  const [reason, setReason] = useState('');
+  return (
+    <details>
+      <summary>Set back</summary>
+      <label>
+        Reason
+        <textarea maxLength={1000} value={reason} onChange={(e) => setReason(e.target.value)} />
+      </label>
+      <Button
+        busy={busy}
+        disabled={!reason.trim()}
+        aria-label={`Set ${question} back to carry out`}
+        onClick={() =>
+          void reset(reason.trim()).then((saved) => {
+            if (saved) setReason('');
+          })
+        }
+      >
+        To carry out
+      </Button>
+    </details>
   );
 }
 
@@ -410,7 +473,6 @@ function AnswerRow({
   busy: boolean;
   reset: (reason: string) => Promise<boolean>;
 }) {
-  const [reason, setReason] = useState('');
   return (
     <tr data-question={q.question} data-live-row={q.question}>
       <td>
@@ -454,25 +516,12 @@ function AnswerRow({
           <>
             <Outcome value={q.carryOut} />
             {q.carryOut.state !== 'to_carry_out' && (
-              <details>
-                <summary>Set back</summary>
-                <label>
-                  Reason
-                  <textarea maxLength={1000} value={reason} onChange={(e) => setReason(e.target.value)} />
-                </label>
-                <Button
-                  busy={busy}
-                  disabled={!reason.trim()}
-                  aria-label={`Set ${q.question} back to carry out`}
-                  onClick={() =>
-                    void reset(reason.trim()).then((saved) => {
-                      if (saved) setReason('');
-                    })
-                  }
-                >
-                  To carry out
-                </Button>
-              </details>
+              <ResetDecision
+                key={q.carryOut.decisionVersion}
+                question={q.question}
+                busy={busy}
+                reset={reset}
+              />
             )}
             {q.history?.length ? (
               <details>

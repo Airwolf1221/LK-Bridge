@@ -411,8 +411,8 @@ export function revertMaps(store: WikiStore, rev: number, target: number): strin
       const later = db
         .prepare<[string, number, number], { uid: string }>(
           `SELECT DISTINCT r.uid FROM map_changes c JOIN revisions r ON r.id = c.revision_id
-            WHERE c.kind = ? AND c.item_id = ? AND c.revision_id > ? AND r.state IN ('applied', 'verified')
-            ORDER BY r.id DESC LIMIT 5`,
+            WHERE c.kind = ? AND c.item_id = ? AND r.application_seq > (SELECT application_seq FROM revisions WHERE id=?) AND r.state IN ('applied', 'verified')
+            ORDER BY r.application_seq DESC LIMIT 5`,
         )
         .all(it.kind, it.id, target)
         .map((r) => r.uid);

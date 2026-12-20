@@ -23,7 +23,14 @@ it('keeps an imported wiki as it was, and the map type arrives by its once-only 
   frozenImages('before-0030', join(dir, 'images'));
 
   const svc = new WikiService(db);
-  const snapshot = (t: string) => db.prepare(`SELECT * FROM ${t} ORDER BY 1`).all();
+  // Compare all the original columns. Migration 0041 adds application order.
+  const columns = db
+    .prepare<[], { name: string }>('PRAGMA table_info(revisions)')
+    .all()
+    .map((c) => c.name)
+    .join(',');
+  const snapshot = (t: string) =>
+    db.prepare(`SELECT ${t === 'revisions' ? columns : '*'} FROM ${t} ORDER BY 1`).all();
   const kept = ['entities', 'facts', 'documents', 'blocks', 'images', 'image_lk', 'revisions'].map((t) => [
     t,
     // 0038 leaves every imported name unclassified.

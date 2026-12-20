@@ -10,7 +10,17 @@ Wiki migration 0040 links questions to entities directly and through facts, poin
 
 Use the existing replayable question events and list position handling. Keep filters and offsets in the history entry. Live reads keep the current page and keyed rows. Only an explicit filter or sort change returns the answered list to its first page. Keep draft answers and reset reasons out of browser history.
 
-## Amendment of 20 December 2026 — Related questions (P-06)
+## Amendment 1 (20 December 2026) — Inspecting reverted evidence
+
+Owner approval, 20 December 2026 (P-11)
+
+> P-11: shows "1 of 2 cited revisions later reverted" on an answer, in the Questions table and in agents' history. It reuses E-19's shared check.
+
+The Questions table and `wiki_open_questions` show the same warning on the current answer. Expand it to follow the original change, each revert and its overlap questions. A warning leaves the decision in place. The owner can set it back with a reason. A stale reset cannot remove a newer decision. Preserve the previous evidence and warning in the reset log.
+
+Migration 0041 ties outcomes and resets to the answering revision as well as the answer time. An answer given again within one millisecond starts afresh. For earlier answers, use an unambiguous matching journal entry where available. Otherwise retain the existing time association, scoped to that question. A new answer always has its own revision identity.
+
+## Amendment 2 (20 December 2026) — Related questions (P-06)
 
 Owner approval, 20 December 2026
 

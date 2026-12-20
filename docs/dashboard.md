@@ -1304,7 +1304,7 @@ LegendKeeper.
   revertible, and reverting it opens the question again). A question about an unresolved point shows the point, and
   **My answer settles the point** (ticked unless you untick it) settles it with your answer in the same revision. Answers are
   refused while the wiki is a shadow of LegendKeeper.
-- **Answered**: the answers, with the rulings they became. Agents read them with `wiki_open_questions`.
+- **Answered**: the answers, with the rulings they became. Agents read them with `wiki_open_questions`. Expand a warning about reverted evidence to inspect the change, the revert and any overlap. Use **Set back** with a reason if the answer needs work again.
 
 ## Feedback (W4d.4)
 

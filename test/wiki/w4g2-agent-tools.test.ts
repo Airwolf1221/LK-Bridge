@@ -245,10 +245,15 @@ it('groups each question, entity and linked report once, with quiet and recent s
 
 it('E-16 replies briefly and pages 300 revisions even at equal times', async () => {
   const uid = svc.workstream(WIKI, 'Archive');
-  for (let i = 0; i < 300; i++)
+  // An older draft applied tenth from last must be the first page's cursor.
+  const draft = svc.openRevision(WIKI, { ...AGENT, summary: 'Late', workstream: uid });
+  svc.addOperations(draft, [{ op: 'create_entity', type: 'place', name: 'Late' }]);
+  for (let i = 0; i < 299; i++) {
+    if (i === 290) svc.apply(draft);
     svc.edit(WIKI, { ...AGENT, summary: 'x'.repeat(100), workstream: uid }, [
       { op: 'create_entity', type: 'place', name: 'Place ' + i },
     ]);
+  }
   const tool = async (action: string, extra = {}) =>
     (await call('wiki_workstream', { action, workstream: uid, ...extra })).body;
   for (const result of [
@@ -268,6 +273,7 @@ it('E-16 replies briefly and pages 300 revisions even at equal times', async () 
   const first = await tool('show');
   expect(first.revisionTotal).toBe(300);
   expect(first.revisions).toHaveLength(10);
+  expect(first.revisions[9].uid).toBe(draft);
   const next = await tool('show', first.next as { revisionAfter: string });
   expect([...first.revisions, ...next.revisions]).toEqual(
     svc.workstreamView(WIKI, uid).revisions.slice(0, 20),

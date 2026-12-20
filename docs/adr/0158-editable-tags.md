@@ -1,4 +1,4 @@
-# ADR 0157 — Editable entity tags (FB-103)
+# ADR 0158 — Editable entity tags (FB-103)
 
 Accepted by the owner on 20 December 2026.
 

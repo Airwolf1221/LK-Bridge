@@ -223,7 +223,13 @@ createServer((req, res) => {
         const revision = live.edit('test', { author, summary: 'Record the sheltered anchorage' }, [
           { op: 'create_entity', type: 'place', name: 'Sheltered Anchorage', distinct: true },
         ]).revision;
-        live.markAnswer('test', mark, { outcome: 'carried_out', author, revisions: [revision] });
+        live.markAnswer('test', mark, {
+          answerVersion: live.questions('test', { uid: mark, state: 'answered' }).questions[0]!
+            .answerVersion!,
+          outcome: 'carried_out',
+          author,
+          revisions: [revision],
+        });
         res.end(JSON.stringify({ revision }));
       } else {
         const workstream = live.workstream('test', 'Coastal survey', author);
@@ -271,6 +277,8 @@ createServer((req, res) => {
           live.answerQuestion('test', question, { answer });
           if (i % 5 === 2)
             live.markAnswer('test', question, {
+              answerVersion: live.questions('test', { uid: question, state: 'answered' }).questions[0]!
+                .answerVersion!,
               author,
               outcome: 'nothing_to_change',
               reason: 'Already in the harbour notes.',

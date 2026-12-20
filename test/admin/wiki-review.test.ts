@@ -274,9 +274,17 @@ describe('the Wiki review routes', () => {
         .prepare('UPDATE questions SET created_at=?, answered_at=? WHERE uid=?')
         .run(100 + i, 1000 + (i === 0 ? 1 : 0), id);
     }
-    w.markAnswer(name, ids[1]!, { outcome: 'nothing_to_change', reason: 'Already recorded.' });
+    w.markAnswer(name, ids[1]!, {
+      answerVersion: w.questions(name, { uid: ids[1]!, state: 'answered' }).questions[0]!.answerVersion!,
+      outcome: 'nothing_to_change',
+      reason: 'Already recorded.',
+    });
     const revision = w.edit(name, { author }, [{ op: 'open_question', text: 'A follow-up?' }]).revision;
-    w.markAnswer(name, ids[2]!, { outcome: 'carried_out', revisions: [revision] });
+    const marked = w.markAnswer(name, ids[2]!, {
+      answerVersion: w.questions(name, { uid: ids[2]!, state: 'answered' }).questions[0]!.answerVersion!,
+      outcome: 'carried_out',
+      revisions: [revision],
+    });
     const match = async (query: string, expected: string[]) => {
       const r = await list(stream + '&' + query);
       expect(r.total).toBe(expected.length);
@@ -303,6 +311,7 @@ describe('the Wiki review routes', () => {
     ]);
     const back = await stack.post('/api/admin/wiki/questions/' + ids[2] + '/to-carry-out', {
       reason: 'Check the tide.',
+      decisionVersion: marked.carryOut!.decisionVersion,
     });
     expect(back.json.question.history).toMatchObject([
       { reason: 'Check the tide.', previous: { revisions: [revision] } },
@@ -319,7 +328,8 @@ describe('the Wiki review routes', () => {
     const queue = await stack.get('/api/admin/wiki/questions?state=to_carry_out');
     expect(queue.status, queue.text).toBe(200);
     expect(queue.json.questions.map((x: { question: string }) => x.question)).toContain(q);
-    w.markAnswer(name, q, {
+    const marked = w.markAnswer(name, q, {
+      answerVersion: w.questions(name, { uid: q, state: 'answered' }).questions[0]!.answerVersion!,
       outcome: 'nothing_to_change',
       reason: 'His page says the elder.',
       author: 'mcp:a',
@@ -336,6 +346,7 @@ describe('the Wiki review routes', () => {
     );
     const r = await stack.post(`/api/admin/wiki/questions/${q}/to-carry-out`, {
       reason: 'Check his birth date.',
+      decisionVersion: marked.carryOut!.decisionVersion,
     });
     expect(r.json.question.history).toMatchObject([
       { reason: 'Check his birth date.', previous: { reason: 'His page says the elder.' } },

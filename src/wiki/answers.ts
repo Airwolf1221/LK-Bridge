@@ -12,6 +12,7 @@
  * “to carry out” on the Questions page. Only an answer the owner gave counts: a revert's overlap is carried out by its
  * own choice, and a date the calendar can place again is answered by the bridge itself.
  */
+import { REVERTED_BY_SQL } from './reverted.js';
 import { NOT_WITHDRAWN } from './question-state.js';
 import type { WikiStore } from './store.js';
 import { WikiError } from './store.js';
@@ -24,6 +25,9 @@ export type AnswerState = 'to_carry_out' | 'carried_out' | 'nothing_to_change';
 /** What is recorded about an answer, as the tools and the Questions page show it. */
 export interface AnswerOutcome {
   readonly state: AnswerState;
+  readonly decisionVersion?: string;
+  readonly warning?: string;
+  readonly reverted?: readonly { revision: string; reverts: { revision: string; questions: string[] }[] }[];
   /** carried_out: the revisions that did it. */
   readonly revisions?: readonly string[];
   /** nothing_to_change: why (canon already said so). */
@@ -44,7 +48,7 @@ export const CARRIES_OUT = `q.state = 'answered' AND ${NOT_WITHDRAWN} AND q.beca
 
 /** SQL: such a question with nothing recorded about its present answer (alias `q`). */
 export const TO_CARRY_OUT = `${CARRIES_OUT} AND NOT EXISTS (SELECT 1 FROM answer_outcomes o
-  WHERE o.question_id = q.id AND o.answered_at = q.answered_at)`;
+  WHERE o.question_id = q.id AND o.answered_at = q.answered_at AND o.answered_rev IS q.answered_rev)`;
 
 interface QuestionRow {
   id: number;
@@ -55,6 +59,23 @@ interface QuestionRow {
   answer: string | null;
   answered_at: number | null;
   became_point: number | null;
+  answered_rev: number | null;
+  version: string;
+  answer_seq: number | null;
+}
+
+const QUESTION = `SELECT q.*,COALESCE(r.uid,'legacy:'||q.id||':'||q.answered_at) AS version,
+   r.application_seq AS answer_seq FROM questions q LEFT JOIN revisions r ON r.id=q.answered_rev`;
+
+// Legacy answers may have no attributable revision. Only then use the
+// timestamp, still excluding an operation answering this very question.
+function subsequent(
+  q: { answered_at: number | null; answer_seq: number | null },
+  seq: number,
+  at: number,
+  own: boolean,
+) {
+  return !own && (q.answer_seq === null ? at > q.answered_at! : seq > q.answer_seq);
 }
 
 export class Answers {
@@ -66,9 +87,7 @@ export class Answers {
 
   private question(wikiId: number, uid: string): QuestionRow {
     const q = this.db
-      .prepare<[string, number], QuestionRow>(
-        'SELECT id, uid, wiki_id, kind, state, answer, answered_at, became_point FROM questions WHERE uid = ? AND wiki_id = ?',
-      )
+      .prepare<[string, number], QuestionRow>(`${QUESTION} WHERE q.uid=? AND q.wiki_id=?`)
       .get(uid, wikiId);
     if (!q || q.became_point !== null) throw new WikiError('NOT_FOUND', `No question ${uid} in this wiki.`);
     return q;
@@ -89,28 +108,50 @@ export class Answers {
     if (!this.carries(q)) return undefined;
     const o = this.db
       .prepare<
-        [number, number],
+        [number, number, number | null],
         {
           outcome: 'carried_out' | 'nothing_to_change';
           reason: string | null;
           author: string;
           decided_at: number;
+          decision_version: string;
         }
       >(
-        'SELECT outcome, reason, author, decided_at FROM answer_outcomes WHERE question_id = ? AND answered_at = ?',
+        `SELECT outcome, reason, author, decided_at, decision_version FROM answer_outcomes
+          WHERE question_id=? AND answered_at=? AND answered_rev IS ?`,
       )
-      .get(q.id, q.answered_at!);
+      .get(q.id, q.answered_at!, q.answered_rev);
     if (!o) return { state: 'to_carry_out' };
-    const revisions = this.db
-      .prepare<[number], { uid: string }>(
-        `SELECT r.uid FROM answer_outcome_revisions a JOIN revisions r ON r.id = a.revision_id
-          WHERE a.question_id = ? ORDER BY r.id`,
+    const evidence = this.db
+      .prepare<[number], { id: number; uid: string }>(
+        `SELECT r.id,r.uid FROM answer_outcome_revisions a JOIN revisions r ON r.id=a.revision_id
+          WHERE a.question_id=? ORDER BY r.application_seq`,
       )
-      .all(q.id)
-      .map((r) => r.uid);
+      .all(q.id);
+    const undone = this.db.prepare<[number, number], { id: number; uid: string }>(REVERTED_BY_SQL);
+    const overlaps = this.db.prepare<
+      [number, string],
+      { uid: string }
+    >(`SELECT uid FROM questions WHERE created_rev=?
+      AND kind='revert_overlap' AND json_extract(details,'$.reverting')=? ORDER BY id`);
+    const reverted = evidence.flatMap((e) => {
+      const reverts = undone
+        .all(e.id, e.id)
+        .map((r) => ({ revision: r.uid, questions: overlaps.all(r.id, e.uid).map((x) => x.uid) }));
+      return reverts.length ? [{ revision: e.uid, reverts }] : [];
+    });
+    const warnings = [];
+    if (reverted.length)
+      warnings.push(
+        `${reverted.length} of ${evidence.length} cited revision${evidence.length === 1 ? '' : 's'} later reverted`,
+      );
+    if (evidence.some((e) => e.id === q.answered_rev))
+      warnings.push('The answer itself was cited as evidence');
     return {
       state: o.outcome,
-      ...(o.outcome === 'carried_out' ? { revisions } : {}),
+      decisionVersion: o.decision_version,
+      ...(o.outcome === 'carried_out' ? { revisions: evidence.map((e) => e.uid) } : {}),
+      ...(warnings.length ? { warning: warnings.join(' · '), reverted } : {}),
       ...(o.reason ? { reason: o.reason } : {}),
       by: o.author,
       at: o.decided_at,
@@ -119,11 +160,7 @@ export class Answers {
 
   /** The outcome of a question by its row id (the views). */
   outcomeOfId(id: number): AnswerOutcome | undefined {
-    const q = this.db
-      .prepare<[number], QuestionRow>(
-        'SELECT id, uid, wiki_id, kind, state, answer, answered_at, became_point FROM questions WHERE id = ?',
-      )
-      .get(id);
+    const q = this.db.prepare<[number], QuestionRow>(`${QUESTION} WHERE q.id=?`).get(id);
     return q ? this.outcome(q) : undefined;
   }
 
@@ -136,42 +173,64 @@ export class Answers {
     wikiId: number,
     uid: string,
     o: {
+      answerVersion: string;
       outcome: 'carried_out' | 'nothing_to_change';
       revisions: readonly string[];
       reason?: string;
       author: string;
     },
   ): AnswerOutcome {
-    const q = this.question(wikiId, uid);
-    if (q.state !== 'answered')
-      throw new WikiError('INVALID', `Question ${uid} is not answered yet: there is nothing to carry out.`);
-    if (!this.carries(q))
-      throw new WikiError(
-        'INVALID',
-        `Question ${uid} needs no carrying out: ${q.kind === 'revert_overlap' ? 'a revert’s overlap is settled by its own choice' : 'the bridge answered it itself'}.`,
-      );
-    const now = this.outcome(q)!;
-    if (now.state !== 'to_carry_out')
-      throw new WikiError(
-        'INVALID',
-        `The answer to ${uid} is already recorded as ${now.state === 'carried_out' ? 'carried out' : 'nothing to change'}; only the owner sets it back to carry out.`,
-      );
-    const reason = o.reason?.trim() ?? '';
-    let ids: number[] = [];
-    if (o.outcome === 'carried_out') {
-      if (!o.revisions.length)
-        throw new WikiError(
-          'INVALID',
-          'carried_out takes the applied revisions (r_…) that carried the answer out; with none to make, say nothing_to_change and why.',
-        );
-      ids = o.revisions.map((r) => this.revision(wikiId, r, q));
-    } else if (!reason)
-      throw new WikiError(
-        'INVALID',
-        'nothing_to_change takes a reason: why the wiki already says what the answer says.',
-      );
-    this.db.transaction(() => this.record(q, o.outcome, ids, reason || null, o.author))();
-    return this.outcome(q)!;
+    return this.db
+      .transaction(() => {
+        const q = this.question(wikiId, uid);
+        if (q.state !== 'answered')
+          throw new WikiError(
+            'INVALID',
+            `Question ${uid} is not answered yet: there is nothing to carry out.`,
+          );
+        if (!this.carries(q))
+          throw new WikiError(
+            'INVALID',
+            `Question ${uid} needs no carrying out: ${q.kind === 'revert_overlap' ? 'a revert’s overlap is settled by its own choice' : 'the bridge answered it itself'}.`,
+          );
+        if (!o.answerVersion)
+          throw new WikiError('INVALID', 'Supply answerVersion from the latest question list.');
+        if (q.version !== o.answerVersion)
+          throw new WikiError(
+            'CONFLICT',
+            `The answer to ${uid} changed. Read the current answer before marking it.`,
+            {
+              question: q.uid,
+              answer: q.answer,
+              answeredAt: q.answered_at,
+              answerVersion: q.version,
+              carryOut: this.outcome(q),
+            },
+          );
+        const now = this.outcome(q)!;
+        if (now.state !== 'to_carry_out')
+          throw new WikiError(
+            'INVALID',
+            `The answer to ${uid} is already recorded as ${now.state === 'carried_out' ? 'carried out' : 'nothing to change'}; only the owner sets it back to carry out.`,
+          );
+        const reason = o.reason?.trim() ?? '';
+        let ids: number[] = [];
+        if (o.outcome === 'carried_out') {
+          if (!o.revisions.length)
+            throw new WikiError(
+              'INVALID',
+              'carried_out takes the applied revisions (r_…) that carried the answer out; with none to make, say nothing_to_change and why.',
+            );
+          ids = o.revisions.map((r) => this.revision(wikiId, r, q));
+        } else if (!reason)
+          throw new WikiError(
+            'INVALID',
+            'nothing_to_change takes a reason: why the wiki already says what the answer says.',
+          );
+        this.record(q, o.outcome, ids, reason || null, o.author);
+        return this.outcome(q)!;
+      })
+      .immediate();
   }
 
   /** Records an outcome (the pass, and mark): the revisions replace any recorded for an earlier answer. */
@@ -185,10 +244,10 @@ export class Answers {
     this.db.prepare('DELETE FROM answer_outcome_revisions WHERE question_id = ?').run(q.id);
     this.db
       .prepare(
-        `INSERT OR REPLACE INTO answer_outcomes (question_id, wiki_id, answered_at, outcome, reason, author, decided_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT OR REPLACE INTO answer_outcomes (question_id, wiki_id, answered_at, outcome, reason, author, decided_at,answered_rev,decision_version)
+         VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT answered_rev FROM questions WHERE id=?),lower(hex(randomblob(16))))`,
       )
-      .run(q.id, q.wiki_id, q.answered_at, outcome, reason, author, this.store.now());
+      .run(q.id, q.wiki_id, q.answered_at, outcome, reason, author, this.store.now(), q.id);
     const put = this.db.prepare(
       'INSERT OR IGNORE INTO answer_outcome_revisions (question_id, revision_id) VALUES (?, ?)',
     );
@@ -197,9 +256,17 @@ export class Answers {
 
   private revision(wikiId: number, uid: string, q: QuestionRow): number {
     const r = this.db
-      .prepare<[string], { id: number; wiki_id: number; state: string; applied_at: number | null }>(
-        'SELECT id, wiki_id, state, applied_at FROM revisions WHERE uid = ?',
-      )
+      .prepare<
+        [string],
+        {
+          id: number;
+          wiki_id: number;
+          state: string;
+          applied_at: number;
+          application_seq: number;
+          ops: string;
+        }
+      >('SELECT id, wiki_id, state, applied_at,application_seq,ops FROM revisions WHERE uid = ?')
       .get(uid);
     if (!r || r.wiki_id !== wikiId) throw new WikiError('NOT_FOUND', `No revision ${uid} in this wiki.`);
     if (r.state !== 'applied' && r.state !== 'verified')
@@ -207,18 +274,15 @@ export class Answers {
         'INVALID',
         `Revision ${uid} is ${r.state === 'draft' ? 'a draft' : r.state}: name an applied revision.`,
       );
-    if (
-      this.db
-        .prepare<[number], { n: number }>(
-          "SELECT 1 AS n FROM revisions WHERE reverts = ? AND state IN ('applied', 'verified')",
-        )
-        .get(r.id)
-    )
+    if (this.db.prepare(REVERTED_BY_SQL).get(r.id, r.id))
       throw new WikiError('INVALID', `Revision ${uid} has been reverted: it carries nothing out.`);
-    if (r.applied_at !== null && r.applied_at < q.answered_at!)
+    const own =
+      r.id === q.answered_rev ||
+      (r.ops.includes('"answer_question"') && r.ops.includes(JSON.stringify(q.uid)));
+    if (!subsequent(q, r.application_seq, r.applied_at, own))
       throw new WikiError(
         'INVALID',
-        `Revision ${uid} was applied before ${q.uid} was answered: name the revisions that carried the answer out.`,
+        `Revision ${uid} ${own ? 'is the answer itself' : 'was applied before the answer could be established'}. Cite the subsequent edit or give a reason for nothing_to_change if canon already agrees.`,
       );
     return r.id;
   }
@@ -226,32 +290,39 @@ export class Answers {
   history(id: number, answeredAt: number): AnswerReset[] {
     return this.db
       .prepare<[number, number], { at: number; reason: string; previous: string }>(
-        'SELECT reset_at AS at, reason, previous FROM answer_resets WHERE question_id=? AND answered_at=? ORDER BY id DESC',
+        'SELECT reset_at AS at, reason, previous FROM answer_resets WHERE question_id=? AND answered_at=? AND answered_rev IS (SELECT answered_rev FROM questions WHERE id=answer_resets.question_id) ORDER BY id DESC',
       )
       .all(id, answeredAt)
       .map((row) => ({ ...row, previous: JSON.parse(row.previous) as AnswerOutcome }));
   }
 
-  setBack(wikiId: number, uid: string, reason: string): AnswerOutcome {
+  setBack(wikiId: number, uid: string, reason: string, decisionVersion: string): AnswerOutcome {
     if (!reason.trim() || reason.length > 1000)
       throw new WikiError('INVALID', 'Give a reason of up to 1,000 characters.');
-    return this.db.transaction(() => {
-      const q = this.question(wikiId, uid);
-      const now = this.outcome(q);
-      if (!now || now.state === 'to_carry_out')
-        throw new WikiError(
-          'INVALID',
-          `The answer to ${uid} is not recorded as carried out: there is nothing to set back.`,
-        );
-      this.db
-        .prepare(
-          'INSERT INTO answer_resets(question_id,answered_at,reset_at,reason,previous) VALUES (?,?,?,?,?)',
-        )
-        .run(q.id, q.answered_at, this.store.now(), reason.trim(), JSON.stringify(now));
-      this.db.prepare('DELETE FROM answer_outcome_revisions WHERE question_id = ?').run(q.id);
-      this.db.prepare('DELETE FROM answer_outcomes WHERE question_id = ?').run(q.id);
-      return this.outcome(q)!;
-    })();
+    return this.db
+      .transaction(() => {
+        const q = this.question(wikiId, uid);
+        const now = this.outcome(q);
+        if (!now || now.state === 'to_carry_out')
+          throw new WikiError(
+            'INVALID',
+            `The answer to ${uid} is not recorded as carried out: there is nothing to set back.`,
+          );
+        if (!decisionVersion || now.decisionVersion !== decisionVersion)
+          throw new WikiError(
+            'CONFLICT',
+            'The decision has changed. Check the current answer and evidence before setting it back.',
+          );
+        this.db
+          .prepare(
+            'INSERT INTO answer_resets(question_id,answered_at,reset_at,reason,previous,answered_rev) VALUES (?,?,?,?,?,?)',
+          )
+          .run(q.id, q.answered_at, this.store.now(), reason.trim(), JSON.stringify(now), q.answered_rev);
+        this.db.prepare('DELETE FROM answer_outcome_revisions WHERE question_id = ?').run(q.id);
+        this.db.prepare('DELETE FROM answer_outcomes WHERE question_id = ?').run(q.id);
+        return this.outcome(q)!;
+      })
+      .immediate();
   }
 
   /**
@@ -263,53 +334,50 @@ export class Answers {
    * W5b.3 fix (ADR 0144, amendment 1): in one pass, not a query per answer (the first version asked, for each answer,
    * every later revision whether it was reverted and which points it made, with no index behind either: about
    * answers × revisions × (revisions + points), which held the first start on Arkona for over six minutes). The
-   * answers are read once, by uid; the reverted revisions once; the revisions applied since the earliest answer are
-   * walked once, each scanned for the uids it names (its summary, its facts' changes, the points it created or
-   * settled); only a pair (question, revision) found so is checked against the question's items. The result is the
-   * first version's, exactly (test/wiki/w5b3-answers-cited.test.ts compares them on generated worlds).
+   * answers are read once, by uid. Scan each candidate revision once for the uids it names. Only actual
+   * citations need the indexed revert check and a comparison with the question's items.
    */
   cited(wikiId: number): CitedAnswer[] {
     const qs = this.db
       .prepare<[number], CitedQuestion>(
-        `SELECT q.id, q.uid, q.wiki_id, q.answered_at, q.point_id FROM questions q WHERE q.wiki_id = ? AND ${TO_CARRY_OUT}
+        `SELECT q.id, q.uid, q.wiki_id, q.answered_at, q.point_id,r.application_seq AS answer_seq FROM questions q LEFT JOIN revisions r ON r.id=q.answered_rev WHERE q.wiki_id = ? AND ${TO_CARRY_OUT}
           ORDER BY q.answered_at, q.id`,
       )
       .all(wikiId);
     if (!qs.length) return [];
+    // A legacy answer without a sequence needs the time fallback in subsequent().
+    const since = Math.min(...qs.map((q) => q.answer_seq ?? 0));
     const byUid = new Map(qs.map((q) => [q.uid, q]));
     const scan = uidScanner([...byUid.keys()]);
-    const since = Math.min(...qs.map((q) => q.answered_at));
-    // The revisions to walk: applied in this wiki since the earliest answer, not reverted. Whether each is an
-    // answer's own revision is decided here, once (its ops read only when it names an answer too).
-    const reverted = new Set(
-      this.db
-        .prepare<[], { id: number }>(
-          "SELECT DISTINCT reverts AS id FROM revisions WHERE reverts IS NOT NULL AND state IN ('applied', 'verified')",
-        )
-        .all()
-        .map((r) => r.id),
-    );
-    const walked = new Map<number, { appliedAt: number; answers: boolean; names: Set<string> }>();
+    // Check the indexed union only for actual citations. A reverted
+    // revert is still a recorded revert of its targets (ADR 0144).
+    const reverted = this.db.prepare(REVERTED_BY_SQL);
+    const walked = new Map<
+      number,
+      { seq: number; appliedAt: number; answers: boolean; names: Set<string> }
+    >();
     const heads = scan.heads;
     const anyHead = (col: string) => `(${heads.map(() => `instr(${col}, ?) > 0`).join(' OR ')})`;
     for (const r of this.db
-      .prepare<unknown[], { id: number; applied_at: number; summary: string | null; answers: number }>(
-        `SELECT id, applied_at, CASE WHEN ${anyHead('summary')} THEN summary END AS summary,
+      .prepare<
+        unknown[],
+        { id: number; applied_at: number; application_seq: number; summary: string | null; answers: number }
+      >(
+        `SELECT id, applied_at,application_seq, CASE WHEN ${anyHead('summary')} THEN summary END AS summary,
                 instr(ops, '"answer_question"') > 0 AS answers
-           FROM revisions WHERE wiki_id = ? AND state IN ('applied', 'verified') AND applied_at >= ?
-          ORDER BY id`,
+           FROM revisions WHERE wiki_id = ? AND state IN ('applied', 'verified') AND application_seq > ?
+          ORDER BY application_seq`,
       )
       .all(...heads, wikiId, since)) {
-      if (reverted.has(r.id)) continue;
       const names = new Set<string>();
       if (r.summary !== null) scan.into(r.summary, names);
-      walked.set(r.id, { appliedAt: r.applied_at, answers: r.answers === 1, names });
+      walked.set(r.id, { seq: r.application_seq, appliedAt: r.applied_at, answers: r.answers === 1, names });
     }
     // The facts' changes those revisions wrote, and the points they created or settled, that name a uid at all.
     for (const c of this.db
       .prepare<unknown[], { r: number; after: string }>(
         `SELECT c.revision_id AS r, c.after FROM revisions r JOIN changes c ON c.revision_id = r.id
-          WHERE r.wiki_id = ? AND r.state IN ('applied', 'verified') AND r.applied_at >= ?
+          WHERE r.wiki_id = ? AND r.state IN ('applied', 'verified') AND r.application_seq > ?
             AND c.item_kind = 'fact' AND c.after IS NOT NULL AND ${anyHead('c.after')}`,
       )
       .all(wikiId, since, ...heads)) {
@@ -365,12 +433,12 @@ export class Answers {
     const reach = new Map<number, { scope: Set<number>; own: Set<string> }>();
     const found = new Map<number, number[]>();
     for (const [id, w] of walked) {
-      if (!w.names.size) continue;
+      if (!w.names.size || reverted.get(id, id)) continue;
       // An answer's own revision (it answers, and names the question quoted in its ops) cites none it answers.
       const own = w.answers ? scan.quoted(opsOf.get(id)!.ops) : null;
       for (const uid of w.names) {
         const q = byUid.get(uid)!;
-        if (w.appliedAt < q.answered_at || own?.has(uid)) continue;
+        if (!subsequent(q, w.seq, w.appliedAt, own?.has(uid) ?? false)) continue;
         let r = reach.get(q.id);
         if (!r) {
           r = {
@@ -395,12 +463,13 @@ export class Answers {
     // As the first version gave them: the questions oldest answer first, each one's revisions in order.
     return qs.flatMap((q) => {
       const revisions = found.get(q.id);
-      return revisions ? [{ question: q, revisions: revisions.sort((a, b) => a - b) }] : [];
+      return revisions ? [{ question: q, revisions }] : [];
     });
   }
 }
 
 interface CitedQuestion {
+  answer_seq: number | null;
   id: number;
   uid: string;
   wiki_id: number;

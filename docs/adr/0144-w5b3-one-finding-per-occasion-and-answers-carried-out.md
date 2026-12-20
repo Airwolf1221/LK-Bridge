@@ -253,3 +253,15 @@ Measured in this session (the CI runner's numbers are in the `perf` job's summar
 - Two lookups older than W5b scan `facts` by `document_id`, which has no index: one when a document is deleted (the
   live check) or moved, one when one is retired. Each is one scan when it happens, not a subquery per row, and is left
   as it is.
+
+## Amendment 2 (20 December 2026) — Answer and evidence identity
+
+Owner approval, 20 December 2026 (E-19)
+
+> the owner approved amending ADR 0144, so every target of a grouped revert counts. Flag existing questionable outcomes for the owner to inspect; never reopen them silently.
+
+This supersedes the exception for secondary targets in amendment 1. Review, manual marking, sweep finding resolution and the citation pass use the indexed union of the direct target and every grouped target. A revision that has ever been reverted is ineligible as new evidence, including after a revert of that revert. A partial revert or correction may have changed only some words. The agent can cite the subsequent revision that actually implements the answer.
+
+Migration 0041 records the answering revision. Agents must send the listed `answerVersion` with `mark`. The transaction checks the version, existing decision and evidence before writing. A conflict returns the current answer and version. Evidence must follow the answer in application order, even for two writes in one millisecond. The answering operation cannot carry itself out. Where the original answering revision cannot be established, require a strictly later time and exclude the answering operation.
+
+Existing decisions stay recorded. Compute warnings when reading the current answer, including for previously accepted secondary targets and answers cited as their own evidence. Count each affected citation once, even if several reverts targeted it. Do not rerun the completed citation pass. Only the owner can set a decision back, with a reason and the `decisionVersion` shown for that decision. See ADR 0156 for the history.

@@ -229,8 +229,8 @@ export function workstreamView(
   const source = 'FROM revisions WHERE workstream_id=? AND wiki_id=?';
   const anchor = page?.after
     ? svc.db
-        .prepare<[number, number, string], { at: number; id: number }>(
-          `SELECT COALESCE(applied_at,created_at) AS at,id ${source} AND uid=?`,
+        .prepare<[number, number, string], { at: number; seq: number; id: number }>(
+          `SELECT COALESCE(applied_at,created_at) AS at,COALESCE(application_seq,0) AS seq,id ${source} AND uid=?`,
         )
         .get(row.id, wikiId, page.after)
     : null;
@@ -238,9 +238,9 @@ export function workstreamView(
   const revisions = svc.db
     .prepare<number[], { uid: string; summary: string; state: string; author: string; at: number }>(
       `SELECT uid,summary,state,author,COALESCE(applied_at,created_at) AS at ${source}
- ${anchor ? 'AND (COALESCE(applied_at,created_at),id)<(?,?)' : ''} ORDER BY at DESC,id DESC LIMIT ?`,
+ ${anchor ? 'AND (COALESCE(applied_at,created_at),COALESCE(application_seq,0),id)<(?,?,?)' : ''} ORDER BY at DESC,application_seq DESC,id DESC LIMIT ?`,
     )
-    .all(row.id, wikiId, ...(anchor ? [anchor.at, anchor.id] : []), page ? page.limit + 1 : -1)
+    .all(row.id, wikiId, ...(anchor ? [anchor.at, anchor.seq, anchor.id] : []), page ? page.limit + 1 : -1)
     .map((r) => ({ ...r, connection: actor(r.author) }));
   const more = page && revisions.length > page.limit;
   if (more) revisions.pop();

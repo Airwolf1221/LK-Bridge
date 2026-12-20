@@ -4,6 +4,7 @@
  * per wiki file, and is recorded in `wiki_upgrades` (migration 0018) by name with what it did, in counts. Nothing here
  * needs a re-import: each carries the live data forward.
  */
+import { SideEffects } from './side-effects.js';
 import { checkNameParts } from './checks/name-parts.js';
 import { eventFolds } from './event-facts.js';
 import type { FactRow } from './store.js';
@@ -999,9 +1000,6 @@ export const QUESTIONS_WITHDRAWN: Upgrade = {
           ORDER BY q.id`,
       )
       .all();
-    const nextSeq = db.prepare<[number], { n: number | null }>(
-      'SELECT MAX(seq) AS n FROM side_effects WHERE revision_id = ?',
-    );
     const withdrawn: string[] = [];
     for (const q of asked) {
       const by = standingRevert(q.created_rev);
@@ -1012,13 +1010,7 @@ export const QUESTIONS_WITHDRAWN: Upgrade = {
         params: [q.id, by.id, when],
       };
       const undoStmt = { sql: 'DELETE FROM question_withdrawals WHERE question_id = ?', params: [q.id] };
-      db.prepare(doStmt.sql).run(...doStmt.params);
-      db.prepare('INSERT INTO side_effects (revision_id, seq, do_stmt, undo_stmt) VALUES (?, ?, ?, ?)').run(
-        by.id,
-        (nextSeq.get(by.id)?.n ?? 0) + 1,
-        JSON.stringify(doStmt),
-        JSON.stringify(undoStmt),
-      );
+      new SideEffects(svc.store, by.id).apply(doStmt, undoStmt);
       withdrawn.push(q.uid);
     }
     return {

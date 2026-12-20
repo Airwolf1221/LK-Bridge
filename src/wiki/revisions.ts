@@ -10,6 +10,8 @@
  * reverted change is listed.
  */
 import { tagIndex, tagKey } from './tags.js';
+export { REVERTED_BY_SQL } from './reverted.js';
+import { SideEffects, type Stmt } from './side-effects.js';
 import { NAME_KINDS, type NameKind } from './name-kind.js';
 import { OPEN_QUESTION, SET_WITHDRAWAL_REASON } from './question-state.js';
 import { checkNameParts } from './checks/name-parts.js';
@@ -900,28 +902,7 @@ const UNCHECKED_AUTHOR = 'importer';
  * suggested, never blocked: the names gate refuses only agents' revisions, and a name the owner leaves unlinked becomes
  * an `unlinked_name` finding for enrichment.
  */
-/**
- * The applied revisions that reverted a revision (its id twice), oldest first: a revert names its target in `reverts`, or,
- * reverting several at once, in `revert_targets`. W5b.3 fix (ADR 0144, amendment 1): asked as a union of the two
- * lookups, each served by its index (`revisions_reverts`, migration 0028; `revert_targets_target`); written with `OR`
- * it walked every revision of the wiki with a subquery each, once per revision Review lists (about 0.7 s a page of 50
- * at 50,000 revisions).
- */
-export const REVERTED_BY_SQL = `SELECT uid FROM revisions
-  WHERE id IN (SELECT id FROM revisions WHERE reverts = ? UNION SELECT revision_id FROM revert_targets WHERE target_id = ?)
-    AND state IN ('applied', 'verified') ORDER BY id`;
-
 export const OWNER_AUTHOR = 'owner';
-
-/** A recorded statement (W3a side effects): its SQL and parameters. */
-interface Stmt {
-  readonly tagChange?: string;
-  readonly finding?: { id: number; reopening: boolean };
-  /** Keep the words as withdrawn, even after Revert and a later edit. */
-  readonly withdrawnPoint?: { uid: string; text: string };
-  readonly sql: string;
-  readonly params: readonly (string | number | null)[];
-}
 
 /**
  * W3a: properties that hold one value at a time unless a type says otherwise (`single` on its field): when a merge
@@ -970,6 +951,9 @@ export interface RevisionRow {
   readonly result: string | null;
   readonly created_at: number;
   readonly applied_at: number | null;
+  /** Application order, assigned by migration 0041's trigger in the apply transaction. */
+  readonly application_seq: number | null;
+  readonly order_uncertain: number;
   /** W4c.5 (ADR 0126, migration 0016): the tool it was made with (`reader` for the owner, `import`), if recorded. */
   readonly tool: string | null;
   /** W4c.5: 1 when the nightly sweep made it. */
@@ -1032,7 +1016,7 @@ export interface RevertReport {
   readonly questions: readonly {
     question: string;
     /** W4f (ADR 0135): `type` for a type the revert could not take back (its key in `uid`). */
-    kind: ItemKind | 'type';
+    kind: ItemKind | 'type' | 'point' | 'question' | 'record';
     uid: string;
     why: string;
     /** W3b amendment: the later revisions in the way (revert them first, or together with this one). */
@@ -1947,7 +1931,7 @@ export class Revisions {
       return t;
     });
     if (rows.length === 0) throw new WikiError('INVALID', 'Name a revision to revert.');
-    rows.sort((a, b) => b.id - a.id);
+    rows.sort((a, b) => b.application_seq! - a.application_seq!);
     const names = rows.map((r) => r.uid);
     return this.typesKept(() => this.revertTogetherIn(wikiId, rows, names, o));
   }
@@ -2132,6 +2116,7 @@ class Applier {
   ) {
     this.wiki = row.wiki_id;
     this.rev = row.id;
+    this.journal = new SideEffects(store, row.id);
     this.planAppends(JSON.parse(row.ops) as Op[]);
   }
 
@@ -2624,14 +2609,15 @@ class Applier {
           const p = this.store.point(q.point_id);
           if (p.state === 'open') this.settlePoint(p.id, o.answer.trim(), ruling);
         }
-        // W3b: a side effect, so reverting the answer opens the question again.
+        // Some migration fixtures write an answer before 0041 is installed.
+        const versioned = 'answered_rev' in q;
         this.side(
           {
-            sql: "UPDATE questions SET state = 'answered', answer = ?, answered_at = ?, ruling_id = ? WHERE id = ?",
-            params: [o.answer, this.store.now(), ruling, q.id],
+            sql: `UPDATE questions SET state = 'answered', answer = ?, answered_at = ?, ruling_id = ?${versioned ? ', answered_rev = ?' : ''} WHERE id = ?`,
+            params: [o.answer, this.store.now(), ruling, ...(versioned ? [this.rev] : []), q.id],
           },
           {
-            sql: "UPDATE questions SET state = 'open', answer = NULL, answered_at = NULL, ruling_id = NULL WHERE id = ?",
+            sql: `UPDATE questions SET state = 'open', answer = NULL, answered_at = NULL, ruling_id = NULL${versioned ? ', answered_rev = NULL' : ''} WHERE id = ?`,
             params: [q.id],
           },
         );
@@ -2997,8 +2983,8 @@ class Applier {
           .prepare<[string, string, number, number, number], { uid: string }>(
             `SELECT r.uid FROM image_changes c JOIN revisions r ON r.id = c.revision_id
               WHERE c.kind = ? AND c.item = ? AND r.state IN ('applied', 'verified') AND r.id NOT IN (?, ?)
-                AND r.applied_at >= (SELECT applied_at FROM revisions WHERE id = ?)
-              GROUP BY r.uid ORDER BY MAX(r.applied_at) DESC, MAX(r.id) DESC LIMIT 5`,
+                AND r.application_seq > (SELECT application_seq FROM revisions WHERE id = ?)
+              GROUP BY r.uid ORDER BY MAX(r.application_seq) DESC LIMIT 5`,
           )
           .all(it.kind, it.item, targetId, this.rev, targetId)
           .map((r) => r.uid);
@@ -3505,7 +3491,7 @@ class Applier {
 
   // ------------------------------------------------------------------------------------------ side effects (W3a)
 
-  private sideSeq = 0;
+  private readonly journal: SideEffects;
 
   /**
    * W4d.1 (ADR 0128, item 2; BR-019): every open contest a fact of this revision belongs to is recalculated: settled when
@@ -3534,36 +3520,7 @@ class Applier {
    * contest's subject, a knowledge holder, an image record) and records the statement that undoes it, for a revert.
    */
   side(doStmt: Stmt, undoStmt: Stmt): void {
-    const applied = this.db.prepare(doStmt.sql).run(...doStmt.params);
-    // Closing or restoring a finding also changes whether its originating revisions are clear.
-    if (applied.changes && doStmt.finding)
-      new Findings(this.store).refreshRevisions(doStmt.finding.id, doStmt.finding.reopening);
-    // These reversible changes have no ItemState. Their last parameter identifies the row on both paths.
-    const scope = this.store.scope;
-    if (scope) {
-      if (/^(?:INSERT INTO|DELETE FROM) links /i.test(doStmt.sql))
-        scope.tryRead(() => {
-          for (const id of [doStmt.params[1], doStmt.params[3]])
-            if (typeof id === 'number') scope.page(this.store.uidOf('entity', id));
-          const doc = doStmt.params[4];
-          if (typeof doc === 'number') scope.add('tabs', this.store.uidOf('document', doc));
-        });
-      if (doStmt.tagChange) scope.page(this.store.uidOf('entity', Number(doStmt.params[1])));
-      if (doStmt.sql.startsWith('UPDATE points ')) scope.point(Number(doStmt.params.at(-1)));
-      if (doStmt.sql.startsWith('UPDATE questions ')) scope.question(Number(doStmt.params.at(-1)));
-      if (doStmt.sql.includes('point_items')) scope.point(Number(doStmt.params[0]));
-      if (doStmt.sql.includes('question_withdrawals')) scope.question(Number(doStmt.params[0]));
-    }
-    if (this.sideSeq === 0)
-      this.sideSeq =
-        this.db
-          .prepare<[number], { n: number | null }>(
-            'SELECT MAX(seq) AS n FROM side_effects WHERE revision_id = ?',
-          )
-          .get(this.rev)?.n ?? 0;
-    this.db
-      .prepare('INSERT INTO side_effects (revision_id, seq, do_stmt, undo_stmt) VALUES (?, ?, ?, ?)')
-      .run(this.rev, ++this.sideSeq, JSON.stringify(doStmt), JSON.stringify(undoStmt));
+    this.journal.apply(doStmt, undoStmt);
   }
 
   /** Re-points a keyed row (`table` where `col` = from, matching `where`) at `to`; a row already there absorbs it. */
@@ -5466,18 +5423,18 @@ class Applier {
     const id = Number(
       this.db
         .prepare(
-          "INSERT INTO points (uid, wiki_id, entity_id, text, state, created_rev, created_at) VALUES (?, ?, ?, ?, 'open', ?, ?)",
+          "INSERT INTO points (uid, wiki_id, entity_id, text, state, created_rev, created_at) VALUES (?, ?, ?, ?, 'withdrawn', ?, ?)",
         )
         .run(uid, this.wiki, entityId, text, this.rev, this.store.now()).lastInsertRowid,
-    );
-    this.side(
-      { sql: "UPDATE points SET state = 'open' WHERE id = ?", params: [id] },
-      { sql: "UPDATE points SET state = 'withdrawn' WHERE id = ?", params: [id] },
     );
     for (const [kind, itemId] of items)
       this.db
         .prepare('INSERT OR IGNORE INTO point_items (point_id, item_kind, item_id) VALUES (?, ?, ?)')
         .run(id, kind, itemId);
+    this.side(
+      { sql: "UPDATE points SET state = 'open' WHERE id = ?", params: [id] },
+      { sql: "UPDATE points SET state = 'withdrawn' WHERE id = ?", params: [id] },
+    );
     return { id, uid };
   }
 
@@ -5730,15 +5687,18 @@ class Applier {
       );
       questions.push({ question: q, kind: 'entity', uid, why, ...(later.length ? { later } : {}) });
     });
+    this.journal.revert(targetId, (kind, uid, why) => {
+      const question = this.openQuestion(
+        'revert_overlap',
+        `Reverting ${target.uid} left ${kind} ${uid} unchanged because ${why}. Please check what should stand.`,
+        { reverting: target.uid, kind, uid, why },
+        [],
+      );
+      questions.push({ question, kind, uid, why });
+    });
+    // Withdraw last so the guard on a question’s point link sees the state
+    // before this revert. Undoing the revert then reopens it before relinking.
     const asked = this.withdrawAsked(targetId);
-    // W3a: what the revision changed outside the versioned records is undone, last first (and recorded the other way
-    // round, so a revert of this revert does it again).
-    for (const fx of this.db
-      .prepare<[number], { do_stmt: string; undo_stmt: string }>(
-        'SELECT do_stmt, undo_stmt FROM side_effects WHERE revision_id = ? ORDER BY seq DESC',
-      )
-      .all(targetId))
-      this.side(JSON.parse(fx.undo_stmt) as Stmt, JSON.parse(fx.do_stmt) as Stmt);
     return {
       reverted: target.uid,
       restored,
@@ -5793,44 +5753,21 @@ class Applier {
     return { withdrawn, notWithdrawn };
   }
 
-  /** Records outside the reverted revision that refer to a record (by reference, or as their subject or document). */
-  /**
-   * W5a (ADR 0133): where the target revision sits in the order revisions were applied: the last change it recorded.
-   * Changes are numbered as they are written, so a change with a higher id was applied after it, whenever its revision
-   * was opened (a draft opened before the target and applied after it is later work; its revision id is lower). For a
-   * revision that recorded no change, the last change written by any revision applied before it.
-   */
-  private appliedMark(targetId: number): number {
-    const own = this.db
-      .prepare<[number], { m: number | null }>('SELECT MAX(id) AS m FROM changes WHERE revision_id = ?')
-      .get(targetId)!.m;
-    if (own !== null) return own;
-    return (
-      this.db
-        .prepare<[number, number, number], { m: number | null }>(
-          `SELECT MAX(c.id) AS m FROM changes c JOIN revisions r ON r.id = c.revision_id
-          WHERE r.applied_at < (SELECT applied_at FROM revisions WHERE id = ?)
-             OR (r.applied_at = (SELECT applied_at FROM revisions WHERE id = ?) AND r.id < ?)`,
-        )
-        .get(targetId, targetId, targetId)!.m ?? 0
-    );
-  }
-
   /**
    * W3b amendment: the applied revisions after the target that changed any of these records, newest first. W5a (ADR
    * 0133): "after" is the order they were applied in, not the order they were opened.
    */
   private laterRevisions(keys: readonly string[], targetId: number): string[] {
     const out = new Set<string>();
-    const mark = this.appliedMark(targetId);
+
     const q = this.db.prepare<[string, number, number, number], { uid: string }>(
       `SELECT r.uid FROM changes c JOIN revisions r ON r.id = c.revision_id
-        WHERE c.item_kind = ? AND c.item_id = ? AND c.id > ? AND r.id <> ? AND r.state IN ('applied', 'verified')
-        GROUP BY r.uid ORDER BY MAX(c.id) DESC`,
+        WHERE c.item_kind = ? AND c.item_id = ? AND r.application_seq > (SELECT application_seq FROM revisions WHERE id=?) AND r.id <> ? AND r.state IN ('applied', 'verified')
+        GROUP BY r.uid ORDER BY MAX(r.application_seq) DESC`,
     );
     for (const k of keys) {
       const [kind, id] = k.split(':') as [string, string];
-      for (const r of q.all(kind, Number(id), mark, this.rev)) out.add(r.uid);
+      for (const r of q.all(kind, Number(id), targetId, this.rev)) out.add(r.uid);
       if (out.size >= 5) break;
     }
     return [...out].slice(0, 5);
@@ -5862,17 +5799,16 @@ class Applier {
     }
     // W4e (ADR 0132): a document's blocks are later work only when changed after the reverted revision (a retired
     // document's own blocks, untouched since, are not: reverting the revert of a retirement retires it again).
-    // W5a (ADR 0133): "after" by the order revisions were applied (`appliedMark`), not by revision id: a draft opened
+    // W5a (ADR 0133): "after" by the order revisions were applied, not by revision id: a draft opened
     // before the reverted revision and applied after it is later work.
     if (kind === 'document') {
-      const mark = this.appliedMark(targetId);
       for (const r of this.db
         .prepare<[number, number, number], { id: number }>(
           `SELECT b.id FROM blocks b WHERE b.document_id = ? AND b.deleted = 0
-              AND EXISTS (SELECT 1 FROM changes c WHERE c.item_kind = 'block' AND c.item_id = b.id AND c.id > ?
+              AND EXISTS (SELECT 1 FROM changes c JOIN revisions r ON r.id=c.revision_id WHERE c.item_kind = 'block' AND c.item_id = b.id AND r.application_seq > (SELECT application_seq FROM revisions WHERE id=?)
                             AND c.revision_id <> ?)`,
         )
-        .all(id, mark, this.rev))
+        .all(id, targetId, this.rev))
         users.push(`block:${r.id}`);
     }
     return users.filter((u) => !own.has(u));
@@ -5893,9 +5829,9 @@ class Applier {
           `SELECT r.from_kind, r.from_id, r.rel FROM refs r
              LEFT JOIN facts f ON r.from_kind = 'fact' AND f.id = r.from_id
              LEFT JOIN blocks b ON r.from_kind = 'block' AND b.id = r.from_id
-           WHERE r.to_kind = ? AND r.to_id = ? AND COALESCE(f.updated_rev, b.updated_rev) > ?`,
+           WHERE r.to_kind = ? AND r.to_id = ? AND (SELECT application_seq FROM revisions WHERE id=COALESCE(f.updated_rev,b.updated_rev)) > ?`,
         )
-        .all(it.kind, it.id, target.id)) {
+        .all(it.kind, it.id, target.application_seq!)) {
         const key = `${r.from_kind}:${r.from_id}:${r.rel}:${on}`;
         if (seen.has(key) || items.has(`${r.from_kind}:${r.from_id}`)) continue;
         seen.add(key);
