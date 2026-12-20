@@ -361,7 +361,7 @@ export function writtenDateSpec(
       const e = find(at[1]!);
       if (e) return { date: { kind: 'event', event: e } };
     }
-    const rel = /^(?:after (.+?))?(?:,? ?before (.+))?$/iu.exec(t);
+    const rel = /^(?:after (.+?))?(?:(?:,? | [–—-] )?before (.+))?$/iu.exec(t);
     if (rel && (rel[1] || rel[2])) {
       const after = rel[1] ? events(rel[1]) : [];
       const before = rel[2] ? events(rel[2]) : [];
@@ -373,6 +373,12 @@ export function writtenDateSpec(
             ...(before.length ? { before } : {}),
           },
         };
+      // A single calendar bound has the same meaning as “unknown after” or “by”.
+      if (!rel[1] || !rel[2]) {
+        const point = one((rel[1] ?? rel[2])!);
+        if ('date' in point)
+          return { date: { kind: 'unknown', ...(rel[1] ? { after: point.date } : { by: point.date }) } };
+      }
       return { why: `no event is called “${(after ? rel[2] : rel[1])!}”` };
     }
   }

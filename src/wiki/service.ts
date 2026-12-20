@@ -6,6 +6,7 @@
  * stands, open questions, an institution's lifecycle. Write: open a revision (optionally in a workstream), add
  * operations, preview, apply, revert; `edit` wraps a single change in a revision. Calendars and types are versioned data.
  */
+import { NOT_WITHDRAWN, OPEN_QUESTION } from './question-state.js';
 import type { RecurringSpec } from './recurring.js';
 import { fieldRows, nameOrder, orderOf, type NameOrder, type OrderStanding } from './name-order.js';
 import { collectionChangeWords } from './collection-store.js';
@@ -65,7 +66,6 @@ import {
   type StoreOptions,
   type WikiDocumentKind,
   type WikiRow,
-  NOT_WITHDRAWN,
 } from './store.js';
 import type { BlockContent } from './content.js';
 import { planEdit, type EditPlan } from './edit.js';
@@ -413,8 +413,9 @@ export interface QuestionView {
    * carried_out with its revisions, or nothing_to_change with the reason), who recorded it and when.
    */
   readonly carryOut?: AnswerOutcome;
-  /** W4h (ADR 0147, FB-062): withdrawn by reverting the revision that asked it (that revert, and when). */
-  readonly withdrawn?: { readonly revision: string; readonly at: number };
+  /** Item ids stay in history. The dashboard labels deleted entities separately. */
+  readonly deletedItems?: string[];
+  readonly withdrawn?: { readonly revision: string; readonly at: number; readonly reason?: string };
 }
 
 /**
@@ -2014,8 +2015,7 @@ export class WikiService {
     return this.db
       .prepare<[number], { id: number; uid: string; kind: string; text: string }>(
         // W4h (ADR 0147, FB-062): a withdrawn question is not open.
-        `SELECT id, uid, kind, text FROM questions q WHERE wiki_id = ? AND state = 'open' AND became_point IS NULL
-           AND NOT EXISTS (SELECT 1 FROM question_withdrawals qw WHERE qw.question_id = q.id) ORDER BY id`,
+        `SELECT id, uid, kind, text FROM questions q WHERE wiki_id = ? AND ${OPEN_QUESTION} ORDER BY id`,
       )
       .all(w.id)
       .map((q) => ({
@@ -2055,12 +2055,18 @@ export class WikiService {
     // W4c.6 (ADR 0127): the import's questions that became unresolved points are not questions.
     // W5b.3 (ADR 0144): to_carry_out is the queue of answers not yet carried out, oldest first.
     const queue = state === 'to_carry_out';
+    const filter =
+      state === 'open'
+        ? OPEN_QUESTION
+        : state === 'answered'
+          ? "q.state = 'answered' AND q.became_point IS NULL"
+          : 'q.became_point IS NULL';
     const where = queue
       ? ` AND ${TO_CARRY_OUT}${o.answeredBefore !== undefined ? ' AND q.answered_at < ?' : ''}`
-      : `${state === 'all' ? '' : ' AND q.state = ?'} AND q.became_point IS NULL${state === 'open' ? ` AND ${NOT_WITHDRAWN}` : ''}${o.uid !== undefined ? ' AND q.uid = ?' : ''}`;
+      : ` AND ${filter}${o.uid !== undefined ? ' AND q.uid = ?' : ''}`;
     const params: (string | number)[] = queue
       ? [w.id, ...(o.answeredBefore !== undefined ? [o.answeredBefore] : [])]
-      : [w.id, ...(state === 'all' ? [] : [state]), ...(o.uid !== undefined ? [o.uid] : [])];
+      : [w.id, ...(o.uid !== undefined ? [o.uid] : [])];
     const total = this.db
       .prepare<(string | number)[], { n: number }>(
         `SELECT COUNT(*) AS n FROM questions q WHERE q.wiki_id = ?${where}`,
@@ -2109,7 +2115,11 @@ export class WikiService {
     return {
       total,
       questions: rows.map((q) => {
-        const d = JSON.parse(q.details) as { sides?: string[]; context?: string };
+        const d = JSON.parse(q.details) as { sides?: string[]; context?: string; withdrawalReason?: string };
+        const refs = items.all(q.id, q.id);
+        const deletedItems = refs
+          .filter((i) => i.item_kind === 'entity' && this.store.entity(i.item_id).deleted)
+          .map((i) => this.store.uidOf(i.item_kind, i.item_id));
         const carryOut = q.state === 'answered' ? answers.outcomeOfId(q.id) : undefined;
         return {
           question: q.uid,
@@ -2117,7 +2127,8 @@ export class WikiService {
           text: q.text,
           ...(d.sides?.length ? { sides: d.sides } : {}),
           ...(d.context ? { context: d.context } : {}),
-          items: items.all(q.id, q.id).map((i) => this.store.uidOf(i.item_kind, i.item_id)),
+          ...(deletedItems.length ? { deletedItems } : {}),
+          items: refs.map((i) => this.store.uidOf(i.item_kind, i.item_id)),
           state: q.state,
           askedBy: q.author,
           createdAt: q.created_at,
@@ -2126,7 +2137,15 @@ export class WikiService {
           ...(q.ruling ? { ruling: q.ruling } : {}),
           ...(q.point ? { point: { uid: q.point, text: q.point_text!, state: q.point_state! } } : {}),
           ...(carryOut ? { carryOut } : {}),
-          ...(q.withdrawn_by ? { withdrawn: { revision: q.withdrawn_by, at: q.withdrawn_at! } } : {}),
+          ...(q.withdrawn_by
+            ? {
+                withdrawn: {
+                  revision: q.withdrawn_by,
+                  at: q.withdrawn_at!,
+                  ...(d.withdrawalReason ? { reason: d.withdrawalReason } : {}),
+                },
+              }
+            : {}),
         };
       }),
     };
@@ -2301,10 +2320,7 @@ export class WikiService {
     if (!q) throw new WikiError('NOT_FOUND', `No question ${question}.`);
     // W4h (ADR 0147, FB-062): a withdrawn question takes no answer.
     if (q.withdrawn)
-      throw new WikiError(
-        'REVISION_STATE',
-        `Question ${question} was withdrawn by ${q.withdrawn} (the revision that asked it was reverted).`,
-      );
+      throw new WikiError('REVISION_STATE', `Question ${question} was withdrawn by ${q.withdrawn}.`);
     if (q.state !== 'open')
       throw new WikiError('REVISION_STATE', `Question ${question} is already answered.`);
     const answer = o.answer.trim();
@@ -3053,7 +3069,7 @@ export class WikiService {
     const say = this.sayer(w.id);
     return this.db
       .prepare<[number], { uid: string; text: string; details: string; created_at: number }>(
-        "SELECT uid, text, details, created_at FROM questions WHERE wiki_id = ? AND kind = 'revert_overlap' AND state = 'open' ORDER BY id DESC",
+        `SELECT uid, text, details, created_at FROM questions q WHERE wiki_id = ? AND kind = 'revert_overlap' AND ${OPEN_QUESTION} ORDER BY id DESC`,
       )
       .all(w.id)
       .map((q) => {
@@ -3088,7 +3104,7 @@ export class WikiService {
     const w = this.wiki(wiki);
     const q = this.db
       .prepare<[string, number], { details: string; state: string; kind: string }>(
-        'SELECT details, state, kind FROM questions WHERE uid = ? AND wiki_id = ?',
+        `SELECT details, state, kind FROM questions q WHERE uid = ? AND wiki_id = ? AND ${NOT_WITHDRAWN}`,
       )
       .get(question, w.id);
     if (!q || q.kind !== 'revert_overlap')
@@ -3333,12 +3349,7 @@ export class WikiService {
             "SELECT COUNT(*) AS n FROM documents WHERE entity_id = ? AND deleted = 0 AND kind = 'entity'",
           )
           .get(id)!.n;
-        const qs = this.db
-          .prepare<[number], { n: number }>(
-            "SELECT COUNT(*) AS n FROM question_items i JOIN questions q ON q.id = i.question_id WHERE i.item_kind = 'entity' AND i.item_id = ? AND q.state = 'open' AND q.became_point IS NULL AND " +
-              NOT_WITHDRAWN,
-          )
-          .get(id)!.n;
+        const qs = this.store.openQuestionsNaming([id]).length;
         const withs = [
           docs ? `${docs} document${docs === 1 ? '' : 's'}` : null,
           qs ? `${qs} open question${qs === 1 ? '' : 's'}` : null,

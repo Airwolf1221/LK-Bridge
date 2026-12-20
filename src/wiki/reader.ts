@@ -12,6 +12,7 @@
  * - The generated tabs (`relationshipsTab`, `timelineTab`, `questionsTab`, `mentionsTab`), `search`, `browse`,
  *   `geography`.
  */
+import { OPEN_QUESTION } from './question-state.js';
 import { eventSequence } from './sequence.js';
 import { pronounForms, type PronounForms } from './pronouns.js';
 import { describer, distinctNames } from './asof.js';
@@ -25,7 +26,7 @@ import { thumbUrlOf } from './images/thumbs.js';
 import { writtenDateSpec } from './written-dates.js';
 import { readerHref, factStatus } from './render.js';
 import { nameStanding, shortDescription, type FactAt, type WikiService } from './service.js';
-import { DESCRIPTION_KIND, NOT_WITHDRAWN, WikiError, type EntityRow } from './store.js';
+import { DESCRIPTION_KIND, WikiError, type EntityRow } from './store.js';
 
 // ------------------------------------------------------------------------------------------------ the date
 
@@ -731,7 +732,7 @@ export function generatedTabs(
     any(`SELECT 1 FROM points WHERE entity_id IN (${m}) AND state <> 'withdrawn'`, ...ids) ||
     any(
       `SELECT 1 FROM questions q
-        WHERE q.wiki_id = ? AND q.state = 'open' AND q.became_point IS NULL AND ${NOT_WITHDRAWN} AND (
+        WHERE q.wiki_id = ? AND ${OPEN_QUESTION} AND (
               q.id IN (SELECT question_id FROM question_items WHERE item_kind = 'entity' AND item_id IN (${m}))
            OR q.id IN (SELECT qi.question_id FROM question_items qi JOIN facts f ON f.id = qi.item_id
                         WHERE qi.item_kind = 'fact' AND f.subject_id IN (${m}))
@@ -1184,7 +1185,7 @@ export function questionsTab(svc: WikiService, slug: string, ref: string) {
     >(
       `SELECT DISTINCT q.uid, q.kind, q.text, q.created_at, p.uid AS point FROM questions q
          LEFT JOIN points p ON p.id = q.point_id
-        WHERE q.wiki_id = ? AND q.state = 'open' AND q.became_point IS NULL AND ${NOT_WITHDRAWN} AND (
+        WHERE q.wiki_id = ? AND ${OPEN_QUESTION} AND (
               q.id IN (SELECT question_id FROM question_items WHERE item_kind = 'entity' AND item_id IN (${m}))
            OR q.id IN (SELECT qi.question_id FROM question_items qi JOIN facts f ON f.id = qi.item_id
                         WHERE qi.item_kind = 'fact' AND f.subject_id IN (${m}))

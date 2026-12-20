@@ -96,7 +96,7 @@ export function DeleteEntityDialog({
     };
     // The API object is rebuilt each render; the preview depends only on the entity and the target.
   }, [entity, sendTo]);
-  const held = preview ? preview.held.questions + preview.held.rulings : 0;
+  const held = preview ? preview.held.rulings : 0;
   const ready =
     preview !== null &&
     (!preview.referred || choice === 'plain' || (choice === 'send' && to !== null)) &&
@@ -265,13 +265,8 @@ export function DeleteEntityDialog({
                   </p>
                   {choice === 'plain' && held > 0 && (
                     <p className="note note-bad small-text" role="alert">
-                      {[
-                        preview.held.questions ? n(preview.held.questions, 'open question') : '',
-                        preview.held.rulings ? n(preview.held.rulings, 'ruling') : '',
-                      ]
-                        .filter(Boolean)
-                        .join(' and ')}{' '}
-                      name it: send them to another entity, or settle them first.
+                      {n(held, 'ruling')} still {held === 1 ? 'refers' : 'refer'} to this entity. Send
+                      references to another entity first.
                     </p>
                   )}
                 </fieldset>

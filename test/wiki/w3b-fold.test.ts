@@ -281,7 +281,7 @@ describe('deleting an entity', () => {
       /still has 1 document \(Notes\): rehome or fold them first/,
     );
     expect(() => w.edit(WIKI, agent, [{ op: 'delete_entity', entity: r.$x }])).toThrow(
-      /still referred to \(1 mentions and facts, 1 questions\): give a redirect/,
+      /still referred to \(1 mentions and facts, 1 open question \(q_[a-z0-9]{16}\)\): give a redirect/,
     );
   });
 

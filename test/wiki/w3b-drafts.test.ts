@@ -258,7 +258,7 @@ describe('the new tools', () => {
     const refused = await call('wiki_delete', { entity: r.$g });
     expect(refused.body.error.code).toBe('IN_USE');
     expect(refused.body.error.message).toMatch(
-      /still referred to \(1 mentions and facts, 1 questions\): give a redirect/,
+      /still referred to \(1 mentions and facts, 1 open question \(q_[a-z0-9]{16}\)\): give a redirect/,
     );
     const del = await call('wiki_delete', { entity: r.$g, redirect: 'Devlet-i Aliyye-i Mehraniye' });
     expect(del.isError, del.text).toBe(false);

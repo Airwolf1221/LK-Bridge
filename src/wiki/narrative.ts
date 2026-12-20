@@ -22,10 +22,10 @@
  *
  * Pure apart from the queries at the end; the tools (src/mcp/tools/wiki-fiction.ts) and the reader use them.
  */
+import { NOT_WITHDRAWN } from './question-state.js';
 import * as z from 'zod';
 import { dateSpecSchema, describeDate, type DateSpec, type WikiCalendar } from './dates.js';
 import type { Db } from '../db/open.js';
-import { NOT_WITHDRAWN } from './store.js';
 
 export const NARRATIVE_ROLES = ['story', 'act', 'plan', 'chapter', 'lifeMap'] as const;
 export type NarrativeRole = (typeof NARRATIVE_ROLES)[number];

@@ -24,6 +24,7 @@ import {
   type Range,
 } from './dates.js';
 import { newUid, slugify, type UidKind } from './ids.js';
+import { OPEN_QUESTION } from './question-state.js';
 import { DATES_PLACED_AGAIN } from './answers.js';
 import {
   narrativeJson,
@@ -213,12 +214,6 @@ export interface WikiRow {
   /** W2a: the world's present as a date point (JSON), or null. */
   readonly present: string | null;
 }
-
-/**
- * W4h (ADR 0147, FB-062): a question (aliased `q`) not withdrawn. A question is withdrawn by reverting the revision that
- * asked it while it was open (migration 0029); it is then on no open list.
- */
-export const NOT_WITHDRAWN = 'NOT EXISTS (SELECT 1 FROM question_withdrawals qw WHERE qw.question_id = q.id)';
 
 export interface EntityRow {
   readonly id: number;
@@ -633,6 +628,14 @@ export class WikiStore {
     const r = typeof ref === 'number' ? this.stmt.blockById.get(ref) : this.stmt.blockByUid.get(ref);
     if (!r) throw new WikiError('NOT_FOUND', `No block ${ref}.`);
     return r;
+  }
+  openQuestionsNaming(ids: readonly number[]) {
+    return this.db
+      .prepare<number[], { id: number; uid: string }>(
+        `SELECT DISTINCT q.id, q.uid FROM question_items i JOIN questions q ON q.id = i.question_id
+        WHERE i.item_kind = 'entity' AND i.item_id IN (${ids.map(() => '?').join(',')}) AND ${OPEN_QUESTION} ORDER BY q.id`,
+      )
+      .all(...ids);
   }
   question(ref: string | number): QuestionRow {
     const r = typeof ref === 'number' ? this.stmt.questionById.get(ref) : this.stmt.questionByUid.get(ref);
@@ -1455,7 +1458,7 @@ export class WikiStore {
     if (f.date_problem !== null && problem === null)
       this.db
         .prepare(
-          "UPDATE questions SET state = 'answered', answer = ?, answered_at = ? WHERE id = ? AND state = 'open'",
+          `UPDATE questions AS q SET state = 'answered', answer = ?, answered_at = ? WHERE id = ? AND ${OPEN_QUESTION}`,
         )
         .run(DATES_PLACED_AGAIN, this.now(), f.date_problem);
     this.stmt.setPositions.run(

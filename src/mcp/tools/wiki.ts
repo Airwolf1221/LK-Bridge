@@ -85,7 +85,7 @@ export function wikiCall(
   });
 }
 
-class DateArgError extends Error {}
+export class DateArgError extends Error {}
 
 /** A date argument as a date spec: the text read by the calendar, or the world's present. */
 export function dateOf(svc: WikiService, slug: string, text: string | undefined): DateSpec {

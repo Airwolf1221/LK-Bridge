@@ -6,9 +6,10 @@
  * W7a.3 (ADR 0145): the shadow sync (which kept the wiki in step with LegendKeeper's snapshots) and the once-only map
  * import have gone with the importer; the wiki is primary, and there is nothing to shadow or import.
  */
+import { OPEN_QUESTION } from './question-state.js';
 import type { WikiService } from './service.js';
 import { markPrimary, shadowRefusal, type WikiMode } from './mode.js';
-import { NOT_WITHDRAWN, WikiError } from './store.js';
+import { WikiError } from './store.js';
 import { startupPasses } from './startup.js';
 import { Thumbnails } from './images/thumbs.js';
 import { ArtImports, DEFAULT_ART_LIMITS, type ArtImportLimits } from './images/art-import.js';
@@ -142,9 +143,7 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
               becamePoints: became,
               openPoints: n("SELECT COUNT(*) AS n FROM points WHERE state = 'open'"),
               settledPoints: n("SELECT COUNT(*) AS n FROM points WHERE state = 'settled'"),
-              openQuestions: n(
-                `SELECT COUNT(*) AS n FROM questions q WHERE state = 'open' AND became_point IS NULL AND ${NOT_WITHDRAWN}`,
-              ),
+              openQuestions: n(`SELECT COUNT(*) AS n FROM questions q WHERE ${OPEN_QUESTION}`),
             },
             'wiki: unresolved points and questions (the import’s unresolved material became points)',
           );

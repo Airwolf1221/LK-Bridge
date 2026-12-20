@@ -6,8 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import type { DatePoint, DateSpec } from '../../src/wiki/dates.js';
 import { cleanTextDate, writtenDateSpec } from '../../src/wiki/written-dates.js';
-import { timeOfDay, timeProblem } from '../../src/mcp/tools/calendar-date.js';
-import { CAL } from '../chronology/world.js';
+import { calendarDateAnswer } from '../../src/mcp/tools/calendar-date.js';
 import { CALENDAR_SECONDS, runUpgrades } from '../../src/wiki/upgrades.js';
 import { freshWiki, WIKI } from './helpers.js';
 import { AGENT, OWNER } from './w5a-tools.js';
@@ -124,16 +123,17 @@ describe('2e: time to the second', () => {
   });
 
   it('calendar_date reads a time after a day, and refuses one Arkona’s day does not have', () => {
-    const t = timeOfDay('Azah 16th, 4A 640, 14:30:15')!;
-    expect(t).toEqual({ day: 'Azah 16th, 4A 640', hour: 14, minute: 30, second: 15, words: '14:30:15' });
-    expect(timeOfDay('Azah 16th, 4A 640')).toBeNull();
-    expect(timeOfDay('Kumikas 19th, 4A 100 - Meshaph 10th, 4A 102')).toBeNull();
-    expect(timeProblem(CAL, t, 'Arkona')).toBeNull();
-    expect(timeProblem(CAL, timeOfDay('Azah 16th, 4A 640, 30:00')!, 'Arkona')).toBe(
-      'Arkona’s day has 30 hours (0–29); 30 is not one of them.',
-    );
-    expect(timeProblem(CAL, timeOfDay('Azah 16th, 4A 640, 29:59:60')!, 'Arkona')).toMatch(
-      /60 seconds \(0–59\)/,
-    );
+    const w = freshWiki();
+    const readDate = (date: string) => calendarDateAnswer(w, WIKI, { date });
+    expect(readDate('Azah 16th, 4A 640, 14:30:15')).toMatchObject({
+      hour: 14,
+      minute: 30,
+      second: 15,
+      time: '14:30:15',
+    });
+    expect(readDate('Azah 16th, 4A 640')).not.toHaveProperty('time');
+    expect(readDate('Kumikas 19th, 4A 100 - Meshaph 10th, 4A 102')).not.toHaveProperty('time');
+    expect(() => readDate('Azah 16th, 4A 640, 30:00')).toThrow('Arkona’s day has 30 hours (0–29)');
+    expect(() => readDate('Azah 16th, 4A 640, 29:59:60')).toThrow(/60 seconds \(0–59\)/);
   });
 });

@@ -12,6 +12,7 @@
  * “to carry out” on the Questions page. Only an answer the owner gave counts: a revert's overlap is carried out by its
  * own choice, and a date the calendar can place again is answered by the bridge itself.
  */
+import { NOT_WITHDRAWN } from './question-state.js';
 import type { WikiStore } from './store.js';
 import { WikiError } from './store.js';
 
@@ -32,7 +33,7 @@ export interface AnswerOutcome {
 }
 
 /** SQL: an answered question whose answer is the owner's to carry out (alias `q`). */
-export const CARRIES_OUT = `q.state = 'answered' AND q.became_point IS NULL AND q.kind <> 'revert_overlap'
+export const CARRIES_OUT = `q.state = 'answered' AND ${NOT_WITHDRAWN} AND q.became_point IS NULL AND q.kind <> 'revert_overlap'
   AND q.answered_at IS NOT NULL AND COALESCE(q.answer, '') <> '${DATES_PLACED_AGAIN.replace(/'/g, "''")}'`;
 
 /** SQL: such a question with nothing recorded about its present answer (alias `q`). */

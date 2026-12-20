@@ -9,6 +9,7 @@
  * words; any overlap becomes a question for the owner and nothing is overwritten; later work that depends on the
  * reverted change is listed.
  */
+import { OPEN_QUESTION, SET_WITHDRAWAL_REASON } from './question-state.js';
 import { checkNameParts } from './checks/name-parts.js';
 import { eventFolds, combinedRole, datesDisagree, type Fold } from './event-facts.js';
 import { checkRecurring, readRecurring, recurringSpecSchema } from './recurring.js';
@@ -320,8 +321,8 @@ export const opSchema = z.discriminatedUnion('op', [
    * R2.1 (ADR 0152, part 4): `plain: true` deletes it although things refer to it, keeping their words: each mention
    * becomes its own words, unlinked; facts naming it (their value, side or dates) are withdrawn; links to it and its
    * collection entries are removed; a timeline lane following it is removed; map features linked to it are unlinked and
-   * a map showing it shows no place. Its own unresolved points are withdrawn. Open questions and rulings naming it still
-   * refuse it (send them elsewhere with `redirect`, or settle them first). Revert restores everything exactly.
+   * a map showing it shows no place. Its own unresolved points are withdrawn. Open questions naming it are withdrawn.
+   * Rulings still refuse it. Revert restores everything exactly.
    */
   z
     .object({
@@ -2510,7 +2511,8 @@ class Applier {
             'INVALID',
             `${q.uid} is not a question: it became the unresolved point ${this.store.uidOf('point', q.became_point)} (W4c.6). Settle the point (settle_point), or ask the owner about it (wiki_ask with point).`,
           );
-        if (q.state !== 'open') throw new WikiError('INVALID', `Question ${q.uid} is already answered.`);
+        if (!this.db.prepare(`SELECT 1 FROM questions q WHERE q.id = ? AND ${OPEN_QUESTION}`).get(q.id))
+          throw new WikiError('INVALID', `Question ${q.uid} is already answered or withdrawn.`);
         const ruling = o.ruling !== undefined ? this.store.rulingId(this.u(o.ruling)) : null;
         if (o.settles) {
           if (q.point_id === null)
@@ -4879,6 +4881,7 @@ class Applier {
         `${e.display_name} still has ${docs.length} document${docs.length === 1 ? '' : 's'} (${docs.map((d) => d.name).join(', ')}): rehome or fold them first.`,
       );
     const lives = count('SELECT COUNT(*) AS n FROM entities WHERE person_id = ? AND deleted = 0', e.id);
+    const questions = this.store.openQuestionsNaming([e.id]);
     const users: [string, number][] = [
       [
         'mentions and facts',
@@ -4901,10 +4904,7 @@ class Applier {
         'links to it',
         count('SELECT COUNT(*) AS n FROM links WHERE to_entity = ? AND from_entity <> ?', e.id, e.id),
       ],
-      [
-        'questions',
-        count("SELECT COUNT(*) AS n FROM question_items WHERE item_kind = 'entity' AND item_id = ?", e.id),
-      ],
+      ['questions', questions.length],
       [
         'unresolved points',
         count("SELECT COUNT(*) AS n FROM points WHERE entity_id = ? AND state <> 'withdrawn'", e.id),
@@ -4919,7 +4919,7 @@ class Applier {
     if (inUse.length)
       throw new WikiError(
         'IN_USE',
-        `${e.display_name} is still referred to (${inUse.map(([k, n]) => `${n} ${k}`).join(', ')}): give a redirect (the entity they should lead to), or check wiki_impact and change them first.`,
+        `${e.display_name} is still referred to (${inUse.map(([k, n]) => (k === 'questions' ? `${n} open question${n === 1 ? '' : 's'} (${questions.map((q) => q.uid).join(', ')})` : `${n} ${k}`)).join(', ')}): give a redirect (the entity they should lead to), or check wiki_impact and change them first.`,
         { references: Object.fromEntries(inUse) },
       );
     for (const { id } of this.db
@@ -4962,27 +4962,29 @@ class Applier {
         'IN_USE',
         `${e.display_name} still has ${lives} li${lives === 1 ? 'fe' : 'ves'}: delete them first, in the same revision.`,
       );
-    const protectedBy: [string, number][] = [
-      [
-        'open questions',
-        count(
-          `SELECT COUNT(*) AS n FROM question_items qi JOIN questions q ON q.id = qi.question_id
-            WHERE qi.item_kind = 'entity' AND qi.item_id = ? AND q.state = 'open'`,
-          e.id,
-        ),
-      ],
-      [
-        'rulings',
-        count("SELECT COUNT(*) AS n FROM ruling_scope WHERE item_kind = 'entity' AND item_id = ?", e.id),
-      ],
-    ];
-    const held = protectedBy.filter(([, n]) => n > 0);
-    if (held.length)
+    const rulings = count(
+      "SELECT COUNT(*) AS n FROM ruling_scope WHERE item_kind = 'entity' AND item_id = ?",
+      e.id,
+    );
+    if (rulings)
       throw new WikiError(
         'IN_USE',
-        `${held.map(([k, n]) => `${n} ${k}`).join(' and ')} name ${e.display_name}: send what refers to it to another entity instead, or settle ${held.length === 1 && held[0]![1] === 1 ? 'it' : 'them'} first.`,
-        { references: Object.fromEntries(held) },
+        `${rulings} ${rulings === 1 ? 'ruling names' : 'rulings name'} ${e.display_name}: send references to another entity first.`,
+        { references: { rulings } },
       );
+    for (const q of this.store.openQuestionsNaming([e.id])) {
+      this.withdrawQuestion(q.id);
+      this.side(
+        {
+          sql: SET_WITHDRAWAL_REASON,
+          params: ['the entity was deleted', q.id],
+        },
+        {
+          sql: "UPDATE questions SET details = json_remove(details, '$.withdrawalReason') WHERE id = ?",
+          params: [q.id],
+        },
+      );
+    }
     const retract = (id: number) => {
       const f = this.store.fact(id);
       if (f.deleted) return;
@@ -5574,6 +5576,16 @@ class Applier {
     };
   }
 
+  private withdrawQuestion(id: number) {
+    this.side(
+      {
+        sql: 'INSERT INTO question_withdrawals (question_id, revision_id, withdrawn_at) VALUES (?, ?, ?)',
+        params: [id, this.rev, this.store.now()],
+      },
+      { sql: 'DELETE FROM question_withdrawals WHERE question_id = ?', params: [id] },
+    );
+  }
+
   /**
    * W4h (ADR 0147, FB-062): reverting the revision that asked a question withdraws it while it is open (a side effect, so
    * a revert of this revert opens it again). One the owner has answered is not withdrawn: the answer stands, and a new
@@ -5601,13 +5613,7 @@ class Applier {
         });
         continue;
       }
-      this.side(
-        {
-          sql: 'INSERT INTO question_withdrawals (question_id, revision_id, withdrawn_at) VALUES (?, ?, ?)',
-          params: [q.id, this.rev, this.store.now()],
-        },
-        { sql: 'DELETE FROM question_withdrawals WHERE question_id = ?', params: [q.id] },
-      );
+      this.withdrawQuestion(q.id);
       withdrawn.push(q.uid);
     }
     return { withdrawn, notWithdrawn };

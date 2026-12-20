@@ -1,6 +1,7 @@
 /** W5a's tests: the wiki tools over a service, as the server binds them (fixtures only). */
 import type { McpToolProvider } from '../../src/mcp/server.js';
 import type { ToolDeps } from '../../src/mcp/tools/shape.js';
+import { calendarDateTool } from '../../src/mcp/tools/calendar-date.js';
 import { wikiTools } from '../../src/mcp/tools/wiki.js';
 import { wikiWriteTools } from '../../src/mcp/tools/wiki-write.js';
 import type { WikiService } from '../../src/wiki/service.js';
@@ -15,6 +16,8 @@ const deps = {
   projects: { anyClient: () => undefined, agentDefault: () => ({ id: 'p1', name: WIKI }) },
 } as unknown as ToolDeps;
 const CTX = { principal: { principalId: 'grant_1', profile: 'writer', label: 'Claude desktop' } } as never;
+
+export const calendarToolOf = (svc: WikiService) => calendarDateTool(deps, () => svc);
 
 export function toolsOf(svc: WikiService): Map<string, McpToolProvider> {
   return new Map(
