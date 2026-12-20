@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { createContext, useContext, useState, type ReactNode } from 'react';
 import { qs } from '../api';
 import { Badge, Button, Empty, ErrorNote, Loading, PageHeader, useAction, useConfirm } from '../components';
 import { fmtAgo, fmtTime } from '../format';
@@ -183,7 +183,11 @@ const PAGE = 50;
 
 type Show = 'unreviewed' | 'reviewed' | 'all';
 
+// A local mark refreshes the navigation even when the live stream is paused
+// or reconnecting. Other windows hear the committed review event.
+export const RefreshReviewCount = createContext<() => void>(() => {});
 export function WikiReviewPage() {
+  const refreshCount = useContext(RefreshReviewCount);
   const { selected } = useProject();
   // W5b.3 (ADR 0144): `?revision=r_…` (the Questions page's link to a revision that carried an answer out) shows it first.
   const linked = new URLSearchParams(window.location.search).get('revision')?.match(/^r_\w+$/)?.[0] ?? null;
@@ -198,6 +202,7 @@ export function WikiReviewPage() {
     `/wiki/review${qs({ state: show, ...filter, offset, limit: PAGE })}`,
     (s, d, c) =>
       c.change === 'review' ||
+      !!d?.items.some((r) => r.workstream && includes(s.workstreams, r.workstream.uid)) ||
       ((c.change === 'applied' || c.change === 'reverted') &&
         (!entity || includes(s.entities, entity) || !!d?.items.some((r) => includes(s.reviews, r.revision)))),
     () => !!document.querySelector('.review-item [data-drafting=true]'),
@@ -237,6 +242,7 @@ export function WikiReviewPage() {
         ? { done: r.message }
         : { done: `${doing.replace(/…$/, '')} did not finish: see the message.`, failed: true },
     );
+    if (r && 'marked' in r) refreshCount();
     reloadAll();
     return r;
   };
@@ -687,7 +693,11 @@ function ReviewGroup(props: RowActions & { group: ReviewGroupOf }) {
     <section className="review-group" aria-label={label}>
       <div className="row row-between">
         <h2 className="h3">
-          {group.workstream?.title ?? <span className="muted">No workstream</span>}{' '}
+          {group.workstream ? (
+            <Link to={'/workstreams/' + group.workstream.uid}>{group.workstream.title}</Link>
+          ) : (
+            <span className="muted">No workstream</span>
+          )}{' '}
           <Badge>{group.connection}</Badge>{' '}
           <span className="muted small-text">
             {group.items.length} revision{group.items.length === 1 ? '' : 's'}

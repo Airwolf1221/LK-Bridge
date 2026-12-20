@@ -143,11 +143,14 @@ describe('W7a.4 gap 3: dates the calendar cannot read as written', () => {
 
 describe('W7a.4 gap 4: design history in current canon', () => {
   it.each([
+    ['FB-102', 'The former Zahra Mekhbet was already ambitious, proud and determined.'],
+    ['FB-102', 'The former Regent accepted the offer and became Murket.'],
+    ['FB-102', 'The former version of the oath was recited aloud.'],
     ['FB-077', 'She never again used the former name for her companion.'],
     ['FB-092', 'The royal institution was retired and its members entered the new court.'],
   ])('%s: in-world history remains canon', (_, words) => {
-    const { r, check, add } = world();
-    add(r.$n!, p(words));
+    const { w, r, check, add } = world();
+    w.edit(WIKI, IMPORT, [{ op: 'insert_block', document: r.$n!, content: p(words) }]);
     expect(check()).toEqual([]);
     add(r.$n!, p("The archive's version was superseded by the current canon."));
     expect(check()).toHaveLength(1);
@@ -205,4 +208,47 @@ it('FB-074 and FB-084 report fresh wording without crediting an unchanged neighb
   expect(other.findings).toEqual([]);
   expect(w.findings(WIKI, { revision: other.revision, state: 'all' }).findings).toEqual([]);
   expect(open()).toHaveLength(1);
+});
+
+it('FB-098: deletion refreshes a grouped finding, closing it only after the final passage goes', () => {
+  const { w, r, open, add } = world();
+  const b = add(
+    r.$n!,
+    h('Design provenance'),
+    p("The archive's version was superseded by the current canon."),
+  );
+  const remove = (block: string) => w.edit(WIKI, AGENT, [{ op: 'delete_block', block }]);
+  remove(b.$b0!);
+  expect(JSON.parse(open()[0]!.details)).toMatchObject({ blocks: [b.$b1] });
+  const last = remove(b.$b1!);
+  expect(open()).toEqual([]);
+  w.revert(WIKI, last.revision, { author: 'owner' });
+  expect(open()).toHaveLength(1);
+});
+
+it('FB-098 and FB-102: each pass runs once, logs its count and is independently revertible', async () => {
+  const { DELETED_BLOCK_FINDINGS, DESIGN_HISTORY_FINDINGS, runUpgrades } =
+    await import('../../src/wiki/upgrades.js');
+  const { w, r, open, add } = world();
+  const a = add(r.$n!, h('Design provenance'));
+  const b = add(r.$d!, p('The former version was approved in the archive.'));
+  // Recreate the old state without running live checks.
+  w.edit(WIKI, IMPORT, [
+    { op: 'delete_block', block: a.$b0! },
+    { op: 'edit_block', block: b.$b0!, content: p('The former Zahra Mekhbet was already ambitious…') },
+  ]);
+  expect(open()).toHaveLength(2);
+  const passes = [DELETED_BLOCK_FINDINGS, DESIGN_HISTORY_FINDINGS];
+  const reports = runUpgrades(w, passes);
+  expect(open()).toEqual([]);
+  expect(reports.map((r) => [r.name, r.counts.checked])).toEqual([
+    ['fb-098-deleted-blocks', 2],
+    ['fb-102-design-history', 1],
+  ]);
+  expect(runUpgrades(w, passes)).toEqual([]);
+  for (const report of reports) {
+    expect(report.counts).toMatchObject({ closed: 1, revisions: [expect.any(String)] });
+    w.revert(WIKI, (report.counts.revisions as string[])[0]!, { author: 'owner' });
+  }
+  expect(open()).toHaveLength(2);
 });

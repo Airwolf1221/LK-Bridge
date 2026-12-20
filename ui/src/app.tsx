@@ -18,7 +18,8 @@ import { ProjectsPage } from './pages/projects';
 import { SettingsPage } from './pages/settings';
 import { AuditLogPage } from './pages/audit';
 import { OffsitePage } from './pages/offsite';
-import { WikiReviewPage } from './pages/wiki-review';
+import { WikiWorkstreamsPage } from './pages/wiki-workstreams';
+import { WikiReviewPage, RefreshReviewCount } from './pages/wiki-review';
 import { WikiQuestionsPage } from './pages/wiki-questions';
 import { WikiFeedbackPage } from './pages/wiki-feedback';
 import { LiveReader, useLiveApi } from './reader/live';
@@ -54,6 +55,7 @@ export const TOP_NAV: NavItem[] = [
   // W4a (ADR 0119): the wiki's reading view, a surface of its own (no admin sidebar).
   { to: '/w', label: 'Read the wiki' },
   { to: '/review', label: 'Review' },
+  { to: '/workstreams', label: 'Workstreams' },
   // W3b (ADR 0114): the wiki's questions for the owner, answered (and made rulings) there.
   { to: '/wiki-questions', label: 'Wiki Questions' },
   // W4d.4 (ADR 0131): the feedback log (agents' reports on the tools; never canon).
@@ -94,6 +96,7 @@ export const ROUTES: {
   { path: '/audit', render: () => <AuditLogPage /> },
   { path: '/budgets', render: () => <BudgetsPage /> },
   { path: '/review', render: () => <WikiReviewPage /> },
+  { path: '/workstreams', prefix: true, render: () => <WikiWorkstreamsPage /> },
   { path: '/clients', render: (session) => <ClientsPage session={session} /> },
   { path: '/tool-calls', render: () => <ToolCallsPage /> },
   { path: '/projects', render: () => <ProjectsPage /> },
@@ -252,7 +255,7 @@ function Shell({ session, control }: { session: SessionInfo; control: ReactNode 
   // W4c.5 (ADR 0126): the wiki's revisions not reviewed yet.
   const wikiReview = useLiveApi<{ counts: { unreviewed: number } }>(
     '/wiki/review?limit=1&countOnly=1',
-    (_s, _d, c) => ['review', 'applied', 'reverted'].includes(c.change),
+    (s, _d, c) => !!s.reviews || ['review', 'applied', 'reverted'].includes(c.change),
   );
   useReloadOn(['project'], wikiReview.reload, 1000);
   const wikiUnreviewed = wikiReview.data?.counts.unreviewed ?? 0;
@@ -326,7 +329,9 @@ function Shell({ session, control }: { session: SessionInfo; control: ReactNode 
         <SandboxVisibleBanner />
         {control}
         {/* Scoped pages wait for the project list; a new project remounts the page, so nothing of the last one stays. */}
-        {ready ? <Routes key={selected ?? ''} session={session} /> : <Loading />}
+        <RefreshReviewCount.Provider value={wikiReview.reload}>
+          {ready ? <Routes key={selected ?? ''} session={session} /> : <Loading />}
+        </RefreshReviewCount.Provider>
       </main>
     </div>
   );
@@ -339,7 +344,8 @@ function Frame({ session }: { session: SessionInfo }) {
     (r) => r.bare && (path === r.path || (r.prefix === true && path.startsWith(`${r.path}/`))),
   );
   const { selected } = useProject();
-  const desk = ['/review', '/wiki-questions', '/wiki-feedback'].includes(path);
+  const desk =
+    path.startsWith('/workstreams') || ['/review', '/wiki-questions', '/wiki-feedback'].includes(path);
   return bare ? (
     <>{bare.render(session)}</>
   ) : (

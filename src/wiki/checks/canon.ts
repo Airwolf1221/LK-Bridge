@@ -9,8 +9,8 @@
  *   converted such dates in facts only. A date past an Age's end says where the Age ends and what the day is in the
  *   next (W7a.5: as `calendar_date` reads it); one past the last, open Age's last year is after the wiki's present.
  * - **Design history** (gap 4, ported from the clean-up's detection): a heading matching `CLEANUP_HEADING_PATTERNS`
- *   (“Design provenance”, “Former history”) or a sentence matching `CLEANUP_PHRASE_PATTERNS` (“superseded by the current
- *   canon”, “the former 3E 588 date”). The clean-up's write-time lint is not ported (ADR 0145): this finds the same on
+ *   (“Design provenance”, “Archive appraisal”) or a sentence matching `CLEANUP_PHRASE_PATTERNS` (“superseded by the current
+ *   canon”, “the former date in the archive”). The clean-up's write-time lint is not ported (ADR 0145): this finds the same on
  *   the next save.
  *
  * The patterns and the era map are the owner's settings (`WikiStore.canon`, from the bridge's live settings), with the
@@ -126,7 +126,7 @@ export function checkCanonDocuments(
         if (!text.trim()) continue;
         // Gap 4: a heading of design history, or a phrase of it in a sentence.
         if (content.type === 'heading') {
-          const re = headings.find((r) => r.test(text));
+          const re = firstMatch(headings, text);
           if (re) history.push({ block: b.uid, text: clip(text), note: 'heading' });
         } else
           for (const s of sentences(text)) {
@@ -276,10 +276,15 @@ function compile(patterns: readonly string[]): RegExp[] {
   return out;
 }
 
+// FB-102. A name or title can follow “former” in a biography. Check
+// the surrounding sentence even for older, broader saved patterns.
+const designTerms =
+  /\b(?:archives?|archived|approved|superseded|revisions?|development pass(?:es)?|retired mechanics)\b/iu;
+
 function firstMatch(res: readonly RegExp[], s: string): string | null {
   for (const re of res) {
     const m = re.exec(s);
-    if (m) return m[0];
+    if (m && (!/\bformer\b/iu.test(m[0]) || designTerms.test(s))) return m[0];
   }
   return null;
 }

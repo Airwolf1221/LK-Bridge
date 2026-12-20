@@ -50,7 +50,8 @@ const STORED_STATUS: Record<FeedbackStatus, string> = {
   'won’t fix': "won't fix",
   duplicate: 'duplicate',
 };
-const shownStatus = (s: string): FeedbackStatus => (s === "won't fix" ? 'won’t fix' : (s as FeedbackStatus));
+export const shownStatus = (s: string): FeedbackStatus =>
+  s === "won't fix" ? 'won’t fix' : (s as FeedbackStatus);
 /** What an agent may set, each with the statuses it may follow. */
 export const AGENT_STATUSES: Readonly<Partial<Record<FeedbackStatus, readonly FeedbackStatus[]>>> = {
   // Reproduced from a smaller case; or a fix that did not hold.
@@ -929,7 +930,7 @@ export class Feedback {
   /** The log, newest first, filtered by status (or `open`), kind, tool or a linked item; with the count of each status. */
   list(
     o: {
-      status?: FeedbackStatus | 'open';
+      status?: FeedbackStatus | 'open' | 'todo';
       kind?: FeedbackKind;
       tool?: string;
       item?: string;
@@ -939,7 +940,8 @@ export class Feedback {
   ): { total: number; counts: Record<FeedbackStatus, number>; open: number; entries: FeedbackSummary[] } {
     const where = ['f.wiki_id = ?'];
     const args: (string | number)[] = [this.w.id];
-    if (o.status === 'open') {
+    if (o.status === 'todo') where.push("f.status IN ('observed','reproduced')");
+    else if (o.status === 'open') {
       where.push(`f.status IN (${OPEN_STATUSES.map(() => '?').join(', ')})`);
       args.push(...OPEN_STATUSES.map((s) => STORED_STATUS[s]));
     } else if (o.status) {
@@ -1027,6 +1029,7 @@ export class Feedback {
       severity: FeedbackSeverity;
       report: FeedbackReport;
       items?: readonly string[];
+      workstream?: string;
       differentFrom?: readonly string[];
     },
     stamp: FeedbackStamp,
@@ -1038,6 +1041,12 @@ export class Feedback {
       throw new WikiError('INVALID', `kind is one of ${FEEDBACK_KINDS.join(', ')}.`);
     if (!FEEDBACK_SEVERITIES.includes(o.severity))
       throw new WikiError('INVALID', `severity is one of ${FEEDBACK_SEVERITIES.join(', ')}.`);
+    const workstream = o.workstream
+      ? this.db
+          .prepare<[number, string], { id: number }>('SELECT id FROM workstreams WHERE wiki_id=? AND uid=?')
+          .get(this.w.id, o.workstream)
+      : undefined;
+    if (o.workstream && !workstream) throw new WikiError('NOT_FOUND', 'No such workstream in this wiki.');
     const report = this.cleanReport(o.report);
     const items = this.items([...(o.items ?? []), ...(report.canon.revisions ?? [])]);
     const different = new Set((o.differentFrom ?? []).map((e) => entryName(numberOf(e))));
@@ -1060,7 +1069,7 @@ export class Feedback {
       const id = Number(
         this.db
           .prepare(
-            'INSERT INTO feedback (wiki_id, number, title, kind, severity, tool, report, author, tools_hash, build, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            'INSERT INTO feedback (wiki_id, number, title, kind, severity, tool, report, author, tools_hash, build, created_at, updated_at,workstream_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,?)',
           )
           .run(
             this.w.id,
@@ -1075,6 +1084,7 @@ export class Feedback {
             stamp.build ?? null,
             now,
             now,
+            workstream?.id ?? null,
           ).lastInsertRowid,
       );
       const link = this.db.prepare('INSERT OR IGNORE INTO feedback_items (feedback_id, uid) VALUES (?, ?)');

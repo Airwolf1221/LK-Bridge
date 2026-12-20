@@ -107,6 +107,13 @@ describe('the Feedback routes', () => {
     const plain = await stack.post('/api/admin/wiki/feedback/FB-002/note', { text: 'Agreed.' });
     expect(plain.json.message).toBe('Your note is kept with FB-002.');
     // Waiting for the owner: FB-002 only (FB-001 waits for a retest).
+    expect((await stack.get('/api/admin/wiki/feedback?status=todo')).json.entries).toMatchObject([
+      { entry: 'FB-002' },
+    ]);
+    expect((await stack.get('/api/admin/wiki/feedback?status=fixed')).json.entries).toMatchObject([
+      { entry: 'FB-001' },
+    ]);
+    expect((await stack.get('/api/admin/wiki/feedback?status=open')).json.total).toBe(2);
     expect((await stack.get('/api/admin/wiki/feedback')).json.open).toBe(1);
   });
 

@@ -824,8 +824,6 @@ export class WikiStore {
   ): { start: Range; end: Range; value: Range | null } {
     const cal = this.calendar(wikiId);
     const ev = this.eventResolver(wikiId);
-    if ((s.start?.kind === 'unknown' && s.start.after) || (s.value?.kind === 'unknown' && s.value.after))
-      throw new DateProblem('DATE_INVALID', '“Unknown after” is an end only.');
     const start = s.start ? rangeOf(cal, s.start, ev) : { lo: POS_MIN, hi: POS_MIN };
     const end = s.end ? rangeOf(cal, s.end, ev) : { lo: POS_MAX, hi: POS_MAX };
     // Every moment its end could be is before every moment its start could be: a span that cannot be.

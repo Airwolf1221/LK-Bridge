@@ -1504,17 +1504,17 @@ export const RECHECK_NAME_PARTS: Upgrade = {
       if (!rows.length) continue;
       checked += rows.length;
       const current = new Set(checkNameParts(svc.store, w.id)?.found.map((f) => f.key));
-      const staleNames = rows.filter((f) => !current.has(f.key)).map((f) => f.id);
-      if (!staleNames.length) continue;
+      const staleFindings = rows.filter((f) => !current.has(f.key)).map((f) => f.id);
+      if (!staleFindings.length) continue;
       revisions.push(
         svc.revisions.repair(
           w.id,
           this.name,
-          `Rechecked ${rows.length} open name findings and closed ${staleNames.length} that no longer apply (FB-097).`,
-          { staleNames },
+          `Rechecked ${rows.length} open name findings and closed ${staleFindings.length} that no longer apply (FB-097).`,
+          { staleFindings },
         ),
       );
-      closed += staleNames.length;
+      closed += staleFindings.length;
     }
     return { checked, closed, revisions };
   },
@@ -1572,6 +1572,86 @@ export const NAMING_CULTURE: Upgrade = {
   },
 };
 
+/** ADR 0155. Close only open findings. The repair journal checks the closing
+ * revision on Revert, so later decisions about a finding take precedence. */
+function recheckPass(
+  name: string,
+  words: string,
+  stale: (svc: WikiService, wiki: number) => { checked: number; ids: number[] },
+): Upgrade {
+  return {
+    name,
+    words,
+    run(svc) {
+      let checked = 0,
+        closed = 0;
+      const revisions: string[] = [];
+      for (const w of svc.db.prepare<[], { id: number }>('SELECT id FROM wikis ORDER BY id').all()) {
+        const result = stale(svc, w.id);
+        checked += result.checked;
+        if (!result.ids.length) continue;
+        revisions.push(
+          svc.revisions.repair(
+            w.id,
+            name,
+            `Checked ${result.checked} and closed ${result.ids.length} stale findings (${name}).`,
+            { staleFindings: result.ids },
+          ),
+        );
+        closed += result.ids.length;
+      }
+      return { checked, closed, revisions };
+    },
+  };
+}
+
+export const DELETED_BLOCK_FINDINGS = recheckPass(
+  'fb-098-deleted-blocks',
+  'closed findings whose cited blocks were all deleted',
+  (svc, wiki) => {
+    const rows = svc.db
+      .prepare<[number], FindingRow>(
+        `SELECT * FROM findings WHERE wiki_id=? AND state='open'
+   AND (item_kind='block' OR json_type(details,'$.blocks')='array' OR json_type(details,'$.block')='text')`,
+      )
+      .all(wiki);
+    const block = svc.db.prepare<[string], { deleted: number }>('SELECT deleted FROM blocks WHERE uid=?');
+    const ids: number[] = [];
+    for (const row of rows) {
+      const d = JSON.parse(row.details) as { blocks?: string[]; block?: string; blocksTotal?: number };
+      const refs = new Set(d.blocks ?? []);
+      if (d.block) refs.add(d.block);
+      if (row.item_kind === 'block' && row.item_id !== null) refs.add(svc.store.uidOf('block', row.item_id));
+      // A truncated list alone cannot prove there are no remaining passages.
+      if (!refs.size || ![...refs].every((uid) => block.get(uid)?.deleted === 1)) continue;
+      if (
+        (d.blocksTotal ?? 0) > refs.size &&
+        (row.entity_id === null ||
+          checkCanonDocuments(svc.store, wiki, [row.entity_id]).found.some((f) => f.key === row.key))
+      )
+        continue;
+      ids.push(row.id);
+    }
+    return { checked: rows.length, ids };
+  },
+);
+
+export const DESIGN_HISTORY_FINDINGS = recheckPass(
+  'fb-102-design-history',
+  'rechecked open design-history findings and closed stale ones',
+  (svc, wiki) => {
+    const rows = svc.db
+      .prepare<[number], FindingRow>(
+        `SELECT * FROM findings WHERE wiki_id=? AND state='open'
+    AND kind='prose' AND json_extract(details,'$.check')='design-history'`,
+      )
+      .all(wiki);
+    const entities = new Set(rows.flatMap((r) => (r.entity_id === null ? [] : [r.entity_id])));
+    const found = new Set(checkCanonDocuments(svc.store, wiki, entities).found.map((f) => f.key));
+    return { checked: rows.length, ids: rows.filter((r) => !found.has(r.key)).map((r) => r.id) };
+  },
+);
+
 export const UPGRADES: Upgrade[] = [
   SPANS_FROM_TIMELINE_RANGES,
   CONTESTS_RECALCULATED,
@@ -1614,6 +1694,8 @@ export const UPGRADES: Upgrade[] = [
   NAME_PARTS,
   RECHECK_NAME_PARTS,
   NAMING_CULTURE,
+  DELETED_BLOCK_FINDINGS,
+  DESIGN_HISTORY_FINDINGS,
 ];
 
 /** Runs each upgrade the file has not had yet, in order, each in its own transaction; returns those run now. */

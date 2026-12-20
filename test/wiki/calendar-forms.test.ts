@@ -65,7 +65,7 @@ it('calendar_date and wiki_set_facts read every time guide form and FB-037’s p
       expect(result.body).toMatchObject({
         openEnd: true,
         openStart: false,
-        start: date === `after ${first}` ? minute(91) : minute(92) - 1,
+        start: date === `after ${first}` ? minute(91) : minute(92) - (date.startsWith('unknown') ? 1 : 0),
       });
       expect(result.body).not.toHaveProperty('end');
     }
@@ -87,5 +87,34 @@ it('calendar_date and wiki_set_facts read every time guide form and FB-037’s p
         : { property: 'date', value: { date } };
     const written = await call(tools, 'wiki_set_facts', { entity, facts: [fact] });
     expect(written.isError, date + written.text).toBe(false);
+  }
+});
+
+it('FB-099: after a day is a lower bound for a start and an event, never an invented date', async () => {
+  const w = importTypedWiki(1, { liveChecks: false });
+  const tools = toolsOf(w);
+  tools.set('calendar_date', calendarToolOf(w));
+  const date = 'after Camue 19th, 4A 628';
+  const c = await call(tools, 'calendar_date', { date });
+  expect(c.body).toMatchObject({ text: date, openStart: false, openEnd: true });
+  const refs = w.edit(WIKI, OWNER, [
+    { op: 'create_entity', ref: '$e', type: 'event', name: 'The founding' },
+    { op: 'create_entity', ref: '$p', type: 'character', firstLife: '$l', name: 'The founder' },
+  ]).refs;
+  for (const [entity, fact] of [
+    [refs.$e!, { property: 'date', value: { date } }],
+    [refs.$l!, { property: 'title', value: 'Regent', start: date }],
+  ] as const) {
+    const result = await call(tools, 'wiki_set_facts', { entity, facts: [fact] });
+    expect(result.isError, result.text).toBe(false);
+    const read = (day: string) =>
+      w
+        .asOf(WIKI, entity, cleanTextDate(w.calendar(WIKI), day)!)
+        .facts.find((f) => f.property === fact.property);
+    for (const day of ['Camue 18th, 4A 628', 'Camue 19th, 4A 628'])
+      expect(read(day)?.truth ?? 'false').toBe('false');
+    const after = read('Camue 20th, 4A 628');
+    expect(after?.truth).toBe('possibly');
+    expect(JSON.stringify(after)).toContain(date);
   }
 });

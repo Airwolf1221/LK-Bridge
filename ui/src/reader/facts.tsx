@@ -38,7 +38,7 @@ export type DateInput =
   | { kind: 'span'; from: string; to: string }
   | { kind: 'event'; event: string }
   | { kind: 'relative'; after?: string[]; before?: string[] }
-  | { kind: 'unknown_after'; text: string }
+  | { kind: 'unknown_after'; exclusive?: true; text: string }
   | { kind: 'unknown'; by?: string };
 
 interface FormDate {
@@ -201,7 +201,7 @@ function precisionOf(d: FormDate | null): DateState {
   return { precision: i.kind, input: i, names };
 }
 
-function blankInput(p: Precision, was: DateInput | null): DateInput | null {
+function blankInput(p: Precision, was: DateInput | null, end: boolean): DateInput | null {
   const text =
     was && 'text' in was ? was.text : was?.kind === 'bounded' || was?.kind === 'span' ? was.from : '';
   switch (p) {
@@ -222,7 +222,7 @@ function blankInput(p: Precision, was: DateInput | null): DateInput | null {
     case 'relative':
       return { kind: 'relative', after: [], before: [] };
     case 'unknown_after':
-      return { kind: 'unknown_after', text };
+      return { kind: 'unknown_after', text, ...(end ? {} : { exclusive: true }) };
     case 'unknown':
       return { kind: 'unknown' };
   }
@@ -320,13 +320,13 @@ export function DateField({
           value={value.precision}
           onChange={(e) => {
             const p = e.target.value as Precision;
-            onChange({ precision: p, input: blankInput(p, value.input), names: value.names });
+            onChange({ precision: p, input: blankInput(p, value.input, id === 'end'), names: value.names });
           }}
         >
           {optional && <option value="none">No date</option>}
-          {PRECISIONS.filter((p) => p.key !== 'unknown_after' || id === 'end').map((p) => (
+          {PRECISIONS.map((p) => (
             <option key={p.key} value={p.key}>
-              {p.label}
+              {p.key === 'unknown_after' && id !== 'end' ? 'After a date' : p.label}
             </option>
           ))}
         </select>
@@ -399,9 +399,9 @@ export function DateField({
         )}
         {i?.kind === 'unknown_after' && (
           <label>
-            Last known to hold on{' '}
+            {i.exclusive || id !== 'end' ? 'After' : 'Last known to hold on'}{' '}
             <input
-              aria-label={label + ' (last known date)'}
+              aria-label={label + (id === 'end' ? ' (last known date)' : ' (after)')}
               value={i.text}
               onChange={(e) => set({ ...i, text: e.target.value })}
             />

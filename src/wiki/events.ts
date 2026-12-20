@@ -14,7 +14,8 @@ export interface WikiChange {
    * W4d.4 (ADR 0131): `feedback`, an entry of the feedback log filed, noted or given a status (never canon). W5a.2 (ADR
    * 0134): `images`, an art import batch started or finished.
    */
-  readonly change: 'applied' | 'reverted' | 'finding' | 'question' | 'feedback' | 'images' | 'review';
+  readonly change:
+    'applied' | 'reverted' | 'finding' | 'question' | 'feedback' | 'images' | 'review' | 'workstream';
   readonly revision?: string;
   readonly scope?: WikiScope;
 }

@@ -76,8 +76,14 @@ export const dateSpecSchema = z.discriminatedUnion('kind', [
   // W2a (ADR 0105): `by` — unknown, but no later than this point. A fact current in canon and imported without dates
   // began at an unknown time by the wiki's present; nothing more is claimed.
   z
-    .object({ kind: z.literal('unknown'), by: point.optional(), after: point.optional() })
+    .object({
+      kind: z.literal('unknown'),
+      by: point.optional(),
+      after: point.optional(),
+      exclusive: z.literal(true).optional(),
+    })
     .strict()
+    .refine((d) => !d.exclusive || !!d.after, { message: 'Only a lower bound can be exclusive.' })
     .refine((d) => !d.by || !d.after, { message: 'An unknown date takes only one bound.' }),
 ]);
 export type DateSpec = z.infer<typeof dateSpecSchema>;
@@ -457,7 +463,9 @@ export function rangeOf(
     }
     case 'unknown':
       // A fact with this end still held through the last second of X.
-      if (d.after) return { lo: pointRange(cal, d.after).hi - 1, hi: POS_MAX };
+      // Plain “after X” begins beyond X. A last known end (“unknown
+      // after X”) includes the whole of X, as in existing records.
+      if (d.after) return { lo: pointRange(cal, d.after).hi - (d.exclusive ? 0 : 1), hi: POS_MAX };
       return d.by ? { lo: POS_MIN, hi: pointRange(cal, d.by).hi } : { lo: POS_MIN, hi: POS_MAX };
   }
 }
@@ -501,7 +509,7 @@ export function describeDate(cal: WikiCalendar, d: DateSpec, eventName: (uid: st
         return parts.join(', ');
       }
       case 'unknown':
-        if (d.after) return `unknown after ${describeDate(cal, d.after, eventName)}`;
+        if (d.after) return `${d.exclusive ? '' : 'unknown '}after ${describeDate(cal, d.after, eventName)}`;
         return d.by ? `unknown (by ${describeDate(cal, d.by, eventName)})` : 'unknown';
     }
   } catch (e) {

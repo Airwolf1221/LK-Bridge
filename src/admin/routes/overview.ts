@@ -7,7 +7,7 @@ import { limitSchema, parseInput, projectParam, type Register } from './util.js'
 import { primarySinceOf } from '../../wiki/freeze.js';
 import { Feedback } from '../../wiki/feedback.js';
 import { unreviewedImages } from '../../wiki/gallery-page.js';
-import { reviewList } from '../../wiki/review.js';
+import { unreviewedCount } from '../../wiki/review.js';
 
 export const registerOverview: Register = (api, ctx) => {
   const { deps, now } = ctx;
@@ -102,7 +102,7 @@ export const registerOverview: Register = (api, ctx) => {
           name: w.name,
           mode: deps.runtime.wiki?.mode ?? 'shadow',
           primarySince: primarySinceOf(svc.db),
-          unreviewedRevisions: reviewList(svc, project.name, {}, { limit: 1 }).counts.unreviewed,
+          unreviewedRevisions: unreviewedCount(svc, w.id),
           questionsWaiting: svc.questions(project.name, { state: 'open', limit: 1 }).total,
           openFeedback: new Feedback(svc, project.name).list({ limit: 1 }).open,
           unreviewedImages: unreviewedImages(svc, w.id),

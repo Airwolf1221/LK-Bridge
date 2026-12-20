@@ -5,7 +5,7 @@ import { useNow } from '../hooks';
 import { useActivity, questionsChanged } from './wiki-live';
 import { useLiveApi } from '../reader/live';
 import { useProject, useProjectApi } from '../project';
-import { Link } from '../router';
+import { Link, useRoute } from '../router';
 import { authorText } from './wiki-review';
 
 /**
@@ -64,8 +64,18 @@ const KIND_WORDS: Record<string, string> = {
 
 export function WikiQuestionsPage() {
   const { selected } = useProject();
-  const open = useLiveApi<QuestionsPayload>('/wiki/questions?state=open&limit=100', questionsChanged);
-  const answered = useLiveApi<QuestionsPayload>('/wiki/questions?state=answered&limit=20', questionsChanged);
+  const linked = useRoute()
+    .query.get('question')
+    ?.match(/^q_\w+$/)?.[0];
+  const filter = linked ? '&uid=' + linked : '';
+  const open = useLiveApi<QuestionsPayload>(
+    '/wiki/questions?state=open&limit=100' + filter,
+    questionsChanged,
+  );
+  const answered = useLiveApi<QuestionsPayload>(
+    '/wiki/questions?state=answered&limit=20' + filter,
+    questionsChanged,
+  );
   const api = useProjectApi();
   const { run, busy } = useAction();
   const now = useNow(30_000);
@@ -109,7 +119,9 @@ export function WikiQuestionsPage() {
   return (
     <div ref={root}>
       {notice}
-      <PageHeader title="Wiki Questions" project={selected} />
+      <PageHeader title="Wiki Questions" project={selected}>
+        {linked && <Link to="/wiki-questions">All questions</Link>}
+      </PageHeader>
       <p className="muted">
         What agents, reverts and the calendar could not decide for themselves. Pick a side or answer in your
         own words; when the answer settles canon, make it a ruling and your words are kept as one. Agents see

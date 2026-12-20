@@ -67,7 +67,7 @@ describe('the sidebar', () => {
     renderApp('/ui/settings');
     await screen.findByRole('navigation', { name: 'Main' });
     const { top, groups } = rendered();
-    expect(top).toEqual(['Overview', 'Read the wiki', 'Review', 'Wiki Questions', 'Feedback']);
+    expect(top).toEqual(['Overview', 'Read the wiki', 'Review', 'Workstreams', 'Wiki Questions', 'Feedback']);
     expect(groups).toEqual(EXPECTED);
     // Review counts the wiki's revisions not reviewed; Wiki Questions the questions waiting (never the unresolved
     // points); Feedback the open entries.
@@ -210,12 +210,14 @@ describe('the sidebar', () => {
     const listId = access.getAttribute('aria-controls')!;
     expect(document.getElementById(listId)).toHaveAttribute('hidden');
 
-    // Tab order: the five top links, then the first group's button.
+    // Tab order: the six top links, then the first group's button.
     within(main()).getByRole('link', { name: 'Overview' }).focus();
     await user.tab();
     expect(within(main()).getByRole('link', { name: 'Read the wiki' })).toHaveFocus();
     await user.tab();
     expect(within(main()).getByRole('link', { name: 'Review' })).toHaveFocus();
+    await user.tab();
+    expect(within(main()).getByRole('link', { name: 'Workstreams' })).toHaveFocus();
     await user.tab();
     await user.tab();
     expect(within(main()).getByRole('link', { name: 'Feedback' })).toHaveFocus();

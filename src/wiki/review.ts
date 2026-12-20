@@ -192,31 +192,34 @@ export function fingerprintOf(uids: readonly string[]): string {
   return createHash('sha256').update(uids.join('\n')).digest('hex').slice(0, 32);
 }
 
-/** The entities a revision touched (each life counted as its person), the first `max` by name, and how many more. */
-function touchedEntities(
+/** Entities touched, counting each life as its person. Review shows the first eight. Workstreams show all. */
+export function touchedEntities(
   svc: WikiService,
-  revisionId: number,
-  max = 8,
+  target: number | { workstreamId: number; wikiId: number },
 ): { entities: { uid: string; name: string }[]; more: number } {
   // For the first arm SQLite otherwise scans all entity changes per
   // visible revision to order the UNION. Start with this revision's index.
+  const single = typeof target === 'number';
+  const where = single ? '= ?' : 'IN (SELECT id FROM revisions WHERE workstream_id=? AND wiki_id=?)';
+  const args = single ? [target] : [target.workstreamId, target.wikiId];
   const rows = svc.db
     .prepare<number[], { uid: string; name: string }>(
       `WITH ids(eid) AS (
-         SELECT c.item_id FROM changes c INDEXED BY changes_revision WHERE c.revision_id = ? AND c.item_kind = 'entity'
+         SELECT c.item_id FROM changes c INDEXED BY changes_revision WHERE c.revision_id ${where} AND c.item_kind = 'entity'
          UNION SELECT f.subject_id FROM changes c JOIN facts f ON f.id = c.item_id
-           WHERE c.revision_id = ? AND c.item_kind = 'fact'
+           WHERE c.revision_id ${where} AND c.item_kind = 'fact'
          UNION SELECT d.entity_id FROM changes c JOIN documents d ON d.id = c.item_id
-           WHERE c.revision_id = ? AND c.item_kind = 'document' AND d.entity_id IS NOT NULL
+           WHERE c.revision_id ${where} AND c.item_kind = 'document' AND d.entity_id IS NOT NULL
          UNION SELECT d.entity_id FROM changes c JOIN blocks b ON b.id = c.item_id JOIN documents d ON d.id = b.document_id
-           WHERE c.revision_id = ? AND c.item_kind = 'block' AND d.entity_id IS NOT NULL
+           WHERE c.revision_id ${where} AND c.item_kind = 'block' AND d.entity_id IS NOT NULL
        )
        SELECT DISTINCT e.uid, e.display_name AS name FROM ids
          JOIN entities x ON x.id = ids.eid
          JOIN entities e ON e.id = COALESCE(x.person_id, x.id)
-       ORDER BY e.display_name LIMIT 201`,
+       ORDER BY e.display_name LIMIT ?`,
     )
-    .all(revisionId, revisionId, revisionId, revisionId);
+    .all(...args, ...args, ...args, ...args, single ? 201 : -1);
+  const max = single ? 8 : rows.length;
   return { entities: rows.slice(0, max), more: Math.max(0, rows.length - max) };
 }
 
@@ -332,23 +335,23 @@ export function markReviewed(svc: WikiService, slug: string, uids: readonly stri
     "UPDATE revisions SET reviewed_at = ?, reviewed_via = 'marked' WHERE uid = ? AND wiki_id = ? AND reviewed_at IS NULL AND state IN ('applied', 'verified')",
   );
   const now = svc.store.now();
-  let n = 0;
+  const marked: string[] = [];
   svc.db.transaction(() => {
     for (const u of new Set(uids)) {
       const r = svc.db
         .prepare<[string], { wiki_id: number }>('SELECT wiki_id FROM revisions WHERE uid = ?')
         .get(u);
       if (!r || r.wiki_id !== w.id) throw new WikiError('NOT_FOUND', `No revision ${u} in this wiki.`);
-      n += mark.run(now, u, w.id).changes;
+      if (mark.run(now, u, w.id).changes) marked.push(u);
     }
   })();
-  if (n)
+  if (marked.length)
     wikiChanged({
       wiki: slug,
       change: 'review',
-      scope: { reviews: uids.length > SCOPE_LIMIT ? 'many' : [...uids] },
+      scope: { reviews: marked.length > SCOPE_LIMIT ? 'many' : marked },
     });
-  return n;
+  return marked.length;
 }
 
 /**

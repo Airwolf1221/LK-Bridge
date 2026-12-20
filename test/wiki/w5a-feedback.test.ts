@@ -395,7 +395,8 @@ describe('the second export (FB-015 to FB-023)', () => {
     });
     expect(closed.isError, closed.text).toBe(false);
     expect(closed.body).toMatchObject({ state: 'closed' });
-    expect(closed.body.decisions).toContain('Closed: Linked the navy; vehicles wait for a type.');
+    expect(closed.body.summary).toBe('Linked the navy; vehicles wait for a type.');
+    expect(closed.body.decisions).toEqual([]);
     const refused = await call(tools, 'wiki_revision', { action: 'open', workstream: ws });
     expect(refused.isError).toBe(true);
     expect(refused.text).toMatch(/is closed: reopen it/);

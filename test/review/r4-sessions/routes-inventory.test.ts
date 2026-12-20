@@ -108,6 +108,8 @@ const ROUTES: Record<string, Route> = {
   // trial wiki's clone and discard routes went with the trial.)
   'POST /api/admin/wiki/revisions/:revision/revert': { kind: 'no' },
   // W4c.5 (ADR 0126): Review for the wiki.
+  'POST /api/admin/wiki/workstreams': { kind: 'no' },
+  'POST /api/admin/wiki/workstreams/:uid': { kind: 'no' },
   'POST /api/admin/wiki/review/mark': { kind: 'no' },
   'POST /api/admin/wiki/review/mark-all': { kind: 'no' },
   'POST /api/admin/wiki/revisions/revert-together': { kind: 'no' },

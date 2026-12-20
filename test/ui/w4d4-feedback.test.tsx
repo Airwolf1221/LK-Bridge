@@ -58,7 +58,7 @@ const routes = () => ({
   ...baseRoutes(),
   'GET /wiki/feedback': (c: Call) => {
     const q = new URLSearchParams(c.query);
-    const entries = q.get('status') === 'open' ? [fb1] : [fb2, fb1];
+    const entries = q.get('status') === 'todo' ? [fb1] : [fb2, fb1];
     return { wiki: 'live', slug: 'baisheng', total: entries.length, open: 1, counts, entries };
   },
   'GET /wiki/feedback/FB-001': detail,
@@ -83,12 +83,13 @@ describe('the Feedback page', () => {
     expect(entry('FB-001').getByText('ergonomics')).toBeInTheDocument();
     expect(entry('FB-001').getByText('friction')).toBeInTheDocument();
     expect(screen.getByText('1 waiting for you')).toBeInTheDocument();
-    expect(api.find('GET', '/wiki/feedback').some((c) => /status=open/.test(c.query))).toBe(true);
+    expect(api.find('GET', '/wiki/feedback').some((c) => /status=todo/.test(c.query))).toBe(true);
     // The sidebar's count: the live wiki's entries waiting for the owner.
     const nav = screen.getByRole('link', { name: /Feedback/ });
     await waitFor(() => expect(nav).toHaveTextContent('1'));
     expect(nav).toHaveAttribute('href', '/ui/wiki-feedback');
 
+    expect(screen.getByRole('option', { name: /Fixed, awaiting retest/ })).toHaveValue('fixed');
     // All of them, by status.
     const user = userEvent.setup();
     await user.selectOptions(screen.getByLabelText('Status'), 'all');

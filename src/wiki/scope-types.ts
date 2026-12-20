@@ -1,6 +1,7 @@
 export type Kind =
   | 'events'
   | 'reviews'
+  | 'workstreams'
   | 'entities'
   | 'pages'
   | 'names'

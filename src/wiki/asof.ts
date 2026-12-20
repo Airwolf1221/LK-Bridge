@@ -217,6 +217,13 @@ export function judge(
       reason: `one of its dates does not exist in the current calendar (question ${qn.uid})`,
     };
   }
+  // An event whose only known date is a lower bound may have happened
+  // afterwards. Its undated fact alone cannot make that occurrence certain.
+  if (f.property === 'date' && f.value_date && f.value_lo !== null && f.value_hi === POS_MAX) {
+    const d = JSON.parse(f.value_date) as DateSpec;
+    if (d.kind === 'unknown' && d.after)
+      return { truth: q.hi <= f.value_lo ? 'false' : 'possibly', reason: say.date(d) };
+  }
   const startKind = f.start_date ? (JSON.parse(f.start_date) as DateSpec).kind : null;
   if (ctx && (startKind === null || startKind === 'unknown') && !NOT_PERIODS.has(f.property)) {
     const u = undated(ctx, f, q, base, startKind === null);

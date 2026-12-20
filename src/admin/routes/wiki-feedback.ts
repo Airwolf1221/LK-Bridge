@@ -59,9 +59,14 @@ export const registerWikiFeedback: Register = (api, ctx) => {
     if (
       q.status !== undefined &&
       q.status !== 'open' &&
+      q.status !== 'todo' &&
       !FEEDBACK_STATUSES.includes(q.status as FeedbackStatus)
     )
-      throw new AdminHttpError(400, 'INVALID', `status is open or one of ${FEEDBACK_STATUSES.join(', ')}.`);
+      throw new AdminHttpError(
+        400,
+        'INVALID',
+        `status is todo, open or one of ${FEEDBACK_STATUSES.join(', ')}.`,
+      );
     if (q.kind !== undefined && !FEEDBACK_KINDS.includes(q.kind as FeedbackKind))
       throw new AdminHttpError(400, 'INVALID', `kind is one of ${FEEDBACK_KINDS.join(', ')}.`);
     try {
@@ -69,7 +74,7 @@ export const registerWikiFeedback: Register = (api, ctx) => {
         {
           slug: t.slug,
           ...t.feedback.list({
-            ...(q.status ? { status: q.status as FeedbackStatus | 'open' } : {}),
+            ...(q.status ? { status: q.status as FeedbackStatus | 'open' | 'todo' } : {}),
             ...(q.kind ? { kind: q.kind as FeedbackKind } : {}),
             ...(q.tool ? { tool: q.tool } : {}),
             ...(q.item ? { item: q.item } : {}),

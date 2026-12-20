@@ -26,6 +26,7 @@ import {
   type ReaderWorld,
 } from '../wiki/reader-world.js';
 import { addTimelineWorld, type TimelineWorld } from '../wiki/w5b1-timeline-world.js';
+import { Feedback } from '../../src/wiki/feedback.js';
 import { textDate } from '../../src/wiki/written-dates.js';
 import { makeTimeline } from '../../src/wiki/timelines.js';
 import { seedReviewed, withCategories } from '../wiki/r1-timeline-world.js';
@@ -211,6 +212,70 @@ createServer((req, res) => {
         );
       }
       res.end('{}');
+    } else if (url.pathname === '/workstream-fixture') {
+      const author = 'mcp:Claude desktop/writer';
+      const title = 'Harbours of the western coast';
+      const uid = url.searchParams.get('uid');
+      if (!uid) {
+        const old = live.workstream('test', 'Mountain passes', 'mcp:ChatGPT/enrichment');
+        live.db.prepare('UPDATE workstreams SET created_at=created_at-8*86400000 WHERE uid=?').run(old);
+        const done = live.workstream('test', 'Winter festivals', author);
+        live.changeWorkstream('test', done, { action: 'close', summary: 'Dates checked.' }, author);
+        const workstream = live.workstream('test', title, author);
+        res.end(JSON.stringify({ workstream }));
+      } else if (url.searchParams.has('annotations')) {
+        const many = url.searchParams.get('annotations') === 'many';
+        for (let i = 1; i <= (many ? 28 : 1); i++) {
+          live.changeWorkstream(
+            'test',
+            uid,
+            { action: 'decide', decision: many ? 'Chart annotation ' + i : 'One more chart annotation' },
+            author,
+          );
+        }
+        res.end('{}');
+      } else if (url.searchParams.has('close')) {
+        live.changeWorkstream(
+          'test',
+          uid,
+          { action: 'close', summary: 'Ports checked. The inland routes are next.' },
+          author,
+        );
+        res.end('{}');
+      } else {
+        live.changeWorkstream(
+          'test',
+          uid,
+          { action: 'decide', decision: 'Use the names on the oldest surviving chart.' },
+          author,
+        );
+        const make = (name: string) =>
+          live.edit('test', { author, workstream: uid, summary: 'Record ' + name }, [
+            { op: 'create_entity', type: 'place', name, distinct: true },
+          ]);
+        make('Silver Quay');
+        make('Saltwater Reach');
+        live.edit('test', { author, workstream: uid, summary: 'Ask about the harbour boundary' }, [
+          { op: 'open_question', text: 'Does the harbour extend beyond the old lighthouse?' },
+        ]);
+        new Feedback(live, 'test').report(
+          {
+            workstream: uid,
+            title: 'The map loses its scale on reopening',
+            kind: 'defect',
+            severity: 'friction',
+            report: {
+              did: { tool: 'wiki_map', steps: 'Open a map twice.' },
+              happened: 'The scale changed.',
+              expected: 'The scale should stay the same.',
+              canon: { effect: 'none' },
+              confidence: 'certain',
+            },
+          },
+          { author },
+        );
+        res.end('{}');
+      }
     } else if (url.pathname === '/wiki-agent-edit') {
       // W4c.5 (ADR 0126): an agent's revision in the wiki, as wiki_create makes it, for Review to show live.
       const w = runtime.wiki?.wiki();

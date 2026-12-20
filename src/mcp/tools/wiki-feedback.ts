@@ -95,6 +95,7 @@ export function wikiFeedbackTool(
         .enum(CONFIDENCES)
         .optional()
         .describe('report: how sure you are it is the bridge’s fault.'),
+      workstream: z.string().min(1).optional().describe('report: the workstream (w_…) this was filed in.'),
       items: z
         .array(itemArg)
         .max(FEEDBACK_LIMITS.items)
@@ -186,6 +187,7 @@ export function wikiFeedbackTool(
                     ...(a.workaround ? { workaround: a.workaround } : {}),
                     confidence: a.confidence!,
                   },
+                  ...(a.workstream ? { workstream: a.workstream } : {}),
                   ...(a.items ? { items: a.items } : {}),
                   ...(a.differentFrom ? { differentFrom: a.differentFrom } : {}),
                 },

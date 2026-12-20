@@ -373,11 +373,16 @@ export function writtenDateSpec(
             ...(before.length ? { before } : {}),
           },
         };
-      // A single calendar bound has the same meaning as “unknown after” or “by”.
+      // A single calendar bound, as distinct from an event anchor.
       if (!rel[1] || !rel[2]) {
         const point = one((rel[1] ?? rel[2])!);
         if ('date' in point)
-          return { date: { kind: 'unknown', ...(rel[1] ? { after: point.date } : { by: point.date }) } };
+          return {
+            date: {
+              kind: 'unknown',
+              ...(rel[1] ? { after: point.date, exclusive: true } : { by: point.date }),
+            },
+          };
       }
       return { why: `no event is called “${(after ? rel[2] : rel[1])!}”` };
     }
