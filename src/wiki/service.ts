@@ -6,6 +6,7 @@
  * stands, open questions, an institution's lifecycle. Write: open a revision (optionally in a workstream), add
  * operations, preview, apply, revert; `edit` wraps a single change in a revision. Calendars and types are versioned data.
  */
+import { commonFields, fieldOf } from './types.js';
 import type { NameKind } from './name-kind.js';
 import { NOT_WITHDRAWN, OPEN_QUESTION } from './question-state.js';
 import type { RecurringSpec } from './recurring.js';
@@ -1560,22 +1561,43 @@ export class WikiService {
   listOfType(
     wiki: string,
     type: string,
-    o: { limit?: number; after?: string; stubs?: boolean } = {},
+    o: { limit?: number; after?: string; stubs?: boolean; missing?: string } = {},
   ): {
     entities: { uid: string; name: string; stub?: true; description?: string }[];
     total: number;
     next: string | null;
   } {
     const w = this.wiki(wiki);
-    if (!this.store.typeDef(w.id, type))
+    const def = this.store.typeDef(w.id, type);
+    if (!def)
       throw new WikiError('NOT_FOUND', `No type “${type}” in this wiki; wiki_guide topic types lists them.`);
+    let filter = '';
+    const params = [type];
+    if (o.missing !== undefined) {
+      const field = fieldOf(def, o.missing);
+      if (!field) {
+        const keys = [...commonFields(def), ...def.fields].map((f) => f.key);
+        throw new WikiError(
+          'NOT_A_FIELD',
+          `“${o.missing}” is not a field of “${type}”. Its fields are ${keys.join(', ')}.`,
+        );
+      }
+      // EXISTS keeps a person with several incomplete lives on the list just once.
+      const byLife = def.incarnations && field.level === 'incarnation';
+      const absent = `NOT EXISTS (SELECT 1 FROM facts f WHERE f.subject_id = ${byLife ? 'life' : 'e'}.id
+                       AND f.property = ? AND f.deleted = 0 AND f.end_date IS NULL)`;
+      filter = byLife
+        ? `AND EXISTS (SELECT 1 FROM entities life WHERE life.person_id = e.id AND life.deleted = 0 AND ${absent})`
+        : `AND ${absent}`;
+      params.push(field.key);
+    }
     const limit = o.limit ?? 50;
     const rows = this.db
-      .prepare<[number, string], { id: number; uid: string; display_name: string }>(
-        `SELECT id, uid, display_name FROM entities WHERE wiki_id = ? AND type_key = ? AND deleted = 0
-          ORDER BY display_name COLLATE NOCASE, uid`,
+      .prepare<[number, ...string[]], { id: number; uid: string; display_name: string }>(
+        `SELECT id, uid, display_name FROM entities e WHERE wiki_id = ? AND type_key = ? AND deleted = 0
+          ${filter} ORDER BY display_name COLLATE NOCASE, uid`,
       )
-      .all(w.id, type)
+      .all(w.id, ...params)
       .map((r) => ({ ...r, stub: this.isStub(r.id) }))
       .filter((r) => o.stubs !== false || !r.stub);
     const from = o.after ? rows.findIndex((r) => r.uid === o.after) + 1 : 0;

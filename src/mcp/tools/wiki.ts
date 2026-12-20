@@ -526,7 +526,7 @@ export function wikiTools(
     name: 'wiki_search',
     title: 'Search the wiki (read-only)',
     access: 'read',
-    description: `Full-text search of the wiki: passages (each with its block and document), facts, and documents whose scope holds the words, every name an entity has ever had included (earlier ones marked formerly, retrospective ones marked so). With \`type\` and no text: every entity of that type, by name, paged (\`after\` the last uid), for a pass through a type. Each result carries its entity's description, short, when it has one.${SHADOW} Cost: none.`,
+    description: `Full-text search of the wiki: passages (each with its block and document), facts, and documents whose scope holds the words, every name an entity has ever had included (earlier ones marked formerly, retrospective ones marked so). With \`type\` and no text: every entity of that type, by name, paged (\`after\` the last uid), optionally restricted to entities missing a field. Each result carries its entity's description, short, when it has one.${SHADOW} Cost: none.`,
     inputSchema: z.object({
       text: z
         .string()
@@ -535,6 +535,14 @@ export function wikiTools(
         .optional()
         .describe('Words to find (or give type alone to list a type).'),
       type: z.string().min(1).max(60).optional().describe('List the entities of this type (with no text).'),
+      missing: z
+        .string()
+        .min(1)
+        .max(100)
+        .optional()
+        .describe(
+          'With type only, list entities lacking a current fact for this field on the entity or, for a life field, on at least one life.',
+        ),
       after: z.string().min(1).max(40).optional().describe('With type: the last uid of the page before.'),
       limit: z
         .number()
@@ -557,9 +565,11 @@ export function wikiTools(
         if (a.type !== undefined && a.text === undefined)
           return svc.listOfType(slug, a.type, {
             limit: a.limit ?? 50,
+            ...(a.missing !== undefined ? { missing: a.missing } : {}),
             ...(a.after ? { after: a.after } : {}),
             ...(a.stubs === false ? { stubs: false } : {}),
           });
+        if (a.missing !== undefined) throw new WikiError('INVALID', 'Give missing with type and no text.');
         if (a.text === undefined || a.type !== undefined)
           throw new WikiError(
             'INVALID',
