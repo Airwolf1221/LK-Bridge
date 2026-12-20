@@ -1,0 +1,328 @@
+/** ADR 0160. Expand the requested pages once, in both directions. A reference
+ * to a fact reaches its subject. Only a participant edge can cross a shared
+ * event or relationship. Neither enrichment records nor flags are revisions. */
+import type { WikiService } from './service.js';
+import type { BlockState, FactState, ItemKind, ItemState } from './store.js';
+import { textChange } from './text-change.js';
+import { describeChange } from './wording.js';
+import { factSentence } from './review.js';
+import { plainText, referencesOf } from './content.js';
+import { IDENTITY } from './reader.js';
+import { PLACE_RELATIONS, type TypeDefinition } from './types.js';
+
+interface Edit {
+  kind: ItemKind;
+  id: number;
+  before: ItemState | null;
+  after: ItemState;
+}
+interface Row {
+  revision: number;
+  person: number;
+  subjectType: string;
+  kind: ItemKind;
+  id: number;
+  before: string | null;
+  after: string;
+}
+
+// Read a batch revision once, irrespective of how many pages refer to it.
+// Attribute both sides at the time of the edit (including moves and rehomes).
+function journal(svc: WikiService, revisions: number[]) {
+  return svc.db
+    .prepare<[string], Row>(
+      `
+  WITH images AS MATERIALIZED (
+    SELECT c.id, c.revision_id, c.item_kind, c.item_id, i.value AS image
+    FROM json_each(?) ids JOIN changes c ON c.revision_id=ids.value
+    JOIN json_each(json_array(c.before,c.after)) i WHERE i.value IS NOT NULL
+  ), subjects AS (
+    SELECT i.*, CASE i.item_kind
+     WHEN 'entity' THEN (SELECT uid FROM entities WHERE id=i.item_id)
+     WHEN 'fact' THEN i.image ->> 'subject'
+     WHEN 'document' THEN i.image ->> 'entity'
+     WHEN 'block' THEN (SELECT COALESCE(
+       (SELECT after FROM changes WHERE item_kind='document' AND item_id=d.id AND id<=i.id ORDER BY id DESC LIMIT 1),
+       (SELECT before FROM changes WHERE item_kind='document' AND item_id=d.id AND id>i.id ORDER BY id LIMIT 1),
+       json_object('entity',e.uid)) ->> 'entity'
+       FROM documents d LEFT JOIN entities e ON e.id=d.entity_id WHERE d.uid=i.image ->> 'document')
+    END AS subject FROM images i
+  ), grouped AS (
+    SELECT t.person_id, e.type_key, min(s.id) first_id,max(s.id) last_id
+    FROM subjects s JOIN entities e ON e.uid=s.subject
+    JOIN revision_entities t ON t.entity_id=e.id AND t.revision_id=s.revision_id
+    GROUP BY s.revision_id,t.person_id,e.id,s.item_kind,s.item_id
+  )
+  SELECT a.revision_id revision,g.person_id person,g.type_key subjectType,
+    a.item_kind kind,a.item_id id,a.before,b.after
+  FROM grouped g JOIN changes a ON a.id=g.first_id JOIN changes b ON b.id=g.last_id
+  ORDER BY a.id`,
+    )
+    .iterate(JSON.stringify(revisions));
+}
+
+const loreFields = new Set([
+  ...IDENTITY,
+  'name',
+  'alias',
+  'pronouns',
+  'title',
+  'soul',
+  'divinity',
+  'participant',
+  'phase',
+  'after',
+  'member_of',
+  'allegiance',
+  'office',
+  'nationality',
+  'of',
+  ...PLACE_RELATIONS,
+  'place',
+  'capital',
+  'seat',
+  'residence',
+  'home_port',
+  'location',
+]);
+
+// Compare the recorded states, including on Revert. Ignore separators only
+// in strings, so the sign of a number or year cannot disappear.
+const comparable = (value: unknown) =>
+  JSON.stringify(value, (_key, v: unknown) =>
+    typeof v === 'string' ? v.replace(/[\s\p{Dash_Punctuation}]/gu, '') : v,
+  );
+interface TypeEdit {
+  uid: string;
+  seq: number;
+  before: string;
+  after: string;
+  mechanical: number;
+}
+// A start-up pass can add a field. Keep its version for the next handout,
+// but never let that revision alone put the whole type back on the queue.
+export function latestTypeEdit(svc: WikiService, wiki: number, type: string) {
+  const rows = svc.db
+    .prepare<[number, string], TypeEdit>(
+      `
+    SELECT r.uid,r.application_seq seq,r.housekeeping OR r.author GLOB 'bridge (*)' AS mechanical,
+      json_extract(t.before,'$.checklist','$.fields','$.lifecycle','$.incarnations') AS "before",
+      json_extract(t.after,'$.checklist','$.fields','$.lifecycle','$.incarnations') AS "after"
+    FROM type_changes t JOIN revisions r ON r.id=t.revision_id
+    WHERE r.wiki_id=? AND t.type_key=? AND r.application_seq IS NOT NULL
+    ORDER BY r.application_seq DESC`,
+    )
+    .all(wiki, type);
+  if (!rows.length) return undefined; // An imported definition without a revision.
+  return (
+    rows.find((r) => !r.mechanical && comparable(JSON.parse(r.before)) !== comparable(JSON.parse(r.after))) ??
+    null
+  );
+}
+function factContent(f: FactState | null) {
+  if (!f || f.deleted) return null;
+  const { subject, property, role, value, start, end, status, side } = f;
+  return { subject, property, role, value, start, end, status, side };
+}
+function relevance(edit: Edit, subjectType: string) {
+  const { before, after, kind } = edit;
+  if (comparable(before) === comparable(after)) return 'none';
+  if (kind === 'document') return 'own';
+  if (kind === 'block') {
+    const content = (s: BlockState | null) =>
+      s && !s.deleted ? [s.document, plainText(s.content), referencesOf(s.content)] : null;
+    return comparable(content(before as BlockState | null)) === comparable(content(after as BlockState))
+      ? 'own'
+      : 'both';
+  }
+  if (kind === 'entity') return 'both';
+  const a = factContent(before as FactState | null);
+  const b = factContent(after as FactState);
+  if (comparable(a) === comparable(b)) return 'own';
+  if (subjectType === 'event' && (a ?? b)?.property === 'category' && (!b || b.property === 'category'))
+    return 'category';
+  const affectsNeighbour = (f: typeof a) =>
+    f &&
+    (loreFields.has(f.property) ||
+      subjectType === 'relationship' ||
+      f.value.kind === 'date' ||
+      f.value.kind === 'recurring');
+  return affectsNeighbour(a) ||
+    affectsNeighbour(b) ||
+    comparable([a?.start ?? null, a?.end ?? null]) !== comparable([b?.start ?? null, b?.end ?? null])
+    ? 'both'
+    : 'own';
+}
+function readEdit(row: Row): Edit {
+  return {
+    kind: row.kind,
+    id: row.id,
+    before: row.before ? (JSON.parse(row.before) as ItemState) : null,
+    after: JSON.parse(row.after) as ItemState,
+  };
+}
+
+export function changesSince(svc: WikiService, pages: { id: number; seq: number }[]) {
+  if (!pages.length) return [];
+  const candidates = svc.db
+    .prepare<
+      [string],
+      {
+        rev: number;
+        person: number;
+        page: number;
+        entity: string;
+        name: string;
+        revision: string;
+        own: number;
+      }
+    >(
+      `WITH base AS MATERIALIZED (
+    SELECT value ->> 'id' AS page, value ->> 'seq' AS seq FROM json_each(?)
+  ), members AS MATERIALIZED (
+    SELECT page, page AS id FROM base UNION ALL
+    SELECT page,e.id FROM base JOIN entities e ON e.person_id=page WHERE e.deleted=0
+  ), docs AS MATERIALIZED (
+    SELECT m.page,d.id FROM members m JOIN documents d ON d.entity_id=m.id WHERE d.deleted=0
+  ), properties AS MATERIALIZED (
+    SELECT m.page,f.id FROM members m JOIN facts f ON f.subject_id=m.id WHERE f.deleted=0
+  ), outgoing AS (
+    SELECT p.page,r.to_kind,r.to_id FROM properties p JOIN refs r ON r.from_kind='fact' AND r.from_id=p.id
+    UNION ALL
+    SELECT d.page,r.to_kind,r.to_id FROM docs d JOIN blocks b ON b.document_id=d.id AND b.deleted=0
+      JOIN refs r ON r.from_kind='block' AND r.from_id=b.id
+  ), incoming AS (
+    SELECT m.page,r.from_kind,r.from_id FROM members m JOIN refs r ON r.to_kind='entity' AND r.to_id=m.id
+    UNION ALL
+    SELECT p.page,r.from_kind,r.from_id FROM properties p JOIN refs r ON r.to_kind='fact' AND r.to_id=p.id
+  ), edges(page,id) AS (
+    SELECT page,to_id FROM outgoing WHERE to_kind='entity'
+    UNION ALL SELECT page,f.subject_id FROM outgoing JOIN facts f ON to_kind='fact' AND f.id=to_id
+    UNION ALL SELECT page,f.subject_id FROM incoming JOIN facts f ON from_kind='fact' AND f.id=from_id WHERE f.deleted=0
+    UNION ALL SELECT page,d.entity_id FROM incoming JOIN blocks b ON from_kind='block' AND b.id=from_id
+      JOIN documents d ON d.id=b.document_id WHERE b.deleted=0 AND d.deleted=0
+    UNION ALL SELECT m.page,COALESCE(l.to_entity,d.entity_id) FROM members m JOIN links l ON l.from_entity=m.id
+      LEFT JOIN documents d ON d.id=l.to_document
+    UNION ALL SELECT page,l.from_entity FROM members m JOIN links l ON l.to_entity=m.id
+    UNION ALL SELECT page,l.from_entity FROM docs d JOIN links l ON l.to_document=d.id
+    UNION ALL SELECT m.page,b.value_entity FROM members m
+      JOIN facts a ON a.value_entity=m.id AND a.property='participant' AND a.deleted=0
+      JOIN entities ev ON ev.id=a.subject_id AND ev.type_key IN ('event','relationship') AND ev.deleted=0
+      JOIN facts b ON b.subject_id=ev.id AND b.property='participant' AND b.deleted=0
+  ), neighbours AS MATERIALIZED (
+    SELECT page,page AS person FROM base
+    UNION SELECT page,COALESCE(e.person_id,e.id) FROM edges JOIN entities e ON e.id=edges.id
+  )
+  SELECT DISTINCT r.id rev,n.person,n.page,e.uid entity,e.display_name name,r.uid revision,n.page=n.person own,r.application_seq
+  FROM neighbours n JOIN base ON base.page=n.page
+  JOIN entities e ON e.id=n.person JOIN entities p ON p.id=n.page AND p.wiki_id=e.wiki_id
+  JOIN revision_entities t ON t.person_id=n.person JOIN revisions r ON r.id=t.revision_id
+  WHERE r.application_seq>base.seq AND r.housekeeping=0 AND r.author NOT GLOB 'bridge (*)'
+  ORDER BY own DESC,r.application_seq,e.uid`,
+    )
+    .all(JSON.stringify(pages));
+  if (!candidates.length) return [];
+  const own = new Set<string>();
+  const connected = new Set<string>();
+  const categories = new Map<number, Set<number>>();
+  for (const row of journal(svc, [...new Set(candidates.map((c) => c.rev))])) {
+    const key = row.revision + ':' + row.person;
+    const scope = relevance(readEdit(row), row.subjectType);
+    if (scope === 'category') {
+      const events = categories.get(row.revision) ?? new Set<number>();
+      events.add(row.person);
+      categories.set(row.revision, events);
+    }
+    if (scope === 'own' || scope === 'both') own.add(key);
+    if (scope === 'both') connected.add(key);
+  }
+  // Bulk event categorisation is mechanical. Keep individual owner edits
+  // local to the event. Never suppress other edits in the same revision.
+  for (const [rev, events] of categories) {
+    if (events.size > 1) continue;
+    for (const event of events) own.add(rev + ':' + event);
+  }
+  return candidates.filter((c) => (c.own ? own : connected).has(c.rev + ':' + c.person));
+}
+
+/** Limit the diff to the changed neighbour and its lives, even for a batch revision. */
+export function connectedChange(
+  svc: WikiService,
+  wiki: string,
+  page: number,
+  entity: string,
+  revision: string,
+) {
+  const rev = svc.revisionOf(wiki, revision);
+  const person = svc.store.entity(entity).id;
+  const say = svc.sayer(rev.wiki_id);
+  const passages = svc.db
+    .prepare<[number, number, number, number], { document: string; block: string; text: string }>(
+      `SELECT DISTINCT d.uid document,b.uid block,b.text FROM entities target
+ JOIN refs r ON r.to_kind='entity' AND r.to_id=target.id AND r.from_kind='block' AND r.rel='mention'
+ JOIN blocks b ON b.id=r.from_id AND b.deleted=0 JOIN documents d ON d.id=b.document_id AND d.deleted=0
+ JOIN entities x ON x.id=d.entity_id AND x.deleted=0
+ WHERE (target.id=? OR target.person_id=?) AND (x.id=? OR x.person_id=?) ORDER BY d.id,b.position`,
+    )
+    .all(person, person, page, page);
+  const rows: Edit[] = [];
+  for (const item of journal(svc, [rev.id])) {
+    if (item.person !== person) continue;
+    const edit = readEdit(item);
+    if (relevance(edit, item.subjectType) === 'both') rows.push(edit);
+    if (rows.length > 12) break;
+  }
+  const diff = rows.slice(0, 12).map((row) => {
+    const { before, after } = row;
+    const uid = svc.store.uidOf(row.kind, row.id);
+    const change = { kind: row.kind, uid, before, after };
+    if (row.kind === 'block' || row.kind === 'fact') {
+      const render = (s: ItemState | null, past: boolean) =>
+        !s || s.deleted
+          ? ''
+          : row.kind === 'block'
+            ? say.blockText((s as BlockState).content)
+            : factSentence(s as FactState, say, past);
+      const edit = textChange({ page: entity, before: render(before, true), after: render(after, false) });
+      if (edit) return { uid, before: edit.before, after: edit.after };
+    }
+    return { uid, change: describeChange(change, say).slice(0, 600) };
+  });
+  return { entity, revision, summary: rev.summary, diff, more: rows.length > 12, passages };
+}
+
+export function checklistChanges(
+  svc: WikiService,
+  wikiId: number,
+  type: string,
+  previous: { type: string; checklist: number; fields: number },
+) {
+  const current = svc.store.typeDef(wikiId, type)!;
+  const read = (version: number) => {
+    const row = svc.db
+      .prepare<[number, string, number], { definition: string }>(
+        'SELECT definition FROM types WHERE wiki_id=? AND key=? AND version=?',
+      )
+      .get(wikiId, previous.type, version);
+    return row ? (JSON.parse(row.definition) as TypeDefinition) : null;
+  };
+  const old = read(previous.fields);
+  const lines = (d: TypeDefinition | null) =>
+    d?.checklist
+      ?.split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean) ?? [];
+  const was = lines(read(previous.checklist));
+  const now = lines(current);
+  return {
+    newItems: now.filter((x) => !was.includes(x)),
+    removedItems: was.filter((x) => !now.includes(x)),
+    newFields: current.fields.filter((f) => !old?.fields.some((o) => o.key === f.key)),
+    changedFields: current.fields.filter((f) =>
+      old?.fields.some((o) => o.key === f.key && JSON.stringify(o) !== JSON.stringify(f)),
+    ),
+    removedFields:
+      old?.fields.filter((o) => !current.fields.some((f) => o.key === f.key)).map((o) => o.key) ?? [],
+    newStages: current.lifecycle?.filter((x) => !old?.lifecycle?.includes(x)) ?? [],
+  };
+}

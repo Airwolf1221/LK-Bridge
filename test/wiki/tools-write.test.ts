@@ -122,6 +122,7 @@ describe('the wiki write tools', () => {
       'wiki_timeline',
       // W5c.2 (ADR 0143)
       'wiki_map',
+      'wiki_enrichment',
     ]);
     const readers = ['wiki_guide', 'wiki_story', 'wiki_chapter_context', 'wiki_chapter_check'];
     for (const n of names) {
@@ -403,6 +404,7 @@ describe('the wiki write tools', () => {
       expect(revisions).toContain(w);
     expect(await topic('names')).toContain('After a split');
     expect(await topic('canon')).toMatch(/established.*deduction.*unresolved/s);
+    expect(await topic('enrichment')).toContain('wiki_enrichment next');
     expect(await topic('enrichment')).toMatch(/Mehrana and Yue Bailu.*stubs.*backlog/s);
     expect(await topic('finding')).toContain('asOf');
     for (const t of ['findings', 'workstreams']) expect((await topic(t)).length).toBeGreaterThan(100);

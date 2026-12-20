@@ -6,6 +6,7 @@
  */
 import { WIKI_DASHES } from './dash-repair.js';
 import { SideEffects } from './side-effects.js';
+import { ENRICHMENT_INFERRED } from './enrichment-inference.js';
 import { checkNameParts } from './checks/name-parts.js';
 import { eventFolds } from './event-facts.js';
 import type { FactRow } from './store.js';
@@ -1690,6 +1691,7 @@ export const UPGRADES: Upgrade[] = [
   DELETED_BLOCK_FINDINGS,
   DESIGN_HISTORY_FINDINGS,
   WIKI_DASHES,
+  ENRICHMENT_INFERRED,
 ];
 
 /** Runs each upgrade the file has not had yet, in order, each in its own transaction; returns those run now. */

@@ -1,0 +1,214 @@
+import { useState } from 'react';
+import { Badge, Button, ErrorNote, useAction } from '../components';
+import { fmtTime } from '../format';
+import { useProjectApi } from '../project';
+import { Link } from '../router';
+import { useReaderInfo } from './common';
+import { useLiveApi, includes } from './live';
+import type { Reason } from '../../../src/wiki/enrichment-types';
+
+interface Page {
+  entity: string;
+  state: 'due' | 'never' | 'enriched';
+  last: number | null;
+  reasons: Reason[];
+}
+interface Detail extends Page {
+  history: {
+    outcome: string;
+    author: string;
+    at: number;
+    workstream: string | null;
+    title: string | null;
+    revisions: string[];
+    note: string | null;
+    application_seq: number;
+    checklist: number;
+    fields: number;
+    type: string;
+    inferred: boolean;
+  }[];
+}
+const revisionLink = (uid: string) => <Link to={'/review?revision=' + uid}>{uid}</Link>;
+function reason(r: Reason, links: boolean) {
+  switch (r.kind) {
+    case 'owner':
+      return (
+        <>
+          Flagged by owner{r.origin ? ' for this type' : ''}
+          {r.note ? ' · ' + r.note : ''}
+        </>
+      );
+    case 'never':
+      return 'Never enriched';
+    case 'partly':
+      return 'Partly enriched · ' + r.note;
+    case 'skipped':
+      return 'Skipped · ' + r.note;
+    case 'own':
+      return <>Content changed{links && <> in {revisionLink(r.revision)}</>}</>;
+    case 'checklist':
+      return (
+        <>
+          Checklist or fields changed
+          {links &&
+            (r.revision ? (
+              <> in {revisionLink(r.revision)}</>
+            ) : (
+              <>
+                {' '}
+                · <Link to="/w/types">View type</Link>
+              </>
+            ))}
+        </>
+      );
+    case 'connected':
+      return (
+        <>
+          {r.name} changed in {links ? revisionLink(r.revision) : r.revision}
+        </>
+      );
+  }
+}
+
+export function Status({ page, links = false }: { page: Page | undefined; links?: boolean }) {
+  if (!page) return null;
+  const never = page.state === 'never' && page.reasons.length === 1;
+  return (
+    <span className="enrichment-status small-text">
+      {page.state === 'enriched' ? (
+        <>
+          <Badge tone="ok">Enriched</Badge> {fmtTime(page.last)}
+        </>
+      ) : never ? (
+        <Badge>Never enriched</Badge>
+      ) : (
+        <>
+          <Badge tone="warn">Due</Badge>{' '}
+          {page.reasons.map((r, i) => (
+            <span key={i}>
+              {i > 0 ? ' · ' : ''}
+              {reason(r, links)}
+            </span>
+          ))}
+        </>
+      )}
+    </span>
+  );
+}
+export function Flag({
+  entity,
+  type,
+  on,
+  reload,
+}: {
+  entity?: string;
+  type?: string;
+  on: boolean;
+  reload: () => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [note, setNote] = useState('');
+  const { busy, run } = useAction();
+  const api = useProjectApi();
+  const writable = useReaderInfo()?.writable;
+  if (!writable) return null;
+  const save = async () => {
+    if (await run(() => api.post('/wiki/enrichment', { action: 'flag', type, entity, on: !on, note }))) {
+      setEditing(false);
+      setNote('');
+      reload();
+    }
+  };
+  const target = type ? 'whole type' : 'page';
+  if (!editing || on)
+    return (
+      <button
+        type="button"
+        className="link-button"
+        disabled={busy}
+        onClick={() => (on ? void save() : setEditing(true))}
+      >
+        {on ? 'Unflag ' + target : 'Flag ' + target + ' for re-enrichment'}
+      </button>
+    );
+  return (
+    <form
+      className="row enrichment-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+    >
+      <label>
+        Note (optional) <input maxLength={600} value={note} onChange={(e) => setNote(e.target.value)} />
+      </label>
+      <Button type="submit" busy={busy}>
+        Flag {target}
+      </Button>
+      <button type="button" className="link-button" onClick={() => setEditing(false)}>
+        Cancel
+      </button>
+    </form>
+  );
+}
+
+// A change outside the visible ids may be the other end of a reference.
+// Refresh only enrichment, leaving the list, reading position and drafts alone.
+export function useEnrichmentList(type: string, ids: string[]) {
+  return useLiveApi<{ pages: Page[]; flagged: boolean }>(
+    type ? '/wiki/enrichment?' + new URLSearchParams({ type, ids: ids.join(',') }).toString() : null,
+    (s, _d, c) => c.change === 'enrichment' || !!s.entities || includes(s.types, type),
+  );
+}
+
+export function EnrichmentHistory({ entity }: { entity: string }) {
+  const r = useLiveApi<Detail>(
+    '/wiki/enrichment?entity=' + entity,
+    (s, _d, c) => c.change === 'enrichment' || !!s.entities || !!s.types || !!s.workstreams,
+  );
+  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (!r.data) return null;
+  const d = r.data;
+  return (
+    <details className="enrichment-history" data-testid="enrichment-history">
+      <summary>
+        Enrichment · <Status page={d} links />
+      </summary>
+      <Flag entity={entity} on={d.reasons.some((x) => x.kind === 'owner')} reload={r.reload} />
+      <h3>Enrichment history</h3>
+      {!d.history.length ? (
+        'No records yet.'
+      ) : (
+        <ol className="plain stack">
+          {d.history.map((a, i) => (
+            <li key={i}>
+              <strong>
+                {a.outcome === 'enriched'
+                  ? 'Enriched'
+                  : a.outcome === 'partly'
+                    ? 'Partly enriched'
+                    : 'Skipped'}
+              </strong>{' '}
+              · {fmtTime(a.at)} · {a.author}
+              {a.workstream && (
+                <>
+                  {' '}
+                  · <Link to={'/workstreams/' + a.workstream}>{a.title}</Link>
+                </>
+              )}
+              {a.note && <div>{a.note}</div>}
+              <div className="muted small-text">
+                Application {a.application_seq} · {a.type} checklist v{a.checklist} · fields v{a.fields}
+                {a.revisions.map((uid) => (
+                  <span key={uid}> · {revisionLink(uid)}</span>
+                ))}
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
+      {d.history.some((h) => h.inferred) && <Link to="/enrichment">Review inferred records</Link>}
+    </details>
+  );
+}

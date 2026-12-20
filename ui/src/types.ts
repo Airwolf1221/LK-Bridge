@@ -303,6 +303,7 @@ export interface Overview {
     questionsWaiting: number;
     openFeedback: number;
     unreviewedImages: number;
+    enrichment?: { type: string; label: string; due: number }[];
     lastSweep: LastSweep | null;
   } | null;
   /** v2 E1b: the off-site copy's health (absent from a bridge without it). */

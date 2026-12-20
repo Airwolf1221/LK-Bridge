@@ -9,6 +9,7 @@ import { api } from '../api';
 import { useProject } from '../project';
 import { Badge, Empty, ErrorNote, Loading } from '../components';
 import { useRoute } from '../router';
+import { Flag, Status, useEnrichmentList } from './enrichment';
 import { SaveAsCollection } from './collections';
 import { DescriptionLine, TYPE_NAMES, WLink, useGo, useReadApi, useReaderInfo, useTabTitle } from './common';
 
@@ -357,6 +358,7 @@ export function BrowseView() {
     r.data?.entities.map((e) => e.uid) ?? [],
     r.reload,
   );
+  const enrichment = useEnrichmentList(f.type, r.data?.entities.map((e) => e.uid) ?? []);
   const set = (k: (typeof FILTERS)[number], v: string) => {
     // Any change starts at the first page, except a change of page itself: reset first, then apply.
     const next: Record<string, string> = { ...f, offset: '', [k]: v };
@@ -444,6 +446,10 @@ export function BrowseView() {
       <p className="muted small-text">
         {d.total} {d.total === 1 ? 'entity' : 'entities'}; filters follow the date.
       </p>
+      {f.type && enrichment.error && <ErrorNote error={enrichment.error} onRetry={enrichment.reload} />}
+      {f.type && enrichment.data && (
+        <Flag key={f.type} type={f.type} on={enrichment.data.flagged} reload={enrichment.reload} />
+      )}
       <div className="save-collection">
         <SaveAsCollection
           query={{
@@ -469,6 +475,7 @@ export function BrowseView() {
                 {!f.type && <span className="muted small-text"> · {e.type}</span>}
                 {e.stub && <span className="muted small-text"> · stub</span>}
                 {e.description && <DescriptionLine text={e.description} />}
+                {f.type && <Status page={enrichment.data?.pages.find((p) => p.entity === e.uid)} />}
               </li>
             ))}
         </ul>

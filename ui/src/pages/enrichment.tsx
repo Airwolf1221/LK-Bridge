@@ -1,0 +1,134 @@
+import { Badge, Button, Empty, ErrorNote, Loading, PageHeader, useAction, useConfirm } from '../components';
+import { fmtTime } from '../format';
+import { useProject, useProjectApi } from '../project';
+import { useLiveApi } from '../reader/live';
+import { Link } from '../router';
+
+const kinds = { enriched: 'Enriched', covered: 'Covered unchanged', progress: 'In progress' };
+interface Row {
+  entity: string;
+  name: string;
+  type: string;
+  workstream: string;
+  title: string;
+  kind: keyof typeof kinds;
+  at: number;
+}
+function Counts({ rows }: { rows: Row[] }) {
+  return (
+    <span className="row">
+      {Object.entries(kinds).map(([kind, label]) => (
+        <Badge key={kind} tone={kind === 'progress' ? 'warn' : kind === 'enriched' ? 'ok' : 'neutral'}>
+          {label} · {rows.filter((r) => r.kind === kind).length}
+        </Badge>
+      ))}
+    </span>
+  );
+}
+
+export function EnrichmentPage() {
+  const { selected } = useProject();
+  const api = useProjectApi();
+  const confirm = useConfirm();
+  const { busy, run } = useAction();
+  const result = useLiveApi<{ rows: Row[]; writable: boolean }>(
+    '/wiki/enrichment',
+    (s, _d, c) => c.change === 'enrichment' || !!s.workstreams || !!s.names,
+  );
+  if (result.error) return <ErrorNote error={result.error} onRetry={result.reload} />;
+  if (!result.data) return <Loading />;
+  const { rows, writable } = result.data;
+  const groups = new Map<string, Row[]>();
+  for (const r of rows) {
+    const group = groups.get(r.workstream) ?? [];
+    group.push(r);
+    groups.set(r.workstream, group);
+  }
+  async function clear(row: Row, whole: boolean) {
+    if (
+      !(await confirm({
+        title: 'Clear inferred records?',
+        message: (
+          <p>
+            Remove all inferences for{' '}
+            {whole ? 'the workstream ' + row.title : row.name + ' across workstreams'}? A page with no other
+            record becomes never enriched. Agent records and canon stay as they are.
+          </p>
+        ),
+        confirmLabel: 'Clear inferences',
+      }))
+    )
+      return;
+    if (
+      await run(() =>
+        api.post('/wiki/enrichment', {
+          action: 'clear',
+          ...(whole ? { workstream: row.workstream } : { entity: row.entity }),
+        }),
+      )
+    )
+      result.reload();
+  }
+  return (
+    <>
+      <PageHeader title="Enrichment" project={selected}>
+        <Link to="/w/browse">Browse by type</Link>
+      </PageHeader>
+      <section className="card">
+        <h2>Inferred records</h2>
+        <p>
+          These records come from earlier enrichment workstreams. A closed workstream can cover a page without
+          changing it. Open work stays due.
+        </p>
+        <Counts rows={rows} />
+      </section>
+      {rows.length === 0 ? (
+        <Empty>No inferred records.</Empty>
+      ) : (
+        [...groups].map(([uid, group]) => (
+          <section key={uid} className="card">
+            <div className="row row-between">
+              <h3>
+                <Link to={'/workstreams/' + uid}>{group[0]!.title}</Link>
+              </h3>
+              {writable && (
+                <Button busy={busy} onClick={() => void clear(group[0]!, true)}>
+                  Clear workstream inferences
+                </Button>
+              )}
+            </div>
+            {Array.from(new Set(group.map((r) => r.type))).map((type) => {
+              const subset = group.filter((r) => r.type === type);
+              return (
+                <details key={type} className="inferred-group">
+                  <summary>
+                    <strong>{type}</strong> <Counts rows={subset} />
+                  </summary>
+                  <ul className="plain">
+                    {subset.map((r) => (
+                      <li key={r.entity} className="row row-between">
+                        <span>
+                          <Link to={'/w/' + r.entity}>{r.name}</Link> · {kinds[r.kind]} · {fmtTime(r.at)}
+                        </span>
+                        {writable && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            className="link-button"
+                            onClick={() => void clear(r, false)}
+                          >
+                            Clear for this page
+                          </button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              );
+            })}
+          </section>
+        ))
+      )}
+    </>
+  );
+}

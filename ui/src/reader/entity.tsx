@@ -38,6 +38,7 @@ import {
   type EntityPageData,
   type ReaderFact,
 } from './common';
+import { EnrichmentHistory } from './enrichment';
 import { AroundPerson, CompareLives, relationshipChange, type Relationships } from './life-relationships';
 import { AddToCollection } from './collections';
 import {
@@ -1644,6 +1645,7 @@ function EntityArticle({
         {/* R2.2 (ADR 0152): the descriptions stand where the stub notice was (which is gone). */}
         <div hidden={compare}>
           <Descriptions page={page} />
+          {!page.person && <EnrichmentHistory key={page.uid} entity={page.uid} />}
         </div>
 
         {page.lives.length > 1 && (

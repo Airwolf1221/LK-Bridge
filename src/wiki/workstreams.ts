@@ -26,7 +26,7 @@ interface Row {
   opened_by: string | null;
 }
 const actor = (author?: string | null) => (author ? whoOf(author, false).connection : 'Not recorded');
-function journal(row: Row) {
+export function workstreamJournal(row: Pick<Row, 'decisions'>) {
   const entries = JSON.parse(row.decisions) as Entry[];
   // Old closes and reopens were stored as sentences among the decisions.
   for (const e of entries) {
@@ -85,7 +85,7 @@ export function changeWorkstream(
 ) {
   const result = svc.db.transaction(() => {
     const r = rowOf(svc, wiki, uid);
-    const entries = journal(r);
+    const entries = workstreamJournal(r);
     const dashes = new Dashes();
     const at = svc.store.now();
     switch (action.action) {
@@ -180,7 +180,7 @@ export function listWorkstreams(
     .all(w.id)
     .filter((r) => state === 'all' || (state === 'closed') === (r.state === 'closed'))
     .map((r) => {
-      const lastActivity = journal(r).reduce(
+      const lastActivity = workstreamJournal(r).reduce(
         (m, e) => Math.max(m, e.at ?? 0, e.retired?.at ?? 0),
         Math.max(r.created_at, r.last ?? 0, r.lastFeedback ?? 0, r.lastAnswer ?? 0),
       );
@@ -215,7 +215,7 @@ export function workstreamView(
   page?: { limit: number; after?: string },
 ) {
   const row = rowOf(svc, wiki, workstream);
-  const entries = journal(row).map((e, i) => ({
+  const entries = workstreamJournal(row).map((e, i) => ({
     ...e,
     id: i + 1,
     connection: actor(e.author),

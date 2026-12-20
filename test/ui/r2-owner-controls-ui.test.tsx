@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { Enrichment } from '../../src/wiki/enrichment.js';
 import { seededRandom } from '../../src/wiki/ids.js';
 import { retireDocument } from '../../src/wiki/owner-facts.js';
 import {
@@ -78,6 +79,7 @@ const routes = (writable = true) => ({
     writable,
     types: [{ key: 'character', label: 'Character' }],
   }),
+  'GET /wiki/enrichment': (c: Call) => answer(() => new Enrichment(svc, W).detail(query(c).entity!)),
   'GET /wiki/read/entity': (c: Call) =>
     answer(() => ({ wiki: 'live', ...entityPage(svc, W, query(c).ref!, readDate(svc, W, undefined)) })),
   'GET /wiki/read/document': (c: Call) => answer(() => renderDocument(svc, W, query(c).uid!)),
