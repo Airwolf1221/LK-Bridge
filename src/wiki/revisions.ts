@@ -888,7 +888,7 @@ function valueHint(issues: readonly { path: readonly PropertyKey[] }[]): string 
 const HOUSEKEEPING_OPS = new Set<Op['op']>(['insert_block', 'edit_block', 'delete_block', 'move_block']);
 
 /** Internal to the F1.2 start-up passes. No agent or dashboard operation accepts these. */
-type Repair = { folds: Fold[] } | { titles: string[] } | { names: Found[] } | { staleNames: number[] };
+type Repair = { folds: Fold[] } | { titles: string[] } | { names: Found[] } | { staleFindings: number[] };
 /** The import's revisions are not checked live: it has its own report (and records identity-copy findings itself). */
 const UNCHECKED_AUTHOR = 'importer';
 
@@ -1068,10 +1068,10 @@ export class Revisions {
     const ws =
       o.workstream !== undefined
         ? this.db
-            .prepare<[string], { id: number; state: string }>(
-              'SELECT id, state FROM workstreams WHERE uid = ?',
+            .prepare<[string, number], { id: number; state: string }>(
+              'SELECT id, state FROM workstreams WHERE uid = ? AND wiki_id=?',
             )
-            .get(o.workstream)
+            .get(o.workstream, wikiId)
         : null;
     if (o.workstream !== undefined && ws === undefined)
       throw new WikiError('NOT_FOUND', `No workstream ${o.workstream}.`);
@@ -1482,8 +1482,8 @@ export class Revisions {
       this.store.liveChecks && rev.author !== UNCHECKED_AUTHOR
         ? this.check(rev, run, housekeeping, preview, sequence)
         : null;
-    if (repair && 'staleNames' in repair) {
-      for (const id of repair.staleNames)
+    if (repair && 'staleFindings' in repair) {
+      for (const id of repair.staleFindings)
         run.side(
           {
             finding: { id, reopening: false },
@@ -1569,6 +1569,13 @@ export class Revisions {
           )
           .run(this.store.now(), ...this.targetsOf(rev));
       const scope = this.store.scope;
+      if (scope && rev.workstream_id !== null)
+        scope.add(
+          'workstreams',
+          this.db
+            .prepare<[number], { uid: string }>('SELECT uid FROM workstreams WHERE id=?')
+            .get(rev.workstream_id)?.uid,
+        );
       if (scope && live)
         for (const f of [...live.raised, ...live.again, ...live.resolved]) {
           scope.add('findings', f.uid);
@@ -1752,7 +1759,12 @@ export class Revisions {
     // W7a.4 (ADR 0145, gaps 3 and 4): dates the calendar cannot read and design history, over every document of each
     // entity whose prose changed (one finding per document, on the entity).
     const canon = checkCanonDocuments(this.store, rev.wiki_id, [
-      ...entitiesOfBlocks(this.store, blocks),
+      // A deleted block has no prose left for proseChanged. Its document still
+      // needs checking, including any other passages in a grouped finding.
+      ...entitiesOfBlocks(this.store, [
+        ...blocks,
+        ...changed.filter((c) => c.kind === 'block' && c.after.deleted).map((c) => c.id),
+      ]),
       ...entitiesOfDocuments(
         this.store,
         changed.filter((c) => c.kind === 'document').map((c) => c.id),

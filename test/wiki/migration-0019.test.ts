@@ -35,11 +35,19 @@ it('adds the feedback log, empty, carrying every record forward', () => {
     "INSERT INTO sweep_reviews (wiki_id, run_id, entity_id, outcome, revisions, reviewed_at) VALUES (?, ?, ?, 'clean', '[]', 2000)",
   ).run(wikiId, run, entity);
 
-  // Back to schema 0018, exactly (W4f: and without 0021, which rebuilds the log and adds the type changes).
-  db.exec(
-    'DROP TABLE feedback_changes; DROP TABLE type_changes; DROP TABLE feedback_notes; DROP TABLE feedback_items; DROP TABLE feedback;',
-  );
-  db.prepare("DELETE FROM schema_migrations WHERE version IN ('0019', '0021')").run();
+  // Rewind the feedback schema to 0018. Undo 0039 first so its view never
+  // points at missing tables while 0021 rebuilds the log.
+  db.exec(`
+    DROP VIEW workstream_feedback;
+    DROP INDEX questions_workstream;
+    ALTER TABLE workstreams DROP COLUMN opened_by;
+    DROP TABLE feedback_changes;
+    DROP TABLE type_changes;
+    DROP TABLE feedback_notes;
+    DROP TABLE feedback_items;
+    DROP TABLE feedback;
+    DELETE FROM schema_migrations WHERE version IN ('0019', '0021', '0039');
+  `);
 
   const tables = db
     .prepare<[], { name: string }>(
@@ -55,8 +63,12 @@ it('adds the feedback log, empty, carrying every record forward', () => {
 
   // 0019.
   const r = runMigrations(db, wikiMigrationsDir());
-  // W4f: 0021 follows, so today's log works on it.
-  expect(r.applied).toEqual([expect.stringMatching(/^0019/), expect.stringMatching(/^0021/)]);
+  expect(r.applied).toEqual([
+    expect.stringMatching(/^0019/),
+    expect.stringMatching(/^0021/),
+    expect.stringMatching(/^0039/),
+  ]);
+  for (const row of was.workstreams!) Object.assign(row as Record<string, unknown>, { opened_by: null });
   expect(snapshot()).toEqual(was);
   expect(db.pragma('foreign_key_check')).toEqual([]);
   expect(db.pragma('integrity_check', { simple: true })).toBe('ok');
@@ -65,7 +77,9 @@ it('adds the feedback log, empty, carrying every record forward', () => {
 
   // The log works on the migrated wiki, linking an imported entity.
   const uid = db.prepare<[number], { uid: string }>('SELECT uid FROM entities WHERE id = ?').get(entity)!.uid;
-  const log = new Feedback(new WikiService(db), 'arkona');
+  const migrated = new WikiService(db);
+  const workstream = migrated.workstream('arkona', 'Feedback after migration');
+  const log = new Feedback(migrated, 'arkona');
   expect(
     log.report(
       {
@@ -80,11 +94,13 @@ it('adds the feedback log, empty, carrying every record forward', () => {
           confidence: 'unsure',
         },
         items: [uid],
+        workstream,
       },
       { author: 'mcp:test' },
     ),
   ).toEqual({ filed: true, entry: 'FB-001', status: 'observed' });
   expect(log.read('FB-001').items[0]!.uid).toBe(uid);
+  expect(migrated.workstreamView('arkona', workstream).feedback).toMatchObject([{ entry: 'FB-001' }]);
   // The status check takes the stored spelling of “won’t fix”.
   expect(log.note('FB-001', { text: 'No.', status: 'won’t fix' }, { author: 'owner' }, 'owner').status).toBe(
     'won’t fix',

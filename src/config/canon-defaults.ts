@@ -6,7 +6,7 @@
  *   the start of 3A (1E N is the year N years before 3A 1, rendered in the age that holds it); `2E=3A` means 2E N is
  *   3A N. Entries are separated by `;` or `,`.
  * - `CLEANUP_HEADING_PATTERNS`, `CLEANUP_PHRASE_PATTERNS`: JSON arrays of regular expressions (matched without case).
- *   Phrases, never lone words: "the former Caliph" is in-world, "the former 3E 588 date" is design history.
+ *   Phrases, never lone words: "the former Caliph" is in-world, "the former date in the archive" is design history.
  *
  * W7a.4 (ADR 0145): the inconsistency and clean-up engines have gone; the wiki's canon check (`src/wiki/checks/canon.ts`)
  * reads these now. `RETIRED_TERM_STOPLIST` was retired with them.

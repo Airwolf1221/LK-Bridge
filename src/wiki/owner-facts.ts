@@ -60,7 +60,13 @@ export const dateInputSchema = z.discriminatedUnion('kind', [
     })
     .strict(),
   /** Unknown; optionally no later than a point. */
-  z.object({ kind: z.literal('unknown_after'), text: z.string().min(1).max(100) }).strict(),
+  z
+    .object({
+      kind: z.literal('unknown_after'),
+      exclusive: z.literal(true).optional(),
+      text: z.string().min(1).max(100),
+    })
+    .strict(),
   z.object({ kind: z.literal('unknown'), by: z.string().max(100).optional() }).strict(),
 ]);
 export type DateInput = z.infer<typeof dateInputSchema>;
@@ -161,7 +167,11 @@ export function readDateInput(svc: WikiService, slug: string, input: DateInput):
       break;
     }
     case 'unknown_after':
-      date = { kind: 'unknown', after: point(svc, slug, input.text, 'the last date known') };
+      date = {
+        kind: 'unknown',
+        ...(input.exclusive ? { exclusive: true } : {}),
+        after: point(svc, slug, input.text, 'the last date known'),
+      };
       break;
     case 'unknown':
       date = input.by?.trim()
@@ -214,7 +224,7 @@ function formInput(svc: WikiService, slug: string, d: DateSpec): Omit<FormDate, 
     case 'unknown':
       return {
         input: d.after
-          ? { kind: 'unknown_after', text: say.date(d.after) }
+          ? { kind: 'unknown_after', ...(d.exclusive ? { exclusive: true } : {}), text: say.date(d.after) }
           : d.by
             ? { kind: 'unknown', by: say.date(d.by) }
             : { kind: 'unknown' },

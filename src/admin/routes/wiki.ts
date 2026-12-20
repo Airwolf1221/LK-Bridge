@@ -23,6 +23,7 @@
  * While the live wiki is a shadow of LegendKeeper it takes no writes from here: its revisions are listed with Revert
  * refused (the import is what changes it).
  */
+import * as z from 'zod';
 import { FINDING_KINDS, type FindingKind } from '../../wiki/checks/findings.js';
 import { WikiError } from '../../wiki/store.js';
 import {
@@ -163,8 +164,64 @@ export const registerWikiReview: Register = (api, ctx) => {
     }
   });
 
+  api.get('/wiki/workstreams', (req) => {
+    const q = req.query as { project?: string; state?: string };
+    const t = target(q);
+    const state = q.state ?? 'open';
+    if (state !== 'open' && state !== 'all' && state !== 'closed')
+      throw new AdminHttpError(400, 'INVALID', 'Choose open, closed or all.');
+    return {
+      writable: isWritable(),
+      ...t.svc.workstreams(t.slug, { state, openFirst: true, limit: Infinity }),
+    };
+  });
+
+  api.get('/wiki/workstreams/:uid', (req) => {
+    const t = target(req.query as { project?: string });
+    try {
+      return { writable: isWritable(), ...t.svc.workstreamView(t.slug, (req.params as { uid: string }).uid) };
+    } catch (e) {
+      return wikiFail(e);
+    }
+  });
+
+  api.post('/wiki/workstreams', (req) => {
+    const t = target(req.query as { project?: string });
+    writable();
+    const body = z.strictObject({ title: z.string() }).safeParse(req.body);
+    if (!body.success) throw new AdminHttpError(400, 'INVALID', 'Enter a title.');
+    try {
+      return { workstream: t.svc.workstream(t.slug, body.data.title, 'owner') };
+    } catch (e) {
+      return wikiFail(e);
+    }
+  });
+
+  const action = z.discriminatedUnion('action', [
+    z.strictObject({ action: z.literal('rename'), title: z.string() }),
+    z.strictObject({ action: z.literal('decide'), decision: z.string() }),
+    z.strictObject({ action: z.literal('retire'), decisionId: z.number().int().positive() }),
+    z.strictObject({ action: z.literal('close'), summary: z.string() }),
+    z.strictObject({ action: z.literal('reopen') }),
+  ]);
+  api.post('/wiki/workstreams/:uid', (req) => {
+    const t = target(req.query as { project?: string });
+    writable();
+    const uid = (req.params as { uid: string }).uid;
+    const body = action.safeParse(req.body);
+    if (!body.success)
+      throw new AdminHttpError(400, 'INVALID', 'Check the workstream action and its details.');
+    try {
+      t.svc.changeWorkstream(t.slug, uid, body.data, 'owner');
+      return { workstream: uid };
+    } catch (e) {
+      return wikiFail(e);
+    }
+  });
+
   api.get('/wiki/questions', (req) => {
     const q = req.query as {
+      uid?: string;
       project?: string;
       state?: string;
       offset?: string;
@@ -178,6 +235,7 @@ export const registerWikiReview: Register = (api, ctx) => {
         slug: t.slug,
         writable: isWritable(),
         ...t.svc.questions(t.slug, {
+          ...(q.uid ? { uid: q.uid } : {}),
           ...(q.state ? { state: q.state as 'open' | 'answered' | 'all' | 'to_carry_out' } : {}),
           ...(q.offset ? { offset: Number(q.offset) } : {}),
           ...(q.limit ? { limit: Number(q.limit) } : {}),

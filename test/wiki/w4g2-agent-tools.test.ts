@@ -146,3 +146,98 @@ describe('FB-054: wiki_workstream list', () => {
     expect(page2.body.next).toBeUndefined();
   });
 });
+
+it('attributes the owner’s actions and keeps retired decisions apart in show in both directions', async () => {
+  const uid = svc.workstream(WIKI, 'A harbour', 'owner');
+  const read = () => svc.workstreamView(WIKI, uid);
+  const change = (action: Parameters<WikiService['changeWorkstream']>[2]) =>
+    svc.changeWorkstream(WIKI, uid, action, 'owner');
+  expect(read()).toMatchObject({ openedBy: 'owner', title: 'A harbour' });
+  change({ action: 'rename', title: 'Coast' });
+  change({ action: 'decide', decision: 'Keep the quay.' });
+  change({ action: 'decide', decision: 'Keep the quay.' });
+  expect(() => change({ action: 'retire', decisionId: 1 })).toThrow();
+  change({ action: 'retire', decisionId: 2 });
+  change({ action: 'close', summary: 'Finish the map.' });
+  expect(read()).toMatchObject({
+    title: 'Coast',
+    state: 'closed',
+    summary: 'Finish the map.',
+    decisionRecords: [{ id: 3, author: 'owner' }],
+    retiredDecisions: [{ id: 2, author: 'owner', retired: { author: 'owner', at: expect.any(Number) } }],
+  });
+  change({ action: 'reopen' });
+  expect(read().history.map((e) => [e.kind, e.author])).toEqual([
+    ['rename', 'owner'],
+    ['close', 'owner'],
+    ['reopen', 'owner'],
+  ]);
+  const tool = async (action: string, extra = {}) =>
+    (await call('wiki_workstream', { action, workstream: uid, ...extra })).body;
+  expect(await tool('show')).toMatchObject({ decisions: ['Keep the quay.'], retiredDecisions: [{ id: 2 }] });
+  await tool('decide', { decision: 'A lighthouse.' });
+  await tool('retire', { decisionId: 3 });
+  expect(await tool('show')).toMatchObject({
+    decisions: ['A lighthouse.'],
+    decisionRecords: [{ author: 'mcp:Claude desktop/writer' }],
+    retiredDecisions: [{ id: 2 }, { id: 3, retired: { author: 'mcp:Claude desktop/writer' } }],
+  });
+  expect((await call('wiki_workstream', { action: 'retire', workstream: uid, decisionId: 3 })).isError).toBe(
+    true,
+  );
+});
+
+it('groups each question, entity and linked report once, with quiet and recent streams in order', async () => {
+  const quiet = svc.workstream(WIKI, 'Dormant');
+  svc.db.prepare('UPDATE workstreams SET created_at=created_at-7*86400000 WHERE uid=?').run(quiet);
+  const uid = (await call('wiki_workstream', { action: 'open', title: 'Ships' })).body.workstream as string;
+  const a = svc.edit(WIKI, { ...AGENT, workstream: uid }, [
+    { op: 'create_entity', ref: '$p', type: 'place', name: 'The Quay' },
+  ]);
+  const b = svc.edit(WIKI, { ...AGENT, workstream: uid }, [
+    { op: 'open_question', text: 'Which harbour?', ref: '$q', items: [a.refs.$p!] },
+  ]);
+  const { Feedback } = await import('../../src/wiki/feedback.js');
+  const log = new Feedback(svc, WIKI);
+  log.report(
+    {
+      kind: 'defect',
+      title: 'Links',
+      severity: 'friction',
+      items: [a.revision, b.revision],
+      report: {
+        did: { tool: 'wiki_read', steps: 'Open it.' },
+        happened: 'A link failed.',
+        expected: 'A link.',
+        canon: { effect: 'none' },
+        confidence: 'certain',
+      },
+    },
+    AGENT,
+  );
+  expect(svc.workstreams(WIKI).workstreams).toMatchObject([
+    { workstream: uid, connection: 'Claude desktop', quiet: false, revisions: 2, questions: 1, feedback: 1 },
+    { workstream: quiet, quiet: true },
+  ]);
+  expect(svc.workstreamView(WIKI, uid)).toMatchObject({
+    questions: [{ state: 'open' }],
+    revisions: [{ uid: b.revision }, { uid: a.revision }],
+    feedback: [{ entry: 'FB-001' }],
+    entities: [{ name: 'The Quay' }],
+  });
+  svc.answerQuestion(WIKI, b.refs.$q!, { answer: 'West.' });
+  expect(svc.workstreams(WIKI).workstreams[0]!.questions).toBe(0);
+  await call('wiki_feedback', {
+    action: 'report',
+    workstream: uid,
+    title: 'The map loses its scale',
+    kind: 'defect',
+    severity: 'friction',
+    did: { tool: 'wiki_map', steps: 'Reopen a map.' },
+    happened: 'Scale changed.',
+    expected: 'Same scale.',
+    canon: { effect: 'none' },
+    confidence: 'certain',
+  });
+  expect(svc.workstreamView(WIKI, uid).feedback.map((f) => f.entry)).toEqual(['FB-002', 'FB-001']);
+});

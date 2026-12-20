@@ -4322,3 +4322,88 @@ img.ProseMirror-separator {
   border-radius: 2rem;
   box-shadow: 0 2px 8px #0002;
 }
+
+/* ADR 0155. Keep the three counts aligned, with labels on narrow screens. */
+.stream-title {
+  font-weight: 650;
+  font-size: 1rem;
+}
+.workstreams {
+  overflow-wrap: anywhere;
+}
+ul.workstream-list {
+  padding: 1.25rem;
+  margin: 1rem 0;
+}
+.workstreams ul.plain li:first-child {
+  border-top: 0;
+}
+ul.workstream-list > li {
+  display: grid;
+  grid-template-columns: minmax(12rem, 1fr) 7rem 5rem 7.5rem 5rem;
+  align-items: center;
+  gap: 1rem;
+  padding: 1rem 0;
+}
+.workstream-list > li + li,
+.stream-lines > li + li {
+  border-top: 1px solid var(--line);
+}
+.workstream-list > li:first-child,
+.stream-lines > li:first-child {
+  padding-top: 0;
+}
+.workstream-list > li:last-child,
+.stream-lines > li:last-child {
+  padding-bottom: 0;
+}
+.workstream-list .stat {
+  font-variant-numeric: tabular-nums;
+}
+.stream-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 1rem;
+}
+.stream-lines {
+  margin: 0;
+}
+ul.stream-lines > li {
+  padding: 0.7rem 0;
+  white-space: pre-wrap;
+}
+.stream-meta {
+  margin: -0.4rem 0 1.25rem;
+}
+.stream-meta code {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.stream-handoff {
+  border-left: 4px solid var(--accent);
+}
+.stream-handoff p {
+  white-space: pre-wrap;
+}
+.workstreams form.card :is(input, textarea) {
+  display: block;
+  width: 100%;
+  margin-top: 0.5rem;
+}
+@media (max-width: 1050px) {
+  ul.workstream-list > li {
+    grid-template-columns: repeat(4, 1fr);
+    gap: 0.5rem;
+  }
+  .workstream-list > li > :first-child {
+    grid-column: 1/-1;
+  }
+  .stream-columns {
+    display: block;
+  }
+}
+@media (max-width: 580px) {
+  ul.workstream-list > li {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}

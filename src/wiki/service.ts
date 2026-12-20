@@ -6,6 +6,14 @@
  * stands, open questions, an institution's lifecycle. Write: open a revision (optionally in a workstream), add
  * operations, preview, apply, revert; `edit` wraps a single change in a revision. Calendars and types are versioned data.
  */
+import {
+  openWorkstream,
+  workstreamChanged,
+  changeWorkstream,
+  listWorkstreams,
+  workstreamView,
+  type WorkstreamAction,
+} from './workstreams.js';
 import { commonFields, fieldOf } from './types.js';
 import type { NameKind } from './name-kind.js';
 import { NOT_WITHDRAWN, OPEN_QUESTION } from './question-state.js';
@@ -2423,113 +2431,17 @@ export class WikiService {
 
   // --------------------------------------------------------------------------------------------- writing
 
-  workstream(wiki: string, title: string): string {
-    const w = this.wiki(wiki);
-    const uid = this.store.uid('w');
-    this.db
-      .prepare('INSERT INTO workstreams (uid, wiki_id, title, created_at) VALUES (?, ?, ?, ?)')
-      .run(uid, w.id, title, this.store.now());
-    return uid;
+  workstream(wiki: string, title: string, author = 'owner') {
+    return openWorkstream(this, wiki, title, author);
   }
-
-  /** Records a creative decision agreed in conversation on a workstream (the durable hand-off, design 3C). */
-  decide(workstream: string, text: string): void {
-    const row = this.db
-      .prepare<[string], { id: number; decisions: string }>(
-        'SELECT id, decisions FROM workstreams WHERE uid = ?',
-      )
-      .get(workstream);
-    if (!row) throw new WikiError('NOT_FOUND', `No workstream ${workstream}.`);
-    const decisions = JSON.parse(row.decisions) as { text: string; at: number }[];
-    decisions.push({ text, at: this.store.now() });
-    this.db
-      .prepare('UPDATE workstreams SET decisions = ? WHERE id = ?')
-      .run(JSON.stringify(decisions), row.id);
+  changeWorkstream(wiki: string, uid: string, action: WorkstreamAction, author: string) {
+    changeWorkstream(this, wiki, uid, action, author);
   }
-
-  /**
-   * W5a (FB-022): closes a finished workstream, with an optional hand-off summary (kept as its last decision), or reopens
-   * one on purpose. A closed workstream takes no new revision until reopened.
-   */
-  setWorkstreamState(wiki: string, workstream: string, state: 'active' | 'closed', summary?: string): void {
-    const w = this.wiki(wiki);
-    const row = this.db
-      .prepare<[string, number], { id: number; state: string; decisions: string }>(
-        'SELECT id, state, decisions FROM workstreams WHERE uid = ? AND wiki_id = ?',
-      )
-      .get(workstream, w.id);
-    if (!row) throw new WikiError('NOT_FOUND', `No workstream ${workstream} in this wiki.`);
-    if (row.state === state)
-      throw new WikiError(
-        'INVALID',
-        `Workstream ${workstream} is already ${state === 'closed' ? 'closed' : 'open'}.`,
-      );
-    const decisions = JSON.parse(row.decisions) as { text: string; at: number }[];
-    const said = summary?.trim();
-    decisions.push({
-      text: state === 'closed' ? `Closed${said ? `: ${said}` : '.'}` : `Reopened${said ? `: ${said}` : '.'}`,
-      at: this.store.now(),
-    });
-    this.db
-      .prepare('UPDATE workstreams SET state = ?, decisions = ? WHERE id = ?')
-      .run(state, JSON.stringify(decisions), row.id);
+  workstreams(wiki: string, options?: Parameters<typeof listWorkstreams>[2]) {
+    return listWorkstreams(this, wiki, options);
   }
-
-  /**
-   * W4g.2 (ADR 0138, FB-054): a wiki's workstreams, open (the default), closed or all, most recently active first, paged:
-   * each with its id, name, state, revision count and last activity (its newest revision, decision or its opening).
-   */
-  workstreams(
-    wiki: string,
-    o: { state?: 'open' | 'closed' | 'all'; offset?: number; limit?: number } = {},
-  ): {
-    total: number;
-    workstreams: {
-      workstream: string;
-      name: string;
-      state: 'open' | 'closed';
-      revisions: number;
-      lastActivity: number;
-    }[];
-  } {
-    const w = this.wiki(wiki);
-    const state = o.state ?? 'open';
-    const rows = this.db
-      .prepare<
-        [number],
-        {
-          uid: string;
-          title: string;
-          state: string;
-          decisions: string;
-          created_at: number;
-          n: number;
-          last: number | null;
-        }
-      >(
-        `SELECT ws.uid, ws.title, ws.state, ws.decisions, ws.created_at,
-                COUNT(r.id) AS n, MAX(MAX(r.created_at, COALESCE(r.applied_at, 0))) AS last
-           FROM workstreams ws LEFT JOIN revisions r ON r.workstream_id = ws.id
-          WHERE ws.wiki_id = ? GROUP BY ws.id`,
-      )
-      .all(w.id)
-      .filter((r) => state === 'all' || (state === 'closed') === (r.state === 'closed'))
-      .map((r) => {
-        const decided = (JSON.parse(r.decisions) as { at?: number }[]).reduce(
-          (m, d) => Math.max(m, d.at ?? 0),
-          0,
-        );
-        return {
-          workstream: r.uid,
-          name: r.title,
-          state: r.state === 'closed' ? ('closed' as const) : ('open' as const),
-          revisions: r.n,
-          lastActivity: Math.max(r.created_at, r.last ?? 0, decided),
-        };
-      })
-      .sort((a, b) => b.lastActivity - a.lastActivity || (a.workstream < b.workstream ? -1 : 1));
-    const offset = o.offset ?? 0;
-    return { total: rows.length, workstreams: rows.slice(offset, offset + (o.limit ?? 50)) };
+  workstreamView(wiki: string, uid: string) {
+    return workstreamView(this, wiki, uid);
   }
 
   /** W4g.2 (ADR 0138, 2g): what converting a text field to entities would map each value to (nothing changes). */
@@ -2537,31 +2449,10 @@ export class WikiService {
     return previewConvert(this.store, this.wiki(wiki).id, type, field, types);
   }
 
-  /** W3a: a workstream as an agent reads it: its title, state, decisions and revisions (oldest first). */
-  workstreamView(wiki: string, workstream: string) {
-    const w = this.wiki(wiki);
-    const row = this.db
-      .prepare<[string, number], { id: number; title: string; state: string; decisions: string }>(
-        'SELECT id, title, state, decisions FROM workstreams WHERE uid = ? AND wiki_id = ?',
-      )
-      .get(workstream, w.id);
-    if (!row) throw new WikiError('NOT_FOUND', `No workstream ${workstream} in this wiki.`);
-    const revisions = this.db
-      .prepare<[number], { uid: string; summary: string | null; state: string; author: string }>(
-        'SELECT uid, summary, state, author FROM revisions WHERE workstream_id = ? ORDER BY id',
-      )
-      .all(row.id);
-    return {
-      workstream,
-      title: row.title,
-      state: row.state,
-      decisions: (JSON.parse(row.decisions) as { text: string }[]).map((d) => d.text),
-      revisions,
-    };
-  }
-
   openRevision(wiki: string, o: Authorship): string {
-    return this.revisions.open(this.wiki(wiki).id, o);
+    const uid = this.revisions.open(this.wiki(wiki).id, o);
+    if (o.workstream) workstreamChanged(wiki, o.workstream);
+    return uid;
   }
 
   /**
@@ -2672,6 +2563,12 @@ export class WikiService {
     if (r.state !== 'draft')
       throw new WikiError('REVISION_STATE', `Revision ${revision} is ${r.state}, not a draft.`);
     this.db.prepare("UPDATE revisions SET state = 'abandoned' WHERE id = ?").run(r.id);
+    if (r.workstream_id !== null) {
+      const ws = this.db
+        .prepare<[number], { uid: string }>('SELECT uid FROM workstreams WHERE id=?')
+        .get(r.workstream_id);
+      if (ws) workstreamChanged(wiki, ws.uid);
+    }
   }
 
   /**
@@ -3403,7 +3300,8 @@ export class WikiService {
 
   /** A change wrapped in a revision of its own, applied at once (design 5D: "a single edit is wrapped automatically"). */
   edit(wiki: string, o: Authorship, ops: readonly unknown[]): ApplyResult {
-    const rev = this.openRevision(wiki, o);
+    // A single edit announces its applied revision, without a separate draft event.
+    const rev = this.revisions.open(this.wiki(wiki).id, o);
     try {
       this.addOperations(rev, ops, { validate: false });
       return this.apply(rev);

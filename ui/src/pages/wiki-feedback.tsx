@@ -6,7 +6,7 @@ import { useApi, useNow } from '../hooks';
 import { useListFilter, useActivity, feedbackChanged } from './wiki-live';
 import { useLiveApi, includes, useLiveView } from '../reader/live';
 import { useProject, useProjectApi } from '../project';
-import { Link } from '../router';
+import { Link, useRoute } from '../router';
 import { authorText } from './wiki-review';
 
 /**
@@ -130,9 +130,19 @@ const qs = (o: Record<string, string>) => {
   return s ? `?${s}` : '';
 };
 
+const ignoreDraft = () => {};
 export function WikiFeedbackPage() {
   const { selected } = useProject();
-  const [status, setStatus] = useListFilter<string>(selected + '.status', 'open');
+  const linked = useRoute()
+    .query.get('entry')
+    ?.match(/^FB-\d+$/)?.[0];
+  // Preserve specific filters from old history entries. A deliberate new
+  // choice of Open or All is remembered under the new key as usual.
+  const [old] = useListFilter<string>(selected + '.status', '');
+  const [status, setStatus] = useListFilter<string>(
+    selected + '.feedback.status',
+    FEEDBACK_STATUSES.some((s) => s === old) ? old : 'todo',
+  );
   const [kind, setKind] = useListFilter<string>(selected + '.kind', '');
   const [tool, setTool] = useListFilter<string>(selected + '.tool', '');
   const [item, setItem] = useListFilter<string>(selected + '.item', '');
@@ -175,6 +185,19 @@ export function WikiFeedbackPage() {
     <div ref={root}>
       {notice}
       <PageHeader title="Feedback" project={selected} />
+      {linked && (
+        <section className="card">
+          <h2>{linked}</h2>
+          <Detail
+            key={linked}
+            entry={linked}
+            now={now}
+            pinned={false}
+            onDraft={ignoreDraft}
+            onChanged={list.reload}
+          />
+        </section>
+      )}
       <p className="muted">
         What agents found wrong or hard in the bridge’s tools: defects, lost data, friction, unclear words, a
         missing type or field. It is never canon. Open an entry to read its report and the items it is about;
@@ -184,11 +207,12 @@ export function WikiFeedbackPage() {
         <label>
           Status{' '}
           <select value={status} onChange={(e) => setStatus(e.target.value)}>
+            <option value="todo">Still to fix (observed, reproduced)</option>
             <option value="open">Open (observed, reproduced, fixed)</option>
             <option value="all">All</option>
             {FEEDBACK_STATUSES.map((s) => (
               <option key={s} value={s}>
-                {s}
+                {s === 'fixed' ? 'Fixed, awaiting retest' : s}
                 {list.data ? ` (${list.data.counts[s] ?? 0})` : ''}
               </option>
             ))}

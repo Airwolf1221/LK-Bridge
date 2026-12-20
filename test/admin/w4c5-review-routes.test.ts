@@ -10,6 +10,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { onWikiChange, type WikiChange } from '../../src/wiki/events.js';
 import { markReviewed, reviewList } from '../../src/wiki/review.js';
 import type { WikiService } from '../../src/wiki/service.js';
 import { frozenWiki, worldFor } from '../wiki/frozen/worlds.js';
@@ -113,6 +114,10 @@ describe('Review’s routes', () => {
   });
 
   it('mark one reviewed; Mark all reviewed is refused when the set changed, then marks the set confirmed', async () => {
+    const events: WikiChange[] = [];
+    const stop = onWikiChange((c) => {
+      if (c.change === 'review') events.push(c);
+    });
     const m = await stack.post('/api/admin/wiki/review/mark', { revisions: [revs.one] });
     expect(m.status, m.text).toBe(200);
     expect(m.json.marked).toBe(1);
@@ -148,6 +153,8 @@ describe('Review’s routes', () => {
     });
     expect(ok.status, ok.text).toBe(200);
     expect(ok.json.marked).toBe(3);
+    stop();
+    expect(events.map((c) => c.scope?.reviews)).toEqual([[revs.one], [revs.four, revs.three, revs.two]]);
     expect((await stack.get('/api/admin/wiki/review')).json.items).toEqual([]);
   });
 
@@ -186,4 +193,45 @@ describe('Review’s routes', () => {
       expect(refused.json.error.code).toBe('WIKI_SHADOW');
     });
   });
+});
+
+it('the owner opens, renames, decides, retires, closes with a hand-off and reopens through the shared service', async () => {
+  const path = '/api/admin/wiki/workstreams';
+  const opened = await stack.post(path, { title: 'First' });
+  expect(opened.status, opened.text).toBe(200);
+  const uid = opened.json.workstream as string;
+  const page = path + '/' + uid;
+  const change = async (body: object) => {
+    const r = await stack.post(page, body);
+    expect(r.status, r.text).toBe(200);
+    return (await stack.get(page)).json;
+  };
+  expect((await stack.get(path)).json.workstreams).toContainEqual(
+    expect.objectContaining({ workstream: uid, openedBy: 'owner', name: 'First' }),
+  );
+  expect((await stack.post(page, { action: 'rename', title: 'X', author: 'agent' })).status).toBe(400);
+  expect(await change({ action: 'rename', title: 'Second' })).toMatchObject({
+    title: 'Second',
+    history: [{ author: 'owner', kind: 'rename' }],
+  });
+  const d = await change({ action: 'decide', decision: 'Keep the bay.' });
+  expect(d.decisionRecords).toMatchObject([{ author: 'owner', text: 'Keep the bay.' }]);
+  expect(await change({ action: 'retire', decisionId: d.decisionRecords[0].id })).toMatchObject({
+    decisions: [],
+    retiredDecisions: [{ retired: { author: 'owner' } }],
+  });
+  expect((await stack.post(page, { action: 'close', summary: '  ' })).status).toBe(400);
+  expect(await change({ action: 'close', summary: 'Check the maps.' })).toMatchObject({
+    state: 'closed',
+    summary: 'Check the maps.',
+  });
+  expect((await stack.get(path + '?state=closed')).json.workstreams).toContainEqual(
+    expect.objectContaining({ workstream: uid }),
+  );
+  expect(await change({ action: 'reopen' })).toMatchObject({
+    state: 'active',
+    summary: null,
+    history: [{ kind: 'rename' }, { kind: 'close', author: 'owner' }, { kind: 'reopen', author: 'owner' }],
+  });
+  expect((await stack.get(path + '/w_missing')).status).toBe(404);
 });

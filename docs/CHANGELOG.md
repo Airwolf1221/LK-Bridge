@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — Workstreams for the owner
+
+[ADR 0155](adr/0155-owner-workstreams.md) records the decisions.
+
+- Open Workstreams to see what is active and what has been quiet for a week. Follow a Review heading to the decisions, hand-off, revisions, questions, feedback and entities. You can start, rename, close and reopen workstreams, record decisions and retire them. Agents see retired decisions separately.
+- Marking revisions reviewed updates the navigation and Overview counts. Feedback starts with entries still to fix. Choose Fixed, awaiting retest to see what needs checking.
+- A fact can begin or an event can happen “after Camue 19th, 4A 628”. The date remains uncertain. Deleting the last flagged passage closes its finding. The design-history check allows “former” in a biography. Two once-only repairs close stale findings and can be reverted from Review.
+
 ## Unreleased — R3.1 Live entity pages
 
 [ADR 0154](adr/0154-live-entity-pages.md) records the decisions.

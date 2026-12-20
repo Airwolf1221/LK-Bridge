@@ -1248,9 +1248,9 @@ export function wikiWriteTools(
     title: 'A workstream: the hand-off of a piece of work',
     access: 'write',
     description:
-      'A workstream holds a piece of work across conversations: list them (state open, the default, closed or all; most recently active first, paged: each with its id, name, revision count and last activity), open one (title), record a creative decision agreed in conversation (decide), show it (its state, decisions and revisions), close it when its work is done (close, with a hand-off summary: what was done, what is left, its last verified revision), or reopen it on purpose (reopen). A closed workstream takes no new revision until reopened. Cost: none (the wiki only).',
+      'A workstream holds a piece of work across conversations: list them (state open, the default, closed or all; most recently active first, paged: each with its id, name, revision count and last activity), open one (title), record a creative decision agreed in conversation (decide), show it (current decisionRecords with ids, retiredDecisions separately, revisions and hand-off), retire a decision on the owner’s instruction (retire, decisionId from show), close it when its work is done (close, with a hand-off summary: what was done, what is left, its last verified revision), or reopen it on purpose (reopen). A closed workstream takes no new revision until reopened. Cost: none (the wiki only).',
     inputSchema: z.object({
-      action: z.enum(['list', 'open', 'decide', 'show', 'close', 'reopen']),
+      action: z.enum(['list', 'open', 'decide', 'retire', 'show', 'close', 'reopen']),
       state: z
         .enum(['open', 'closed', 'all'])
         .optional()
@@ -1260,6 +1260,7 @@ export function wikiWriteTools(
       title: z.string().min(1).max(200).optional(),
       workstream: ref('The workstream (w_…).').optional(),
       decision: z.string().min(1).max(1000).optional(),
+      decisionId: z.number().int().positive().optional().describe('retire: id from show’s decisionRecords.'),
       summary: z
         .string()
         .min(1)
@@ -1269,7 +1270,7 @@ export function wikiWriteTools(
       project: projectArg,
     }),
     annotations: WRITE_ANNOTATIONS,
-    handler: (a) =>
+    handler: (a, ctx) =>
       write(a, (c) => {
         if (a.action === 'list') {
           const r = c.svc.workstreams(c.slug, {
@@ -1292,19 +1293,33 @@ export function wikiWriteTools(
         }
         if (a.action === 'open') {
           if (!a.title) throw new WikiError('INVALID', 'open needs a title.');
-          return { workstream: c.svc.workstream(c.slug, a.title) };
+          return { workstream: c.svc.workstream(c.slug, a.title, authorOf(ctx)) };
         }
         if (!a.workstream) throw new WikiError('INVALID', `${a.action} needs the workstream (w_…).`);
         if (a.action === 'decide') {
           if (!a.decision) throw new WikiError('INVALID', 'decide needs the decision.');
-          c.svc.decide(a.workstream, a.decision);
-        }
-        if (a.action === 'close' || a.action === 'reopen')
-          c.svc.setWorkstreamState(
+          c.svc.changeWorkstream(
             c.slug,
             a.workstream,
-            a.action === 'close' ? 'closed' : 'active',
-            a.summary,
+            { action: 'decide', decision: a.decision },
+            authorOf(ctx),
+          );
+        }
+        if (a.action === 'retire') {
+          if (!a.decisionId) throw new WikiError('INVALID', 'retire needs the decisionId from show.');
+          c.svc.changeWorkstream(
+            c.slug,
+            a.workstream,
+            { action: 'retire', decisionId: a.decisionId },
+            authorOf(ctx),
+          );
+        }
+        if (a.action === 'close' || a.action === 'reopen')
+          c.svc.changeWorkstream(
+            c.slug,
+            a.workstream,
+            { action: a.action, ...(a.summary ? { summary: a.summary } : {}) },
+            authorOf(ctx),
           );
         return c.svc.workstreamView(c.slug, a.workstream);
       }),
@@ -1515,14 +1530,14 @@ export const WIKI_GUIDE: Record<string, string> = {
     'Three ways to regroup. Rehome (wiki_rehome) moves a document to another entity, keeping its uid; to {type, name} creates that entity in the same revision (a region split out of a polity); its facts move (the default) or stay. Merge (wiki_merge) says two entities are one: documents, facts, names (as aliases), references (their words kept), links, tags, questions and rulings all go to the target, and the merged uid redirects; Kulu Menkhet’s pages are one person, so they merge (a separate incarnation is an identity, not a merge). Fold-in (wiki_merge as: documents) says an entity was only ever a page of another: its documents and their facts move, references and links redirect, its uid and addresses redirect, but its names are not added; each document takes its distinguishing title (Devlet-i Aliyye-i Mehraniye Census and Territorial Records folds into the Devlet as “Census and Territorial Records”). wiki_delete, only when the owner said so in this conversation, removes an entity with no documents (references need redirect or plainText), or retires a document (preview first; kept in history). Links to it need a redirect (a document, or the entity); its facts move (factsTo, else the entity); findings resolve. Check wiki_impact first. Places nest by contained_in (a fact: the region a place lies in), not by documents; control and sovereignty are separate, dated facts. All of these are revertible. Collections (wiki_collection) are the owner’s lists and saved queries, not structure: read them freely; make or change one only when the owner asked in this conversation.',
   canon:
     'A fact has a status. established: the owner wrote or said it (the default). deduction: a necessary deduction from established facts; give its sources, and a finding opens if they change. unresolved: explicitly not established; it cites an unresolved point (point, or pointText to record one with wiki_set_facts). A point records what isn’t established about an entity (its words, the facts or blocks it concerns where known); a question asks the owner to decide (wiki_ask). They are different things: never open a question just to record that something is unknown, and never invent past a point. When the work needs a point settled, ask about it (wiki_ask with point): the owner’s answer can settle it. Points are recorded, reworded (edit_point also corrects settled wording without reopening it), narrowed to the facts or blocks they concern (narrow_point) and settled with what settled them (settle_point: the owner’s ruling, or what canon now establishes) in revisions, each revertible; wiki_entity lists them. Never present a guess as established. A ruling (wiki_ruling) records the owner’s decision, made in this conversation, with its words and the records it settles; an answer the owner marks as settling canon becomes one.',
-  time: 'Dates are in the world’s calendar, at the precision known: “3A 91”, “Surion, 3A 91”, “Surion 17th, 3A 91”, or a day with its time, “Surion 17th, 3A 91, 14:30” (to the second, “14:30:15”); calendar_date reads and orders them (never assume the months’ order). Arkona’s day has 30 hours (0–29) of 60 minutes, each of 60 seconds; its year 716 days in 21 months; its week eight days. A date that comes round is a recurring value: “every year on Azah 16th”, “every week on Naelia, 08:00–20:00”; its fact’s start and end say when it was kept. A span lasted from one date to another (“Surion 17th - 27th, 3A 91”: true throughout), while “between A and B” is one moment known only to fall between them. Dates read back as input: “c. 3A 91 (± 5 years)”, “unknown (by 3A 91)” or “by 3A 91”, “at <event>”, “after <event>”, “before <event>”. In wiki_set_facts, end “unknown after 3A 91” means true through that year, possibly afterwards. Set after with wiki_set_facts only where prose (“then”, “after the battle”, “following”) or the owner gives the order. Never guess.  Write an event that lasted as a span, never as its beginning alone; a fact’s start and end are each one moment, and a birth or a death is a moment. An end known only to come before a date is end “before X”: it ended between start and X. An end on a died fact is its last moment dead before resuscitation. The death stays true, and undone. A life ends at its last death without one. Topic order: names in order, periods, overlaps, as-of.',
+  time: 'Dates are in the world’s calendar, at the precision known: “3A 91”, “Surion, 3A 91”, “Surion 17th, 3A 91”, or a day with its time, “Surion 17th, 3A 91, 14:30” (to the second, “14:30:15”); calendar_date reads and orders them (never assume the months’ order). Arkona’s day has 30 hours (0–29) of 60 minutes, each of 60 seconds; its year 716 days in 21 months; its week eight days. A date that comes round is a recurring value: “every year on Azah 16th”, “every week on Naelia, 08:00–20:00”; its fact’s start and end say when it was kept. A span lasted from one date to another (“Surion 17th - 27th, 3A 91”: true throughout), while “between A and B” is one moment known only to fall between them. Dates read back as input: “c. 3A 91 (± 5 years)”, “unknown (by 3A 91)” or “by 3A 91”, “at <event>”, “after <event>”, “before <event>”. In wiki_set_facts, a start or event date “after Camue 19th, 4A 628” is unknown, possible only after that day. An end “unknown after 3A 91” means true through that year, possibly afterwards. Set event order only where prose (“then”, “after the battle”, “following”) or the owner gives the order. Never guess.  Write an event that lasted as a span, never as its beginning alone; a fact’s start and end are each one moment, and a birth or a death is a moment. An end known only to come before a date is end “before X”: it ended between start and X. An end on a died fact is its last moment dead before resuscitation. The death stays true, and undone. A life ends at its last death without one. Topic order: names in order, periods, overlaps, as-of.',
   // W4g (ADR 0136): split from time (each topic under 1,600 characters).
   order:
     'A name others gave later (a posthumous regnal number) is retrospective (wiki_rename retrospective: true), never lived under; one recorded as lived under is marked so with wiki_set_facts (role retrospective), reopening the name it ended (end null). Values known in order but not dated: order_names {entity, field (default name; or any one-at-a-time field, a culture), names: [earliest … latest]}; no date is written, and an order the dates contradict is refused. Each by its words or fact uid (in a field of entities, also the entity’s uid). The last not ended is current, earlier ones before it (possibly, at a past date: placed only by the order); names show formerly and also known as. A name, given name or surname is one at a time: a new one ends the old the day before (or put undated ones in order with order_names); names used alongside one another are aliases. An undated fact of a lifelong field (species, soul) holds for its subject’s whole life; any other undated fact holds at the present and possibly before (not dated: known only by the present). A period includes its end day: a fact that ends on Isar 1st holds that day, so a reign that ends as the next begins ends the day before. Two overlapping facts of a one-at-a-time property (a name, a sovereign) are warned of in the preview and raised as an overlap finding at apply, never refused; the same value twice is a duplicate: retract one. As of a date (wiki_entity asOf, wiki_as_of) each fact is true, possibly (its dates may or may not reach the date) or false, and nameAsOf is the name it lived under then.',
   findings:
     'Live checks run after each revision applies: a fact outside its subject’s life, or a birth after a death or twice (lifespan), prose that contradicts an identity fact, says someone was called a name not held at its clause’s date (a later name may refer back) or uses a retired description, and per document dates the calendar refuses and design history (prose), a deduction whose sources changed (deduction), a one-at-a-time field holding two values, or one twice, at once (overlap), a block holding mention syntax as text (mention: repair the mention), events that may be one (same_event: a pair, or an occasion, a day’s events with a participant in common, one finding; topic same-event), and a map feature that disagrees with dated facts (map: topic maps). Only an integrity failure refuses a revision; the rest leave it applied with findings (verified when it has none). wiki_findings lists them by entity, kind or revision: put one right with a revision and it closes on its own; only the owner dismisses one. wiki_open_questions lists the owner’s questions and answers (with the ruling an answer became). Answers not yet carried out are its state to_carry_out, oldest first: carry out exactly what each says and no further, citing the question (q_…) in each revision, then mark it (action mark). Before asking anything with wiki_ask, look for an answer already given about it (state answered). To withdraw your own wrongly worded question, revert the revision that asked it, then ask again. Unresolved points are not questions: wiki_entity lists an entity’s points.',
   workstreams:
-    'A workstream is the hand-off between conversations: open one for a piece of work (wiki_workstream open, title), record each creative decision agreed in conversation (decide), and name it when you open a revision (wiki_revision open, workstream). show gives the next conversation its decisions and revisions, so it carries on rather than starts again. When its work is done, close it (close, with a hand-off summary: what was done, what is left, the last verified revision); reopen it on purpose to do more.',
+    'A workstream is the hand-off between conversations: open one for a piece of work (wiki_workstream open, title), record each creative decision agreed in conversation (decide), and name it when you open a revision (wiki_revision open, workstream). show gives current decisions (decisionRecords with ids), retiredDecisions separately and revisions. When the owner tells you to retire a decision, use retire with its decisionId. When its work is done, close it (close, with a hand-off summary: what was done, what is left, the last verified revision); reopen it on purpose to do more.',
   // E1 (ADR 0146): with a type, this topic is that type's own page (its checklist and fields: enrichmentTopic).
   enrichment:
     'The order of work: for each entity its description first (topic descriptions); then Mehrana and Yue Bailu, reading each fully and making stubs of the figures their prose names (names: {name, stub: character}); then the owner’s backlog, checking wiki_impact before each and linking what toLink lists after a split. A surname not established (a mononym the import could not settle) cites an unresolved point, and the import’s question about it waits for the owner; settle each from the prose and the owner’s rulings (settle_point, and set the fact), or leave it; never infer one. Each entity’s unresolved points (wiki_entity) are what is not established: work within them; settle one only when canon or the owner’s answer settles it, and ask (wiki_ask with point) only when the work needs it settled. Check dates with calendar_date (Kumikas opens the year). Set after with wiki_set_facts only where prose (“then”, “after the battle”, “following”) or the owner gives the order. Never guess.  Retire an entity’s LegendKeeper index (wiki_delete document) once what it lists is reached: preview first; link what notReached names (reached no other way), then retire once the list is empty or what is left is left on purpose; so too a document a clean-up emptied. Plain fixes: a person’s pronouns (pronouns, on the life, dated) where the prose consistently uses them, never guessed; each event’s category, from what it is (a battle: Military). The whole wiki is enriched nightly by wiki_sweep (topic nightly). For a subject’s own checklist, call this topic with its type.',
