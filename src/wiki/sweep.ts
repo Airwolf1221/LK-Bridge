@@ -116,11 +116,18 @@ export class Sweeps {
           reviewed_seq: number | null;
         }
       >(
-        `WITH cand AS (
-           SELECT e.id, e.uid, e.display_name AS name, e.type_key AS type, ${LAST_APPLICATION} AS last_seq,
-                  (SELECT r.reviewed_at FROM sweep_reviews r WHERE r.entity_id = e.id ORDER BY r.reviewed_at DESC, r.id DESC LIMIT 1) AS reviewed_at,
-                  (SELECT v.application_seq FROM sweep_reviews r LEFT JOIN revisions v ON v.id=r.revision_id WHERE r.entity_id = e.id ORDER BY r.reviewed_at DESC, r.id DESC LIMIT 1) AS reviewed_seq
+        // A page without a review cannot be "changed since review". Skip its
+        // history during ranking and read the actual handout versions only for
+        // the selected batch. The latest review is one indexed seek per page.
+        `WITH cand AS MATERIALIZED (
+           SELECT e.id, r.reviewed_at, v.application_seq AS reviewed_seq,
+                  CASE WHEN r.id IS NULL THEN 0
+                       ELSE ${LAST_APPLICATION} > COALESCE(v.application_seq, 0) END AS changed
              FROM entities e
+             LEFT JOIN sweep_reviews r ON r.id = (
+               SELECT s.id FROM sweep_reviews s WHERE s.entity_id = e.id
+                ORDER BY s.reviewed_at DESC, s.id DESC LIMIT 1)
+             LEFT JOIN revisions v ON v.id = r.revision_id
             WHERE e.wiki_id = ? AND e.deleted = 0 AND e.person_id IS NULL
               -- W5a (ADR 0133): images are worked through the gallery's queues (wiki_image), never handed out here.
               AND e.type_key <> 'image'
@@ -129,11 +136,12 @@ export class Sweeps {
                 SELECT 1 FROM sweep_handed h JOIN sweep_runs o ON o.id = h.run_id
                  WHERE h.entity_id = e.id AND o.wiki_id = e.wiki_id AND o.id <> ? AND o.finished_at IS NULL
                    AND COALESCE(o.active_at, o.started_at) >= ?
-                   AND NOT EXISTS (SELECT 1 FROM sweep_reviews r WHERE r.run_id = o.id AND r.entity_id = e.id)))
-         SELECT * FROM cand
-          ORDER BY (reviewed_at IS NOT NULL AND last_seq > COALESCE(reviewed_seq, 0)) DESC,
-                   reviewed_at IS NOT NULL, reviewed_at, id
-          LIMIT ?`,
+                   AND NOT EXISTS (SELECT 1 FROM sweep_reviews r WHERE r.run_id = o.id AND r.entity_id = e.id))
+            ORDER BY changed DESC, r.reviewed_at, e.id LIMIT ?)
+         SELECT e.id, e.uid, e.display_name AS name, e.type_key AS type, ${LAST_APPLICATION} AS last_seq,
+                c.reviewed_at, c.reviewed_seq
+           FROM cand c JOIN entities e ON e.id = c.id
+          ORDER BY c.changed DESC, c.reviewed_at, e.id`,
       )
       .all(this.w.id, run.id, run.id, since, limit);
   }
