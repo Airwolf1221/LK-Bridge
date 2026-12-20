@@ -123,6 +123,35 @@ it('retracts only unambiguous undated import titles in a single reversible house
   w.revert(WIKI, rev, OWNER);
   for (let i = 0; i < texts.length; i++) expect(w.store.fact(r['$f' + i]!).deleted).toBe(0);
 });
+
+it('recognises Reference, Index and Core only after a document name on the same entity', () => {
+  const w = importTypedWiki();
+  const titles = [
+    'Realmship Nidhoggr - Realmship Reference',
+    'Realmship Nidhoggr - Realmship Index',
+    'Realmship Nidhoggr - Realmship Core',
+  ];
+  const keep = ['Realmship Nidhoggr - Other Reference', 'Realmship Nidhoggr - Realmship Notes'];
+  const refs = w.edit(WIKI, IMPORT, [
+    { op: 'create_entity', type: 'place', name: 'Realmship Nidhoggr', ref: '$ship' },
+    { op: 'create_document', entity: '$ship', name: 'Realmship' },
+    { op: 'create_entity', type: 'place', name: 'Harbour', ref: '$port' },
+    { op: 'create_document', entity: '$port', name: 'Other' },
+    ...[...titles, ...keep].map((text, i) => ({
+      op: 'set_fact',
+      subject: '$ship',
+      property: 'name',
+      value: { text },
+      start: { kind: 'unknown' },
+      end: { kind: 'unknown', by: when },
+      ref: '$f' + i,
+    })),
+  ]).refs;
+  const counts = runUpgrades(w, [upgrades.PAGE_TITLES])[0]!.counts;
+  expect(counts.first).toEqual(titles);
+  expect([...titles, ...keep].map((_, i) => w.store.fact(refs['$f' + i]!).deleted)).toEqual([1, 1, 1, 0, 0]);
+});
+
 it('combines different roles, preserves both notes and leaves the other side alone', () => {
   const { w, r, a, b, facts } = setup();
   w.edit(WIKI, IMPORT, [

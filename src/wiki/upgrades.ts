@@ -1457,7 +1457,8 @@ export const PAGE_TITLES: Upgrade = {
                   AND n.id<>f.id AND n.value_text=substr(f.value_text,1,instr(f.value_text,' - ')-1)
                   AND (substr(f.value_text,length(n.value_text)+4) IN ('Reference','Index','Character Core')
                     OR EXISTS (SELECT 1 FROM documents d WHERE d.entity_id=e.id AND d.deleted=0
-                      AND d.name=substr(f.value_text,length(n.value_text)+4))))
+                      AND substr(f.value_text,length(n.value_text)+4) IN
+                        (d.name, d.name||' Reference', d.name||' Index', d.name||' Core'))))
             ORDER BY f.id`,
         )
         .all(w.id, IMPORTER, IMPORTER);
