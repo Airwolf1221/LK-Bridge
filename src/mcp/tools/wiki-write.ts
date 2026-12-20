@@ -170,6 +170,10 @@ export function authorshipOf(ctx: McpToolContext | undefined): { author: string;
 }
 
 const CHANGES_SHOWN = 12;
+// FB-093: a long list of retracted facts must not obscure the points withdrawn with an entity.
+function shownChanges(changes: string[], limit: number) {
+  return changes.filter((line, i) => i < limit || line.startsWith('Withdrew point u_'));
+}
 
 export function wikiWriteTools(
   deps: ToolDeps,
@@ -218,6 +222,7 @@ export function wikiWriteTools(
   const applied = (c: Ctx, r: ApplyResult) => {
     const v = c.svc.revisionInWords(r.revision);
     const restored = c.svc.revertInWords(r);
+    const changes = shownChanges(v.changes, CHANGES_SHOWN);
     return {
       revision: r.revision,
       applied: true,
@@ -237,8 +242,8 @@ export function wikiWriteTools(
       ...overlapsOf(r),
       ...alsoUnlinkedOf(r),
       ...toLinkOf(c.svc.splitFollowUpOf(r.revision)),
-      changes: v.changes.slice(0, CHANGES_SHOWN),
-      ...(v.changes.length > CHANGES_SHOWN ? { more: v.changes.length - CHANGES_SHOWN } : {}),
+      changes,
+      ...(v.changes.length > changes.length ? { more: v.changes.length - changes.length } : {}),
       ...(Object.keys(r.refs).length ? { created: r.refs } : {}),
       ...(r.revert?.questions.length ? { questions: r.revert.questions } : {}),
       // W4h (ADR 0147, FB-062): the questions the reverted revision asked: withdrawn, or kept because answered.
@@ -630,11 +635,14 @@ export function wikiWriteTools(
           }
           case 'preview': {
             const p = c.svc.previewInWords(a.revision);
+            const wouldChange = shownChanges(p.changes, 40);
             return {
               revision: a.revision,
               operations: p.operations ?? [],
-              wouldChange: p.changes.slice(0, 40),
-              ...(p.changes.length > 40 ? { more: p.changes.length - 40 } : {}),
+              wouldChange,
+              ...(p.changes.length > wouldChange.length
+                ? { more: p.changes.length - wouldChange.length }
+                : {}),
               housekeeping: p.housekeeping,
               dependsOnIt: p.impact,
               ...(Object.keys(p.result.refs).length
@@ -662,11 +670,12 @@ export function wikiWriteTools(
             return { revision: a.revision, state: 'abandoned' };
           case 'show': {
             const v = c.svc.revisionInWords(a.revision);
+            const changes = shownChanges(v.changes, 40);
             return {
               ...v,
               ...(v.state === 'draft' ? { next: 'preview says what the operations would change' } : {}),
-              changes: v.changes.slice(0, 40),
-              ...(v.changes.length > 40 ? { more: v.changes.length - 40 } : {}),
+              changes,
+              ...(v.changes.length > changes.length ? { more: v.changes.length - changes.length } : {}),
             };
           }
         }
@@ -1091,7 +1100,7 @@ export function wikiWriteTools(
     title: 'Delete an emptied wiki entity, or retire a document',
     access: 'write',
     description:
-      'Only when the owner has said so in this conversation. entity: deletes an entity with no documents left (rehome, fold or retire them first; its description goes with it). Anything still referring to it needs redirect, where it is re-pointed (mentions keep their words) and its uid leads, or plainText, where the words stay as plain text; otherwise refused, saying what refers. Its facts are retracted. document: retires a document (a LegendKeeper index, or one clean-up emptied): it stays in history but leaves the tabs, reader, search and as-of; its uid says by which revision. Typed links to it need redirect (another document, or the entity); its facts move to factsTo or the entity; points and questions keep its passages; its findings resolve. preview: true says all this, and for an index what the entity reaches no other way, changing nothing. Revertible. Cost: none (the wiki only).',
+      'Only when the owner has said so in this conversation. entity: deletes an entity with no documents left (rehome, fold or retire them first; its description and unresolved points go with it). Points linked to other entities need checking. Anything still referring to it needs redirect, where it is re-pointed (mentions keep their words) and its uid leads, or plainText, where the words stay as plain text; otherwise refused, saying what refers. Its facts are retracted. document: retires a document (a LegendKeeper index, or one clean-up emptied): it stays in history but leaves the tabs, reader, search and as-of; its uid says by which revision. Typed links to it need redirect (another document, or the entity); its facts move to factsTo or the entity; points and questions keep its passages; its findings resolve. preview: true says all this, and for an index what the entity reaches no other way, changing nothing. Revertible. Cost: none (the wiki only).',
     inputSchema: z.object({
       entity: ref(
         'The entity (uid, address or name); with documentName, the entity whose document is retired.',

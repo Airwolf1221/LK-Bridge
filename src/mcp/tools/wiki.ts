@@ -775,7 +775,7 @@ export function wikiTools(
     name: 'wiki_findings',
     title: 'The wiki’s findings (read-only)',
     access: 'read',
-    description: `What the live checks found and left open: a fact dated outside its subject's life (lifespan), prose that contradicts an identity fact (prose), a deduction whose sources changed (deduction), what a sweep could not fix (sweep), a name left unlinked (unlinked_name), events that may be one (same_event: a pair, or an occasion: a day's events sharing a participant). List them (action list, the default) by entity, kind, group, revision or state, newest first. A finding closes when a revision puts it right, or the owner dismisses it. Action resolve: a sweep finding, with finding, reason and the revisions that fixed it; a same_event pair or occasion whose events differ, with the reason “different events: …” (no revisions), not raised again unless the owner reopens it. One event: wiki_merge.${SHADOW} Cost: none.`,
+    description: `What the live checks found and left open: a fact dated outside its subject's life (lifespan), prose that contradicts an identity fact (prose), a deduction whose sources changed (deduction), what a sweep could not fix (sweep), a name left unlinked (unlinked_name), events that may be one (same_event: a pair, or an occasion: a day's events sharing a participant). List them (action list, the default) by entity, kind, group, revision or state, newest first. A finding closes when a revision puts it right, or the owner dismisses it. Action resolve: a sweep finding, with finding, reason and any revisions that fixed it (omit revisions for a tool fix or recheck); a same_event pair or occasion whose events differ, with the reason “different events: …” (no revisions), not raised again unless the owner reopens it. One event: wiki_merge.${SHADOW} Cost: none.`,
     inputSchema: z.object({
       action: z
         .enum(['list', 'resolve'])
@@ -826,7 +826,7 @@ export function wikiTools(
             if (!a.finding || !a.reason)
               throw new WikiError(
                 'INVALID',
-                'resolve takes finding (fi_…) and reason; a sweep finding also takes revisions (r_…).',
+                'resolve takes finding (fi_…) and reason; a sweep finding may include revisions (r_…).',
               );
             const f = svc.resolveFinding(slug, a.finding, a.reason, a.revisions ?? [], authorOf(ctx));
             return {
@@ -835,7 +835,9 @@ export function wikiTools(
                 ? f.occasion
                   ? `Resolved as different events: the occasion's ${f.occasion.pairs} pair${f.occasion.pairs === 1 ? ' is' : 's are'} remembered and never raised again, unless the owner reopens it on Review; a new event on that day raises only its own pairs.`
                   : 'Resolved as different events: the pair is remembered and never raised again, unless the owner reopens it on Review.'
-                : 'Resolved: it stays in the list with state resolved, the revisions and the reason.',
+                : f.resolvedWithoutRevision
+                  ? 'Resolved without a revision. The reason is recorded.'
+                  : 'Resolved: it stays in the list with state resolved, the revisions and the reason.',
             };
           },
           { access: 'write' },

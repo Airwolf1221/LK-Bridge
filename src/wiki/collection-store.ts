@@ -123,6 +123,7 @@ export function writeCollection(
   const db = store.db;
   let before: CollectionState | null = null;
   if (id === null) {
+    uid ??= store.uid('co');
     id = Number(
       db
         .prepare(
@@ -131,7 +132,7 @@ export function writeCollection(
            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
         )
         .run(
-          uid ?? store.uid('co'),
+          uid,
           wikiId,
           s.title.trim(),
           s.description,
@@ -147,6 +148,7 @@ export function writeCollection(
     );
   } else {
     const row = db.prepare<[number], CollectionRow>('SELECT * FROM collections WHERE id = ?').get(id)!;
+    uid = row.uid;
     before = stateOf(row);
     db.prepare(
       `UPDATE collections SET title = ?, description = ?, kind = ?, items = ?, query = ?, deleted = ?,
@@ -163,6 +165,7 @@ export function writeCollection(
       id,
     );
   }
+  store.scope?.add('collections', uid);
   const seq =
     (db
       .prepare<[number], { n: number | null }>(

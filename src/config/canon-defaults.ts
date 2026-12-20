@@ -42,7 +42,7 @@ export const DEFAULT_CLEANUP_HEADING_PATTERNS: readonly string[] = [
 
 /** Design-history phrases inside a sentence (each a phrase, never a lone word). */
 export const DEFAULT_CLEANUP_PHRASE_PATTERNS: readonly string[] = [
-  String.raw`\bthe former\s+(?:[1-5][AE]\s+[\d,]+|date|dating|name|naming|version|account|design|draft|spelling|reading)\b`,
+  String.raw`\bthe former\s+(?:[1-5][AE]\s+[\d,]+|date|dating|naming|version|account|design|draft|spelling|reading)\b`,
   String.raw`\bnot (?:been )?adopted\b`,
   String.raw`\bsuperseded (?:account|version|date|dating|draft|design|material|canon|text|detail)s?\b`,
   String.raw`\b(?:is|was|are|were|been) superseded by (?:the )?(?:current|new|later|revised|present|rewritten) (?:canon|account|version|design|chronology|dating|material)\b`,
@@ -60,7 +60,7 @@ export const DEFAULT_CLEANUP_PHRASE_PATTERNS: readonly string[] = [
   // C1.1 (ADR 0099): the owner's additions (10 December 2026).
   String.raw`\bsupersedes the (?:old|older|earlier|former|previous)\b`,
   String.raw`\bthe discarded\b`,
-  String.raw`\b(?:is|was|are|were|has been|have been) retired\b`,
+  String.raw`\b(?:accounts?|versions?|designs?|drafts?|wording|material|canon|texts?|descriptions?|spellings?) (?:is|was|are|were|has been|have been) retired\b`,
   String.raw`\bthe removed\b`,
   String.raw`\bauthor-facing\b`,
 ];
@@ -112,6 +112,30 @@ const I12_PHRASE_PATTERNS: readonly string[] = [
   String.raw`\b(?:archived|obsolete) (?:canon|account|version)\b`,
 ];
 
+const C11_CLEANUP_PHRASE_PATTERNS: readonly string[] = [
+  String.raw`\bthe former\s+(?:[1-5][AE]\s+[\d,]+|date|dating|name|naming|version|account|design|draft|spelling|reading)\b`,
+  String.raw`\bnot (?:been )?adopted\b`,
+  String.raw`\bsuperseded (?:account|version|date|dating|draft|design|material|canon|text|detail)s?\b`,
+  String.raw`\b(?:is|was|are|were|been) superseded by (?:the )?(?:current|new|later|revised|present|rewritten) (?:canon|account|version|design|chronology|dating|material)\b`,
+  String.raw`\bobsolete (?:account|version|date|dating|draft|design|material|canon|text|detail)s?\b`,
+  String.raw`\bthe archive['’]s\b`,
+  String.raw`\bearlier (?:designs?|drafts?|versions? of (?:the )?(?:canon|setting|page))\b`,
+  String.raw`\boriginal designs?\b`,
+  String.raw`\bretained\b[^.;]{0,60}\bfor (?:appraisal|reference|comparison)\b`,
+  String.raw`\bnot mechanically converted\b`,
+  String.raw`\bnot relabell?ed\b`,
+  String.raw`\blegacy (?:canon|archive|account|version|material|dating|dates?)\b`,
+  String.raw`\bno longer canon(?:ical)?\b`,
+  String.raw`\bnon-current (?:canon|account|version|material|detail)s?\b`,
+  String.raw`\b(?:archived|obsolete) (?:canon|account|version)\b`,
+  // C1.1 (ADR 0099): the owner's additions (10 December 2026).
+  String.raw`\bsupersedes the (?:old|older|earlier|former|previous)\b`,
+  String.raw`\bthe discarded\b`,
+  String.raw`\b(?:is|was|are|were|has been|have been) retired\b`,
+  String.raw`\bthe removed\b`,
+  String.raw`\bauthor-facing\b`,
+];
+
 /** Every generation of the clean-up's pattern defaults, oldest first; the last is this version's. */
 export const CLEANUP_DEFAULTS_GENERATIONS: Readonly<
   Record<'heading' | 'phrase', readonly DefaultsGeneration[]>
@@ -122,7 +146,8 @@ export const CLEANUP_DEFAULTS_GENERATIONS: Readonly<
   ],
   phrase: [
     { id: 'i1.2', label: 'I1.2 (8 December 2026)', values: I12_PHRASE_PATTERNS },
-    { id: 'c1.1', label: 'C1.1 (10 December 2026)', values: DEFAULT_CLEANUP_PHRASE_PATTERNS },
+    { id: 'c1.1', label: 'C1.1 (10 December 2026)', values: C11_CLEANUP_PHRASE_PATTERNS },
+    { id: 'r3.1', label: 'R3.1 (20 December 2026)', values: DEFAULT_CLEANUP_PHRASE_PATTERNS },
   ],
 };
 

@@ -15,6 +15,7 @@
  *   the bridge's own credential values are replaced wherever they appear, and text shaped like a credential is refused.
  */
 import { redactDeep, REDACTED } from '../admin/redact.js';
+import { RevisionScope } from './scope.js';
 import { wikiChanged } from './events.js';
 import type { WikiService } from './service.js';
 import { WikiError } from './store.js';
@@ -491,6 +492,25 @@ export class Feedback {
     return r;
   }
 
+  private changed(entry: string) {
+    const scope = new RevisionScope(this.svc.store);
+    scope.add('feedback', entry);
+    scope.tryRead(() => {
+      for (const uid of this.itemUids(this.row(entry).id)) {
+        if (uid.startsWith('e_')) scope.add('entities', uid);
+        if (uid.startsWith('f_'))
+          scope.add('entities', this.svc.store.uidOf('entity', this.svc.store.fact(uid).subject_id));
+        if (uid.startsWith('b_') || uid.startsWith('d_')) {
+          const owner = this.svc.store.document(
+            uid.startsWith('b_') ? this.svc.store.block(uid).document_id : uid,
+          ).entity_id;
+          if (owner !== null) scope.add('entities', this.svc.store.uidOf('entity', owner));
+        }
+      }
+    });
+    wikiChanged({ wiki: this.wiki, change: 'feedback', scope: scope.result });
+  }
+
   private itemUids(id: number): string[] {
     return this.db
       .prepare<[number], { uid: string }>('SELECT uid FROM feedback_items WHERE feedback_id = ? ORDER BY uid')
@@ -696,7 +716,7 @@ export class Feedback {
       this.writeValues(r, after, now);
       change = this.recordChange(r, 'status', stamp.author, words, before, after, now);
     })();
-    wikiChanged({ wiki: this.wiki, change: 'feedback' });
+    this.changed(name);
     return { entry: name, status: o.status, change };
   }
 
@@ -753,7 +773,7 @@ export class Feedback {
       this.writeValues(r, after, now);
       change = this.recordChange(r, 'edit', stamp.author, words, before, after, now);
     })();
-    wikiChanged({ wiki: this.wiki, change: 'feedback' });
+    this.changed(name);
     return { entry: name, changed, change };
   }
 
@@ -799,7 +819,7 @@ export class Feedback {
       id = this.recordChange(r, 'undo', stamp.author, null, c.after, c.before, at, c.id);
       this.db.prepare('UPDATE feedback_changes SET undone_by = ? WHERE id = ?').run(id, c.id);
     })();
-    wikiChanged({ wiki: this.wiki, change: 'feedback' });
+    this.changed(name);
     return { entry: name, undone: c.id, change: id };
   }
 
@@ -855,7 +875,7 @@ export class Feedback {
         );
       }
     })();
-    wikiChanged({ wiki: this.wiki, change: 'feedback' });
+    this.changed(name);
     return { entry: name, settledBy: revision };
   }
 
@@ -1074,7 +1094,7 @@ export class Feedback {
           );
       return entryName(number + 1);
     })();
-    wikiChanged({ wiki: this.wiki, change: 'feedback' });
+    this.changed(entry);
     return { filed: true, entry, status: 'observed' };
   }
 
@@ -1159,7 +1179,7 @@ export class Feedback {
       const link = this.db.prepare('INSERT OR IGNORE INTO feedback_items (feedback_id, uid) VALUES (?, ?)');
       for (const i of items) link.run(r.id, i.uid);
     })();
-    wikiChanged({ wiki: this.wiki, change: 'feedback' });
+    this.changed(name);
     return { entry: name, status: to ?? from, notes: count + 1 };
   }
 

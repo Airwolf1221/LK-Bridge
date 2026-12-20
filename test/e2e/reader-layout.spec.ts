@@ -173,8 +173,8 @@ test('the contents: a column on a wide screen, a drawer on a phone', async ({ pa
   const header = (await page.locator('.reader-header').boundingBox())!.height;
   expect(top).toBeGreaterThanOrEqual(header - 1);
   expect(top).toBeLessThan(header + 80);
-  // The address is not changed and no section opened for editing.
-  await expect(page).toHaveURL(/the-annals-of-arka$/);
+  // The address names the heading and no section opened for editing.
+  await expect(page).toHaveURL(/the-annals-of-arka#part-4-the-years-of-the-river$/);
   await expect(page.getByTestId('section-editor')).toHaveCount(0);
   // Scrolling on: the highlight follows.
   await page

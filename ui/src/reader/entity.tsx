@@ -17,6 +17,8 @@ import {
   type KeyboardEvent,
   type MouseEvent,
 } from 'react';
+import { affectsDocument, affectsPage, includes, useLiveView } from './live';
+import { draw, reuseParagraphHeights, Places, usePlace, type Place } from './place';
 import { createPortal } from 'react-dom';
 import { laneFromParam, type LaneSpec } from '../../../src/wiki/timeline-lanes';
 import { Badge, Empty, ErrorNote, Loading } from '../components';
@@ -48,6 +50,7 @@ import {
   useReadPath,
 } from './cache';
 import {
+  scrollToSection,
   ContentsColumn,
   ContentsDrawer,
   headerBottom,
@@ -218,18 +221,74 @@ export function DocumentView({
       window.removeEventListener('popstate', on);
     };
   }, []);
+  // A new description can arrive with its editor already open.
+  useLayoutEffect(() => {
+    if (editing && frozen === null && doc.data) setFrozen(doc.data.html);
+  }, [editing, frozen, doc.data]);
   const html = frozen ?? doc.data?.html;
+  const wholeOpen = editing?.mode === 'whole';
+  const live = useLiveView(
+    'doc:' + uid,
+    {
+      match: (s) => affectsDocument(uid, doc.data?.html ?? '', s),
+      refresh: doc.backgroundReload,
+    },
+    shown,
+  );
+  useLayoutEffect(() => {
+    if (box.current && html !== undefined && !wholeOpen) draw(box.current, html, !isDescription);
+  }, [html, wholeOpen, isDescription]);
+  useLayoutEffect(() => {
+    if (shown && box.current && doc.data && !editing) return reuseParagraphHeights(box.current, doc.data);
+  }, [shown, editing, doc.data]);
+  usePlace(box, uid + '|' + (asOf ?? ''), shown && !isDescription && html !== undefined && !editing);
+  const changed = useMemo(() => {
+    if (!editing || !doc.data || frozen === null || frozen === doc.data.html) return [];
+    const read = (source: string) => {
+      const t = document.createElement('template');
+      t.innerHTML = source;
+      return new Map(Array.from(t.content.querySelectorAll<HTMLElement>('[id^="b_"]'), (b) => [b.id, b]));
+    };
+    const before = read(frozen),
+      now = read(doc.data.html);
+    const section =
+      editing.mode === 'section'
+        ? (editing.info ??
+          sectionOf(
+            Array.from(before, ([uid, b]) => ({
+              uid,
+              level: /^H[1-6]$/.test(b.tagName) ? Number(b.tagName.slice(1)) : null,
+            })),
+            editing.clicked,
+          ))
+        : null;
+    const ids = section?.uids ?? Array.from(new Set([...before.keys(), ...now.keys()]));
+    return ids.flatMap((id) =>
+      before.get(id)?.outerHTML === now.get(id)?.outerHTML
+        ? []
+        : [now.get(id)?.textContent || 'Passage removed.'],
+    );
+  }, [doc.data, editing, frozen]);
+  const notice = changed.length > 0 && (
+    <aside className="note note-info live-conflict" role="status">
+      <strong>This passage changed while you were editing</strong>
+      {changed.map((text, i) => (
+        <p key={i}>{text}</p>
+      ))}
+    </aside>
+  );
+  const onRevision = (revision: string) => live?.saved(revision);
   useEffect(() => {
     const root = box.current;
     if (!root || !html) return;
     for (const old of root.querySelectorAll('.wiki-highlight')) old.classList.remove('wiki-highlight');
-    const id = decodeURIComponent(hash.replace(/^#/, ''));
+    const id = hash.replace(/^#/, '');
     if (!/^b_[0-9a-z]+$/.test(id)) return;
     const el = root.querySelector<HTMLElement>(`[id="${id}"]`);
     if (!el) return;
     el.classList.add('wiki-highlight');
     // R1.1: a document read behind the one shown scrolls to its block once it is on screen.
-    if (shown) el.scrollIntoView?.({ block: 'center' });
+    if (shown && window.location.hash === hash) el.scrollIntoView?.({ block: 'center' });
   }, [html, hash, editing, shown]);
 
   /** Hides the passages the section editor stands in for (and shows again those it no longer does). */
@@ -271,7 +330,6 @@ export function DocumentView({
 
   // W5b.2 (ADR 0141): each timeline block is drawn where it stands (a saved one that is gone keeps the server's words).
   const [slots, setSlots] = useState<TimelineSlot[]>([]);
-  const wholeOpen = editing?.mode === 'whole';
   useLayoutEffect(() => {
     const root = box.current;
     if (!root || !html || wholeOpen) {
@@ -290,7 +348,7 @@ export function DocumentView({
         .map((p) => (typeof p === 'string' ? laneFromParam(p) : null))
         .filter((l): l is LaneSpec => l !== null);
       if (!lanes.length) continue;
-      el.textContent = '';
+      if (!el.classList.contains('wiki-timeline-drawn')) el.textContent = '';
       el.classList.add('wiki-timeline-drawn');
       out.push({
         el,
@@ -304,7 +362,7 @@ export function DocumentView({
     setSlots(out);
   }, [html, wholeOpen]);
 
-  if (doc.error) return <ErrorNote error={doc.error} onRetry={doc.reload} />;
+  if (doc.error && !doc.data) return <ErrorNote error={doc.error} onRetry={doc.reload} />;
   if (!doc.data)
     return isDescription ? (
       placeholder ? (
@@ -333,19 +391,31 @@ export function DocumentView({
     }
   };
   const whole = (block: string | null = null) => {
-    setFrozen(null);
+    setFrozen(doc.data!.html);
     setEditing({ mode: 'whole', block, x: -1, y: -1 });
   };
   if (editing?.mode === 'whole' && writable)
     return (
       <Suspense fallback={<Loading what="Opening the editor…" />}>
-        <DocumentEditor uid={uid} types={info?.types ?? []} startAt={editing} onClose={close} />
+        {notice}
+        <DocumentEditor
+          onRevision={onRevision}
+          uid={uid}
+          types={info?.types ?? []}
+          startAt={editing}
+          onClose={close}
+        />
       </Suspense>
     );
   const onClick = (e: MouseEvent<HTMLDivElement>) => {
     const a = (e.target as HTMLElement).closest('a');
     const href = a?.getAttribute('href');
     if (a) {
+      if (a.classList.contains('heading-anchor') && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        scrollToSection({ id: a.id, el: a.parentElement!, level: 1, label: '' });
+        return;
+      }
       if (!href || !href.startsWith('/ui/w/')) return;
       if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       e.preventDefault();
@@ -376,6 +446,7 @@ export function DocumentView({
     ) : null;
   return (
     <>
+      {notice}
       {showWritten && asOf && !isDescription && (
         <p className="muted small-text written-note">
           Shown as written: a document is not changed by the date. Names, facts and the sidebar follow it.
@@ -428,7 +499,7 @@ export function DocumentView({
         className={`wiki-prose${isDescription ? ' wiki-description' : ''}${writable ? ' wiki-prose-editable' : ''}${editing ? ' wiki-prose-around' : ''}`}
         data-testid={isDescription ? 'description-text' : 'wiki-document'}
         onClick={onClick}
-        dangerouslySetInnerHTML={{ __html: html ?? '' }}
+        data-document={uid}
       />
       {slots.map((t, i) =>
         createPortal(
@@ -445,6 +516,7 @@ export function DocumentView({
         createPortal(
           <Suspense fallback={<Loading what="Opening the editor…" />}>
             <DocumentEditor
+              onRevision={onRevision}
               uid={uid}
               types={info?.types ?? []}
               startAt={{ block: editing.clicked, x: editing.x, y: editing.y }}
@@ -648,6 +720,11 @@ function useTabEdit(reload: () => void) {
 
 function RelationshipsTab({ uid }: { uid: string }) {
   const r = useCachedRead<Relationships>(`relationships?ref=${uid}`);
+  useLiveView('relationships:' + uid, {
+    match: (s) => includes(s.pages, uid),
+    refresh: r.backgroundReload,
+    blocked: () => !!document.querySelector('.fact-editor'),
+  });
   usePanelReady(r.data !== undefined || r.error !== undefined);
   const edit = useTabEdit(r.reload);
   if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
@@ -752,6 +829,11 @@ function QuestionsTab({ uid }: { uid: string }) {
     points: UnresolvedPoint[];
     questions: { question: string; kind: string; text: string; point?: string; retired?: true }[];
   }>(`questions?ref=${uid}`);
+  useLiveView('questions:' + uid, {
+    match: (s) => includes(s.pages, uid),
+    refresh: r.backgroundReload,
+    blocked: () => !!document.querySelector('.fact-editor'),
+  });
   usePanelReady(r.data !== undefined || r.error !== undefined);
   if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
@@ -856,6 +938,11 @@ interface Mentions {
 export function MentionsTab({ uid }: { uid: string }) {
   const [limit, setLimit] = useState(50);
   const r = useCachedRead<Mentions>(`mentions?ref=${uid}&limit=${limit}`);
+  useLiveView('mentions:' + uid, {
+    match: (s) => includes(s.pages, uid) || includes(s.mentions, uid),
+    refresh: r.backgroundReload,
+    blocked: () => !!document.querySelector('.fact-editor'),
+  });
   usePanelReady(r.data !== undefined || r.error !== undefined);
   if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
@@ -927,6 +1014,39 @@ export function EntityView({ address, tab }: { address: string; tab: string | nu
   const pathOf = useReadPath();
   const [said, setSaid] = useState<Saved | null>(null);
   const reload = r.reload;
+  const page = r.data && !('ambiguous' in r.data) ? r.data : null;
+  const places = useRef(new Map<string, Place>());
+  const [gone, setGone] = useState<{ into: string | null; revision: string | undefined } | null>(null);
+  const live = useLiveView('entity:' + address, {
+    match: (s) => !page || affectsPage(page, s),
+    blocked: () =>
+      !!document.querySelector(
+        '.entity-layout :is(.fact-editor,.tab-rename,.owner-dialog,.image-editor,.doc-editor,.section-editor,[role="menu"],[draggable="true"]:active,[role="tablist"]:hover,.life-switcher:hover,.entity-side:hover,.tab-dragged)',
+      ),
+    refresh: (change) => {
+      const ids = change?.scope?.gone;
+      const removed = ids && ids !== 'many' ? ids.find(([id]) => id === page?.uid) : undefined;
+      if (removed) {
+        setGone({ into: removed[1], revision: change?.revision });
+        return;
+      }
+      setGone(null);
+      r.backgroundReload();
+    },
+  });
+  const previous = useRef(page);
+  useEffect(() => {
+    const old = previous.current;
+    previous.current = page;
+    if (!page || !old || old.uid !== page.uid || old.address === page.address || r.stale) return;
+    const canonical = pathOf('entity?ref=' + encodeURIComponent(page.address), life ? { life } : {});
+    if (canonical) seedReaderCache(canonical, { ...page, arrival: { uid: page.uid } });
+    go(
+      '/w/' + encodeURIComponent(page.address) + (tab ? '/' + encodeURIComponent(tab) : '') + location.hash,
+      queryBesidesDate(),
+      { replace: true, scroll: 'keep' },
+    );
+  }, [page, life, tab, r.stale, pathOf, go]);
   // W4c.2: a save reloads the page and says what it made; a closed form changes nothing. R1.1: and drops what the
   // reader had kept (any of it may show what changed).
   const edit = useMemo(
@@ -934,6 +1054,7 @@ export function EntityView({ address, tab }: { address: string; tab: string | nu
       writable: info?.writable === true,
       saved: (s: Saved | null) => {
         if (!s) return;
+        live?.saved(s.revision);
         setSaid(s);
         dropReaderCache();
         reload();
@@ -944,9 +1065,8 @@ export function EntityView({ address, tab }: { address: string; tab: string | nu
         reload();
       },
     }),
-    [info?.writable, reload],
+    [info?.writable, reload, live],
   );
-  const page = r.data && !('ambiguous' in r.data) ? r.data : null;
   // R1.1: a life's own address opens its person's page on that life: the address is rewritten (replaced, so Back
   // skips it), and the answer kept for the person's address, so nothing is read twice.
   const toPerson = page && !r.stale && page.arrival.life ? page : null;
@@ -978,11 +1098,27 @@ export function EntityView({ address, tab }: { address: string; tab: string | nu
       </article>
     );
   return (
-    <EditContext.Provider value={edit}>
-      {said && <SavedNote saved={said} onClose={() => setSaid(null)} />}
-      {r.error && <ErrorNote error={r.error} onRetry={r.reload} />}
-      <EntityArticle page={r.data} address={address} tab={tab} go={go} stale={r.stale} />
-    </EditContext.Provider>
+    <Places.Provider value={places.current}>
+      <EditContext.Provider value={edit}>
+        {gone && (
+          <p className="note note-info" role="status">
+            {gone.into ? (
+              <>
+                This page was merged. <WLink href={'/w/' + gone.into}>Open the surviving page</WLink>
+              </>
+            ) : (
+              <>
+                This page was deleted.{' '}
+                <Link to={'/review?revision=' + gone.revision}>View revision and Revert</Link>
+              </>
+            )}
+          </p>
+        )}
+        {said && <SavedNote saved={said} onClose={() => setSaid(null)} />}
+        {r.error && <ErrorNote error={r.error} onRetry={r.reload} />}
+        {!gone && <EntityArticle page={r.data} address={address} tab={tab} go={go} stale={r.stale} />}
+      </EditContext.Provider>
+    </Places.Provider>
   );
 }
 
@@ -1239,11 +1375,13 @@ function EntityArticle({
   // R1.1 (ADR 0151): a tab switches in place: the address changes (Back returns to the previous one), the page does
   // not jump.
   const select = (t: Tab, focus = false) => {
+    window.dispatchEvent(new Event('wiki-leave'));
     keepTabBarInView(tabBar.current);
     go(`/w/${encodeURIComponent(address)}/${slugOf(t)}`, carry, { scroll: 'keep' });
     if (focus) refs.current[tabs.indexOf(t)]?.focus();
   };
   const switchLife = (l: EntityPageData['lives'][number]) => {
+    window.dispatchEvent(new Event('wiki-leave'));
     keepTabBarInView(tabBar.current);
     go(
       `/w/${encodeURIComponent(address)}${tab ? `/${encodeURIComponent(tab)}` : ''}`,
@@ -1311,15 +1449,18 @@ function EntityArticle({
   const pathOf = useReadPath();
   const [drawn, setDrawn] = useState(false);
   const onShown = useCallback(() => setDrawn(true), []);
-  const lifeKey = page.openLife?.uid ?? '';
+  // Reconnecting rebuilds the project's path function. Key the prefetch by the resulting address
+  // so a fresh epoch cannot read hidden documents again.
+  const prefetchKey = pathOf('entity?ref=' + page.uid, { life: page.openLife?.uid ?? '' });
   useEffect(() => {
-    if (!drawn || stale) return;
+    if (!drawn || stale || !prefetchKey) return;
     const t = setTimeout(() => {
       const paths: (string | null)[] = [];
       // The page as the address will name it when the open life is chosen again.
       if (page.openLife && !lifeQuery) seedReaderCacheFrom(pathOf, page, page.openLife.address);
       for (const d of page.documents)
-        if (d.chars <= PREFETCH_MAX_CHARS) paths.push(pathOf(`document?uid=${encodeURIComponent(d.uid)}`));
+        if (d.uid !== current?.key && d.chars <= PREFETCH_MAX_CHARS)
+          paths.push(pathOf(`document?uid=${encodeURIComponent(d.uid)}`));
       for (const l of page.lives)
         if (l.uid !== page.openLife?.uid)
           paths.push(pathOf(`entity?ref=${encodeURIComponent(address)}`, { life: l.address }));
@@ -1327,7 +1468,7 @@ function EntityArticle({
     }, 150);
     return () => clearTimeout(t);
     // Once for each page, life and date drawn.
-  }, [drawn, stale, page.uid, lifeKey, pathOf]);
+  }, [drawn, stale, prefetchKey]);
 
   const contents = useContents(panel, current?.key ?? '');
   const active = useActiveSection(contents);

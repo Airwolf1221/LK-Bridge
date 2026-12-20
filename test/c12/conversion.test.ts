@@ -65,7 +65,7 @@ describe('the start converts stored plain lists, once', () => {
     expect(done).toEqual([
       {
         key: 'CLEANUP_PHRASE_PATTERNS',
-        generation: 'C1.1 (10 December 2026)',
+        generation: 'R3.1 (20 December 2026)',
         added: [SYSTEM_A, SYSTEM_B],
         removed: [],
         retired: [],

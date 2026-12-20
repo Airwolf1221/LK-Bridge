@@ -289,9 +289,7 @@ export class Findings {
       );
     if (f.state !== 'open') throw new WikiError('INVALID', `Finding ${uid} is already ${f.state}.`);
     if (!reason.trim()) throw new WikiError('INVALID', 'Say why the finding is resolved (reason).');
-    if (!revisions.length)
-      throw new WikiError('INVALID', 'Name the revisions (r_…) that put the finding right (revisions).');
-    this.close(f, 'resolved', revisions[revisions.length - 1]!, reason.trim());
+    this.close(f, 'resolved', revisions.at(-1) ?? null, reason.trim());
     return this.finding(uid);
   }
 

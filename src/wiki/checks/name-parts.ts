@@ -91,7 +91,9 @@ export function checkNameParts(store: WikiStore, wiki: number, changed?: readonl
         !surname ||
         isPlaceholderName(given) ||
         isPlaceholderName(surname) ||
-        /\bmononym\b/iu.test(surname)
+        [given, surname].some((value) =>
+          /^\s*(?:not applicable|none(?: established)?)(?=\s*[-–—(]|\s*$)|\bmononym\b/iu.test(value),
+        )
       )
         continue;
       for (const n of held) {

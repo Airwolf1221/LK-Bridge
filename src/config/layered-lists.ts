@@ -83,7 +83,14 @@ export const LAYERED_LISTS: Readonly<Record<string, LayeredListDef>> = {
     kind: 'patterns',
     defaults: DEFAULT_CLEANUP_PHRASE_PATTERNS,
     ...generationsOf('phrase'),
-    replaces: {},
+    replaces: {
+      [String.raw`\bthe former\s+(?:[1-5][AE]\s+[\d,]+|date|dating|naming|version|account|design|draft|spelling|reading)\b`]:
+        [
+          String.raw`\bthe former\s+(?:[1-5][AE]\s+[\d,]+|date|dating|name|naming|version|account|design|draft|spelling|reading)\b`,
+        ],
+      [String.raw`\b(?:accounts?|versions?|designs?|drafts?|wording|material|canon|texts?|descriptions?|spellings?) (?:is|was|are|were|has been|have been) retired\b`]:
+        [String.raw`\b(?:is|was|are|were|has been|have been) retired\b`],
+    },
     maxEntries: 200,
     maxLength: 500,
   },

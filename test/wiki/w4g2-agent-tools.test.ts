@@ -42,6 +42,15 @@ async function call(name: string, args: Record<string, unknown>, ctx = WRITER) {
 }
 
 describe('FB-053: an agent resolves its own sweep finding, never dismisses one', () => {
+  it('FB-082 resolves a sweep after a tool fix with a reason alone', async () => {
+    const f = new Findings(svc.store).reconcile(svc.wiki(WIKI).id, null, { kinds: [], items: new Set() }, [
+      { kind: 'sweep', key: 'sweep:recheck', entity: null, item: null, text: 'Check again', details: {} },
+    ]).raised[0]!;
+    const reason = 'The corrected check withdrew the warning.';
+    const result = await call('wiki_findings', { action: 'resolve', finding: f.uid, reason });
+    expect(result.body.finding).toMatchObject({ state: 'resolved', resolvedWithoutRevision: true, reason });
+    expect(new Findings(svc.store).finding(f.uid).closed_rev).toBeNull();
+  });
   it('resolves fi on Kamigawa Miyuki with a reason and the fixing revision; refuses other kinds and reverted fixes', async () => {
     const r = svc.edit(WIKI, AGENT, [
       { op: 'create_entity', ref: '$k', type: 'character', name: 'Kamigawa Miyuki', firstLife: '$k1' },
@@ -56,11 +65,8 @@ describe('FB-053: an agent resolves its own sweep finding, never dismisses one',
       { op: 'set_fact', subject: r.refs.$k1, property: 'title', value: { text: 'Miko' } },
     ]).revision;
 
-    // Missing parts and a read-only connection are refused.
-    expect(
-      (await call('wiki_findings', { action: 'resolve', finding: sweep, reason: 'Fixed.' })).body.error
-        .message,
-    ).toMatch(/finding \(fi_…\), reason and revisions/);
+    // A missing reason and a read-only connection are refused.
+    expect((await call('wiki_findings', { action: 'resolve', finding: sweep })).isError).toBe(true);
     const ro = await call(
       'wiki_findings',
       { action: 'resolve', finding: sweep, reason: 'x', revisions: [fix] },

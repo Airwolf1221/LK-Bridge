@@ -9,7 +9,7 @@
  *   returns to the previous document; a revision the page is told about drops the cache; a `#b_…` link still scrolls.
  * - One page per person: the life switcher swaps the life in place (the header the same element), the address
  *   carrying `?life=`; the life the reader's date falls in comes first.
- * - Contents: the open document's headings nested to three levels; a click scrolls to the heading (no address change,
+ * - Contents: the open document's headings nested to three levels; a click scrolls to the heading (heading in the address,
  *   no editor opened); collapsed and remembered; the drawer; none for a generated tab; a wiki-level document has it.
  * - The sidebar: notes behind a marker, standing labels still shown; sections fold with counts, remembered; the whole
  *   sidebar folds away; the fact editor still shows the note.
@@ -308,7 +308,7 @@ describe('the contents of the open document', () => {
     return { user, column };
   }
 
-  it('lists the headings nested to three levels, and a click scrolls there (no address change, no editor)', async () => {
+  it('lists the headings nested to three levels, and a click scrolls there (heading in the address, no editor)', async () => {
     const { user, column } = await openAnnals();
     const links = within(column).getAllByRole('link');
     const level = (name: string) =>
@@ -325,7 +325,7 @@ describe('the contents of the open document', () => {
     await user.click(within(column).getByRole('link', { name: 'Part 4: the years of the river' }));
     const heading = screen.getByRole('heading', { name: 'Part 4: the years of the river' });
     expect(scrollIntoView.mock.contexts).toContain(heading);
-    expect(window.location.href).toBe(before);
+    expect(window.location.href).toBe(before + '#part-4-the-years-of-the-river');
     expect(screen.queryByTestId('section-editor')).toBeNull();
   });
 
@@ -445,5 +445,102 @@ describe('a quieter sidebar', () => {
     await user.click(within(row as HTMLElement).getByRole('button', { name: /^Edit / }));
     const form = await screen.findByTestId('fact-editor');
     expect(await within(form).findByLabelText('Note')).toHaveValue('Known by one name (imported)');
+  });
+});
+
+describe('R3.1 on an open entity', () => {
+  it('pauses matching updates, counts each revision once, remembers the choice and catches up on resync', async () => {
+    const user = userEvent.setup();
+    const api = installApi(routes());
+    await openMehrana();
+    const stream = await openStream();
+    // Let the ordinary first-paint prefetch finish before measuring the effect of the stream.
+    await waitFor(() => expect(documentReads(api, x.personality)).toBe(1));
+    await user.click(screen.getByRole('button', { name: 'Pause' }));
+    expect(localStorage.getItem('lkb.reader.live.paused')).toBe('true');
+    const send = (n: number, match = true) =>
+      stream.emit('wiki', {
+        wiki: W,
+        change: 'applied',
+        revision: 'r_' + n,
+        scope: { pages: [match ? x.mehrana : x.arka], documents: [match ? x.biography : x.guide] },
+      });
+    const reads = documentReads(api, x.biography);
+    act(() => {
+      send(0, false);
+      send(1);
+      send(1);
+      send(2);
+    });
+    const show = await screen.findByRole('button', { name: '2 changes waiting · show' });
+    expect(documentReads(api, x.biography)).toBe(reads);
+    await user.click(show);
+    await waitFor(() => expect(documentReads(api, x.biography)).toBe(reads + 1));
+    act(() => stream.emit('resync', {}));
+    await waitFor(() => expect(documentReads(api, x.biography)).toBe(reads + 2), { timeout: 2500 });
+    expect(documentReads(api, x.personality)).toBe(1);
+  });
+  it.each([false, true])(
+    'links to the deletion revision or the surviving entity (merged %s)',
+    async (merged) => {
+      installApi(routes());
+      await openMehrana();
+      const stream = await openStream();
+      act(() =>
+        stream.emit('wiki', {
+          wiki: W,
+          change: 'applied',
+          revision: 'r_example',
+          scope: { pages: [x.mehrana], gone: [[x.mehrana, merged ? x.tarek : null]] },
+        }),
+      );
+      const link = await screen.findByRole('link', {
+        name: merged ? 'Open the surviving page' : 'View revision and Revert',
+      });
+      expect(link.getAttribute('href')).toContain(merged ? x.tarek : 'revision=r_example');
+    },
+  );
+  it('refreshes the header, address and generated tabs together and retains the visible passage', async () => {
+    const api = routes();
+    let state = 0;
+    installApi({
+      ...api,
+      'GET /wiki/read/entity': (c: Call) => {
+        const p = api['GET /wiki/read/entity']({
+          ...c,
+          query: c.query.replace('the-navigator', x.mehrana),
+        }) as ReturnType<typeof entityPage>;
+        if (!state) return p;
+        return {
+          ...p,
+          address: 'the-navigator',
+          name: { ...p.name, name: 'The Navigator' },
+          generated: state === 1 ? [] : p.generated,
+        };
+      },
+    });
+    await openMehrana();
+    const stream = await openStream();
+    const send = () =>
+      stream.emit('wiki', {
+        wiki: W,
+        change: 'applied',
+        revision: 'r_' + state,
+        scope: { pages: [x.mehrana], renamed: [x.mehrana] },
+      });
+    expect(screen.getByRole('tab', { name: /Relationships/ })).toBeVisible();
+    act(() => {
+      state = 1;
+      send();
+    });
+    await waitFor(() => expect(location.pathname).toContain('/w/the-navigator'));
+    expect(screen.getByTestId('entity-name')).toHaveTextContent('The Navigator');
+    expect(screen.queryByRole('tab', { name: /Relationships/ })).toBeNull();
+    act(() => {
+      state = 2;
+      send();
+    });
+    expect(await screen.findByRole('tab', { name: /Relationships/ }, { timeout: 2200 })).toBeVisible();
+    expect(screen.getByTestId('wiki-document')).toHaveTextContent('Mehrana was born');
   });
 });

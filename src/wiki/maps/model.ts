@@ -274,6 +274,7 @@ export function writeMap(store: WikiStore, wikiId: number, rev: number, entityId
       `UPDATE maps SET image_id = ?, place_id = ?, state = ?, deleted = ?, version = version + 1, updated_rev = ?,
          updated_at = ? WHERE entity_id = ?`,
     ).run(image, place, JSON.stringify(s), s.deleted ? 1 : 0, rev, now, entityId);
+  store.scope?.tryRead(() => store.scope?.add('maps', store.uidOf('entity', entityId)));
   recordChange(store, rev, 'map', entityId, row ? mapStateOf(row) : null, s);
 }
 
@@ -296,6 +297,7 @@ export function writeFeature(
   const b = boundsOf(s.geometry);
   let before: FeatureState | null = null;
   if (id === null) {
+    uid ??= store.uid('mf');
     id = Number(
       db
         .prepare(
@@ -304,7 +306,7 @@ export function writeFeature(
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
         )
         .run(
-          uid ?? store.uid('mf'),
+          uid,
           wikiId,
           map,
           s.type,
@@ -325,6 +327,7 @@ export function writeFeature(
     );
   } else {
     const row = db.prepare<[number], FeatureRow>('SELECT * FROM map_features WHERE id = ?').get(id)!;
+    uid = row.uid;
     before = featureStateOf(row);
     db.prepare(
       `UPDATE map_features SET map_id = ?, type = ?, name = ?, entity_id = ?, meaning = ?, hidden = ?, state = ?,
@@ -351,6 +354,12 @@ export function writeFeature(
   db.prepare('DELETE FROM map_features_fts WHERE rowid = ?').run(id);
   if (!s.deleted && s.name.trim())
     db.prepare('INSERT INTO map_features_fts (rowid, name) VALUES (?, ?)').run(id, s.name);
+  for (const f of [before, s])
+    if (f) {
+      store.scope?.add('maps', f.map);
+      store.scope?.pair('features', f.map, uid);
+      store.scope?.page(f.entity);
+    }
   recordChange(store, rev, 'feature', id, before, s);
   return id;
 }

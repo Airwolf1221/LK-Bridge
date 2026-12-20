@@ -165,7 +165,7 @@ describe('converting a plain list', () => {
     expect(c.generation.id).toBe('i1.2');
     expect(c.value).toEqual({ add: [{ value: SYSTEM_A }, { value: SYSTEM_B }], remove: [] });
     // "pre-rewrite" was a default then and was retired by C1.1: not the owner's addition.
-    expect(c.retired).toEqual([String.raw`\bpre-rewrite\b`]);
+    expect(c.retired).toEqual([I12_PHRASES[0], String.raw`\bpre-rewrite\b`]);
     // C1.1's new defaults were never seen by the owner: they show as new, and they apply.
     const news = newSinceSeen(PHRASES, c.seen).map((n) => n.value);
     expect(news).toEqual(DEFAULT_CLEANUP_PHRASE_PATTERNS.filter((p) => !I12_PHRASES.includes(p)));

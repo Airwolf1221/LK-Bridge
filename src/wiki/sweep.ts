@@ -295,7 +295,12 @@ export class Sweeps {
       this.db
         .prepare(`UPDATE revisions SET sweep = 1 WHERE uid IN (${revs.map(() => '?').join(', ')})`)
         .run(...revs);
-    if (finding || revs.length) wikiChanged({ wiki: this.wiki, change: finding ? 'finding' : 'applied' });
+    if (finding || revs.length)
+      wikiChanged({
+        wiki: this.wiki,
+        change: finding ? 'finding' : 'applied',
+        scope: { entities: [e.uid], ...(finding ? { findings: [finding.uid] } : {}) },
+      });
     return {
       run: run.uid,
       entity: e.uid,

@@ -7,6 +7,7 @@
  *
  * The store is synchronous (better-sqlite3); callers own the transaction (`src/wiki/revisions.ts`).
  */
+import type { RevisionScope } from './scope.js';
 import { nameOrder } from './name-order.js';
 import type { Db } from '../db/open.js';
 import type { RecurringSpec } from './recurring.js';
@@ -395,6 +396,8 @@ export const newTouched = (): Touched => ({ events: new Set(), names: new Set(),
 // ------------------------------------------------------------------------------------------------- the store
 
 export class WikiStore {
+  /** Present only while applying a revision with subscribers. */
+  scope: RevisionScope | undefined;
   readonly now: () => number;
   readonly liveChecks: boolean;
   /** W7a.4 (ADR 0145): the owner's canon settings (see StoreOptions), set by the bridge's runtime once it is attached. */
@@ -637,6 +640,23 @@ export class WikiStore {
       )
       .all(...ids);
   }
+  /** FB-093. Only an open point belonging to another entity can hold up deletion.
+   * Follow its live fact and passage ids. A mention in its wording is not a reference. */
+  externalPoints(ids: readonly number[]) {
+    const marks = ids.map(() => '?').join(',');
+    return this.db
+      .prepare<number[], { uid: string }>(
+        `SELECT DISTINCT p.uid FROM points p JOIN point_items i ON i.point_id=p.id
+        WHERE p.state='open' AND p.entity_id NOT IN (${marks}) AND (
+          (i.item_kind='fact' AND i.item_id IN (SELECT id FROM facts WHERE subject_id IN (${marks}) AND deleted=0))
+          OR (i.item_kind='block' AND i.item_id IN (SELECT b.id FROM blocks b JOIN documents d ON d.id=b.document_id
+            WHERE d.entity_id IN (${marks}) AND b.deleted=0 AND d.deleted=0)))
+       ORDER BY 1`,
+      )
+      .all(...ids, ...ids, ...ids)
+      .map((r) => r.uid);
+  }
+
   question(ref: string | number): QuestionRow {
     const r = typeof ref === 'number' ? this.stmt.questionById.get(ref) : this.stmt.questionByUid.get(ref);
     if (!r) throw new WikiError('NOT_FOUND', `No question ${ref}.`);
@@ -929,6 +949,7 @@ export class WikiStore {
     else if (before?.dayOrder) this.db.prepare('DELETE FROM event_day_order WHERE event_id=?').run(rowId);
     this.stmt.insertAddress.run(wikiId, s.slug, rowId);
     const row = this.entity(rowId);
+    this.scope?.entity(row.uid, before, s);
     this.record(rev, 'entity', rowId, before, this.entityState(row), prev?.version ?? null, row.version);
     return row;
   }
@@ -1087,6 +1108,8 @@ export class WikiStore {
     }
     const row = this.fact(rowId);
     const after = this.factState(row);
+    if (before) this.scope?.fact(row.uid, before, subject.type_key === 'image');
+    this.scope?.fact(row.uid, after, subject.type_key === 'image');
     this.record(rev, 'fact', rowId, before, after, prev?.version ?? null, row.version);
     if (s.property === 'date' || before?.property === 'date') touched.events.add(subject.id);
     if (s.property === 'name' || before?.property === 'name') touched.names.add(subject.id);
@@ -1278,6 +1301,8 @@ export class WikiStore {
       );
     }
     const row = this.document(rowId);
+    if (before) this.scope?.document(row.uid, before);
+    this.scope?.document(row.uid, s);
     this.record(rev, 'document', rowId, before, this.documentState(row), prev?.version ?? null, row.version);
     return row;
   }
@@ -1330,6 +1355,7 @@ export class WikiStore {
       for (const f of factIds) this.stmt.insertRef.run('block', rowId, 'fact', f, 'factref');
     }
     const row = this.block(rowId);
+    this.scope?.block(row.uid, before, s, doc, refs.entities);
     this.record(rev, 'block', rowId, before, this.blockState(row), prev?.version ?? null, row.version);
     return row;
   }
@@ -1382,6 +1408,7 @@ export class WikiStore {
           ),
         );
         if (changed) {
+          this.scope?.tryRead(() => this.scope?.fact(f.uid, this.factState(f), false));
           moved++;
           if (f.property === 'date') queue.push(f.subject_id);
         }
@@ -1391,7 +1418,13 @@ export class WikiStore {
     for (const id of touched.facts)
       for (const { from_id } of this.stmt.sourcesOf.all(id)) {
         if (touched.facts.has(from_id)) continue;
-        stale += this.stmt.markStale.run(from_id).changes;
+        const changes = this.stmt.markStale.run(from_id).changes;
+        stale += changes;
+        if (changes)
+          this.scope?.tryRead(() => {
+            const f = this.fact(from_id);
+            this.scope?.fact(f.uid, this.factState(f), false);
+          });
       }
     for (const e of touched.names) this.refreshName(wikiId, rev, e);
     return { moved, stale };
@@ -1419,6 +1452,7 @@ export class WikiStore {
     this.db
       .prepare("INSERT INTO question_items (question_id, item_kind, item_id) VALUES (?, 'fact', ?)")
       .run(id, f.id);
+    this.scope?.question(id);
     return id;
   }
 

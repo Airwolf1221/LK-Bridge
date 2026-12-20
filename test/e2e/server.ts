@@ -54,6 +54,7 @@ const dir = mkdtempSync(join(tmpdir(), 'lkb-e2e-'));
 // W4a (ADR 0119): a wiki for the reader (the reader world of test/wiki/reader-world.ts), with a real WebP portrait in its
 // image store. Written before the bridge starts; nothing here is real. W4f (ADR 0135): one wiki; the trial is gone.
 let readerWorld: ReaderWorld | null = null;
+let shaForReader: string;
 let timelineWorld: TimelineWorld | null = null;
 let timelineBlock: { document: string; saved: string; slug: string } | null = null;
 const wikiPaths = {
@@ -72,6 +73,7 @@ const wikiPaths = {
     const w = WikiService.open(path);
     const world = buildReaderWorld(w, slug, { portraitSha: sha });
     readerWorld = world;
+    shaForReader = sha;
     addManyDocuments(w, slug, world);
     // R2.2 (ADR 0152): a ceremony that is a stub with nothing, for test/e2e/wiki-small-pages.spec.ts.
     addAhdAlShuala(w, slug);
@@ -149,7 +151,43 @@ createServer((req, res) => {
   try {
     const url = new URL(req.url ?? '/', 'http://x');
     res.setHeader('content-type', 'application/json');
-    if (url.pathname === '/wiki-agent-edit') {
+    if (url.pathname === '/wiki-live-reader') {
+      const w = runtime.wiki?.wiki();
+      if (!w || !readerWorld) throw new Error('no wiki');
+      if (!w.store.entityByAddress(w.wiki('test').id, 'fangyi')) {
+        const ops: unknown[] = [
+          { op: 'create_entity', ref: '$person', type: 'character', name: 'Fangyi', firstLife: '$life' },
+          { op: 'set_fact', subject: '$life', property: 'title', value: { text: 'Harbour keeper' } },
+          { op: 'create_document', ref: '$bio', entity: '$person', name: 'Biography' },
+          { op: 'create_document', ref: '$other', entity: '$person', name: 'Notes' },
+        ];
+        const add = (content: unknown) => ops.push({ op: 'insert_block', document: '$bio', content });
+        for (let i = 0; i < 12; i++) {
+          const title = i === 5 ? 'The Conduit Ordeal' : 'Voyage ' + (i + 1);
+          add({ type: 'heading', level: 2, content: [{ type: 'text', text: title }] });
+          if (i === 2)
+            add({
+              type: 'image',
+              state: 'local',
+              image: readerWorld.portrait,
+              file: shaForReader,
+              title: 'A portrait',
+            });
+          for (let j = 1; j <= 6; j++)
+            add({
+              type: 'paragraph',
+              content: [
+                {
+                  type: 'text',
+                  text: `Entry ${i + 1}.${j}. The tide turned before dawn. From the quay the captain watched the last lanterns fade and waited for the fleet to leave the harbour.`,
+                },
+              ],
+            });
+        }
+        w.edit('test', { author: 'importer' }, ops);
+      }
+      res.end('{}');
+    } else if (url.pathname === '/wiki-agent-edit') {
       // W4c.5 (ADR 0126): an agent's revision in the wiki, as wiki_create makes it, for Review to show live.
       const w = runtime.wiki?.wiki();
       if (!w) throw new Error('no wiki');

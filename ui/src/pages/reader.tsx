@@ -18,6 +18,7 @@ import { Loading } from '../components';
 import { Link, useRoute } from '../router';
 import { useProject, useProjectApi } from '../project';
 import { ReaderInfo, useGo, useReadApi, useReaderParams, WLink, type InfoData } from '../reader/common';
+import { LiveReader } from '../reader/live';
 import { useReaderCacheEvents } from '../reader/cache';
 import { LinkPreviews } from '../reader/preview';
 import { EntityView, WikiDocumentView } from '../reader/entity';
@@ -205,6 +206,13 @@ function Body() {
 
 export function ReaderPage() {
   const { ready } = useProject();
+  useEffect(() => {
+    const previous = history.scrollRestoration;
+    history.scrollRestoration = 'manual';
+    return () => {
+      history.scrollRestoration = previous;
+    };
+  }, []);
   const info = useReadApi<InfoData>('info');
   // R1.1 (ADR 0151): what the reader kept is dropped whenever a revision is applied or reverted.
   useReaderCacheEvents();
@@ -256,77 +264,82 @@ export function ReaderPage() {
     return () => o.disconnect();
   }, []);
   return (
-    <div ref={page} className="reader">
-      <a className="skip" href="#reader-content">
-        Skip to content
-      </a>
-      <header ref={header} className="reader-header">
-        <div className="reader-bar">
-          <Link to="/" className="reader-back">
-            ← Dashboard
-          </Link>
-          <WLink href="/w" className="reader-brand">
-            {info.data?.name ?? 'The wiki'}
-          </WLink>
-          <HeaderSearch />
-        </div>
-        <div className="reader-bar reader-bar-2">
-          <DateControl info={info.data} />
-          <nav className="reader-nav" aria-label="The wiki">
-            <WLink href="/w/browse" className={path.startsWith('/w/browse') ? 'on' : ''}>
-              Browse
-            </WLink>
-            <WLink href="/w/geography" className={path.startsWith('/w/geography') ? 'on' : ''}>
-              Geography
-            </WLink>
-            <WLink href="/w/documents" className={path.startsWith('/w/documents') ? 'on' : ''}>
-              Documents
-            </WLink>
-            <WLink href="/w/chronology" className={path.startsWith('/w/chronology') ? 'on' : ''}>
-              Chronology
-            </WLink>
-            <WLink href="/w/collections" className={path.startsWith('/w/collection') ? 'on' : ''}>
-              Collections
-            </WLink>
-            <WLink href="/w/timelines" className={path.startsWith('/w/timeline') ? 'on' : ''}>
-              Timelines
-            </WLink>
-            <WLink href="/w/gallery" className={path.startsWith('/w/gallery') ? 'on' : ''}>
-              Gallery
-            </WLink>
-            <WLink href="/w/maps" className={path.startsWith('/w/map') ? 'on' : ''}>
-              Maps
-            </WLink>
-            <WLink href="/w/types" className={path.startsWith('/w/types') ? 'on' : ''}>
-              Types
-            </WLink>
-            {info.data?.writable && (
-              <WLink href="/w/new" className={path.startsWith('/w/new') ? 'on' : ''}>
-                New
+    <LiveReader wiki={info.data?.slug} enabled={wide && first !== 'doc' && first !== 'story'}>
+      {(control) => (
+        <div ref={page} className="reader">
+          <a className="skip" href="#reader-content">
+            Skip to content
+          </a>
+          <header ref={header} className="reader-header">
+            <div className="reader-bar">
+              <Link to="/" className="reader-back">
+                ← Dashboard
+              </Link>
+              <WLink href="/w" className="reader-brand">
+                {info.data?.name ?? 'The wiki'}
               </WLink>
+              {control}
+              <HeaderSearch />
+            </div>
+            <div className="reader-bar reader-bar-2">
+              <DateControl info={info.data} />
+              <nav className="reader-nav" aria-label="The wiki">
+                <WLink href="/w/browse" className={path.startsWith('/w/browse') ? 'on' : ''}>
+                  Browse
+                </WLink>
+                <WLink href="/w/geography" className={path.startsWith('/w/geography') ? 'on' : ''}>
+                  Geography
+                </WLink>
+                <WLink href="/w/documents" className={path.startsWith('/w/documents') ? 'on' : ''}>
+                  Documents
+                </WLink>
+                <WLink href="/w/chronology" className={path.startsWith('/w/chronology') ? 'on' : ''}>
+                  Chronology
+                </WLink>
+                <WLink href="/w/collections" className={path.startsWith('/w/collection') ? 'on' : ''}>
+                  Collections
+                </WLink>
+                <WLink href="/w/timelines" className={path.startsWith('/w/timeline') ? 'on' : ''}>
+                  Timelines
+                </WLink>
+                <WLink href="/w/gallery" className={path.startsWith('/w/gallery') ? 'on' : ''}>
+                  Gallery
+                </WLink>
+                <WLink href="/w/maps" className={path.startsWith('/w/map') ? 'on' : ''}>
+                  Maps
+                </WLink>
+                <WLink href="/w/types" className={path.startsWith('/w/types') ? 'on' : ''}>
+                  Types
+                </WLink>
+                {info.data?.writable && (
+                  <WLink href="/w/new" className={path.startsWith('/w/new') ? 'on' : ''}>
+                    New
+                  </WLink>
+                )}
+              </nav>
+            </div>
+          </header>
+          <main ref={main} id="reader-content" className={`reader-main${wide ? ' reader-main-wide' : ''}`}>
+            {badDate ? (
+              <p className="note note-bad" role="alert">
+                {info.error?.message} <Link to={path}>Read as of the present</Link>
+              </p>
+            ) : info.error ? (
+              <p className="note note-bad" role="alert">
+                {info.error.message}
+              </p>
+            ) : !ready || !info.data ? (
+              <Loading />
+            ) : (
+              <ReaderInfo.Provider value={info.data}>
+                <Body />
+              </ReaderInfo.Provider>
             )}
-          </nav>
+          </main>
+          {/* R2.2 (ADR 0152): a link's preview card, on a desktop's hover. */}
+          {info.data && <LinkPreviews root={main} />}
         </div>
-      </header>
-      <main ref={main} id="reader-content" className={`reader-main${wide ? ' reader-main-wide' : ''}`}>
-        {badDate ? (
-          <p className="note note-bad" role="alert">
-            {info.error?.message} <Link to={path}>Read as of the present</Link>
-          </p>
-        ) : info.error ? (
-          <p className="note note-bad" role="alert">
-            {info.error.message}
-          </p>
-        ) : !ready || !info.data ? (
-          <Loading />
-        ) : (
-          <ReaderInfo.Provider value={info.data}>
-            <Body />
-          </ReaderInfo.Provider>
-        )}
-      </main>
-      {/* R2.2 (ADR 0152): a link's preview card, on a desktop's hover. */}
-      {info.data && <LinkPreviews root={main} />}
-    </div>
+      )}
+    </LiveReader>
   );
 }
