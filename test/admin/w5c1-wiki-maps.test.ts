@@ -89,7 +89,7 @@ describe('maps in the admin stack', () => {
     const ranalore = list.maps.find((m: any) => m.name === 'Ranalore - Map');
     expect(ranalore.place.name).toBe('Ranalore');
     const of = (await stack.get(`${R}/maps-of?ref=Tidegate&asOf=${encodeURIComponent('4A 400')}`)).json;
-    expect(of.own.map((m: any) => m.name)).toEqual(['Ranalore - Map — Tidegate']);
+    expect(of.own.map((m: any) => m.name)).toEqual(['Ranalore - Map - Tidegate']);
     expect(of.shownOn[0].features.map((f: any) => f.name).sort()).toEqual(['Port', 'Tidegate']);
     const dates = (await stack.get(`${R}/map-dates?pos=${v.ticks[0].lo}&detail=1`)).json;
     expect(dates.dates[0].text).toContain('300');

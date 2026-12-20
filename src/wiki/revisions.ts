@@ -9,6 +9,8 @@
  * words; any overlap becomes a question for the owner and nothing is overwritten; later work that depends on the
  * reverted change is listed.
  */
+import { Dashes, replaceDashes, type Replacement } from './dashes.js';
+import type { DashRepair } from './dash-repair.js';
 import { tagIndex, tagKey } from './tags.js';
 export { REVERTED_BY_SQL } from './reverted.js';
 import { SideEffects, type Stmt } from './side-effects.js';
@@ -30,6 +32,7 @@ import {
 import * as z from 'zod';
 import type { Database } from 'better-sqlite3';
 import {
+  plainText,
   anchorTextIn,
   blockContentSchema,
   mapRuns,
@@ -174,6 +177,7 @@ import {
   type EntityRow,
   type FactRow,
   type EntityState,
+  type DocumentState,
   type FactState,
   type FactSide,
   type FactValue,
@@ -893,7 +897,8 @@ function valueHint(issues: readonly { path: readonly PropertyKey[] }[]): string 
 const HOUSEKEEPING_OPS = new Set<Op['op']>(['insert_block', 'edit_block', 'delete_block', 'move_block']);
 
 /** Internal to the F1.2 start-up passes. No agent or dashboard operation accepts these. */
-type Repair = { folds: Fold[] } | { titles: string[] } | { names: Found[] } | { staleFindings: number[] };
+type Repair =
+  DashRepair | { folds: Fold[] } | { titles: string[] } | { names: Found[] } | { staleFindings: number[] };
 /** The import's revisions are not checked live: it has its own report (and records identity-copy findings itself). */
 const UNCHECKED_AUTHOR = 'importer';
 
@@ -974,6 +979,7 @@ export interface Authorship {
 }
 
 export interface ApplyResult {
+  readonly replacements?: Replacement[];
   readonly newTags?: string[];
   readonly revision: string;
   /** The uids the revision's local `$refs` became. */
@@ -1431,7 +1437,8 @@ export class Revisions {
     const run = new Applier(this.store, rev);
     for (const op of JSON.parse(rev.ops) as Op[]) run.op(op);
     if (repair) {
-      if ('titles' in repair) for (const fact of repair.titles) run.op({ op: 'retract_fact', fact });
+      if ('dashes' in repair) run.repairDashes(repair);
+      else if ('titles' in repair) for (const fact of repair.titles) run.op({ op: 'retract_fact', fact });
       else if ('folds' in repair) run.foldEvents(repair.folds);
     }
     run.linkPending();
@@ -1470,10 +1477,11 @@ export class Revisions {
         'This revision is not housekeeping: housekeeping changes only formatting, whitespace, link targets and spelling, never a mention, fact, number, date or name, and adds, deletes or moves no block.',
       );
     // R2.2 (ADR 0152): a description's length, checked on every revision (live checks or not).
-    this.descriptionsFit(rev.id);
+    // The repair changes only typography. Charge new descriptions for the author's input.
+    if (!(repair && 'dashes' in repair)) this.descriptionsFit(rev.id, run.descriptionPadding);
     // W3b (ADR 0114): the live checks, once per revision, in this transaction.
     const live =
-      this.store.liveChecks && rev.author !== UNCHECKED_AUTHOR
+      this.store.liveChecks && rev.author !== UNCHECKED_AUTHOR && !(repair && 'dashes' in repair)
         ? this.check(rev, run, housekeeping, preview, sequence)
         : null;
     if (repair && 'staleFindings' in repair) {
@@ -1529,7 +1537,9 @@ export class Revisions {
       text: f.text,
       ...(again ? { again } : {}),
     });
+    const replacements = (repair && 'dashes' in repair ? repair.dashes : run.dashes).replacements;
     const result: ApplyResult = {
+      ...(replacements.length ? { replacements } : {}),
       revision: uid,
       refs: Object.fromEntries([...run.locals].map(([k, v]) => [k, v.uid])),
       changes: changesNow,
@@ -1591,7 +1601,7 @@ export class Revisions {
    * R2.2 (ADR 0152): a description is one to three sentences, at most {@link DESCRIPTION_MAX_CHARS} characters; a
    * longer one is refused, saying so (nothing is applied).
    */
-  private descriptionsFit(revisionId: number): void {
+  private descriptionsFit(revisionId: number, padding: ReadonlyMap<number, number>): void {
     const docs = new Map(
       this.db
         .prepare<[number], { id: number; entity_id: number }>(
@@ -1604,9 +1614,11 @@ export class Revisions {
     );
     for (const [doc, entity] of docs) {
       const chars = this.db
-        .prepare<[number], { text: string }>('SELECT text FROM blocks WHERE document_id = ? AND deleted = 0')
+        .prepare<[number], { id: number; text: string }>(
+          'SELECT id,text FROM blocks WHERE document_id = ? AND deleted = 0',
+        )
         .all(doc)
-        .reduce((n, b) => n + [...b.text].length, 0);
+        .reduce((n, b) => n + [...b.text].length - (padding.get(b.id) ?? 0), 0);
       if (chars > DESCRIPTION_MAX_CHARS)
         throw new WikiError(
           'INVALID',
@@ -2079,6 +2091,8 @@ interface Local {
 }
 
 class Applier {
+  readonly dashes = new Dashes();
+  readonly descriptionPadding = new Map<number, number>();
   readonly locals = new Map<string, Local>();
   readonly touched: Touched = newTouched();
   /** W3b: the revision's resolve_name choices, by normalised name. */
@@ -2307,11 +2321,40 @@ class Applier {
     this.store.writeBlock(this.wiki, this.rev, b.id, { ...this.store.blockState(b), content });
   }
 
+  repairDashes(repair: DashRepair): void {
+    // Documents and blocks are validated in their original form before adding spaces.
+    for (const { kind, id, state } of repair.records) {
+      if (kind === 'document')
+        this.store.writeDocument(this.wiki, this.rev, id, state as DocumentState, undefined, this.dashes);
+      else if (kind === 'block')
+        this.store.writeBlock(this.wiki, this.rev, id, state as BlockState, undefined, this.dashes);
+      else this.store.writeState(this.wiki, this.rev, kind, id, state, this.touched);
+    }
+    // The plan wrote the display names alongside their facts. Refreshing would move the addresses.
+    this.touched.names.clear();
+    // Changing punctuation cannot move an event or invalidate a deduction.
+    this.touched.events.clear();
+    this.touched.facts.clear();
+    for (const [change, inverse] of repair.sides) this.side(change, inverse);
+    for (const { row, name } of repair.features)
+      writeFeature(this.store, this.wiki, this.rev, row.id, { ...featureStateOf(row), name });
+    for (const { uid, text } of repair.notes) {
+      const cur = imageNoteState(this.store, uid)!;
+      const next = { ...cur.state, text };
+      writeImageNote(this.store, this.wiki, uid, next, this.row.author);
+      this.imageRecord('note', uid, cur.imageId, cur.state, next);
+    }
+  }
+
   op(o: Op): void {
     this.opIndex++;
     switch (o.op) {
       case 'create_entity':
-        return this.createEntity(o);
+        return this.createEntity({
+          ...o,
+          name: this.dashes.text(o.name, o.type === IMAGE_TYPE ? 'images' : 'names', `name “${o.name}”`),
+          ...(o.nameNote ? { nameNote: this.dashes.text(o.nameNote, 'facts', `note on ${o.name}`) } : {}),
+        });
       case 'use_entity': {
         const e = this.store.follow(this.store.entity(this.u(o.entity)));
         if (e.wiki_id !== this.wiki || e.deleted) throw new WikiError('NOT_FOUND', `No entity ${o.entity}.`);
@@ -2319,23 +2362,24 @@ class Applier {
         return;
       }
       case 'resolve_name': {
-        const norm = normName(o.name);
-        if (!norm) throw new WikiError('INVALID', `“${o.name}” is not a name.`);
+        const name = replaceDashes(o.name).out;
+        const norm = normName(name);
+        if (!norm) throw new WikiError('INVALID', `“${name}” is not a name.`);
         if (o.entity !== undefined) {
           const e = this.store.entity(this.u(o.entity));
           if (e.wiki_id !== this.wiki || e.deleted)
             throw new WikiError('NOT_FOUND', `No entity ${o.entity}.`);
           const blocks = o.blocks?.map((r) => this.store.block(this.u(r)).uid);
-          this.choose(norm, { name: o.name, entity: e.uid, ...(blocks ? { blocks } : {}) });
+          this.choose(norm, { name, entity: e.uid, ...(blocks ? { blocks } : {}) });
           if (o.blocks)
-            this.pendingLinks.push({ name: o.name, entity: e.uid, blocks: o.blocks, index: this.opIndex });
+            this.pendingLinks.push({ name, entity: e.uid, blocks: o.blocks, index: this.opIndex });
           return;
         }
-        this.choose(norm, { name: o.name, notEntity: o.notEntity! });
+        this.choose(norm, { name, notEntity: o.notEntity! });
         this.side(
           {
             sql: 'INSERT OR IGNORE INTO name_decisions (wiki_id, norm, name, reason, revision_id, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-            params: [this.wiki, norm, o.name, o.notEntity!, this.rev, this.store.now()],
+            params: [this.wiki, norm, name, o.notEntity!, this.rev, this.store.now()],
           },
           {
             sql: 'DELETE FROM name_decisions WHERE wiki_id = ? AND norm = ? AND revision_id = ?',
@@ -2472,6 +2516,7 @@ class Applier {
             ...(o.superseded ? { superseded: o.superseded } : {}),
           },
           o.uid,
+          this.dashes,
         );
         this.bind(o.ref, 'document', d.uid);
         const n = o.ref ? this.pendingNewDocAppends.get(o.ref) : undefined;
@@ -2483,6 +2528,7 @@ class Applier {
         if (d.wiki_id !== this.wiki || d.deleted)
           throw new WikiError('NOT_FOUND', `No document ${o.document}.`);
         this.fresh('block', o.uid);
+        const input = this.content(o.content);
         const b = this.store.writeBlock(
           this.wiki,
           this.rev,
@@ -2490,11 +2536,14 @@ class Applier {
           {
             document: d.uid,
             position: this.place(d.id, o.after, o.before),
-            content: this.content(o.content),
+            content: input,
             deleted: false,
           },
           o.uid,
+          this.dashes,
         );
+        if (d.kind === DESCRIPTION_KIND)
+          this.descriptionPadding.set(b.id, b.text.length - plainText(input).length);
         this.bind(o.ref, 'block', b.uid);
         return;
       }
@@ -2505,10 +2554,21 @@ class Applier {
           this.linkPending();
         const b = this.liveBlock(this.u(o.block));
         if (b.deleted) throw new WikiError('NOT_FOUND', `Block ${b.uid} has been deleted.`);
-        this.store.writeBlock(this.wiki, this.rev, b.id, {
-          ...this.store.blockState(b),
-          content: this.content(o.content),
-        });
+        const doc = this.store.document(b.document_id);
+        const input = this.content(o.content);
+        const written = this.store.writeBlock(
+          this.wiki,
+          this.rev,
+          b.id,
+          {
+            ...this.store.blockState(b),
+            content: input,
+          },
+          undefined,
+          this.dashes,
+        );
+        if (doc.kind === DESCRIPTION_KIND)
+          this.descriptionPadding.set(b.id, written.text.length - plainText(input).length);
         return;
       }
       case 'delete_block': {
@@ -2549,7 +2609,7 @@ class Applier {
       case 'edit_point':
       case 'narrow_point': {
         const p = this.openPoint(this.u(o.point), o.op === 'edit_point');
-        const text = o.text?.trim();
+        const text = o.text && this.dashes.text(o.text.trim(), 'points', p.uid);
         if (text !== undefined && text !== p.text)
           this.side(
             { sql: 'UPDATE points SET text = ? WHERE id = ?', params: [text, p.id] },
@@ -2632,16 +2692,23 @@ class Applier {
           ...(_n !== undefined && o.narrative !== null ? { narrative: _n } : {}),
           ...(_s !== undefined && o.superseded !== null ? { superseded: _s } : {}),
         };
-        this.store.writeDocument(this.wiki, this.rev, d.id, {
-          ...cur,
-          ...(o.narrative ? { narrative: o.narrative } : {}),
-          ...(o.superseded ? { superseded: o.superseded } : {}),
-          ...(o.name !== undefined ? { name: o.name } : {}),
-          ...(o.scope !== undefined ? { scope: o.scope } : {}),
-          ...(o.folder !== undefined ? { folder: o.folder } : {}),
-          ...(o.position !== undefined && o.position !== null ? { position: o.position } : {}),
-          ...(o.deleted !== undefined ? { deleted: o.deleted } : {}),
-        });
+        this.store.writeDocument(
+          this.wiki,
+          this.rev,
+          d.id,
+          {
+            ...cur,
+            ...(o.narrative ? { narrative: o.narrative } : {}),
+            ...(o.superseded ? { superseded: o.superseded } : {}),
+            ...(o.name !== undefined ? { name: o.name } : {}),
+            ...(o.scope !== undefined ? { scope: o.scope } : {}),
+            ...(o.folder !== undefined ? { folder: o.folder } : {}),
+            ...(o.position !== undefined && o.position !== null ? { position: o.position } : {}),
+            ...(o.deleted !== undefined ? { deleted: o.deleted } : {}),
+          },
+          undefined,
+          this.dashes,
+        );
         return;
       }
       case 'create_ruling': {
@@ -2861,7 +2928,7 @@ class Applier {
       const state: ImageNoteState = {
         image: img.uid,
         region: o.region,
-        text: o.text.trim(),
+        text: this.dashes.text(o.text.trim(), 'images', uid),
         canon,
         rulings,
         deleted: false,
@@ -2881,7 +2948,7 @@ class Applier {
         : {
             ...cur.state,
             ...(o.region !== undefined ? { region: o.region } : {}),
-            ...(o.text !== undefined ? { text: o.text.trim() } : {}),
+            ...(o.text !== undefined ? { text: this.dashes.text(o.text.trim(), 'images', uid) } : {}),
             ...(o.canon !== undefined ? { canon: o.canon } : {}),
             ...(o.rulings !== undefined ? { rulings: this.citedRulings(o.rulings) } : {}),
           };
@@ -3396,7 +3463,7 @@ class Applier {
       const state: FeatureState = {
         map: m.uid,
         type: o.type,
-        name: (o.name ?? '').trim(),
+        name: this.dashes.text((o.name ?? '').trim(), 'features', uid),
         geometry: roundGeometry(o.geometry),
         style: o.style ?? {},
         group: (o.group ?? '').trim(),
@@ -3437,7 +3504,7 @@ class Applier {
     );
     const next: FeatureState = {
       ...was,
-      ...(o.name !== undefined ? { name: o.name.trim() } : {}),
+      ...(o.name !== undefined ? { name: this.dashes.text(o.name.trim(), 'features', row.uid) } : {}),
       ...(o.geometry !== undefined ? { geometry: roundGeometry(o.geometry) } : {}),
       ...(o.style !== undefined ? { style: o.style } : {}),
       ...(o.group !== undefined ? { group: o.group.trim() } : {}),
@@ -4616,6 +4683,7 @@ class Applier {
     nameKind?: NameKind,
   ) {
     const e = this.store.entity(this.u(entity));
+    name = this.dashes.text(name, e.type_key === IMAGE_TYPE ? 'images' : 'names', `name of ${e.uid}`);
     if (e.type_key === IMAGE_TYPE) {
       if (nameKind) throw new WikiError('INVALID', 'An image title has no nameKind.');
       return this.retitleImage(e, name);
@@ -5279,14 +5347,20 @@ class Applier {
       };
       this.checkStatus(next);
       this.imageFactRules(next, cur);
-      this.store.writeFact(this.wiki, this.rev, f.id, next, this.touched);
+      this.store.writeFact(
+        this.wiki,
+        this.rev,
+        f.id,
+        this.dashes.fact(next, this.store.entity(next.subject).type_key === IMAGE_TYPE),
+        this.touched,
+      );
       this.bind(o.ref, 'fact', f.uid);
       return;
     }
     if (!o.subject || !o.property || !o.value)
       throw new WikiError('INVALID', 'A new fact needs its subject, property and value.');
     if (o.property === 'name' && o.start && o.start.kind !== 'unknown' && !o.role && 'text' in o.value) {
-      const same = this.undatedName(this.u(o.subject), o.value.text);
+      const same = this.undatedName(this.u(o.subject), replaceDashes(o.value.text).out);
       if (same) return this.setFact({ ...o, fact: same.uid });
     }
     const s: FactState = {
@@ -5306,7 +5380,14 @@ class Applier {
     this.checkStatus(s);
     this.imageFactRules(s, null);
     this.fresh('fact', o.uid);
-    const f = this.store.writeFact(this.wiki, this.rev, null, s, this.touched, o.uid);
+    const f = this.store.writeFact(
+      this.wiki,
+      this.rev,
+      null,
+      this.dashes.fact(s, this.store.entity(s.subject).type_key === IMAGE_TYPE),
+      this.touched,
+      o.uid,
+    );
     this.bind(o.ref, 'fact', f.uid);
   }
 
@@ -5425,7 +5506,8 @@ class Applier {
         .prepare(
           "INSERT INTO points (uid, wiki_id, entity_id, text, state, created_rev, created_at) VALUES (?, ?, ?, ?, 'withdrawn', ?, ?)",
         )
-        .run(uid, this.wiki, entityId, text, this.rev, this.store.now()).lastInsertRowid,
+        .run(uid, this.wiki, entityId, this.dashes.text(text, 'points', uid), this.rev, this.store.now())
+        .lastInsertRowid,
     );
     for (const [kind, itemId] of items)
       this.db
@@ -5483,8 +5565,8 @@ class Applier {
           uid,
           this.wiki,
           kind,
-          text,
-          JSON.stringify(details),
+          this.dashes.text(text, 'questions', uid),
+          JSON.stringify(this.dashes.question(details, uid)),
           this.row.workstream_id,
           this.rev,
           this.store.now(),

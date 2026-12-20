@@ -7,6 +7,7 @@
  *
  * The store is synchronous (better-sqlite3); callers own the transaction (`src/wiki/revisions.ts`).
  */
+import type { Dashes } from './dashes.js';
 import type { NameKind } from './name-kind.js';
 import type { RevisionScope } from './scope.js';
 import { nameOrder } from './name-order.js';
@@ -1201,7 +1202,14 @@ export class WikiStore {
     }
   }
 
-  writeDocument(wikiId: number, rev: number, id: number | null, s: DocumentState, uid?: string): DocumentRow {
+  writeDocument(
+    wikiId: number,
+    rev: number,
+    id: number | null,
+    s: DocumentState,
+    uid?: string,
+    dashes?: Dashes,
+  ): DocumentRow {
     const description = s.kind === DESCRIPTION_KIND;
     const wikiLevel = s.kind !== undefined && !description;
     if (wikiLevel !== (s.entity === null))
@@ -1219,13 +1227,28 @@ export class WikiStore {
       if (s.kind !== 'narrative')
         throw new WikiError('INVALID', 'Only a narrative document has narrative fields.');
       const r = narrativeSchema.safeParse(s.narrative);
-      if (!r.success)
+      // A stored title at the input limit may be longer by the spaces we supplied.
+      // Revalidate that case on a later edit or Revert without changing the stored words.
+      if (
+        !r.success &&
+        !narrativeSchema.safeParse(
+          Object.fromEntries(
+            Object.entries(s.narrative).map(([k, v]) => [
+              k,
+              typeof v === 'string' ? v.replaceAll(' - ', '-') : v,
+            ]),
+          ),
+        ).success
+      )
         throw new WikiError(
           'INVALID',
           `Narrative fields: ${r.error.issues.map((i) => `${i.path.join('.') || 'fields'}: ${i.message}`).join('; ')}`,
         );
-      narrative = narrativeJson(r.data);
     }
+    // Check the supplied lengths before adding separator spaces. Revert supplies stored states verbatim.
+    const original = s;
+    if (dashes) s = dashes.document(s);
+    if (s.narrative) narrative = narrativeJson(s.narrative);
     let superseded: string | null = null;
     if (s.superseded) {
       if (!wikiLevel) throw new WikiError('INVALID', 'Only a wiki-level document is marked superseded.');
@@ -1247,18 +1270,23 @@ export class WikiStore {
         );
     }
     if (!s.deleted && !description) {
-      const clash = entity
-        ? this.db
-            .prepare<[number, string, number], { id: number }>(
-              "SELECT id FROM documents WHERE entity_id = ? AND kind = 'entity' AND name = ? AND deleted = 0 AND id != ?",
-            )
-            .get(entity.id, s.name, prev?.id ?? -1)
-        : this.db
-            .prepare<[number, string, string, string, number], { id: number }>(
-              'SELECT id FROM documents WHERE wiki_id = ? AND entity_id IS NULL AND kind = ? AND folder = ? AND name = ? AND deleted = 0 AND id != ?',
-            )
-            .get(wikiId, s.kind!, folder, s.name, prev?.id ?? -1);
-      if (clash)
+      const taken = (name: string) =>
+        entity
+          ? this.db
+              .prepare<[number, string, number], { id: number }>(
+                "SELECT id FROM documents WHERE entity_id = ? AND kind = 'entity' AND name = ? AND deleted = 0 AND id != ?",
+              )
+              .get(entity.id, name, prev?.id ?? -1)
+          : this.db
+              .prepare<[number, string, string, string, number], { id: number }>(
+                'SELECT id FROM documents WHERE wiki_id = ? AND entity_id IS NULL AND kind = ? AND folder = ? AND name = ? AND deleted = 0 AND id != ?',
+              )
+              .get(wikiId, s.kind!, folder, name, prev?.id ?? -1);
+      // Two distinct titles can coincide after replacement. Keep both documents and their uids.
+      if (original.name !== s.name || original.folder !== s.folder) {
+        const base = s.name;
+        for (let n = 2; taken(s.name); n++) s = { ...s, name: `${base} (${n})` };
+      } else if (taken(s.name))
         throw new WikiError(
           'INVALID',
           `${entity ? entity.display_name : 'The wiki'} already has a ${entity ? '' : `${s.kind} `}document “${s.name}”${folder ? ` in ${folder}` : ''}.`,
@@ -1316,16 +1344,30 @@ export class WikiStore {
     return row;
   }
 
-  writeBlock(wikiId: number, rev: number, id: number | null, s: BlockState, uid?: string): BlockRow {
+  writeBlock(
+    wikiId: number,
+    rev: number,
+    id: number | null,
+    s: BlockState,
+    uid?: string,
+    dashes?: Dashes,
+  ): BlockRow {
     const doc = this.document(s.document);
     if (doc.wiki_id !== wikiId) throw new WikiError('NOT_FOUND', `No document ${s.document}.`);
-    const parsed = blockContentSchema.safeParse(s.content);
+    let parsed = blockContentSchema.safeParse(s.content);
+    if (!parsed.success && 'caption' in s.content && s.content.caption) {
+      const check = blockContentSchema.safeParse({
+        ...s.content,
+        caption: s.content.caption.replaceAll(' - ', '-'),
+      });
+      if (check.success) parsed = { success: true, data: s.content };
+    }
     if (!parsed.success)
       throw new WikiError(
         'INVALID',
         `The block does not fit the wiki's schema: ${parsed.error.issues[0]?.message ?? ''}`,
       );
-    const content = parsed.data;
+    const content = dashes ? dashes.block(parsed.data, doc) : parsed.data;
     const refs = referencesOf(content);
     const entityIds = refs.entities.map((u) => this.entity(u).id);
     const factIds = refs.facts.map((u) => this.fact(u).id);
@@ -1364,7 +1406,7 @@ export class WikiStore {
       for (const f of factIds) this.stmt.insertRef.run('block', rowId, 'fact', f, 'factref');
     }
     const row = this.block(rowId);
-    this.scope?.block(row.uid, before, s, doc, refs.entities);
+    this.scope?.block(row.uid, before, { ...s, content }, doc, refs.entities);
     this.record(rev, 'block', rowId, before, this.blockState(row), prev?.version ?? null, row.version);
     return row;
   }

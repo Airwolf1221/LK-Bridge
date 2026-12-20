@@ -1,6 +1,7 @@
 /** ADR 0155. Service shared by the owner's desk and wiki_workstream.
  * The journal is append-only. Its one-based positions are stable decision ids,
  * including for old decisions without a recorded author. */
+import { Dashes } from './dashes.js';
 import { wikiChanged } from './events.js';
 import { entryName, shownStatus } from './feedback.js';
 import { NOT_WITHDRAWN, OPEN_QUESTION } from './question-state.js';
@@ -47,18 +48,24 @@ function rowOf(svc: WikiService, wiki: string, uid: string) {
 export function workstreamChanged(wiki: string, uid: string) {
   wikiChanged({ wiki, change: 'workstream', scope: { workstreams: [uid] } });
 }
-function words(s: string, limit: number) {
+function words(s: string, limit: number, dashes: Dashes, where: string) {
   const value = s.trim();
   if (!value || value.length > limit)
     throw new WikiError('INVALID', `Enter between 1 and ${limit} characters.`);
-  return value;
+  return dashes.text(value, 'workstreams', where);
 }
 
-export function openWorkstream(svc: WikiService, wiki: string, title: string, author: string) {
+export function openWorkstream(
+  svc: WikiService,
+  wiki: string,
+  title: string,
+  author: string,
+  dashes = new Dashes(),
+) {
   const uid = svc.store.uid('w');
   svc.db
     .prepare('INSERT INTO workstreams(uid,wiki_id,title,created_at,opened_by) VALUES(?,?,?,?,?)')
-    .run(uid, svc.wiki(wiki).id, words(title, 200), svc.store.now(), author);
+    .run(uid, svc.wiki(wiki).id, words(title, 200, dashes, uid), svc.store.now(), author);
   workstreamChanged(wiki, uid);
   return uid;
 }
@@ -79,14 +86,15 @@ export function changeWorkstream(
   const result = svc.db.transaction(() => {
     const r = rowOf(svc, wiki, uid);
     const entries = workstreamJournal(r);
+    const dashes = new Dashes();
     const at = svc.store.now();
     switch (action.action) {
       case 'rename':
-        r.title = words(action.title, 200);
+        r.title = words(action.title, 200, dashes, uid);
         entries.push({ kind: 'rename', text: r.title, author, at });
         break;
       case 'decide':
-        entries.push({ text: words(action.decision, 1000), author, at });
+        entries.push({ text: words(action.decision, 1000, dashes, uid), author, at });
         break;
       case 'retire': {
         const d = entries[action.decisionId - 1];
@@ -106,7 +114,7 @@ export function changeWorkstream(
         r.state = state;
         entries.push({
           kind: action.action,
-          text: action.summary === undefined ? '' : words(action.summary, 1000),
+          text: action.summary === undefined ? '' : words(action.summary, 1000, dashes, uid),
           author,
           at,
         });
@@ -123,6 +131,7 @@ export function changeWorkstream(
           : undefined;
     return {
       workstream: uid,
+      ...(dashes.replacements.length ? { replacements: dashes.replacements } : {}),
       state: r.state,
       ...(decisionId ? { decisionId } : {}),
       summary: entries[(decisionId ?? entries.length) - 1]!.text,

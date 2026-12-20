@@ -4,6 +4,7 @@
  * per wiki file, and is recorded in `wiki_upgrades` (migration 0018) by name with what it did, in counts. Nothing here
  * needs a re-import: each carries the live data forward.
  */
+import { WIKI_DASHES } from './dash-repair.js';
 import { SideEffects } from './side-effects.js';
 import { ENRICHMENT_INFERRED } from './enrichment-inference.js';
 import { checkNameParts } from './checks/name-parts.js';
@@ -1689,6 +1690,7 @@ export const UPGRADES: Upgrade[] = [
   NAMING_CULTURE,
   DELETED_BLOCK_FINDINGS,
   DESIGN_HISTORY_FINDINGS,
+  WIKI_DASHES,
   ENRICHMENT_INFERRED,
 ];
 
