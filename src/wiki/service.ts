@@ -6,6 +6,7 @@
  * stands, open questions, an institution's lifecycle. Write: open a revision (optionally in a workstream), add
  * operations, preview, apply, revert; `edit` wraps a single change in a revision. Calendars and types are versioned data.
  */
+import { replacementWords, type Dashes } from './dashes.js';
 import { REVERTED_BY_SQL } from './reverted.js';
 import {
   openWorkstream,
@@ -2594,8 +2595,8 @@ export class WikiService {
 
   // --------------------------------------------------------------------------------------------- writing
 
-  workstream(wiki: string, title: string, author = 'owner') {
-    return openWorkstream(this, wiki, title, author);
+  workstream(wiki: string, title: string, author = 'owner', dashes?: Dashes) {
+    return openWorkstream(this, wiki, title, author, dashes);
   }
   changeWorkstream(wiki: string, uid: string, action: WorkstreamAction, author: string) {
     return changeWorkstream(this, wiki, uid, action, author);
@@ -2962,6 +2963,7 @@ export class WikiService {
     const say = this.sayer(rev.wiki_id);
     // W4c.3 (ADR 0124): collections keep their own changes; said after the records'.
     const changes = [
+      ...replacementWords(rev.result),
       ...describeChanges(one, say),
       ...this.pointEdits(rev.id),
       ...this.tagEdits(rev.id),

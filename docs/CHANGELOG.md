@@ -4,6 +4,10 @@
 
 - On a map, choose **Compare dates**, pick a polity and pin the start date. Move the slider and switch dates without losing your position or zoom. The list separates changes of controller, sovereign and claimant. Open a place for events and recorded participants, or **Unlocated events** for the polity's events without a place. See the 20 December amendments to ADRs 0140, 0142 and 0143.
 
+## Unreleased — P-08, Dress and adornment
+
+- On a culture, compare approved outfit references across periods, see who wore each outfit and follow the evidence back to the wearer or image. Alternatives and mood pieces open separately.
+
 ## Unreleased — Editable tags and wiki tools
 
 - Add or remove tags on an entity page, with Review and Revert for each change. Agents can list tags and their counts, find tagged entities and edit tags directly or in drafts. See [ADR 0158](adr/0158-editable-tags.md).

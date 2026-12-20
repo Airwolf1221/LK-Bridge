@@ -7,6 +7,7 @@
  *
  * Only applied (and verified) revisions are listed: a draft or an abandoned revision changed nothing.
  */
+import { replacementWords } from './dashes.js';
 import { quietly, wikiChanged } from './events.js';
 import { SCOPE_LIMIT } from './scope.js';
 import { SET_WITHDRAWAL_REASON } from './question-state.js';
@@ -559,6 +560,7 @@ export function reviewDetail(svc: WikiService, slug: string, revision: string, o
   }
   if (!offset)
     other.push(
+      ...replacementWords(rev.result),
       ...collectionChangeWords(svc.store, rev.id, (uid) => {
         try {
           return svc.store.follow(svc.store.entity(uid)).display_name;
