@@ -17,10 +17,11 @@ const deps = {
 } as unknown as ToolDeps;
 const CTX = { principal: { principalId: 'grant_1', profile: 'writer', label: 'Claude desktop' } } as never;
 
+export const calendarToolOf = (svc: WikiService) => calendarDateTool(deps, () => svc);
+
 export function toolsOf(svc: WikiService): Map<string, McpToolProvider> {
   return new Map(
     [
-      calendarDateTool(deps, () => svc),
       ...wikiTools(deps, () => svc, { mode: 'primary' }),
       ...wikiWriteTools(deps, () => svc, { mode: 'primary', sweepCap: () => 50 }),
     ].map((x) => [x.name, x]),

@@ -1,13 +1,14 @@
 import { expect, it } from 'vitest';
 import { WIKI_GUIDE } from '../../src/mcp/tools/wiki-write.js';
 import { importTypedWiki, WIKI } from './helpers.js';
-import { call, OWNER, toolsOf } from './w5a-tools.js';
+import { calendarToolOf, call, OWNER, toolsOf } from './w5a-tools.js';
 import { typeCall } from './w4g2-helpers.js';
 import { cleanTextDate } from '../../src/wiki/written-dates.js';
 
 it('calendar_date and wiki_set_facts read every time guide form and FB-037’s paired event bounds', async () => {
   const w = importTypedWiki(1, { liveChecks: false });
   const tools = toolsOf(w);
+  tools.set('calendar_date', calendarToolOf(w));
   const added = await typeCall(w, {
     change: {
       op: 'add_field',
