@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — Safer reverts and answer history
+
+- Revert leaves later point edits and answers in place and raises overlaps for inspection. Grouped reverts undo the last applied edit first, even when an older draft was applied last.
+- Review and Workstreams keep the subjects of earlier edits when a document moves. Review labels uncertain historical order and inferred owners.
+- Send the answer’s `answerVersion` when marking it. Cite a subsequent edit. Questions and agent history flag reverted evidence, including every target of a grouped revert. The owner can inspect the change, revert and overlaps before setting the decision back.
+- Wiki migration 0041 records application order, affected entities and answer identities. See ADRs 0144, 0156 and [0157](adr/0157-revision-history.md).
+
 ## Unreleased — Workstreams for the owner
 
 [ADR 0155](adr/0155-owner-workstreams.md) records the decisions.

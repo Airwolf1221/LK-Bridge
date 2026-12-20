@@ -68,6 +68,8 @@ it('adds the answers’ records to an imported wiki, and the passes log their co
   expect(db.pragma('integrity_check', { simple: true })).toBe('ok');
 
   // The fixture's import answers no question of its own: the one asked here is the only answer, and it is cited.
+  // The current evidence checks require application order and answer identity.
+  runMigrations(db, wikiMigrationsDir());
   const reports = runUpgrades(svc, [SAME_EVENT_OCCASIONS, ANSWERS_CARRIED_OUT]);
   expect(reports).toEqual([
     {
@@ -82,8 +84,6 @@ it('adds the answers’ records to an imported wiki, and the passes log their co
       counts: { wikis: 1, carriedOut: 1, revisions: 1, toDo: 0, ms: expect.any(Number) as unknown },
     },
   ]);
-  // Keep the pass on the historical schema. Today's Questions reader also needs 0040.
-  runMigrations(db, wikiMigrationsDir());
   expect(svc.questions('arkona', { state: 'all', uid: asked }).questions[0]!.carryOut).toMatchObject({
     state: 'carried_out',
     by: 'bridge (w5b3-answers-carried-out-2)',

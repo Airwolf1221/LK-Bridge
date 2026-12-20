@@ -1446,7 +1446,9 @@ export function timelineScale(svc: WikiService, slug: string): { info: TimelineS
   const w = svc.wiki(slug);
   const rev =
     svc.db
-      .prepare<[number], { n: number | null }>('SELECT MAX(id) AS n FROM revisions WHERE wiki_id = ?')
+      .prepare<[number], { n: number | null }>(
+        'SELECT MAX(application_seq) AS n FROM revisions WHERE wiki_id = ?',
+      )
       .get(w.id)?.n ?? 0;
   const key = `${w.id}:${w.calendar_version}:${rev}:${w.present ?? ''}`;
   let byWiki = scaleCache.get(svc);

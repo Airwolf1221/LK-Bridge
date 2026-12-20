@@ -55,10 +55,6 @@ it('adds the history’s indexes to a wiki as Arkona holds it, and the renamed p
     { op: 'set_fact', subject, property: 'name', value: { text: 'The Eldest' } },
   ]);
   svc.edit('arkona', agent, [{ op: 'settle_point', point: made.$p!, settlement: 'Spring.' }]);
-  const undone = svc.edit('arkona', agent, [
-    { op: 'set_fact', subject, property: 'name', value: { text: 'The Eldest of All' } },
-  ]);
-  svc.revert('arkona', undone.revision, { author: 'owner' });
   // The owner's workaround: the first pass recorded by hand, as skipped.
   const skipped = JSON.stringify({ skipped: 'blocked the start; recorded by hand' });
   db.prepare('INSERT INTO wiki_upgrades (name, applied_at, report) VALUES (?, ?, ?)').run(
@@ -91,7 +87,20 @@ it('adds the history’s indexes to a wiki as Arkona holds it, and the renamed p
     expect.stringMatching(/^0038/),
     expect.stringMatching(/^0039/),
     expect.stringMatching(/^0040/),
+    expect.stringMatching(/^0041/),
   ]);
+  // 0041 adds application order and answer identity without changing old columns.
+  for (const row of kept.revisions!)
+    Object.assign(row as object, {
+      application_seq: ['applied', 'verified'].includes((row as { state: string }).state)
+        ? (expect.any(Number) as unknown)
+        : null,
+      order_uncertain: expect.any(Number) as unknown,
+    });
+  for (const row of kept.questions!)
+    Object.assign(row as object, {
+      answered_rev: (row as { answer: string | null }).answer ? (expect.any(Number) as unknown) : null,
+    });
   // 0038 adds two nullable columns. No old name is classified and these points were never narrowed.
   for (const row of kept.facts!) Object.assign(row as Record<string, unknown>, { name_kind: null });
   for (const row of kept.points!) Object.assign(row as Record<string, unknown>, { narrowed_rev: null });
@@ -125,6 +134,10 @@ it('adds the history’s indexes to a wiki as Arkona holds it, and the renamed p
     /points_created_rev.*points_settled_rev|points_settled_rev.*points_created_rev/,
   );
 
+  const undone = svc.edit('arkona', agent, [
+    { op: 'set_fact', subject, property: 'name', value: { text: 'The Eldest of All' } },
+  ]);
+  svc.revert('arkona', undone.revision, { author: 'owner' });
   // The pass, under its new name: it runs although the old name is recorded, and leaves that record as it was.
   expect(UPGRADES).toContain(ANSWERS_CARRIED_OUT);
   expect(UPGRADES.map((u) => u.name)).not.toContain(ANSWERS_CARRIED_OUT_FIRST);
@@ -138,6 +151,7 @@ it('adds the history’s indexes to a wiki as Arkona holds it, and the renamed p
   ]);
   expect(svc.questions('arkona', { state: 'all', uid: asked }).questions[0]!.carryOut).toEqual({
     state: 'carried_out',
+    decisionVersion: expect.any(String) as unknown,
     revisions: [cites.revision],
     by: 'bridge (w5b3-answers-carried-out-2)',
     at: expect.any(Number) as unknown,

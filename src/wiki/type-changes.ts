@@ -680,8 +680,8 @@ export function revertTypes(
       const later = store.db
         .prepare<[string, number, number], { uid: string }>(
           `SELECT DISTINCT r.uid FROM type_changes t JOIN revisions r ON r.id = t.revision_id
-            WHERE t.type_key = ? AND t.revision_id > ? AND r.wiki_id = ? AND r.state IN ('applied', 'verified')
-            ORDER BY r.id DESC LIMIT 5`,
+            WHERE t.type_key = ? AND r.application_seq > (SELECT application_seq FROM revisions WHERE id=?) AND r.wiki_id = ? AND r.state IN ('applied', 'verified')
+            ORDER BY r.application_seq DESC LIMIT 5`,
         )
         .all(type, target, wikiId)
         .map((r) => r.uid);

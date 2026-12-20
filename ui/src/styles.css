@@ -4449,6 +4449,10 @@ ul.stream-lines > li {
   cursor: pointer;
   color: var(--accent);
 }
+.question-table summary.evidence-warning {
+  color: var(--warn);
+  font-weight: 600;
+}
 .question-table td:last-child details {
   margin-top: 0.5rem;
 }

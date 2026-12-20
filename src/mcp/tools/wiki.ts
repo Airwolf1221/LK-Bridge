@@ -79,7 +79,20 @@ export function wikiCall(
     try {
       return render(fn({ svc, slug, pd }), pd);
     } catch (e) {
-      if (e instanceof WikiError) return errorResult({ code: e.code, message: e.message }, pd);
+      if (e instanceof WikiError)
+        return errorResult(
+          {
+            code: e.code,
+            message: e.message,
+            ...(e.code === 'CONFLICT' &&
+            e.details &&
+            typeof e.details === 'object' &&
+            'answerVersion' in e.details
+              ? { current: e.details }
+              : {}),
+          },
+          pd,
+        );
       if (e instanceof DateArgError) return errorResult({ code: 'INVALID_DATE', message: e.message }, pd);
       throw e;
     }
@@ -703,10 +716,16 @@ export function wikiTools(
     name: 'wiki_open_questions',
     title: 'The wiki’s questions and their answers (read-only)',
     access: 'read',
-    description: `The wiki's questions for the owner (wiki_ask's, a revert's overlap, a date a calendar change could not keep, the import's; never an unresolved point: see wiki_entity), each with its sides, context and the records it names, open first; and the owner's answers, each with its ruling when it settles canon and carryOut: to_carry_out, carried_out or nothing_to_change. state: open (the default; the latest answers come too), answered, all, or to_carry_out: the answers not yet carried out, oldest first (answeredBefore: only those given before a time, such as your run's start). Paged. Action mark, once you have carried an answer out: question, outcome carried_out with the revisions (r_…), or nothing_to_change with reason (canon already says it). Not a revision; the owner may set it back.${SHADOW} Cost: none.`,
+    description: `The wiki's questions for the owner (wiki_ask's, a revert's overlap, a date a calendar change could not keep, the import's; never an unresolved point: see wiki_entity), each with its sides, context and the records it names, open first; and the owner's answers, each with its ruling when it settles canon and carryOut: to_carry_out, carried_out or nothing_to_change. state: open (the default; the latest answers come too), answered, all, or to_carry_out: the answers not yet carried out, oldest first (answeredBefore: only those given before a time, such as your run's start). Paged. Action mark, once you have carried an answer out: question, answerVersion from this list, outcome carried_out with the subsequent revisions (r_…), or nothing_to_change with reason (canon already says it). Not a revision; the owner may set it back.${SHADOW} Cost: none.`,
     inputSchema: z.object({
       action: z.enum(['list', 'mark']).optional().describe('list (the default), or mark an answer.'),
       ...questionFilters.shape,
+      answerVersion: z
+        .string()
+        .min(1)
+        .max(150)
+        .optional()
+        .describe('Required on mark. Copy from the answer you read.'),
       question: z.string().min(1).max(100).optional().describe('mark: the question (q_…).'),
       outcome: z
         .enum(['carried_out', 'nothing_to_change'])
@@ -737,12 +756,13 @@ export function wikiTools(
                 'READ_ONLY',
                 'Marking an answer writes to the wiki: this connection may only read.',
               );
-            if (!a.question || !a.outcome)
+            if (!a.question || !a.outcome || !a.answerVersion)
               throw new WikiError(
                 'INVALID',
-                'mark takes question (q_…) and outcome: carried_out with revisions (r_…), or nothing_to_change with reason.',
+                'mark takes question (q_…), answerVersion and outcome: carried_out with revisions (r_…), or nothing_to_change with reason.',
               );
             const q = svc.markAnswer(slug, a.question, {
+              answerVersion: a.answerVersion,
               outcome: a.outcome,
               ...(a.revisions ? { revisions: a.revisions } : {}),
               ...(a.reason !== undefined ? { reason: a.reason } : {}),

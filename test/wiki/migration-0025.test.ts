@@ -23,7 +23,14 @@ it('keeps an imported wiki as it was, adds the timelines’ tables, and draws an
   // W7a.1 (ADR 0145): the fixture world as the import made it at this schema, frozen (before-0025).
   const db = frozenDb('before-0025', { path: join(dir, 'wiki.db') });
   const svc = new WikiService(db);
-  const snapshot = (table: string) => db.prepare(`SELECT * FROM ${table} ORDER BY id`).all();
+  // Compare all the original columns. Migration 0041 adds application order.
+  const columns = db
+    .prepare<[], { name: string }>('PRAGMA table_info(revisions)')
+    .all()
+    .map((c) => c.name)
+    .join(',');
+  const snapshot = (t: string) =>
+    db.prepare(`SELECT ${t === 'revisions' ? columns : '*'} FROM ${t} ORDER BY 1`).all();
   const kept = Object.fromEntries(
     ['entities', 'facts', 'blocks', 'documents', 'revisions'].map((t) => [t, snapshot(t)]),
   );

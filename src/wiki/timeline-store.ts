@@ -208,8 +208,8 @@ export function revertTimelines(store: WikiStore, rev: number, target: number): 
       const later = db
         .prepare<[number, number], { uid: string }>(
           `SELECT DISTINCT r.uid FROM timeline_changes c JOIN revisions r ON r.id = c.revision_id
-            WHERE c.timeline_id = ? AND c.revision_id > ? AND r.state IN ('applied', 'verified')
-            ORDER BY r.id DESC LIMIT 5`,
+            WHERE c.timeline_id = ? AND r.application_seq > (SELECT application_seq FROM revisions WHERE id=?) AND r.state IN ('applied', 'verified')
+            ORDER BY r.application_seq DESC LIMIT 5`,
         )
         .all(id, target)
         .map((r) => r.uid);

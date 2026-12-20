@@ -12,11 +12,26 @@ import { afterAll, expect, it } from 'vitest';
 import { runMigrations } from '../../src/db/migrate.js';
 import { wikiMigrationsDir } from '../../src/wiki/db.js';
 import { WikiService } from '../../src/wiki/service.js';
-import { LAST_REV, Sweeps } from '../../src/wiki/sweep.js';
+import { Sweeps } from '../../src/wiki/sweep.js';
 import { frozenDb } from './frozen/worlds.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'wiki-0014-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+/**
+ * The latest revision that changed an entity: itself, its lives, their facts, documents and blocks. Deleted rows count
+ * (a retraction or a deleted passage is a change), so the partial indexes cannot serve it: each part is a seek on a
+ * whole-table index ending in `updated_rev` (migration 0014), the entity's own facts and its lives' apart (an `OR` would
+ * scan the table).
+ */
+const LAST_REV = `MAX(
+  COALESCE(e.updated_rev, 0),
+  COALESCE((SELECT MAX(x.updated_rev) FROM entities x WHERE x.person_id = e.id), 0),
+  COALESCE((SELECT MAX(f.updated_rev) FROM facts f WHERE f.subject_id = e.id), 0),
+  COALESCE((SELECT MAX(f.updated_rev) FROM entities x JOIN facts f ON f.subject_id = x.id WHERE x.person_id = e.id), 0),
+  COALESCE((SELECT MAX(d.updated_rev) FROM documents d WHERE d.entity_id = e.id), 0),
+  COALESCE((SELECT MAX(b.updated_rev) FROM documents d JOIN blocks b ON b.document_id = d.id WHERE d.entity_id = e.id), 0)
+)`;
 
 /** The query 0014 replaces, word for word: the facts `OR` scanned the whole table for every entity. */
 const OLD_LAST_REV = `MAX(
@@ -120,6 +135,7 @@ it('adds the sweep’s and the findings’ indexes to an imported wiki, changing
   expect(findingsPlan.join(' | ')).not.toContain('TEMP B-TREE');
 
   // And the sweep works on the migrated wiki.
+  runMigrations(db, wikiMigrationsDir());
   const s = new Sweeps(new WikiService(db), 'arkona');
   const night = s.next({ limit: 3, cap: 100 });
   expect(night.entities).toHaveLength(3);

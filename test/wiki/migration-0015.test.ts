@@ -54,7 +54,20 @@ it('adds collections to an imported wiki, carrying every record forward', () => 
     expect.stringMatching(/^0038/),
     expect.stringMatching(/^0039/),
     expect.stringMatching(/^0040/),
+    expect.stringMatching(/^0041/),
   ]);
+  // 0041 adds application order and answer identity without changing old columns.
+  for (const row of was.revisions!)
+    Object.assign(row as object, {
+      application_seq: ['applied', 'verified'].includes((row as { state: string }).state)
+        ? (expect.any(Number) as unknown)
+        : null,
+      order_uncertain: expect.any(Number) as unknown,
+    });
+  for (const row of was.questions!)
+    Object.assign(row as object, {
+      answered_rev: (row as { answer: string | null }).answer ? (expect.any(Number) as unknown) : null,
+    });
   // 0038 adds two nullable columns. No old name is classified and these points were never narrowed.
   for (const row of was.facts!) Object.assign(row as Record<string, unknown>, { name_kind: null });
   for (const row of was.points!) Object.assign(row as Record<string, unknown>, { narrowed_rev: null });
