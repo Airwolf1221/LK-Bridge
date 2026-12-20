@@ -132,6 +132,9 @@ describe('same_event occasions: one finding per occasion', () => {
       reason: 'fine',
     });
     expect(bad.isError).toBe(true);
+    expect(bad.text).toContain(
+      'The reason must begin “different events:” and explain how the events differ. You gave “fine”.',
+    );
     expect(bad.text).toMatch(/is an occasion/);
     const r = await call(tools, 'wiki_findings', {
       action: 'resolve',

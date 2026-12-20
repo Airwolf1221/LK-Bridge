@@ -12,6 +12,7 @@ import type { McpToolProvider } from '../../src/mcp/server.js';
 import type { ToolDeps } from '../../src/mcp/tools/shape.js';
 import { wikiTools } from '../../src/mcp/tools/wiki.js';
 import { authorOf, WIKI_GUIDE, wikiWriteTools } from '../../src/mcp/tools/wiki-write.js';
+import { opSchema } from '../../src/wiki/revisions.js';
 import type { WikiService } from '../../src/wiki/service.js';
 import { frozenWiki, PROJECT } from './frozen/worlds.js';
 
@@ -128,7 +129,9 @@ describe('the wiki write tools', () => {
     for (const n of names) {
       const t = tools.get(n)!;
       expect(t.access).toBe(readers.includes(n) ? 'read' : 'write');
-      expect(t.description.length).toBeLessThan(900);
+      expect(
+        (t.name === 'wiki_revision' ? t.description.split('\n')[0]! : t.description).length,
+      ).toBeLessThan(900);
     }
   });
 
@@ -199,6 +202,21 @@ describe('the wiki write tools', () => {
     });
     expect(r.isError).toBe(true);
     expect(r.body.error.message).toContain('Nobody Atall');
+  });
+
+  it('lists every revision operation and its arguments on one line in both descriptions', () => {
+    const tool = tools.get('wiki_revision')!;
+    for (const description of [tool.description, tool.inputSchema.shape.operations!.description]) {
+      const lines: string[] = description.split('\n');
+      for (const { shape } of opSchema.options) {
+        const line = lines.find((l) => l.startsWith(shape.op.value + ' '));
+        expect(line, shape.op.value).toBeDefined();
+        expect(line!.match(/\w+/g)).toEqual([
+          shape.op.value,
+          ...Object.keys(shape).filter((k) => k !== 'op'),
+        ]);
+      }
+    }
   });
 
   it('wiki_revision: open, add Markdown, preview in words (keeping nothing), apply; a conflict names the block and shows it', async () => {
@@ -298,11 +316,21 @@ describe('the wiki write tools', () => {
   });
 
   it('wiki_merge then wiki_revert, and a revert of the revert', async () => {
-    await call('wiki_create', { type: 'character', name: 'Tarek the Younger' });
+    const created = await call('wiki_create', { type: 'character', name: 'Tarek the Younger' });
     const m = await call('wiki_merge', { from: 'Tarek the Younger', into: 'Tarek Voss' });
     expect(m.isError, m.text).toBe(false);
     const found = await call('wiki_entity', { entity: 'Tarek the Younger' });
     expect(found.body.name).toBe('Tarek Voss');
+    const retry = await call('wiki_merge', {
+      from: created.body.created['$tarek-the-younger'],
+      into: found.body.entity,
+    });
+    expect(retry.isError).toBe(true);
+    expect(retry.text).toContain(
+      `Tarek the Younger was already merged into Tarek Voss by ${m.body.revision}`,
+    );
+    const self = await call('wiki_merge', { from: found.body.entity, into: found.body.entity });
+    expect(self.text).toContain('cannot be merged into itself');
     const back = await call('wiki_revert', { revision: m.body.revision });
     expect(back.isError, back.text).toBe(false);
     expect((await call('wiki_entity', { entity: 'Tarek the Younger' })).body.name).toBe('Tarek the Younger');
