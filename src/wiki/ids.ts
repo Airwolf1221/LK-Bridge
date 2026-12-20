@@ -28,6 +28,7 @@ export type UidKind =
   | 'k'
   | 'fi'
   | 'sw'
+  | 'en'
   | 'co'
   | 'u'
   | 'in'

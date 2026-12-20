@@ -56,6 +56,7 @@ it('adds collections to an imported wiki, carrying every record forward', () => 
     expect.stringMatching(/^0040/),
     expect.stringMatching(/^0041/),
     expect.stringMatching(/^0042/),
+    expect.stringMatching(/^0043/),
   ]);
   // 0041 adds application order and answer identity without changing old columns.
   for (const row of was.revisions!)

@@ -1,6 +1,6 @@
 # MCP tools
 
-LK-Bridge gives Claude, Claude Code and ChatGPT the world's wiki as a set of MCP tools: **42 tools**, the wiki's 37 and
+LK-Bridge gives Claude, Claude Code and ChatGPT the world's wiki as a set of MCP tools: **43 tools**, the wiki's 38 and
 five of the bridge's own (`bridge_info`, `list_projects`, `bridge_job_status`, `bridge_errors_recent` and
 `calendar_date`). The wiki holds the canon (primary since 14 December 2026, [ADR 0121](adr/0121-w4b2-primary-and-nightly-sweeps.md));
 LegendKeeper is frozen, and its tools were withdrawn in W7a.2 ([ADR 0145](adr/0145-w7a-retiring-the-legendkeeper-era-code.md)).
@@ -96,7 +96,7 @@ tools sends a request to LegendKeeper.
 | `wiki_rehome`, `wiki_revert`, `wiki_workstream`, `wiki_ask`, `wiki_ruling`           | write  | false / false / false / false                                   |
 | `wiki_story_create`, `wiki_chapter_plan`, `wiki_chapter_save`, `wiki_chapter_insert` | write  | false / false / false / false                                   |
 | `wiki_chapter_move`, `wiki_promote_from_chapter`, `wiki_sweep`, `wiki_collection`    | write  | false / false / false / false                                   |
-| `wiki_feedback`, `wiki_type`, `wiki_timeline`, `wiki_map`                            | write  | false / false / false / false                                   |
+| `wiki_feedback`, `wiki_type`, `wiki_timeline`, `wiki_map`, `wiki_enrichment`         | write  | false / false / false / false                                   |
 
 `wiki_image` is open-world because an import may fetch an image from a public https address. A `read` profile sees the
 17 read tools.
@@ -232,6 +232,7 @@ full by its own description and by `wiki_guide` (the topic named).
 | `wiki_chapter_context`      | The smallest sufficient canon for drafting a chapter, as of its in-world date.                                                                                                                         |
 | `wiki_chapter_check`        | A saved chapter read against canon at its in-world date: people alive or not, ages, names, places.                                                                                                     |
 | `wiki_promote_from_chapter` | Only when the owner asked in the conversation: items of a chapter check made canon, as one revision of ordinary wiki writes.                                                                           |
+| `wiki_enrichment`           | Reserve due pages with `next`, return a handout with `record`, or count states and reasons with `status`. See [ADR 0160](adr/0160-enrichment.md).                                                      |
 | `wiki_sweep`                | The nightly sweep (topic `nightly`): the next entities to review, a review recorded, the night's run.                                                                                                  |
 | `wiki_collection`           | The owner's curated lists and saved queries: read any time; made or changed only on the owner's ask.                                                                                                   |
 | `wiki_feedback`             | The feedback log of what the tools did wrong (topic `feedback`): report, list, read; statuses and edits only with `ownerWords`.                                                                        |

@@ -30,8 +30,9 @@ const tool = (name: string) =>
     handler: () => ({ content: [] }),
   }) as unknown as McpToolProvider;
 
-/** Every tool but W5c.2's own (the stages before it). */
-const beforeW5c2 = () => everyTool().filter((t) => t.name !== 'wiki_map');
+/** Earlier stages exclude tools added since. */
+const beforeEnrichment = () => everyTool().filter((t) => t.name !== 'wiki_enrichment');
+const beforeW5c2 = () => beforeEnrichment().filter((t) => t.name !== 'wiki_map');
 /** Every tool but W5b.1's and later. */
 const beforeW5b = () => beforeW5c2().filter((t) => t.name !== 'wiki_timeline');
 /** Every tool but W4f's and later (the stages before it). */
@@ -50,7 +51,7 @@ function everyTool(): McpToolProvider[] {
 describe('the stage each tool arrived in', () => {
   it('every tool the bridge can list has one, of the known stages', () => {
     const tools = everyTool();
-    expect(tools).toHaveLength(42); // W7a.2 (ADR 0145): the wiki's 37 tools and five of the bridge's
+    expect(tools).toHaveLength(43); // W7a.2 (ADR 0145): the wiki's 38 tools and five of the bridge's
     const missing = tools.filter((t) => stageOf(t) === undefined).map((t) => t.name);
     expect(missing, 'add these to TOOL_STAGES in src/mcp/tool-stages.ts').toEqual([]);
     for (const t of tools) expect(STAGES, t.name).toContain(stageOf(t));
@@ -67,7 +68,8 @@ describe('the stage each tool arrived in', () => {
   });
 
   it('E-24 announces options only for visible tools and keeps earlier stages discoverable', () => {
-    const tools = everyTool();
+    expect(newestOfAll(everyTool())).toEqual({ stage: 'ADR 0160', words: ['wiki_enrichment'] });
+    const tools = beforeEnrichment();
     expect(newestOfAll(tools)?.stage).toBe('December review');
     expect(newestOfAll(tools)?.words.join(' ')).toMatch(
       /showGaps.*related.*includeLives.*answerVersion.*revisionAfter.*undatedAfter.*tags.*add_tag/,
@@ -107,6 +109,7 @@ describe('the stage each tool arrived in', () => {
      "wiki_create description distinct documents facts name nameFrom names person project revision summary type ",
      "wiki_delete document documentName entity factsTo plainText preview project redirect revision summary ",
      "wiki_edit after before block description document documentOrder entity markdown names project revision section summary tags ",
+     "wiki_enrichment action handout limit note outcome project revisions type workstream {"type":"string","enum":["next","record","status"]}",
      "wiki_entity asOf entity project questions ",
      "wiki_feedback action canon confidence did differentFrom entry expected fixedIn happened item items kind limit of offset open ownerWords project severity status text title tool workaround workstream {"type":"string","enum":["report","note","status","edit","list","read"]}",
      "wiki_findings action entity finding group kind limit offset project reason revision revisions state {"description":"list (the default) or resolve (a sweep or same_event finding).","type":"string","enum":["list","resolve"]}",
@@ -139,7 +142,7 @@ describe('the stage each tool arrived in', () => {
     // FB-072 (ADR 0149): wiki_image's file, prepare and upload.
     expect(
       newestOfAll(
-        everyTool(),
+        beforeEnrichment(),
         LATER_OPTIONS.filter((o) => stageIndex(o.stage) <= stageIndex('FB-072')),
       ),
     ).toEqual({
@@ -148,7 +151,7 @@ describe('the stage each tool arrived in', () => {
     });
     const lo = LATER_OPTIONS.filter((o) => stageIndex(o.stage) < stageIndex('FB-072'));
     // W5b.3 (ADR 0144): occasions listed apart, and the queue of answers to carry out with its mark.
-    expect(newestOfAll(everyTool(), lo)).toEqual({
+    expect(newestOfAll(beforeEnrichment(), lo)).toEqual({
       stage: 'W5b.3',
       words: [
         'wiki_findings’ group (same_event pairs or occasions) and an occasion’s resolve',
@@ -158,7 +161,7 @@ describe('the stage each tool arrived in', () => {
     // W5c.2 (ADR 0143): maps for agents, maps in documents, the map finding and the guide's topic maps.
     expect(
       newestOfAll(
-        everyTool(),
+        beforeEnrichment(),
         lo.filter((o) => o.stage !== 'W5b.3'),
       ),
     ).toEqual({
