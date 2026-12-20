@@ -6,6 +6,7 @@
  * stands, open questions, an institution's lifecycle. Write: open a revision (optionally in a workstream), add
  * operations, preview, apply, revert; `edit` wraps a single change in a revision. Calendars and types are versioned data.
  */
+import type { NameKind } from './name-kind.js';
 import { NOT_WITHDRAWN, OPEN_QUESTION } from './question-state.js';
 import type { RecurringSpec } from './recurring.js';
 import { fieldRows, nameOrder, orderOf, type NameOrder, type OrderStanding } from './name-order.js';
@@ -94,6 +95,7 @@ export interface FactView {
   readonly fact: string;
   readonly subject: string;
   readonly property: string;
+  readonly nameKind?: NameKind;
   readonly role: string | null;
   /** The value as written: text, an entity's uid and current name, a date as written, a number or an enum value. */
   readonly value:
@@ -134,6 +136,7 @@ export interface EntityView extends EventLinks {
     start: string | null;
     end: string | null;
     current: boolean;
+    nameKind?: NameKind;
     /** W4d.3 (ADR 0130): given later by others, never lived under (“later known as”). */
     retrospective?: true;
     /** W4f (ADR 0135, FB-028): in an order of names, the name it came after (no date is claimed). */
@@ -437,6 +440,8 @@ export interface PointView {
   readonly recordedAt: number;
   readonly settlement?: string;
   readonly settledIn?: string;
+  readonly narrowedIn?: string;
+  readonly withdrawnIn?: string;
   readonly settledAt?: number;
   readonly ruling?: string;
   /** The questions about it (open ones first). */
@@ -915,6 +920,7 @@ export class WikiService {
       return {
         fact: f.uid,
         name: f.value_text ?? '',
+        ...(f.name_kind ? { nameKind: f.name_kind } : {}),
         start: start ? say.date(start) : null,
         end: f.end_date ? say.date(JSON.parse(f.end_date) as DateSpec) : null,
         current: standing
@@ -1113,6 +1119,7 @@ export class WikiService {
       subject: s.subject,
       property: f.property,
       role: f.role,
+      ...(f.name_kind ? { nameKind: f.name_kind } : {}),
       value,
       start: s.start ? say.date(s.start) : null,
       end: s.end ? say.date(s.end) : null,
@@ -2258,12 +2265,21 @@ export class WikiService {
           created: string | null;
           author: string | null;
           settled: string | null;
+          narrowed: string | null;
+          withdrawn: string | null;
           ruling: string | null;
         }
       >(
         `SELECT p.id, p.uid, p.entity_id, p.text, p.state, p.settlement, p.settled_at, p.created_at,
-                c.uid AS created, c.author, s.uid AS settled, r.uid AS ruling
+                c.uid AS created, c.author, s.uid AS settled, r.uid AS ruling, n.uid AS narrowed,
+                CASE WHEN p.state='withdrawn' THEN (
+                  SELECT w.uid FROM side_effects fx JOIN revisions w ON w.id=fx.revision_id
+                   WHERE json_extract(fx.do_stmt,'$.sql') = 'UPDATE points SET state = ''withdrawn'' WHERE id = ?'
+                     AND json_extract(fx.do_stmt,'$.params[0]') = +p.id
+                   ORDER BY fx.revision_id DESC LIMIT 1
+                ) END AS withdrawn
            FROM points p LEFT JOIN revisions c ON c.id = p.created_rev LEFT JOIN revisions s ON s.id = p.settled_rev
+                LEFT JOIN revisions n ON n.id=p.narrowed_rev
                 LEFT JOIN rulings r ON r.id = p.ruling_id
           WHERE ${where}
           ORDER BY p.state = 'open' DESC, COALESCE(p.settled_at, p.created_at) DESC, p.id DESC LIMIT ? OFFSET ?`,
@@ -2304,6 +2320,8 @@ export class WikiService {
           recordedIn: p.created,
           recordedAt: p.created_at,
           ...(p.settlement !== null ? { settlement: p.settlement } : {}),
+          ...(p.narrowed ? { narrowedIn: p.narrowed } : {}),
+          ...(p.withdrawn ? { withdrawnIn: p.withdrawn } : {}),
           ...(p.settled ? { settledIn: p.settled } : {}),
           ...(p.settled_at !== null ? { settledAt: p.settled_at } : {}),
           ...(p.ruling ? { ruling: p.ruling } : {}),
@@ -2578,12 +2596,18 @@ export class WikiService {
         return r;
       }
     };
+    // FB-090. A tab can also be named “Description”. Only the flag or
+    // stored kind identifies the entity's short description.
+    const names = this.sayer(rev.wiki_id);
     const say: OpNamer = {
+      descriptionOwner: (ref) => names.descriptionOwner(ref),
       entity: (r) => local(r) ?? safe(() => `“${this.store.follow(this.store.entity(r)).display_name}”`, r),
       document: (r) =>
         local(r) ??
         safe(() => {
           const d = this.store.document(r);
+          if (d.kind === 'description' && d.entity_id !== null)
+            return `the description of ${this.store.entity(d.entity_id).display_name}`;
           return `document “${d.name}”${d.entity_id !== null ? ` of ${this.store.entity(d.entity_id).display_name}` : ''}`;
         }, r),
       fact: (r) =>
@@ -2601,6 +2625,10 @@ export class WikiService {
         }, r),
       other: (r) => local(r) ?? r,
     };
+    for (const op of ops) {
+      if (op.op === 'create_document' && op.description && op.entity && op.ref)
+        refs[op.ref] = `the description of ${say.entity(op.entity)}`;
+    }
     return ops.map((op, i) => `${i + 1}. ${operationWords(op, say)}`);
   }
 
@@ -3236,6 +3264,21 @@ export class WikiService {
   sayer(wikiId: number): Sayer {
     const d = describer(this.store, wikiId);
     const ctx = this.markdownContext();
+    // Most changes to prose name the same document repeatedly.
+    let last: DocumentRow | undefined;
+    const document = (ref: string | number) => {
+      if (last && (last.uid === ref || last.id === ref)) return last;
+      try {
+        const row = this.store.document(ref);
+        if (row.wiki_id === wikiId) {
+          last = row;
+          return row;
+        }
+      } catch {
+        /* Fall back to the uid when a historical record is unavailable. */
+      }
+      return undefined;
+    };
     return {
       entityName: (uid) => {
         try {
@@ -3246,12 +3289,17 @@ export class WikiService {
       },
       date: (x) => d.date(x),
       recurring: (r) => d.recurring(r),
-      documentName: (uid) => {
+      documentName: (uid) => document(uid)?.name ?? uid,
+      descriptionOwner: (ref) => {
+        if (ref.startsWith('$')) return undefined;
         try {
-          return this.store.document(uid).name;
+          const doc = document(ref.startsWith('b_') ? this.store.block(ref).document_id : ref);
+          if (doc?.kind === 'description' && doc.entity_id !== null)
+            return this.store.entity(doc.entity_id).display_name;
         } catch {
-          return uid;
+          // An invalid draft can still be shown by its references.
         }
+        return undefined;
       },
       factText: (uid) =>
         this.db

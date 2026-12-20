@@ -115,3 +115,24 @@ it('wiki_entity groups all the dated names by life, including former ones', asyn
     },
   ]);
 });
+
+it('sets and clears a name kind with wiki_set_facts and classifies a new name with wiki_rename', async () => {
+  const { w, r, tools } = setup();
+  const entity = r.$e!;
+  const fact = w.entity(WIKI, entity).names[0]!.fact;
+  for (const nameKind of ['title', null]) {
+    const update = await call(tools, 'wiki_set_facts', { entity, facts: [{ fact, nameKind }] });
+    expect(update.isError, update.text).toBe(false);
+    expect(w.store.fact(fact).name_kind).toBe(nameKind);
+  }
+  const rename = await call(tools, 'wiki_rename', {
+    entity,
+    name: 'Harbour II',
+    from: '4A 12',
+    nameKind: 'regnal',
+  });
+  expect(rename.isError, rename.text).toBe(false);
+  expect((await call(tools, 'wiki_entity', { entity })).body.names).toContainEqual(
+    expect.objectContaining({ name: 'Harbour II', nameKind: 'regnal' }),
+  );
+});

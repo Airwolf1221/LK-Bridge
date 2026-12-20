@@ -133,7 +133,7 @@ describe('the entity page as of a date', () => {
       value: 'no surname (mononym)',
       note: 'Known by one name (imported)',
     });
-    expect(id.culture).toMatchObject({ label: 'Naming culture', value: 'Mehrani' });
+    expect(id.culture).toMatchObject({ label: 'Cultural belonging', value: 'Mehrani' });
     expect(id.born?.value).toBe('5A 906');
     // Order: given name, surname, race, culture, …, born, died.
     const order = page.identity.map((f) => f.property);

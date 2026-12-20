@@ -249,12 +249,20 @@ export class Findings {
     this.db
       .prepare('UPDATE findings SET state = ?, closed_rev = ?, reason = ?, closed_at = ? WHERE id = ?')
       .run(state, rev, reason, this.store.now(), f.id);
+    this.refreshRevisions(f.id, false);
+  }
+
+  refreshRevisions(id: number, reopening: boolean): void {
     for (const { revision_id } of this.db
       .prepare<[number], { revision_id: number }>(
         'SELECT revision_id FROM finding_revisions WHERE finding_id = ?',
       )
-      .all(f.id))
-      this.verifyIfClear(revision_id);
+      .all(id))
+      if (reopening)
+        this.db
+          .prepare("UPDATE revisions SET state='applied' WHERE id=? AND state='verified'")
+          .run(revision_id);
+      else this.verifyIfClear(revision_id);
   }
 
   /** A checked revision with no open finding is verified. */

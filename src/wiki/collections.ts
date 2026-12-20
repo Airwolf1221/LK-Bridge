@@ -60,7 +60,7 @@ export function queryWords(svc: WikiService, slug: string, q: CollectionQuery): 
   const parts: string[] = [];
   parts.push(q.type ? (svc.store.typeDef(w.id, q.type)?.label ?? q.type) : 'Every type');
   if (q.species) parts.push(`race ${q.species}`);
-  if (q.culture) parts.push(`naming culture ${q.culture}`);
+  if (q.culture) parts.push(`cultural belonging ${q.culture}`);
   if (q.lifeState) parts.push(`life state ${q.lifeState}`);
   if (q.memberOf) parts.push(`member of ${nameOf(svc, q.memberOf)}`);
   if (q.text) parts.push(`names with “${q.text}”`);

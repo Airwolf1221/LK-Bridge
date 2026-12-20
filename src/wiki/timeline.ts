@@ -195,6 +195,8 @@ export interface Row {
 export interface Lane {
   /** The lane as an address parameter (src/wiki/timeline-lanes.ts). */
   readonly param: string;
+  /** A saved search can acquire members outside the current answer. */
+  readonly dynamic?: true;
   readonly spec: LaneSpec;
   readonly kind: LaneSpec['kind'];
   readonly name: string;
@@ -1267,7 +1269,8 @@ function collectionLane(c: Ctx, spec: Extract<LaneSpec, { kind: 'collection' }>,
     total = b.total;
     for (const x of b.entities) members.push(c.svc.store.entity(x.uid));
   }
-  return membersLane(c, spec, s.title, r.uid, members, total - members.length, gone);
+  const lane = membersLane(c, spec, s.title, r.uid, members, total - members.length, gone);
+  return s.kind === 'query' ? { ...lane, dynamic: true } : lane;
 }
 
 function queryLane(c: Ctx, spec: Extract<LaneSpec, { kind: 'query' }>, asOf: ReaderDate): Lane {

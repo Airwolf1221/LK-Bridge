@@ -17,7 +17,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
 } from 'react';
-import { affectsDocument, affectsPage, includes, useLiveView } from './live';
+import { useLiveRead, affectsDocument, affectsPage, includes, useLiveView } from './live';
 import { draw, reuseParagraphHeights, Places, usePlace, type Place } from './place';
 import { createPortal } from 'react-dom';
 import { laneFromParam, type LaneSpec } from '../../../src/wiki/timeline-lanes';
@@ -31,7 +31,6 @@ import {
   dateWords,
   innerOf,
   useGo,
-  useReadApi,
   useReaderInfo,
   useReaderParams,
   useTabTitle,
@@ -572,7 +571,7 @@ function NameRows({ names }: { names: EntityPageData['names'] }) {
           <EditableFact nameActions fact={n.fact} label={`the name ${n.name}`}>
             {n.retrospective && <span className="muted small-text">later known as </span>}
             {n.alsoKnownAs && <span className="muted small-text">also known as </span>}
-            <strong>{n.name}</strong>{' '}
+            <strong>{n.name}</strong> {n.nameKind && <Badge>{n.nameKind}</Badge>}{' '}
             <span className="muted small-text">
               {n.retrospective
                 ? n.start
@@ -805,7 +804,31 @@ function TimelineTab({ uid, name }: { uid: string; name: string; address: string
   );
 }
 
+function PointHistory({ point: p }: { point: UnresolvedPoint }) {
+  return (
+    <span className="small-text muted">
+      {[
+        ['recorded', p.recordedIn],
+        ['narrowed', p.narrowedIn],
+        ['settled', p.settledIn],
+        ['withdrawn', p.withdrawnIn],
+      ].map(
+        ([action, revision]) =>
+          revision && (
+            <span key={action}>
+              {' '}
+              {action} in <Link to={'/review?revision=' + revision}>{revision}</Link>
+            </span>
+          ),
+      )}
+    </span>
+  );
+}
+
 interface UnresolvedPoint {
+  recordedIn: string | null;
+  narrowedIn?: string;
+  withdrawnIn?: string;
   point: string;
   entity: { uid: string; name: string };
   text: string;
@@ -840,6 +863,7 @@ function QuestionsTab({ uid }: { uid: string }) {
   const points = r.data.points ?? [];
   const open = points.filter((p) => p.state === 'open');
   const settled = points.filter((p) => p.state === 'settled');
+  const withdrawn = points.filter((p) => p.state === 'withdrawn');
   const { questions } = r.data;
   if (!points.length && !questions.length)
     return <Empty>Nothing is recorded as unresolved about it, and no question about it waits for you.</Empty>;
@@ -862,6 +886,7 @@ function QuestionsTab({ uid }: { uid: string }) {
                     : ''}
                   {p.questions.some((q) => q.state === 'open') ? '; asked about' : ''})
                 </span>
+                <PointHistory point={p} />
                 {p.retired?.length ? (
                   <span className="muted small-text" data-testid="in-retired">
                     {' '}
@@ -874,6 +899,18 @@ function QuestionsTab({ uid }: { uid: string }) {
             ))}
           </ul>
         )}
+        {withdrawn.length > 0 && (
+          <details>
+            <summary>Withdrawn ({withdrawn.length})</summary>
+            <ul className="plain-list">
+              {withdrawn.map((p) => (
+                <li key={p.point} className="card-lite muted">
+                  {p.text} ({p.point})<PointHistory point={p} />
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
         {settled.length > 0 && (
           <details>
             <summary>Settled ({settled.length})</summary>
@@ -881,11 +918,8 @@ function QuestionsTab({ uid }: { uid: string }) {
               {settled.map((p) => (
                 <li key={p.point} className="card-lite muted">
                   {p.text} <Badge tone="ok">settled</Badge>
-                  {p.settlement ? <> {p.settlement}</> : null}{' '}
-                  <span className="small-text">
-                    ({p.point}
-                    {p.settledIn ? `, by ${p.settledIn}` : ''})
-                  </span>
+                  {p.settlement ? <> {p.settlement}</> : null} <span className="small-text">({p.point})</span>
+                  <PointHistory point={p} />
                 </li>
               ))}
             </ul>
@@ -998,7 +1032,29 @@ function queryBesidesDate(): Record<string, string> {
   return Object.fromEntries(q);
 }
 
-export function EntityView({ address, tab }: { address: string; tab: string | null }) {
+interface EntityRoute {
+  address: string;
+  tab: string | null;
+}
+
+/** A navigation starts a fresh page. A live correction of this entity's own
+ * address keeps the mounted document, its measured heights and its editors. */
+export function EntityView(props: EntityRoute) {
+  const [route, setRoute] = useState({ address: props.address, key: 0 });
+  if (route.address !== props.address) {
+    setRoute({ address: props.address, key: route.key + 1 });
+    return null;
+  }
+  return (
+    <EntityAtAddress
+      key={route.key}
+      {...props}
+      renamed={(address) => setRoute({ address, key: route.key })}
+    />
+  );
+}
+
+function EntityAtAddress({ address, tab, renamed }: EntityRoute & { renamed: (address: string) => void }) {
   const { query } = useRoute();
   const life = query.get('life');
   // R1.1 (ADR 0151): read through the reader's cache: a life already read switches at once; otherwise the page shown
@@ -1021,7 +1077,7 @@ export function EntityView({ address, tab }: { address: string; tab: string | nu
     match: (s) => !page || affectsPage(page, s),
     blocked: () =>
       !!document.querySelector(
-        '.entity-layout :is(.fact-editor,.tab-rename,.owner-dialog,.image-editor,.doc-editor,.section-editor,[role="menu"],[draggable="true"]:active,[role="tablist"]:hover,.life-switcher:hover,.entity-side:hover,.tab-dragged)',
+        '.entity-layout :is(.fact-editor,.tab-rename,.owner-dialog,.image-editor .note-form,.image-drawing,.image-dragging,.doc-editor,.section-editor,[role="menu"],[draggable="true"]:active,[role="tablist"]:hover,.life-switcher:hover,.entity-side:hover,.tab-dragged)',
       ),
     refresh: (change) => {
       const ids = change?.scope?.gone;
@@ -1046,7 +1102,8 @@ export function EntityView({ address, tab }: { address: string; tab: string | nu
       queryBesidesDate(),
       { replace: true, scroll: 'keep' },
     );
-  }, [page, life, tab, r.stale, pathOf, go]);
+    renamed(page.address);
+  }, [page, life, tab, r.stale, pathOf, go, renamed]);
   // W4c.2: a save reloads the page and says what it made; a closed form changes nothing. R1.1: and drops what the
   // reader had kept (any of it may show what changed).
   const edit = useMemo(
@@ -2040,7 +2097,7 @@ function Sidebar({
 
 /** A wiki-level document read on its own. */
 export function WikiDocumentView({ uid }: { uid: string }) {
-  const r = useReadApi<{
+  const r = useLiveRead<{
     name: string;
     kind: string;
     folder: string;
@@ -2053,7 +2110,7 @@ export function WikiDocumentView({ uid }: { uid: string }) {
     };
     superseded?: { note: string; tools: string[] };
     entityName: string | null;
-  }>(`document?uid=${encodeURIComponent(uid)}`);
+  }>(`document?uid=${encodeURIComponent(uid)}`, (s) => includes(s.tabs, uid));
   // W4f: the tab names the document's entity as of the reader's date; a document of no entity by its story or itself.
   useTabTitle(r.data ? (r.data.entityName ?? r.data.narrative?.story?.title ?? r.data.name) : undefined);
   if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;

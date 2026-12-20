@@ -222,6 +222,7 @@ export interface Sayer {
   /** W4g.2 (ADR 0138): a recurring date in words. */
   recurring?(r: RecurringSpec): string;
   documentName(uid: string): string;
+  descriptionOwner(ref: string): string | undefined;
   blockText(c: BlockContent): string;
   /** W4f (ADR 0135): a fact's words (a name's text), for the order of names. */
   factText?(uid: string): string;
@@ -263,7 +264,7 @@ function factWords(f: FactState, say: Sayer): string {
   const side = f.side
     ? ` (on the side of ${'entity' in f.side ? say.entityName(f.side.entity) : f.side.text})`
     : '';
-  return `${valueWords(f.value, say)}${side}${when ? `, ${when}` : ''}${f.status !== 'established' ? ` (${f.status})` : ''}`;
+  return `${valueWords(f.value, say)}${f.nameKind ? ` (${f.nameKind})` : ''}${side}${when ? `, ${when}` : ''}${f.status !== 'established' ? ` (${f.status})` : ''}`;
 }
 
 /** W3a: one version of a record in words (an overlap question's two sides on the Wiki review page). */
@@ -289,6 +290,7 @@ export function describeChange(
   say: Sayer,
   /** W3b.2: entities whose documents or facts the same revision moved away (a merge or a fold-in, not a delete). */
   absorbed?: ReadonlySet<string>,
+  createdDescriptions?: ReadonlySet<string>,
 ): string {
   switch (c.kind) {
     case 'fact': {
@@ -346,6 +348,10 @@ export function describeChange(
       const a = c.before as DocumentState | null;
       const b = c.after as DocumentState;
       const owner = b.entity ? ` of ${say.entityName(b.entity)}` : '';
+      if (b.kind === 'description' && b.entity && (!a || a.entity === b.entity)) {
+        const action = !a ? 'writes' : b.deleted && !a.deleted ? 'deletes' : 'changes';
+        return `${action} the description${owner} (${c.uid})`;
+      }
       if (!a) return `creates document “${b.name}”${owner} (${c.uid})`;
       if (b.deleted && !a.deleted) return `deletes document “${a.name}”${owner} (${c.uid})`;
       // W4a (ADR 0119, L5): a rename is said wherever it happens, also when the same revision moves the document.
@@ -366,22 +372,28 @@ export function describeChange(
     case 'block': {
       const a = c.before as BlockState | null;
       const b = c.after as BlockState;
-      const where = `in “${say.documentName(b.document)}”`;
+      const owner = say.descriptionOwner(b.document);
+      const where = owner ? `in the description of ${owner}` : `in “${say.documentName(b.document)}”`;
+      const change = owner ? `changes the description of ${owner}` : null;
+      if (!a && owner && !createdDescriptions?.has(b.document))
+        return `${change} by adding ${b.content.type} “${clip(say.blockText(b.content))}” (${c.uid})`;
       if (!a) return `adds ${b.content.type} ${where}: “${clip(say.blockText(b.content))}” (${c.uid})`;
+      if (b.deleted && !a.deleted && owner)
+        return `${change} by removing ${a.content.type} “${clip(say.blockText(a.content))}” (${c.uid})`;
       if (b.deleted && !a.deleted)
         return `deletes ${a.content.type} ${where}: “${clip(say.blockText(a.content))}” (${c.uid})`;
       const out: string[] = [];
       if (a.document !== b.document)
         out.push(`moves ${c.uid} from “${say.documentName(a.document)}” ${where}`);
-      else if (a.position !== b.position) out.push(`moves ${c.uid} ${where}`);
+      else if (a.position !== b.position)
+        out.push(change ? `${change} by moving ${c.uid}` : `moves ${c.uid} ${where}`);
       if (canonical(a.content) !== canonical(b.content)) {
         const ta = say.blockText(a.content);
         const tb = say.blockText(b.content);
-        out.push(
-          ta === tb
-            ? sameWords(a.content, b.content, c.uid, where, say)
-            : `${where} (${c.uid}): ${clip(wordDiff(ta, tb), 600)}`,
-        );
+        if (ta === tb) {
+          const detail = sameWords(a.content, b.content, c.uid, where, say);
+          out.push(change ? `${change} (${detail})` : detail);
+        } else out.push(`${change ?? where} (${c.uid}): ${clip(wordDiff(ta, tb), 600)}`);
       }
       return out.join('; ') || `${c.uid} ${where} changes`;
     }
@@ -458,7 +470,10 @@ export function describeChanges(changes: readonly RecordChange[], say: Sayer): s
   const created = new Set(changes.filter((c) => c.kind === 'entity' && c.before === null).map((c) => c.uid));
   // A merge or fold-in moves the entity's documents or facts away; a delete with a redirect has none to move.
   const absorbed = new Set<string>();
+  const createdDescriptions = new Set<string>();
   for (const c of changes) {
+    if (c.kind === 'document' && !c.before && (c.after as DocumentState).kind === 'description')
+      createdDescriptions.add(c.uid);
     if (c.before === null) continue;
     if (c.kind === 'document') {
       const b = c.before as DocumentState;
@@ -480,5 +495,5 @@ export function describeChanges(changes: readonly RecordChange[], say: Sayer): s
           created.has((c.after as FactState).subject)
         ),
     )
-    .map((c) => describeChange(c, say, absorbed));
+    .map((c) => describeChange(c, say, absorbed, createdDescriptions));
 }

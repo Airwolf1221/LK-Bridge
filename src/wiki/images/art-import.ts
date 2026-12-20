@@ -602,6 +602,17 @@ export class ArtImports {
     scope.add('entities', choices.outfit);
     wikiChanged({ wiki: slug, change: 'images', scope: { ...scope.result } });
     this.progress.set(uid, { phase: 'reading', done: 0, total: count });
+    // Only wake a visible progress read, never re-list the gallery for
+    // each file. The batch remains a single, reversible revision.
+    let previous = '';
+    const tick = setInterval(() => {
+      const p = this.progress.get(uid);
+      if (!p) return;
+      const next = p.phase + '/' + p.done + '/' + p.total;
+      if (next === previous) return;
+      previous = next;
+      wikiChanged({ wiki: slug, change: 'images', scope: { progress: [uid] } });
+    }, 1000);
     const done = (async () => {
       const started = this.now();
       const g = await gather(uid);
@@ -617,6 +628,7 @@ export class ArtImports {
         });
       })
       .finally(() => {
+        clearInterval(tick);
         this.progress.delete(uid);
         scope.tryRead(() => {
           const rows = svc.db

@@ -7,7 +7,8 @@
  */
 import { lazy, Suspense, useState } from 'react';
 import { Loading } from '../components';
-import { useReadApi, useReaderInfo, useTabTitle, WLink, type ReaderDate } from './common';
+import { useLiveRead, includes, touches } from './live';
+import { useReaderInfo, useTabTitle, WLink, type ReaderDate } from './common';
 import { SideSection } from './side';
 
 /** The viewer and its drawing, in their own chunk: no other page loads them. */
@@ -55,7 +56,19 @@ function MapList({ items, depth }: { items: MapListItem[]; depth: number }) {
 
 /** `/w/maps`: every map, nested by place. */
 export function MapsView() {
-  const r = useReadApi<{ date: ReaderDate; maps: MapListItem[]; total: number }>('maps');
+  const r = useLiveRead<{ date: ReaderDate; maps: MapListItem[]; total: number }>('maps', (s, d) => {
+    if (s.maps) return true;
+    const ids = new Set<string>();
+    function visit(items: MapListItem[]) {
+      for (const m of items) {
+        ids.add(m.uid);
+        if (m.place) ids.add(m.place.uid);
+        visit(m.maps);
+      }
+    }
+    if (d) visit(d.maps);
+    return touches(ids, s.names, s.renamed, s.pages);
+  });
   const info = useReaderInfo();
   const [making, setMaking] = useState(false);
   useTabTitle(r.data ? 'Maps' : undefined);
@@ -107,7 +120,12 @@ interface MapsOf {
 
 /** The entity sidebar's Maps section (nothing when it is on no map). */
 export function MapsSection({ entity, name, index }: { entity: string; name: string; index: number }) {
-  const r = useReadApi<MapsOf>('maps-of', { ref: entity });
+  const r = useLiveRead<MapsOf>(
+    'maps-of?ref=' + entity,
+    (s, d) =>
+      !!s.maps &&
+      (includes(s.pages, entity) || (!!d && [...d.own, ...d.shownOn].some((m) => includes(s.maps, m.uid)))),
+  );
   const d = r.data;
   if (!d || (d.own.length === 0 && d.shownOn.length === 0)) return null;
   const count = d.own.length + d.shownOn.filter((m) => !d.own.some((o) => o.uid === m.uid)).length;

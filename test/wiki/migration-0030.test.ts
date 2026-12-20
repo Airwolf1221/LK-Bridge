@@ -26,7 +26,10 @@ it('keeps an imported wiki as it was, and the map type arrives by its once-only 
   const snapshot = (t: string) => db.prepare(`SELECT * FROM ${t} ORDER BY 1`).all();
   const kept = ['entities', 'facts', 'documents', 'blocks', 'images', 'image_lk', 'revisions'].map((t) => [
     t,
-    snapshot(t),
+    // 0038 leaves every imported name unclassified.
+    t === 'facts'
+      ? snapshot(t).map((row) => ({ ...(row as Record<string, unknown>), name_kind: null }))
+      : snapshot(t),
   ]);
 
   runMigrations(db, wikiMigrationsDir());

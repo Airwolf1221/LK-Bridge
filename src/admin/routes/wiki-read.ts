@@ -33,6 +33,7 @@ import { categoriesOf } from '../../wiki/categories.js';
 import {
   Ambiguous,
   browse,
+  resultLabels,
   entityNameAsOf,
   entityPage,
   linkPreview,
@@ -207,6 +208,11 @@ export const registerWikiRead: Register = (api, ctx) => {
     read(({ svc, slug, q }) =>
       mentionsTab(svc, slug, needRef(q), { offset: int(q.offset, 0), limit: int(q.limit, 50) }),
     ),
+  );
+
+  api.get(
+    '/wiki/read/result-labels',
+    read(({ svc, slug, q }) => resultLabels(svc, slug, (q.ids ?? '').split(','))),
   );
 
   api.get(

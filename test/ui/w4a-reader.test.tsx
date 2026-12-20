@@ -12,7 +12,7 @@
  * - W4f (ADR 0135): the browser tab names the page, from the wiki's own name: the home "Arkona", an entity by its
  *   name as of the reader's date (never the open document's), "Search · Arkona". No trial, no banner, no choice of wiki.
  */
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { seededRandom } from '../../src/wiki/ids.js';
@@ -32,7 +32,7 @@ import { WikiService } from '../../src/wiki/service.js';
 import { WikiError } from '../../src/wiki/store.js';
 import { buildReaderWorld, buildYueBailu } from '../wiki/reader-world.js';
 import type { Call } from './helpers';
-import { baseRoutes, installApi, renderApp, useDom } from './helpers';
+import { baseRoutes, installApi, openStream, renderApp, useDom } from './helpers';
 
 useDom();
 
@@ -203,11 +203,11 @@ describe('the reader', () => {
   it('W4c.6: the Unresolved tab shows what is not established, and apart from it the questions for the owner', async () => {
     const user = userEvent.setup();
     const m = svc.entity(W, 'Mehrana al-Khalid');
-    const { refs } = svc.edit(W, { author: 'owner' }, [
+    const { refs, revision: recorded } = svc.edit(W, { author: 'owner' }, [
       { op: 'record_point', ref: '$u', entity: m.uid, text: 'Where she was schooled.' },
       { op: 'record_point', ref: '$s', entity: m.uid, text: 'Her first tutor’s name.' },
     ]);
-    svc.edit(W, { author: 'owner' }, [
+    const settled = svc.edit(W, { author: 'owner' }, [
       { op: 'settle_point', point: refs.$s!, settlement: 'Abiram of Ashar.' },
     ]);
     svc.edit(W, { author: 'mcp:Claude desktop/writer' }, [
@@ -219,7 +219,12 @@ describe('the reader', () => {
     const points = within(await screen.findByRole('region', { name: 'Unresolved points' }));
     expect(await points.findByText(/Where she was schooled\./)).toBeInTheDocument();
     expect(points.getByTestId('unresolved-point')).toHaveTextContent('asked about');
-    expect(points.getByText('Settled (1)')).toBeInTheDocument();
+    expect(points.getByTestId('unresolved-point')).toHaveTextContent('recorded in ' + recorded);
+    await user.click(points.getByText('Settled (1)'));
+    expect(points.getByRole('link', { name: settled.revision })).toHaveAttribute(
+      'href',
+      '/ui/review?revision=' + settled.revision,
+    );
     const questions = within(screen.getByRole('region', { name: 'Questions for you' }));
     expect(questions.getByText(/Was she schooled in Ashar or at Red Ford\?/)).toHaveTextContent(
       `about ${refs.$u!}`,
@@ -309,4 +314,29 @@ describe('the reader', () => {
     expect(screen.queryByRole('combobox', { name: 'Which wiki' })).toBeNull();
     expect(api.calls.every((c) => !c.query.includes('wiki='))).toBe(true);
   });
+});
+
+it('updates just the open wiki guide when its passage changes', async () => {
+  const p = (text: string) => ({ type: 'paragraph', content: [{ type: 'text', text }] });
+  const { refs } = svc.edit(W, { author: 'owner' }, [
+    { op: 'create_document', ref: '$d', kind: 'guide', name: 'Court ships' },
+    { op: 'insert_block', ref: '$b', document: '$d', content: p('The old court ships.') },
+  ]);
+  const api = installApi(routes());
+  renderApp('/ui/w/doc/' + refs.$d);
+  await screen.findByText('The old court ships.');
+  const stream = await openStream();
+  const emit = (id: string) =>
+    act(() =>
+      stream.emit('wiki', { wiki: W, change: 'applied', scope: { wikiDocuments: [id], documents: [id] } }),
+    );
+  const reads = api.find('GET', '/wiki/read/document').length;
+  emit('d_elsewhere');
+  await act(() => new Promise<void>((r) => setTimeout(r, 160)));
+  expect(api.find('GET', '/wiki/read/document')).toHaveLength(reads);
+  svc.edit(W, { author: 'owner' }, [
+    { op: 'edit_block', block: refs.$b, content: p('The new court ships.') },
+  ]);
+  emit(refs.$d!);
+  expect(await screen.findByText('The new court ships.')).toBeInTheDocument();
 });

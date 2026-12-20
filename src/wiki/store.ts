@@ -7,6 +7,7 @@
  *
  * The store is synchronous (better-sqlite3); callers own the transaction (`src/wiki/revisions.ts`).
  */
+import type { NameKind } from './name-kind.js';
 import type { RevisionScope } from './scope.js';
 import { nameOrder } from './name-order.js';
 import type { Db } from '../db/open.js';
@@ -114,6 +115,7 @@ export type FactStatus = 'established' | 'deduction' | 'unresolved';
 export interface FactState {
   readonly subject: string;
   readonly property: string;
+  readonly nameKind?: NameKind;
   readonly role: string | null;
   readonly value: FactValue;
   readonly start: DateSpec | null;
@@ -234,6 +236,7 @@ export interface EntityRow {
 }
 
 export interface FactRow {
+  readonly name_kind: NameKind | null;
   readonly id: number;
   readonly uid: string;
   readonly wiki_id: number;
@@ -323,6 +326,7 @@ export interface QuestionRow {
 
 /** W4c.6 (ADR 0127): an unresolved point, what is not established about an entity. */
 export interface PointRow {
+  readonly narrowed_rev: number | null;
   readonly id: number;
   readonly uid: string;
   readonly wiki_id: number;
@@ -713,6 +717,7 @@ export class WikiStore {
       subject: this.uidOf('entity', f.subject_id),
       property: f.property,
       role: f.role,
+      ...(f.name_kind ? { nameKind: f.name_kind } : {}),
       value,
       start: f.start_date ? (JSON.parse(f.start_date) as DateSpec) : null,
       end: f.end_date ? (JSON.parse(f.end_date) as DateSpec) : null,
@@ -962,6 +967,8 @@ export class WikiStore {
     touched: Touched,
     uid?: string,
   ): FactRow {
+    if (s.nameKind && s.property !== 'name')
+      throw new WikiError('INVALID', 'nameKind applies only to name facts.');
     const prev = id !== null ? this.fact(id) : null;
     const before = prev ? this.factState(prev) : null;
     const subject = this.entity(s.subject);
@@ -1035,6 +1042,8 @@ export class WikiStore {
     const documentId = s.document !== null ? this.document(s.document).id : null;
     const sources = s.sources.map((u) => this.fact(u));
     const rulings = s.rulings.map((u) => this.rulingId(u));
+    // Older migration fixtures can still write an unclassified name before 0038.
+    const writeKind = !!(s.nameKind || prev?.name_kind);
     const cols = [
       subject.id,
       s.property,
@@ -1065,6 +1074,7 @@ export class WikiStore {
       s.note ?? null,
       s.side && 'text' in s.side ? s.side.text : null,
       sideEntity?.id ?? null,
+      ...(writeKind ? [s.nameKind ?? null] : []),
       s.deleted ? 1 : 0,
     ] as const;
     let rowId: number;
@@ -1074,7 +1084,7 @@ export class WikiStore {
           `UPDATE facts SET subject_id = ?, property = ?, role = ?, value_kind = ?, value_text = ?, value_entity = ?,
              value_number = ?, value_date = ?, value_lo = ?, value_hi = ?, start_date = ?, end_date = ?, start_lo = ?,
              start_hi = ?, end_lo = ?, end_hi = ?, status = ?, point_id = ?, contest_id = ?, document_id = ?,
-             sources = ?, rulings = ?, note = ?, side_text = ?, side_entity = ?, deleted = ?, date_problem = NULL, stale = 0, version = version + 1, updated_rev = ?
+             sources = ?, rulings = ?, note = ?, side_text = ?, side_entity = ?, ${writeKind ? 'name_kind = ?, ' : ''}deleted = ?, date_problem = NULL, stale = 0, version = version + 1, updated_rev = ?
            WHERE id = ?`,
         )
         .run(...cols, rev, prev.id);
@@ -1085,9 +1095,9 @@ export class WikiStore {
           .prepare(
             `INSERT INTO facts (subject_id, property, role, value_kind, value_text, value_entity, value_number, value_date,
                value_lo, value_hi, start_date, end_date, start_lo, start_hi, end_lo, end_hi, status, point_id,
-               contest_id, document_id, sources, rulings, note, side_text, side_entity, deleted, uid, wiki_id, created_rev,
+               contest_id, document_id, sources, rulings, note, side_text, side_entity, ${writeKind ? 'name_kind, ' : ''}deleted, uid, wiki_id, created_rev,
                updated_rev)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             VALUES (${writeKind ? '?, ' : ''}?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .run(...cols, uid ?? this.uid('f'), wikiId, rev, rev).lastInsertRowid,
       );
@@ -1108,6 +1118,7 @@ export class WikiStore {
     }
     const row = this.fact(rowId);
     const after = this.factState(row);
+    if (subject.type_key === 'event') this.scope?.add('events', after.subject);
     if (before) this.scope?.fact(row.uid, before, subject.type_key === 'image');
     this.scope?.fact(row.uid, after, subject.type_key === 'image');
     this.record(rev, 'fact', rowId, before, after, prev?.version ?? null, row.version);

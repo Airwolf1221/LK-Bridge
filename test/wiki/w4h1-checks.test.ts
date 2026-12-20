@@ -8,7 +8,12 @@ import { checkLifeSpans, checkProse } from '../../src/wiki/checks/live.js';
 import { normName } from '../../src/wiki/checks/names.js';
 import type { BlockContent, Inline } from '../../src/wiki/content.js';
 import { cleanTextDate } from '../../src/wiki/written-dates.js';
-import { runUpgrades, W4H_CHECKS_REASON, W4H_CHECKS_RECHECK } from '../../src/wiki/upgrades.js';
+import {
+  NAMING_CULTURE,
+  runUpgrades,
+  W4H_CHECKS_REASON,
+  W4H_CHECKS_RECHECK,
+} from '../../src/wiki/upgrades.js';
 import type { WikiService } from '../../src/wiki/service.js';
 import { importTypedWiki, WIKI } from './helpers.js';
 import { IMPORT } from './w5a-tools.js';
@@ -384,4 +389,43 @@ it('FB-080 checks a dated birth in a later life against that life and still catc
     check(r.$doc!, t('She was born '), m(r.$s!, name), t(' on Camue 1st, 4A 49.'));
   expect(born('Soraya bint al-Noor')).toEqual([]);
   expect(born('Takamori Ayame')).toHaveLength(1);
+});
+
+it('FB-096 seeds one naming culture per life without moving belonging and uses it for prose', () => {
+  const { w, r, check } = world();
+  const claim = (word: string) => check(r.$doc!, m(r.$o!, 'Okiku'), t(' was ' + word + '.'));
+  expect(claim('Fujimatsuan')).toHaveLength(1);
+  const report = runUpgrades(w, [NAMING_CULTURE])[0]!;
+  expect(report.counts).toMatchObject({ seeded: 1, revisions: [expect.any(String)] });
+  expect(runUpgrades(w, [NAMING_CULTURE])).toEqual([]);
+  for (const type of ['character', 'incarnation'])
+    expect(w.store.typeDef(w.wiki(WIKI).id, type)?.fields).toContainEqual(
+      expect.objectContaining({
+        key: 'naming_culture',
+        value: 'entity',
+        entityTypes: ['culture'],
+        level: 'incarnation',
+        single: true,
+      }),
+    );
+  expect(claim('Fujimatsuan')).toHaveLength(1);
+  const set = w.edit(WIKI, IMPORT, [
+    { op: 'create_entity', type: 'culture', name: 'Fujimatsuan', ref: '$c' },
+    { op: 'set_fact', subject: r.$o1, property: 'naming_culture', value: { entity: '$c' }, ref: '$n' },
+  ]);
+  expect(set.overlaps ?? []).toEqual([]);
+  expect(claim('Fujimatsuan')).toEqual([]);
+  expect(claim('Therian')).toContainEqual(expect.stringContaining('naming culture is Fujimatsuan'));
+  const second = w.edit(WIKI, { author: 'owner' }, [
+    { op: 'create_entity', type: 'culture', name: 'Menkheti', ref: '$c' },
+    { op: 'set_fact', subject: r.$o1, property: 'naming_culture', value: { entity: '$c' } },
+  ]);
+  expect(second.overlaps?.map((pair) => pair.property)).toEqual(['naming_culture']);
+  w.revert(WIKI, second.revision, { author: 'owner' });
+  w.revert(WIKI, set.revision, { author: 'owner' });
+  expect(claim('Fujimatsuan')).toHaveLength(1);
+  w.revert(WIKI, (report.counts.revisions as string[])[0]!, { author: 'owner' });
+  expect(w.store.typeDef(w.wiki(WIKI).id, 'character')?.fields.some((f) => f.key === 'naming_culture')).toBe(
+    false,
+  );
 });

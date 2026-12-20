@@ -14,6 +14,7 @@
  * - A new entity (type, name, the identity facts its type asks for, all optional), asked about close names first and
  *   never blocked; a new document on an entity (title and scope), opened straight in the editor.
  */
+import { NAME_KINDS, type NameKind } from '../../../src/wiki/name-kind';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ApiError } from '../api';
 import { useProjectApi } from '../project';
@@ -81,6 +82,7 @@ interface FactFormData {
   levels: Level[];
   field: FieldInfo;
   value: FormValue;
+  nameKind?: NameKind;
   role: string | null;
   start: FormDate | null;
   end: FormDate | null;
@@ -947,6 +949,7 @@ function FactFields({
   const [value, setValue] = useState<ValueState | null>(() =>
     field ? valueState(field, form?.value ?? null) : null,
   );
+  const [nameKind, setNameKind] = useState<string>(form?.nameKind ?? '');
   const [role, setRole] = useState<string>(form?.role ?? initial?.role ?? '');
   const [start, setStart] = useState<DateState>(() => precisionOf(form?.start ?? null));
   const [end, setEnd] = useState<DateState>(() => precisionOf(form?.end ?? null));
@@ -995,6 +998,7 @@ function FactFields({
       if (!force) c.version = form.version;
       if (level !== form.subject.uid) c.subject = level;
       if (!same(v, valueInput(valueState(field, form.value)))) c.value = v;
+      if (field.key === 'name' && nameKind !== (form.nameKind ?? '')) c.nameKind = nameKind || null;
       if ((role || null) !== form.role) c.role = role || null;
       if (!same(start.input, form.start?.input ?? null)) c.start = start.input;
       if (!same(end.input, form.end?.input ?? null)) c.end = end.input;
@@ -1012,6 +1016,7 @@ function FactFields({
       c.subject = level;
       c.property = field.key;
       c.value = v;
+      if (field.key === 'name' && nameKind) c.nameKind = nameKind;
       if (role) c.role = role;
       if (start.input) c.start = start.input;
       if (end.input) c.end = end.input;
@@ -1135,6 +1140,7 @@ function FactFields({
       {value.kind !== 'date' && <label>{field.label}</label>}
       <ValueField field={field} value={value} onChange={setValue} autoFocus />
 
+      {field.key === 'name' && <NameKindField value={nameKind} onChange={setNameKind} />}
       {(field.roles?.length || role) && (
         <>
           <label htmlFor="fact-role">Role</label>
@@ -1363,6 +1369,22 @@ function SourcesPicker({
 // ---------------------------------------------------------------------------------------------- names, links
 
 /** A new name from a date: the name in use ends there, and nothing earlier is rewritten. */
+function NameKindField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <label>
+      Name kind
+      <select value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">Unspecified</option>
+        {NAME_KINDS.map((k) => (
+          <option key={k} value={k}>
+            {k}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 export function RenameForm({
   entity,
   name,
@@ -1380,6 +1402,7 @@ export function RenameForm({
 }) {
   const api = useEditApi();
   const [next, setNext] = useState('');
+  const [nameKind, setNameKind] = useState('');
   const [from, setFrom] = useState<DateState>({
     precision: 'year',
     input: { kind: 'point', text: '' },
@@ -1397,6 +1420,7 @@ export function RenameForm({
         await api.post<Saved>('rename', {
           entity,
           name: next.trim(),
+          ...(nameKind ? { nameKind } : {}),
           ...(undated ? {} : { from: from.input }),
         }),
       );
@@ -1429,6 +1453,7 @@ export function RenameForm({
         autoFocus
         onChange={(e) => setNext(e.target.value)}
       />
+      {!undated && <NameKindField value={nameKind} onChange={setNameKind} />}
       {!undated && (
         <DateField id="rename-from" label="From" optional={false} value={from} onChange={setFrom} />
       )}

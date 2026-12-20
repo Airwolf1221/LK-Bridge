@@ -17,6 +17,7 @@
  *   timeline, the entity's Timeline tab (the drawn view, its list kept as the List view) and Chronology (the whole wiki,
  *   its list kept as the List view).
  */
+import { useLiveRead, includes } from './live';
 import {
   useCallback,
   useEffect,
@@ -36,6 +37,7 @@ import {
   said,
   useAddressLanes,
   useScale,
+  useTimeline,
   useSetAddress,
   type Built,
   type Cursor as CursorData,
@@ -59,16 +61,7 @@ import {
   type View,
 } from '../../../src/wiki/timescale';
 import { laneParam, timelineSearch, type LaneQuery, type LaneSpec } from '../../../src/wiki/timeline-lanes';
-import {
-  TYPE_NAMES,
-  Truth,
-  useGo,
-  useReadApi,
-  useReaderInfo,
-  useReaderParams,
-  useTabTitle,
-  WLink,
-} from './common';
+import { TYPE_NAMES, Truth, useGo, useReaderInfo, useReaderParams, useTabTitle, WLink } from './common';
 import { AddFact, EditableFact, EditContext, useEdit, type Saved } from './editable';
 import {
   AgeLines,
@@ -173,14 +166,25 @@ function Chart({
       : `timeline-view?${laneQ}${initial.current.from ? `&from=${encodeURIComponent(initial.current.from)}` : ''}${
           initial.current.to ? `&to=${encodeURIComponent(initial.current.to)}` : ''
         }&width=${width}`;
-  const r = useReadApi<ViewData>(
+  const r = useTimeline<ViewData>(
     apiPath && saved ? apiPath + '&saved=' + encodeURIComponent(saved) : apiPath,
+    lanes,
   );
   // What is drawn stays while the next window loads.
   const [data, setData] = useState<ViewData | null>(null);
   useEffect(() => {
     if (!r.data) return;
     setData(r.data);
+    // Keep the chosen mark's panel on the current version too.
+    setChosen((old) => {
+      if (!old) return null;
+      for (const lane of r.data!.lanes)
+        for (const row of lane.rows) {
+          const next = row.marks.find((m) => m.id === old.id);
+          if (next) return next;
+        }
+      return null;
+    });
     if (!viewRef.current) {
       const all = viewOf(scale, r.data.range.lo, r.data.range.hi, width);
       fetched.current = { u0: all.u0, u1: all.u1 };
@@ -582,14 +586,48 @@ function LaneView({
   onChange?: (l: LaneSpec | null) => void;
   removable: boolean;
 }) {
-  const X = placer(scale, v);
+  // A pan or wheel gesture changes only the horizontal projection. In
+  // dense lanes, reuse the drawn SVG while it covers the requested range.
+  // Recompute label collisions and pixel-sized glyphs once movement stops.
+  const [base, setBase] = useState(v);
+  const dense = useMemo(
+    () => lane.rows.reduce((n, row) => n + row.marks.length + (row.bins?.length ?? 0), 0) > 100,
+    [lane],
+  );
+  const span = v.u1 - v.u0;
+  const ratio = (base.u1 - base.u0) / span;
+  const offset = ((base.u0 - v.u0) * v.width) / span;
+  const covered =
+    (v.u0 >= base.u0 && v.u1 <= base.u1) ||
+    (lane.extent && scale.u(lane.extent.lo) >= base.u0 && scale.u(lane.extent.hi) <= base.u1);
+  const drawing =
+    dense &&
+    covered &&
+    base.width === v.width &&
+    ratio >= 0.8 &&
+    ratio <= 1.25 &&
+    Math.abs(offset) < v.width / 3
+      ? base
+      : v;
+  useEffect(() => {
+    if (!dense || base === v) return;
+    if (drawing === v) {
+      setBase(v);
+      return;
+    }
+    const timer = setTimeout(() => setBase(v), 140);
+    return () => clearTimeout(timer);
+  }, [dense, base, v, drawing]);
+  const actions = useRef({ onShow, onHide, onChoose, onZoomTo });
+  actions.current = { onShow, onHide, onChoose, onZoomTo };
+  const X = placer(scale, drawing);
   const height = Math.max(1, lane.rows.length) * ROW_H + 4;
   // The marks in view, each with its row and extent; drawn (and visited by the keyboard) in date order.
   const placed = useMemo(() => {
     const out: { m: Mark; row: number; x0: number; x1: number }[] = [];
     lane.rows.forEach((row, i) => {
       for (const m of row.marks) {
-        const e = extentOf(m, X, v.width);
+        const e = extentOf(m, X, drawing.width);
         if (e) out.push({ m, row: i, ...e });
       }
     });
@@ -609,7 +647,7 @@ function LaneView({
       ps.forEach((p, k) => {
         if (p.m.shape.kind === 'value') return;
         const text = textWidth(p.m.label);
-        const next = ps[k + 1]?.x0 ?? v.width;
+        const next = ps[k + 1]?.x0 ?? drawing.width;
         const inside = Math.max(p.x0, 0) + 4;
         const after = Math.max(p.x1, p.x0 + 6) + 4;
         if (p.x1 - p.x0 > text + 10 && inside >= freeFrom && inside + text <= Math.max(p.x1, 0)) {
@@ -628,7 +666,7 @@ function LaneView({
         a.row - b.row,
     );
     return { out, labels };
-  }, [lane, v, scale]);
+  }, [lane, drawing, scale]);
   // Only the horizontal positions change while panning and zooming.
   const bins = useMemo(() => {
     const all = lane.rows.flatMap((row, i) => (row.bins ?? []).map((b) => ({ b, row: i })));
@@ -640,6 +678,81 @@ function LaneView({
       return { b, h, y, words, title: <title>{words}</title> };
     });
   }, [lane]);
+  const marks = useMemo(
+    () => (
+      <>
+        {bins.map(({ b, h, y, words, title }, k) => {
+          const a = X(b.lo);
+          const z = Math.max(X(b.hi), a + 2);
+          if (z < 0 || a > drawing.width) return null;
+          return (
+            <rect
+              x={a}
+              y={y}
+              width={z - a}
+              height={h}
+              key={`bin${k}`}
+              className="tl-bin"
+              tabIndex={0}
+              role="button"
+              aria-label={`${words}. Zoom in to see them.`}
+              data-tl-mark=""
+              onClick={() => actions.current.onZoomTo(b.lo, b.hi)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  actions.current.onZoomTo(b.lo, b.hi);
+                }
+              }}
+            >
+              {title}
+            </rect>
+          );
+        })}
+        {placed.out.map(({ m, row, x0 }) => {
+          const y = row * ROW_H + MARK_TOP;
+          const lab = placed.labels.get(m.id);
+          const glyph = standingGlyph(m);
+          return (
+            <g
+              key={`${row}:${m.id}`}
+              className={standingClass(m)}
+              tabIndex={0}
+              role="button"
+              aria-label={markWords(m)}
+              data-tl-mark=""
+              data-testid="timeline-mark"
+              onMouseEnter={(e) => actions.current.onShow(m, e.currentTarget)}
+              onMouseLeave={() => actions.current.onHide()}
+              onFocus={(e) => actions.current.onShow(m, e.currentTarget)}
+              onBlur={() => actions.current.onHide()}
+              onClick={() => actions.current.onChoose(m)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  actions.current.onChoose(m);
+                }
+              }}
+            >
+              {drawMark(m, X, y, MARK_H, drawing.width)}
+              {glyph && (
+                <text className="tl-glyph" x={Math.max(2, x0) - 9} y={y + 11}>
+                  {glyph}
+                </text>
+              )}
+              {lab && (
+                <text className={lab.inside ? 'tl-label tl-label-in' : 'tl-label'} x={lab.x} y={y + 11}>
+                  {m.label}
+                </text>
+              )}
+            </g>
+          );
+        })}
+      </>
+    ),
+    [placed, bins, drawing, scale],
+  );
+  const currentX = placer(scale, v);
   const undated = lane.rows.filter((r) => r.undated.length > 0);
   return (
     <section className="tl-lane" aria-label={`Lane: ${lane.name}`} data-testid="timeline-lane">
@@ -649,114 +762,58 @@ function LaneView({
       ) : lane.rows.length === 0 ? (
         <p className="muted small-text">Nothing to draw in this lane.</p>
       ) : (
-        <svg
-          className="tl-plot"
-          width={v.width}
-          height={height}
+        <div
+          className="tl-layer-stack"
           role="group"
           aria-label={`${lane.name}: ${placed.out.length} marks in view`}
         >
-          {lane.bands.map((b, i) => {
-            const a = b.from ? X(b.from.lo) : -40;
-            const z = b.to ? X(b.to.hi) : v.width + 40;
-            return z > 0 && a < v.width ? (
-              <rect
-                key={b.uid}
-                className={`tl-life-band tl-life-band-${i % 2}`}
-                x={a}
-                y={0}
-                width={Math.max(0, z - a)}
-                height={height}
-              >
-                <title>{b.name}</title>
-              </rect>
-            ) : null;
-          })}
-          <AgeLines s={scale} v={v} height={height} />
-          {lane.rows.map((row, i) => (
-            <g key={row.id} className="tl-row">
-              <line
-                className="tl-row-line"
-                x1={0}
-                x2={v.width}
-                y1={i * ROW_H + ROW_H}
-                y2={i * ROW_H + ROW_H}
-              />
-              <text className="tl-row-label" x={4} y={i * ROW_H + 10}>
-                {row.label}
-                {row.bins ? ` · ${row.total.toLocaleString('en-GB')} in all, counted` : ''}
-              </text>
-            </g>
-          ))}
-          {cursor && <Cursor s={scale} v={v} cursor={cursor} top={0} height={height} />}
-          {bins.map(({ b, h, y, words, title }, k) => {
-            const a = X(b.lo);
-            const z = Math.max(X(b.hi), a + 2);
-            if (z < 0 || a > v.width) return null;
-            return (
-              <rect
-                x={a}
-                y={y}
-                width={z - a}
-                height={h}
-                key={`bin${k}`}
-                className="tl-bin"
-                tabIndex={0}
-                role="button"
-                aria-label={`${words}. Zoom in to see them.`}
-                data-tl-mark=""
-                onClick={() => onZoomTo(b.lo, b.hi)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onZoomTo(b.lo, b.hi);
-                  }
-                }}
-              >
-                {title}
-              </rect>
-            );
-          })}
-          {placed.out.map(({ m, row, x0 }) => {
-            const y = row * ROW_H + MARK_TOP;
-            const lab = placed.labels.get(m.id);
-            const glyph = standingGlyph(m);
-            return (
-              <g
-                key={`${row}:${m.id}`}
-                className={standingClass(m)}
-                tabIndex={0}
-                role="button"
-                aria-label={markWords(m)}
-                data-tl-mark=""
-                data-testid="timeline-mark"
-                onMouseEnter={(e) => onShow(m, e.currentTarget)}
-                onMouseLeave={onHide}
-                onFocus={(e) => onShow(m, e.currentTarget)}
-                onBlur={onHide}
-                onClick={() => onChoose(m)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onChoose(m);
-                  }
-                }}
-              >
-                {drawMark(m, X, y, MARK_H, v.width)}
-                {glyph && (
-                  <text className="tl-glyph" x={Math.max(2, x0) - 9} y={y + 11}>
-                    {glyph}
-                  </text>
-                )}
-                {lab && (
-                  <text className={lab.inside ? 'tl-label tl-label-in' : 'tl-label'} x={lab.x} y={y + 11}>
-                    {m.label}
-                  </text>
-                )}
+          <svg className="tl-plot" width={v.width} height={height}>
+            {lane.bands.map((b, i) => {
+              const a = b.from ? currentX(b.from.lo) : -40;
+              const z = b.to ? currentX(b.to.hi) : v.width + 40;
+              return z > 0 && a < v.width ? (
+                <rect
+                  key={b.uid}
+                  className={`tl-life-band tl-life-band-${i % 2}`}
+                  x={a}
+                  y={0}
+                  width={Math.max(0, z - a)}
+                  height={height}
+                >
+                  <title>{b.name}</title>
+                </rect>
+              ) : null;
+            })}
+            <AgeLines s={scale} v={v} height={height} />
+            {lane.rows.map((row, i) => (
+              <g key={row.id} className="tl-row">
+                <line
+                  className="tl-row-line"
+                  x1={0}
+                  x2={v.width}
+                  y1={i * ROW_H + ROW_H}
+                  y2={i * ROW_H + ROW_H}
+                />
+                <text className="tl-row-label" x={4} y={i * ROW_H + 10}>
+                  {row.label}
+                  {row.bins ? ` · ${row.total.toLocaleString('en-GB')} in all, counted` : ''}
+                </text>
               </g>
-            );
-          })}
-        </svg>
+            ))}
+            {cursor && <Cursor s={scale} v={v} cursor={cursor} top={0} height={height} />}
+            {!dense && marks}
+          </svg>
+          {dense && (
+            <div
+              className="tl-mark-layer"
+              style={{ transform: drawing === v ? undefined : `translateX(${offset}px) scaleX(${ratio})` }}
+            >
+              <svg className="tl-plot" width={v.width} height={height}>
+                {marks}
+              </svg>
+            </div>
+          )}
+        </div>
       )}
       {(lane.more || lane.goneMembers) && (
         <p className="muted small-text">
@@ -983,7 +1040,7 @@ export function ChronologyTimeline() {
 /** `/w/timelines`: the saved timelines, and a new one. */
 export function TimelinesPage() {
   useTabTitle('Timelines');
-  const r = useReadApi<{ timelines: TimelineSummary[] }>('timelines');
+  const r = useLiveRead<{ timelines: TimelineSummary[] }>('timelines', (s) => !!s.timelines);
   const writable = useReaderInfo()?.writable === true;
   if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
@@ -1031,8 +1088,9 @@ function AddLane({ onAdd }: { onAdd: (l: LaneSpec) => void }) {
   const [type, setType] = useState('');
   const [text, setText] = useState('');
   const [participant, setParticipant] = useState('');
-  const cols = useReadApi<{ collections: { uid: string; title: string }[] }>(
+  const cols = useLiveRead<{ collections: { uid: string; title: string }[] }>(
     kind === 'collection' ? 'collections' : null,
+    (s) => !!s.collections,
   );
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -1317,7 +1375,11 @@ interface SavedData extends TimelineSummary {
 
 /** `/w/timelines/<slug>`: one saved timeline; the owner saves changes to its lanes and range, renames it, deletes it. */
 export function SavedTimelinePage({ slug }: { slug: string }) {
-  const r = useReadApi<SavedData>(`saved-timeline?ref=${encodeURIComponent(slug)}&view=0`);
+  const r = useLiveRead<SavedData>(
+    `saved-timeline?ref=${encodeURIComponent(slug)}&view=0`,
+    (s, d) => (d ? includes(s.timelines, d.uid) : !!s.timelines),
+    () => !!document.querySelector('[data-timeline-draft=true]'),
+  );
   useTabTitle(r.data ? r.data.title : undefined);
   if (r.error)
     return r.error.code === 'NOT_FOUND' ? (
@@ -1377,7 +1439,7 @@ function Saved({ t, reload }: { t: SavedData; reload: () => void }) {
     }
   };
   return (
-    <article>
+    <article data-timeline-draft={editing || busy || changedLanes || changedRange}>
       <p className="small-text">
         <WLink href="/w/timelines">← Timelines</WLink>
       </p>
@@ -1483,9 +1545,9 @@ function AddToTimelinePanel({
   name: string;
   onClose: () => void;
 }) {
-  const r = useReadApi<{
+  const r = useLiveRead<{
     timelines: { uid: string; title: string; lanes: number; has: boolean; href: string }[];
-  }>(`timelines-of?entity=${encodeURIComponent(entity)}`);
+  }>(`timelines-of?entity=${encodeURIComponent(entity)}`, (s) => !!s.timelines);
   const api = useTimelineApi();
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);

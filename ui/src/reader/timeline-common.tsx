@@ -4,6 +4,8 @@
  * from timeline.tsx unchanged, so neither view imports the other.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { entityChanged, includes, useLiveRead } from './live';
+import type { WikiScope } from '../../../src/wiki/scope-types';
 import { useReadApi, useReaderInfo } from './common';
 import { useRoute, BASE } from '../router';
 import { WikiCalendar } from '../../../src/wiki/dates';
@@ -40,6 +42,7 @@ export interface Row {
 
 export interface Lane {
   param: string;
+  dynamic?: true;
   spec: LaneSpec;
   kind: LaneSpec['kind'];
   name: string;
@@ -70,6 +73,50 @@ export interface ViewData {
   lanes: Lane[];
   range: { lo: number; hi: number };
   cursor: Cursor | null;
+}
+
+// A lane can gain a mark that wasn't in the last answer. The writer names
+// both ends of participation and fact links, as well as the event itself.
+export function timelineMatch(lanes: readonly LaneSpec[], data: ViewData | undefined) {
+  const ids = new Set<string>();
+  const facts = new Set<string>();
+  for (const lane of lanes) if (lane.kind === 'entity') ids.add(lane.entity);
+  for (const lane of data?.lanes ?? []) {
+    if (lane.uid) ids.add(lane.uid);
+    for (const band of lane.bands) ids.add(band.uid);
+    for (const row of lane.rows) {
+      if (row.member) ids.add(row.member.uid);
+      for (const m of [...row.marks, ...row.undated]) {
+        if (m.entity) ids.add(m.entity);
+        if (m.fact) facts.add(m.fact);
+      }
+    }
+  }
+  return (s: WikiScope) =>
+    includes(s.types, 'event') ||
+    (!!(s.pages || s.types) && !!data?.lanes.some((l) => l.dynamic)) ||
+    !!data?.lanes.some((l) => l.type && includes(s.types, l.type)) ||
+    entityChanged(ids, s) ||
+    s.facts === 'many' ||
+    !!s.facts?.some(([, id]) => facts.has(id)) ||
+    lanes.some((l) =>
+      l.kind === 'all'
+        ? !!s.events
+        : l.kind === 'query'
+          ? !!(s.pages || s.types)
+          : l.kind === 'collection' && includes(s.collections, l.collection),
+    );
+}
+
+export function useTimeline<T extends ViewData>(path: string | null, lanes: readonly LaneSpec[]) {
+  const match = useRef<(s: WikiScope) => boolean>(() => false);
+  const r = useLiveRead<T>(
+    path,
+    (s) => match.current(s),
+    () => !!document.querySelector('.tl-list-wrap .fact-editor, .tl .fact-editor'),
+  );
+  match.current = useMemo(() => timelineMatch(lanes, r.data), [path, r.data]);
+  return r;
 }
 
 export interface ScaleData {
@@ -212,7 +259,21 @@ const valueText = (v: FactViewData['value']): string =>
 export function MarkPanel({ mark, onClose }: { mark: Mark; onClose: () => void }) {
   const ref =
     mark.kind === 'event' ? (mark.entity ?? null) : mark.kind === 'fact' ? (mark.fact ?? null) : null;
-  const r = useReadApi<PanelData>(ref ? `timeline-mark?ref=${encodeURIComponent(ref)}` : null);
+  const r = useLiveRead<PanelData>(
+    ref ? `timeline-mark?ref=${encodeURIComponent(ref)}` : null,
+    (s, d) => {
+      const ids = new Set(ref ? [ref] : []);
+      if (d?.kind === 'event') for (const side of d.sides) for (const p of side.participants) ids.add(p.uid);
+      if (d?.kind === 'fact') ids.add(d.subject.uid);
+      return (
+        entityChanged(ids, s) ||
+        s.facts === 'many' ||
+        !!s.facts?.some(([, id]) => id === ref) ||
+        !!d?.told.some((t) => includes(s.documents, t.document) || includes(s.tabs, t.document))
+      );
+    },
+    () => !!document.querySelector('.tl-panel .fact-editor'),
+  );
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
   return (

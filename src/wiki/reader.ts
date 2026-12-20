@@ -12,6 +12,7 @@
  * - The generated tabs (`relationshipsTab`, `timelineTab`, `questionsTab`, `mentionsTab`), `search`, `browse`,
  *   `geography`.
  */
+import type { NameKind } from './name-kind.js';
 import { OPEN_QUESTION } from './question-state.js';
 import { eventSequence } from './sequence.js';
 import { pronounForms, type PronounForms } from './pronouns.js';
@@ -206,7 +207,8 @@ export const ROUTING_LABEL = 'LegendKeeper index';
 /** Field labels the reader uses where the type's own label is less clear. */
 export const LABELS: Record<string, string> = {
   species: 'Race',
-  culture: 'Naming culture',
+  culture: 'Cultural belonging',
+  naming_culture: 'Naming culture',
   life_state: 'Life state',
   living: 'Living',
   surname: 'Surname',
@@ -221,6 +223,7 @@ export const IDENTITY = [
   'surname',
   'species',
   'culture',
+  'naming_culture',
   'life_state',
   'living',
   'fate',
@@ -328,6 +331,7 @@ export interface EntityPage {
     truth: string;
     reason?: string;
     mismatch?: string;
+    nameKind?: NameKind;
     /** W4d.3 (ADR 0130): a name given later, shown as “later known as”. */
     retrospective?: true;
   }[];
@@ -729,7 +733,7 @@ export function generatedTabs(
     ...ids,
   );
   const questions =
-    any(`SELECT 1 FROM points WHERE entity_id IN (${m}) AND state <> 'withdrawn'`, ...ids) ||
+    any(`SELECT 1 FROM points WHERE entity_id IN (${m})`, ...ids) ||
     any(
       `SELECT 1 FROM questions q
         WHERE q.wiki_id = ? AND ${OPEN_QUESTION} AND (
@@ -1177,7 +1181,10 @@ export function questionsTab(svc: WikiService, slug: string, ref: string) {
   const { uid } = resolve(svc, slug, ref);
   const ids = selfAndLives(svc, svc.store.entity(uid).id);
   const m = ids.map(() => '?').join(', ');
-  const points = svc.points(slug, { entities: ids.map((id) => svc.store.uidOf('entity', id)) }).points;
+  const points = svc.points(slug, {
+    state: 'all',
+    entities: ids.map((id) => svc.store.uidOf('entity', id)),
+  }).points;
   const rows = svc.db
     .prepare<
       (number | string)[],
@@ -1411,6 +1418,31 @@ export function search(
 }
 
 // ------------------------------------------------------------------------------------------------ browse
+
+// The current page of results can change order or stop matching while
+// someone is reading it. Return only labels for the ids they still see.
+export function resultLabels(svc: WikiService, slug: string, ids: string[]) {
+  if (ids.length > 150 || ids.some((id) => !/^e_[a-z0-9]{16}$/.test(id)))
+    throw new WikiError('INVALID', 'Name up to 150 entities.');
+  const rows = svc.db
+    .prepare(
+      `SELECT id,uid,slug,display_name FROM entities
+    WHERE wiki_id=? AND deleted=0 AND uid IN (SELECT value FROM json_each(?))`,
+    )
+    .all(svc.wiki(slug).id, JSON.stringify(ids)) as {
+    id: number;
+    uid: string;
+    slug: string;
+    display_name: string;
+  }[];
+  const descriptions = svc.shortDescriptions(rows.map((r) => r.id));
+  return rows.map((r) => ({
+    uid: r.uid,
+    href: readerHref(r.slug),
+    name: r.display_name,
+    description: descriptions.get(r.id) ?? null,
+  }));
+}
 
 export interface BrowseFilter {
   readonly type?: string;

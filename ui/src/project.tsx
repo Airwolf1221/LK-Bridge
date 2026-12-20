@@ -135,9 +135,9 @@ export function useProject(): ProjectApi {
 }
 
 /** `useApi` for a project-scoped route: the path carries the selected project, and nothing loads before it is known. */
-export function useScopedApi<T>(path: string | null, project?: string | null): Resource<T> {
+export function useScopedApi<T>(path: string | null, project?: string | null, reconnect = true): Resource<T> {
   const { ready, withProject } = useProject();
-  return useApi<T>(path === null || !ready ? null : withProject(path, project));
+  return useApi<T>(path === null || !ready ? null : withProject(path, project), reconnect);
 }
 
 /** The admin API with every request in the selected project (`project=` added to each path). */

@@ -1,4 +1,6 @@
 export type Kind =
+  | 'events'
+  | 'reviews'
   | 'entities'
   | 'pages'
   | 'names'
@@ -17,6 +19,7 @@ export type Kind =
   | 'questions'
   | 'feedback'
   | 'batches'
+  | 'progress'
   | 'mentions'
   | 'restored'
   | 'renamed'

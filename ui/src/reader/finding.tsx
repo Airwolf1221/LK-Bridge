@@ -3,7 +3,10 @@
  * exact names first), browse by type with filters on identity facts and "hide stubs", the geography tree from
  * `contained_in` facts, the wiki-level documents and the generated chronology, in pages.
  */
-import { lazy, Suspense, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useState, useRef, useEffect, type FormEvent } from 'react';
+import { useLiveRead, useLiveView, includes } from './live';
+import { api } from '../api';
+import { useProject } from '../project';
 import { Badge, Empty, ErrorNote, Loading } from '../components';
 import { useRoute } from '../router';
 import { SaveAsCollection } from './collections';
@@ -40,6 +43,7 @@ interface SearchData {
   }[];
   facts: {
     fact: string;
+    entity: string;
     entityName: string;
     href: string;
     property: string;
@@ -70,6 +74,96 @@ function Snippet({ text }: { text: string }) {
   );
 }
 
+interface Label {
+  uid: string;
+  name: string;
+  href: string;
+  description: string | null;
+}
+
+/** Leave order, membership and the pointer alone. Even a renamed item
+ * that moved off this page still gets its current label by permanent id. */
+function useResultLabels(key: string, ids: string[], reload: () => void) {
+  const { withProject } = useProject();
+  const [changed, setChanged] = useState(false);
+  const [labels, setLabels] = useState(new Map<string, Label>());
+  const pending = useRef(new Set<string>());
+  const request = useRef<AbortController | null>(null);
+  const clear = () => {
+    request.current?.abort();
+    request.current = null;
+    pending.current.clear();
+    setChanged(false);
+    setLabels(new Map());
+  };
+  useEffect(() => {
+    clear();
+    return () => request.current?.abort();
+  }, [key]);
+  useLiveView(
+    'results:' + key,
+    {
+      match: (s) => {
+        for (const id of ids)
+          if (includes(s.names, id) || includes(s.renamed, id) || includes(s.descriptions, id))
+            pending.current.add(id);
+        return !!(
+          pending.current.size ||
+          s.entities ||
+          s.types ||
+          s.facts ||
+          s.documents ||
+          s.features ||
+          s.gone
+        );
+      },
+      blocked: () => !!request.current,
+      refresh: (c) => {
+        setChanged(true);
+        const dirty = c?.scope ? [...pending.current] : [...new Set(ids)];
+        pending.current.clear();
+        if (!dirty.length) return;
+        const controller = new AbortController();
+        request.current = controller;
+        void api
+          .get<Label[]>(withProject('/wiki/read/result-labels?ids=' + dirty.join(',')), {
+            own: true,
+            signal: controller.signal,
+          })
+          .then(
+            (rows) => {
+              if (!controller.signal.aborted)
+                setLabels((old) => {
+                  const next = new Map(old);
+                  for (const row of rows) next.set(row.uid, row);
+                  return next;
+                });
+            },
+            () => {
+              /* The explicit refresh remains available. */
+            },
+          )
+          .finally(() => {
+            if (request.current === controller) request.current = null;
+          });
+      },
+    },
+    !!key,
+  );
+  const chip = changed && (
+    <button
+      className="small live-results"
+      onClick={() => {
+        clear();
+        reload();
+      }}
+    >
+      Results changed · refresh
+    </button>
+  );
+  return { labels, chip };
+}
+
 export function SearchView() {
   useTabTitle('Search');
   const { query } = useRoute();
@@ -78,11 +172,28 @@ export function SearchView() {
   const go = useGo();
   const r = useReadApi<SearchData>(
     q ? `search?q=${encodeURIComponent(q)}${type ? `&type=${encodeURIComponent(type)}` : ''}` : null,
+    {},
+    false,
   );
-  const types = useReadApi<{ types: TypeCount[] }>('browse?limit=1');
+  const types = useLiveRead<{ types: TypeCount[] }>('browse?limit=1', (s) => !!s.types);
+  const { labels, chip } = useResultLabels(
+    q ? query.toString() : '',
+    r.data
+      ? [
+          ...r.data.names.map((n) => n.uid),
+          ...r.data.passages.flatMap((p) => (p.entity ? [p.entity] : [])),
+          ...r.data.facts.map((f) => f.entity).filter(Boolean),
+        ]
+      : [],
+    () => {
+      r.reload();
+      types.reload();
+    },
+  );
   const writable = useReaderInfo()?.writable === true;
   return (
     <article>
+      {chip}
       <h1>Search{q ? `: “${q}”` : ''}</h1>
       <form
         className="filter-row"
@@ -140,23 +251,25 @@ export function SearchView() {
               </>
             ) : (
               <ul className="plain-list">
-                {r.data.names.map((n) => (
-                  <li key={n.uid}>
-                    <WLink href={n.href}>{n.name}</WLink> <Badge>{n.type}</Badge>
-                    {n.formerly && <span className="muted small-text"> · formerly “{n.matched}”</span>}
-                    {n.retrospective && (
-                      <span className="muted small-text">
-                        {' '}
-                        · later known as “{n.matched}”{n.since ? `, in use from ${n.since}` : ''}
-                      </span>
-                    )}
-                    {(n.how === 'alias' || n.alsoKnownAs) && (
-                      <span className="muted small-text"> · also known as “{n.matched}”</span>
-                    )}
-                    {n.stub && <span className="muted small-text"> · stub</span>}
-                    {n.description && <DescriptionLine text={n.description} />}
-                  </li>
-                ))}
+                {r.data.names
+                  .map((n) => ({ ...n, ...labels.get(n.uid) }))
+                  .map((n) => (
+                    <li className="entity-entry" key={n.uid}>
+                      <WLink href={n.href}>{n.name}</WLink> <Badge>{n.type}</Badge>
+                      {n.formerly && <span className="muted small-text"> · formerly “{n.matched}”</span>}
+                      {n.retrospective && (
+                        <span className="muted small-text">
+                          {' '}
+                          · later known as “{n.matched}”{n.since ? `, in use from ${n.since}` : ''}
+                        </span>
+                      )}
+                      {(n.how === 'alias' || n.alsoKnownAs) && (
+                        <span className="muted small-text"> · also known as “{n.matched}”</span>
+                      )}
+                      {n.stub && <span className="muted small-text"> · stub</span>}
+                      {n.description && <DescriptionLine text={n.description} />}
+                    </li>
+                  ))}
               </ul>
             )}
           </section>
@@ -170,7 +283,8 @@ export function SearchView() {
                   <li key={p.block} className="card-lite">
                     <p className="small-text">
                       <WLink href={p.href}>
-                        {p.entityName ?? 'Wiki document'} · {p.documentName}
+                        {labels.get(p.entity ?? '')?.name ?? p.entityName ?? 'Wiki document'} ·{' '}
+                        {p.documentName}
                       </WLink>
                     </p>
                     <p className="passage">
@@ -187,7 +301,9 @@ export function SearchView() {
               <ul className="plain-list">
                 {r.data.facts.map((f) => (
                   <li key={f.fact}>
-                    <WLink href={f.href}>{f.entityName}</WLink>{' '}
+                    <WLink href={labels.get(f.entity)?.href ?? f.href}>
+                      {labels.get(f.entity)?.name ?? f.entityName}
+                    </WLink>{' '}
                     <span className="muted small-text">{f.property.replace(/_/g, ' ')}:</span> {f.value}
                     {f.status && <span className="truth"> {f.status}</span>}
                   </li>
@@ -235,7 +351,12 @@ export function BrowseView() {
   >;
   const params = new URLSearchParams(Object.entries(f).filter(([, v]) => v !== ''));
   params.set('limit', '100');
-  const r = useReadApi<BrowseData>(`browse?${params.toString()}`);
+  const r = useReadApi<BrowseData>(`browse?${params.toString()}`, {}, false);
+  const { labels, chip } = useResultLabels(
+    params.toString(),
+    r.data?.entities.map((e) => e.uid) ?? [],
+    r.reload,
+  );
   const set = (k: (typeof FILTERS)[number], v: string) => {
     // Any change starts at the first page, except a change of page itself: reset first, then apply.
     const next: Record<string, string> = { ...f, offset: '', [k]: v };
@@ -263,6 +384,7 @@ export function BrowseView() {
     );
   return (
     <article>
+      {chip}
       <h1>Browse{f.type ? `: ${d.types.find((t) => t.type === f.type)?.label ?? f.type}` : ''}</h1>
       <nav className="type-list" aria-label="Types">
         {d.types.map((t) => (
@@ -279,7 +401,7 @@ export function BrowseView() {
       </nav>
       <div className="filter-row">
         {facet('species', 'Race')}
-        {facet('culture', 'Naming culture')}
+        {facet('culture', 'Cultural belonging')}
         {facet('lifeState', 'Life state')}
         {d.facets.memberOf.length > 0 && (
           <label>
@@ -339,14 +461,16 @@ export function BrowseView() {
         <Empty>Nothing matches.</Empty>
       ) : (
         <ul className="browse-list" data-testid="browse-list">
-          {d.entities.map((e) => (
-            <li key={e.uid}>
-              <WLink href={e.href}>{e.name}</WLink>
-              {!f.type && <span className="muted small-text"> · {e.type}</span>}
-              {e.stub && <span className="muted small-text"> · stub</span>}
-              {e.description && <DescriptionLine text={e.description} />}
-            </li>
-          ))}
+          {d.entities
+            .map((e) => ({ ...e, ...labels.get(e.uid) }))
+            .map((e) => (
+              <li className="entity-entry" key={e.uid}>
+                <WLink href={e.href}>{e.name}</WLink>
+                {!f.type && <span className="muted small-text"> · {e.type}</span>}
+                {e.stub && <span className="muted small-text"> · stub</span>}
+                {e.description && <DescriptionLine text={e.description} />}
+              </li>
+            ))}
         </ul>
       )}
       <Pager total={d.total} offset={offset} limit={100} onPage={(o) => set('offset', o ? String(o) : '')} />
@@ -450,7 +574,7 @@ const KIND_NAMES: Record<string, string> = {
 
 export function DocumentsView() {
   useTabTitle('Documents');
-  const r = useReadApi<{
+  const r = useLiveRead<{
     documents: { uid: string; name: string; kind: string; folder: string }[];
     stories?: {
       uid: string;
@@ -460,7 +584,7 @@ export function DocumentsView() {
       chapters: number;
       plans: number;
     }[];
-  }>('documents');
+  }>('documents', (s) => !!s.wikiDocuments && !!s.tabs);
   if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   const kinds = [...new Set(r.data.documents.map((d) => d.kind))];

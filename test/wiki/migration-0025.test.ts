@@ -27,7 +27,9 @@ it('keeps an imported wiki as it was, adds the timelines’ tables, and draws an
   const kept = Object.fromEntries(
     ['entities', 'facts', 'blocks', 'documents', 'revisions'].map((t) => [t, snapshot(t)]),
   );
-  expect((kept.facts as unknown[]).length).toBeGreaterThan(0);
+  expect(kept.facts!.length).toBeGreaterThan(0);
+  // 0038 leaves all imported names unclassified.
+  for (const row of kept.facts!) Object.assign(row as Record<string, unknown>, { name_kind: null });
 
   runMigrations(db, wikiMigrationsDir());
 

@@ -1489,6 +1489,89 @@ export const NAME_PARTS: Upgrade = {
     return { raised, revisions };
   },
 };
+export const RECHECK_NAME_PARTS: Upgrade = {
+  name: 'r32-recheck-name-parts',
+  words: 'rechecked open name findings and closed stale ones',
+  run(svc) {
+    let checked = 0,
+      closed = 0;
+    const revisions: string[] = [];
+    const open = svc.db.prepare<[number], { id: number; key: string }>(
+      "SELECT id,key FROM findings WHERE wiki_id=? AND kind='name' AND state='open' ORDER BY id",
+    );
+    for (const w of svc.db.prepare<[], { id: number }>('SELECT id FROM wikis ORDER BY id').all()) {
+      const rows = open.all(w.id);
+      if (!rows.length) continue;
+      checked += rows.length;
+      const current = new Set(checkNameParts(svc.store, w.id)?.found.map((f) => f.key));
+      const staleNames = rows.filter((f) => !current.has(f.key)).map((f) => f.id);
+      if (!staleNames.length) continue;
+      revisions.push(
+        svc.revisions.repair(
+          w.id,
+          this.name,
+          `Rechecked ${rows.length} open name findings and closed ${staleNames.length} that no longer apply (FB-097).`,
+          { staleNames },
+        ),
+      );
+      closed += staleNames.length;
+    }
+    return { checked, closed, revisions };
+  },
+};
+
+export const NAMING_CULTURE: Upgrade = {
+  name: 'r32-naming-culture',
+  words: 'seeded the naming culture field on character lives',
+  run(svc) {
+    let had = 0,
+      skipped = 0;
+    const revisions: string[] = [];
+    for (const w of svc.db
+      .prepare<[], { id: number; slug: string }>('SELECT id,slug FROM wikis ORDER BY id')
+      .all()) {
+      const def = svc.store.typeDef(w.id, 'character');
+      if (!def?.incarnations || !svc.store.typeDef(w.id, 'incarnation')) {
+        skipped++;
+        continue;
+      }
+      if (def.fields.some((f) => f.key === 'naming_culture')) {
+        had++;
+        continue;
+      }
+      const types =
+        def.fields.find((f) => f.key === 'culture')?.entityTypes ??
+        (svc.store.typeDef(w.id, 'culture') ? ['culture'] : undefined);
+      const r = svc.edit(
+        w.slug,
+        {
+          author: 'bridge (' + this.name + ')',
+          summary:
+            'Added naming culture to character lives (FB-096). Existing cultural belonging is unchanged.',
+        },
+        [
+          {
+            op: 'add_field',
+            type: 'character',
+            field: {
+              key: 'naming_culture',
+              label: 'Naming culture',
+              level: 'life',
+              value: 'entity',
+              ...(types ? { types } : {}),
+              single: true,
+              about:
+                'The culture whose naming customs this life follows. Record belonging separately in culture.',
+            },
+          },
+        ],
+      );
+      revisions.push(r.revision);
+    }
+    return { seeded: revisions.length, had, skipped, revisions };
+  },
+};
+
 export const UPGRADES: Upgrade[] = [
   SPANS_FROM_TIMELINE_RANGES,
   CONTESTS_RECALCULATED,
@@ -1529,6 +1612,8 @@ export const UPGRADES: Upgrade[] = [
   EVENT_DATES,
   PAGE_TITLES,
   NAME_PARTS,
+  RECHECK_NAME_PARTS,
+  NAMING_CULTURE,
 ];
 
 /** Runs each upgrade the file has not had yet, in order, each in its own transaction; returns those run now. */

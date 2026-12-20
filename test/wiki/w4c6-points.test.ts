@@ -57,7 +57,7 @@ const point = (uid: string) => svc.store.point(uid);
 const itemsOf = (uid: string) => svc.points(W).points.find((p) => p.point === uid)!.items;
 
 describe('points, in revisions', () => {
-  it('records, rewords, narrows and settles a point; each revision reverts', () => {
+  it('records, rewords, narrows and settles a point; each revision reverts', async () => {
     const m = svc.entity(W, 'Mehrana al-Khalid');
     const [f1, f2] = svc.db
       .prepare<[number, number], { uid: string }>(
@@ -81,6 +81,10 @@ describe('points, in revisions', () => {
     const narrow = svc.edit(W, owner, [{ op: 'narrow_point', point: u, items: [f2] }]);
     expect(point(u).text).toBe('Where and by whom she was schooled.');
     expect(itemsOf(u)).toEqual([f2]);
+    expect(svc.points(W).points.find((p) => p.point === u)).toMatchObject({
+      recordedIn: rec.revision,
+      narrowedIn: narrow.revision,
+    });
     svc.revert(W, narrow.revision, owner);
     expect(itemsOf(u)).toEqual([f1]);
     svc.revert(W, reword.revision, owner);
@@ -91,8 +95,29 @@ describe('points, in revisions', () => {
     ]);
     expect(point(u)).toMatchObject({ state: 'settled', settlement: 'At the court school of Ashar.' });
     expect(svc.points(W).points.find((p) => p.point === u)).toMatchObject({ settledIn: settle.revision });
-    // Only an open point is changed.
-    expect(() => svc.edit(W, owner, [{ op: 'edit_point', point: u, text: 'Again.' }])).toThrow(
+    const correction = svc.edit(W, owner, [
+      { op: 'edit_point', point: u, text: 'Where she studied Draconic.' },
+    ]);
+    expect(svc.points(W).points.find((p) => p.point === u)).toMatchObject({
+      text: 'Where she studied Draconic.',
+      state: 'settled',
+      recordedIn: rec.revision,
+      settledIn: settle.revision,
+    });
+    expect(point(u).narrowed_rev).toBeNull();
+    const history = { point: u, recordedIn: rec.revision, settledIn: settle.revision, state: 'settled' };
+    expect(questionsTab(svc, W, m.uid).points).toContainEqual(expect.objectContaining(history));
+    expect((await call('wiki_entity', { entity: m.uid })).body.unresolvedPoints).toContainEqual(
+      expect.objectContaining(history),
+    );
+    expect(svc.pointEdits(svc.revisionOf(W, correction.revision).id).join(' ')).toContain('Draconic');
+    svc.revert(W, correction.revision, owner);
+    expect(point(u)).toMatchObject({
+      text: 'Where she was schooled.',
+      state: 'settled',
+      settlement: 'At the court school of Ashar.',
+    });
+    expect(() => svc.edit(W, owner, [{ op: 'narrow_point', point: u, items: [f1] }])).toThrow(
       /already settled/,
     );
     svc.revert(W, settle.revision, owner);
@@ -101,6 +126,17 @@ describe('points, in revisions', () => {
     // Reverting the revision that recorded it withdraws it; reverting that revert records it again.
     const undo = svc.revert(W, rec.revision, owner).revision;
     expect(point(u).state).toBe('withdrawn');
+    expect(svc.points(W, { state: 'all' }).points.find((p) => p.point === u)).toMatchObject({
+      recordedIn: rec.revision,
+      withdrawnIn: undo,
+    });
+    expect(questionsTab(svc, W, m.uid).points).toContainEqual(
+      expect.objectContaining({ point: u, withdrawnIn: undo }),
+    );
+    expect((await call('wiki_entity', { entity: m.uid })).body.unresolvedPoints).toContainEqual(
+      expect.objectContaining({ point: u, withdrawnIn: undo }),
+    );
+    expect(() => svc.edit(W, owner, [{ op: 'edit_point', point: u, text: 'Again.' }])).toThrow(/withdrawn/);
     expect(svc.points(W).points.map((p) => p.point)).not.toContain(u);
     svc.revert(W, undo, owner);
     expect(point(u).state).toBe('open');

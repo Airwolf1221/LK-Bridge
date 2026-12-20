@@ -28,6 +28,7 @@ import { WikiError } from '../../wiki/store.js';
 import {
   markAllReviewed,
   markReviewed,
+  unreviewedCount,
   reviewDetail,
   reviewList,
   revertPreview,
@@ -297,8 +298,10 @@ export const registerWikiReview: Register = (api, ctx) => {
       entity?: string;
       offset?: string;
       limit?: string;
+      countOnly?: string;
     };
     const t = reviewTarget(q);
+    if (q.countOnly === '1') return { counts: { unreviewed: unreviewedCount(t.svc, t.svc.wiki(t.slug).id) } };
     const f = filterOf(q);
     try {
       const list = reviewList(t.svc, t.slug, f, {

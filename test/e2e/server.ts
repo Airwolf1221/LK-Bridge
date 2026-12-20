@@ -31,7 +31,7 @@ import { makeTimeline } from '../../src/wiki/timelines.js';
 import { seedReviewed, withCategories } from '../wiki/r1-timeline-world.js';
 import { EVENT_CATEGORIES, runUpgrades } from '../../src/wiki/upgrades.js';
 import { addE2eMap } from '../wiki/maps/e2e-map.js';
-import { reviewSeededChecklists } from '../wiki/helpers.js';
+import { reviewNamingCulture, reviewSeededChecklists } from '../wiki/helpers.js';
 import { randomBytes } from 'node:crypto';
 import { MockLk } from '../contract/mock-lk.js';
 import { LkModel } from '../jobs/lk-model.js';
@@ -141,6 +141,7 @@ const live = WikiService.open(wikiPaths.live, { bridgeDbPath: join(dir, 'bridge.
 runtime.wiki.attach(live);
 // E1 (ADR 0146): the first start's seeded checklists wait on Review for the owner; these tests begin with nothing there.
 reviewSeededChecklists(live);
+reviewNamingCulture(live);
 // A profile for the token the dashboard test makes (W7a.5: the proposer that once made it went with the job engine).
 if (!runtime.policy.store.getProfileByLabel('Scribe'))
   runtime.policy.commands.createProfile('owner', { label: 'Scribe', kind: 'claude', scope: 'propose' });
@@ -185,6 +186,29 @@ createServer((req, res) => {
             });
         }
         w.edit('test', { author: 'importer' }, ops);
+      }
+      res.end('{}');
+    } else if (url.pathname === '/wiki-live-event' || url.pathname === '/wiki-live-many') {
+      const w = runtime.wiki?.wiki();
+      if (!w) throw new Error('no wiki');
+      const many = url.pathname.endsWith('many');
+      const date = textDate(w.calendar('test'), '5A 400');
+      if ('why' in date) throw new Error(date.why);
+      for (let batch = 0; batch < (many ? 11 : 1); batch++) {
+        const ops: unknown[] = [];
+        for (let i = 0; i < (many ? 100 : 1); i++) {
+          const ref = '$event' + i;
+          const name = many ? 'The voyage of ship ' + (batch * 100 + i) : 'The arrival of the ice fleet';
+          ops.push(
+            { op: 'create_entity', type: 'event', name, ref, distinct: true },
+            { op: 'set_fact', subject: ref, property: 'date', value: { date: date.date } },
+          );
+        }
+        w.edit(
+          'test',
+          { author: many ? 'importer' : 'mcp:Claude desktop/writer', summary: 'Record the ice fleet' },
+          ops,
+        );
       }
       res.end('{}');
     } else if (url.pathname === '/wiki-agent-edit') {

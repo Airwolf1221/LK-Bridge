@@ -51,7 +51,11 @@ it('adds collections to an imported wiki, carrying every record forward', () => 
     expect.stringMatching(/^0035/),
     expect.stringMatching(/^0036/),
     expect.stringMatching(/^0037/),
+    expect.stringMatching(/^0038/),
   ]);
+  // 0038 adds two nullable columns. No old name is classified and these points were never narrowed.
+  for (const row of was.facts!) Object.assign(row as Record<string, unknown>, { name_kind: null });
+  for (const row of was.points!) Object.assign(row as Record<string, unknown>, { narrowed_rev: null });
   expect(snapshot()).toEqual(was);
   expect(db.pragma('foreign_key_check')).toEqual([]);
   expect(db.pragma('integrity_check', { simple: true })).toBe('ok');

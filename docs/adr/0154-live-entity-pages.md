@@ -21,7 +21,7 @@ On 19 December the owner added “I would also like to see headers actually serv
 
 Date a matching undated name in place, preserving the fact id and evidence. Bound an unknown start by the name's own end when displaying it. A known name or name part can end at a possessive. The parts check skips explicit absences. “The former name” and an institution's retirement can be in-world history. Keep the archive and supersession checks, and require retirement wording to identify design material. Preserve the C1.1 list as an earlier generation for existing settings.
 
-**Proposal for the owner.** The current name fact distinguishes aliases and retrospective names. It has no independent classification for regnal names, titles and assumed identities. Add an optional `nameKind` on each name fact with choices `personal`, `regnal`, `title` and `assumed`. Keep an unset value for existing names. The owner or an agent with evidence would set it per name and period. Check given name and surname for personal and unclassified names as today, skipping explicit non-personal uses. Keep editorial history and aliases separate. This proposal adds no field yet and makes no inference from spelling. The examples in the log do not establish a reliable classification rule.
+**Owner’s decision of 20 December 2026.** A name fact may carry `nameKind`. The owner sets it in the names panel and agents use `wiki_set_facts` or `wiki_rename`. Leave existing names unclassified. Omission preserves a classification on edit and null clears it. Never infer one from spelling, role or date. Check personal and unclassified dated names against the given name and surname certainly held on the same day in that life. For a person without lives use that person’s own facts. Skip regnal names, titles and assumed identities (`regnal`, `title` and `assumed`). Aliases and retrospective names keep their existing roles.
 
 A tool fix may settle a sweep finding without changing canon. Keep its reason and a null closing revision and expose `resolvedWithoutRevision`. Supplied revisions still undergo validation. A role-only change in Review shows the previous and new role.
 
@@ -32,3 +32,28 @@ Deploy the dashboard and bridge together. Older unscoped revision events still i
 ## FB-093 amendment of 20 December
 
 An entity's own unresolved points go with it. Ordinary and plain-text deletion withdraw each point in the deletion revision and preserve its previous state for Revert. Preview, the applied change list and Review each identify the point and quote its words at withdrawal. An open point on a different entity citing a live fact or passage still needs attention. Impact and the owner's preview identify the affected points by uid. The check uses structured references. An unrelated point, a withdrawn point and a passing mention in its wording do not hold up deletion. A redirect retains the existing transfer of points to the survivor.
+
+## R3.2 amendment of 20 December
+
+Extend the same stream, queue and pause preference to the rest of the reader and to Review, Questions and the feedback log. Only a mounted view listens. It owns its reconnect read so an epoch change cannot bypass pause or trigger a second fetch. The dashboard badge asks for a count. The full Review list uses the existing revision index to find the entities each row touches.
+
+- A change to an event can bring it into the Chronology even if the previous result did not contain it. Named lanes watch their members and facts. A saved search can gain a new member, so it also watches changes that could affect membership. The same distinction applies to collections.
+- Keep the nearest visible item and its offset in the history entry, with a second item in case the first disappears. A virtual list uses estimated positions to mount the item and corrects the offset as its neighbours are measured. User input stops the return. Keep list filters with the entry and keep a map's transform by map id. Never put a draft in the address or history.
+- Keep a question or feedback entry with an unfinished answer or note mounted even if another session takes it out of the open list. Count new ids across the sections of a list. Review decisions emit a scoped notification after a successful change.
+- A running art import can announce a change of phase or count once a second. Only the progress display reads it. Publish the images together when the batch commits so that a reader cannot see half a revision. Keep the selected image by id when the gallery changes.
+- Browse and search retain their order until the owner refreshes. Read fresh names, addresses and descriptions for the affected results by permanent id. A chip offers to rerun the query. Types, guide and governance documents, image details and maps read their affected resources in place.
+
+The optional scope gains `events`, `reviews` and `progress`. They use the existing limit of 500 ids. A map change also identifies its old and new places. There is no migration, start-up pass or new setting. Deploy the UI and server together.
+
+## FB-090 amendment of 20 December
+
+A draft that creates the short description says “writes the description of” and names the entity. A subsequent edit says “changes the description of” and retains the prose diff in Review. The flag on creation and the stored document kind distinguish this from an ordinary tab that the owner has called “Description”.
+
+### R3.2 follow-up of 20 December
+
+- Browse, including a list filtered by type, Search and collection members keep each name and description together across column breaks.
+- FB-095 allows `edit_point` to correct settled wording. The settlement and its revision stand. Revert of the correction restores the previous wording. Only open points can be narrowed or settled. The reader and `wiki_entity` expose `recordedIn` and, where applicable, `narrowedIn`, `settledIn` and `withdrawnIn`. Review links open the corresponding revisions.
+- FB-096 separates cultural belonging (`culture`) from the naming customs a life follows (`naming_culture`, one culture entity at a time). For a given life and date the prose check uses naming culture where present and falls back to belonging. Agents and the nightly sweep move individual facts only with evidence from canon.
+- Wiki migration `0038_name_kinds_and_points.sql` adds nullable `facts.name_kind` and `points.narrowed_rev`, fills earlier narrowings from applied revisions and indexes withdrawals in the reversible journal.
+- FB-097 runs `r32-recheck-name-parts` once. It logs `wiki upgrade: rechecked open name findings and closed stale ones` with `checked`, `closed` and `revisions`. Only stale open findings close, in one revertible revision per affected wiki.
+- `r32-naming-culture` logs `wiki upgrade: seeded the naming culture field on character lives` with `seeded`, `had`, `skipped` and `revisions`. The type edit is revertible and moves no facts. Both passes record completion even when no revision was needed.

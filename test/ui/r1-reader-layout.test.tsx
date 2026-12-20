@@ -528,6 +528,7 @@ describe('R3.1 on an open entity', () => {
         revision: 'r_' + state,
         scope: { pages: [x.mehrana], renamed: [x.mehrana] },
       });
+    const passage = screen.getByTestId('wiki-document');
     expect(screen.getByRole('tab', { name: /Relationships/ })).toBeVisible();
     act(() => {
       state = 1;
@@ -535,6 +536,7 @@ describe('R3.1 on an open entity', () => {
     });
     await waitFor(() => expect(location.pathname).toContain('/w/the-navigator'));
     expect(screen.getByTestId('entity-name')).toHaveTextContent('The Navigator');
+    expect(screen.getByTestId('wiki-document')).toBe(passage);
     expect(screen.queryByRole('tab', { name: /Relationships/ })).toBeNull();
     act(() => {
       state = 2;

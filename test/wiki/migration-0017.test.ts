@@ -166,7 +166,10 @@ it('makes the import’s unresolved material points and keeps the questions for 
   db.exec('ALTER TABLE questions DROP COLUMN became_point');
   db.exec('DROP TABLE point_items');
   db.exec('DROP TABLE points');
-  db.prepare("DELETE FROM schema_migrations WHERE version = '0017'").run();
+  // Rebuilding points also removes its 0038 column, so replay that migration too.
+  db.exec('DROP INDEX point_withdrawals');
+  db.exec('ALTER TABLE facts DROP COLUMN name_kind');
+  db.prepare("DELETE FROM schema_migrations WHERE version IN ('0017','0038')").run();
 
   // ---- Before: the import's unresolved material counted among the open questions.
   const openBefore = db
@@ -195,7 +198,7 @@ it('makes the import’s unresolved material points and keeps the questions for 
     expect(after[x], x).toEqual(before[x]);
   const without = (rows: Row[], cols: string[]) =>
     rows.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !cols.includes(k))));
-  expect(without(after.facts!, ['point_id'])).toEqual(without(before.facts!, ['question_id']));
+  expect(without(after.facts!, ['point_id', 'name_kind'])).toEqual(without(before.facts!, ['question_id']));
   expect(without(after.questions!, ['point_id', 'became_point'])).toEqual(before.questions);
   // The answers' undoing is kept; one statement is added to the answering revision, so reverting it opens the point.
   const same = (a: Row, b: Row) => a.revision_id === b.revision_id && a.seq === b.seq;

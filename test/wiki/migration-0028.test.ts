@@ -88,7 +88,11 @@ it('adds the history’s indexes to a wiki as Arkona holds it, and the renamed p
     expect.stringMatching(/^0035/),
     expect.stringMatching(/^0036/),
     expect.stringMatching(/^0037/),
+    expect.stringMatching(/^0038/),
   ]);
+  // 0038 adds two nullable columns. No old name is classified and these points were never narrowed.
+  for (const row of kept.facts!) Object.assign(row as Record<string, unknown>, { name_kind: null });
+  for (const row of kept.points!) Object.assign(row as Record<string, unknown>, { narrowed_rev: null });
   for (const [t, rows] of Object.entries(kept)) expect(all(t), t).toEqual(rows);
   // 0036 and 0037 widen the finding kinds only.
   expect(findingsSql().replace(", 'sequence', 'name'", '')).toBe(findingsBefore);

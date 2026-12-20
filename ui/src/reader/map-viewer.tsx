@@ -18,6 +18,7 @@
  * - W5c.2 (ADR 0143): the owner's editor (`edit=1` in the address, writable wikis only; ./map-editor.tsx). Hidden
  *   features are shown faded there; the page's drafts are drawn in place of the server's features until Save.
  */
+import { entityChanged, includes, touches, useLiveRead, affectsPage } from './live';
 import {
   useCallback,
   useEffect,
@@ -53,7 +54,6 @@ import {
   FactValue,
   Truth,
   useGo,
-  useReadApi,
   useReaderInfo,
   useTabTitle,
   WLink,
@@ -417,13 +417,34 @@ export function MapViewer({ uid }: { uid: string }) {
   const { query } = useRoute();
   const wanted = query.get('feature');
   const editing = query.get('edit') === '1';
-  const r = useReadApi<MapData>('map', editing ? { ref: uid, hidden: '1' } : { ref: uid });
+  const r = useLiveRead<MapData>(
+    'map?ref=' + encodeURIComponent(uid) + (editing ? '&hidden=1' : ''),
+    (s, d) => {
+      if (includes(s.maps, uid) || s.features === 'many' || s.features?.some(([map]) => map === uid))
+        return true;
+      if (!d) return false;
+      if (touches(new Set([d.image.uid, ...d.painted.map((p) => p.uid)]), s.images)) return true;
+      const linked = new Set([uid]);
+      if (d.place) linked.add(d.place.uid);
+      if (d.parent) linked.add(d.parent.uid);
+      for (const f of d.features)
+        if (f.entity) {
+          linked.add(f.entity.uid);
+          if (f.entity.map) linked.add(f.entity.map.uid);
+        }
+      return entityChanged(linked, s) || touches(linked, s.maps);
+    },
+    () =>
+      !!document.querySelector(
+        '.map-page[data-drafting=true], .map-page [role=dialog], .map-page .map-slider:active',
+      ),
+  );
   const [data, setData] = useState<MapData | undefined>(undefined);
   useEffect(() => {
     if (r.data) setData(r.data);
   }, [r.data]);
   useTabTitle(data ? data.name : undefined);
-  if (r.error && !data)
+  if (r.error && (!data || r.error.status === 404))
     return (
       <p className="note note-bad" role="alert">
         {r.error.message}
@@ -618,13 +639,36 @@ function Viewer({
     },
     [setCull],
   );
+  // Keep the transform separate from the map answer. Feature edits, a
+  // different painted layer and a fresh stream must never refit the map.
+  const saveTimer = useRef<number | undefined>(undefined);
+  const remember = useCallback(() => {
+    clearTimeout(saveTimer.current);
+    saveTimer.current = undefined;
+    if (!fitted.current) return;
+    try {
+      history.replaceState({ ...history.state, mapPlace: { uid: data.uid, ...view.current } }, '');
+    } catch {
+      /* History can be unavailable. */
+    }
+  }, [data.uid]);
+  useEffect(() => {
+    window.addEventListener('pagehide', remember);
+    window.addEventListener('wiki-leave', remember);
+    return () => {
+      clearTimeout(saveTimer.current);
+      window.removeEventListener('pagehide', remember);
+      window.removeEventListener('wiki-leave', remember);
+    };
+  }, [remember]);
   const apply = useCallback(() => {
     const st = stage.current;
     if (!st) return;
     const { x, y, s } = view.current;
     st.style.transform = `translate(${x}px, ${y}px) scale(${s})`;
     updateCull();
-  }, [updateCull]);
+    if (saveTimer.current === undefined) saveTimer.current = window.setTimeout(remember, 500);
+  }, [updateCull, remember]);
   const fitTo = useCallback(
     (b: [number, number, number, number], pad = 0.1) => {
       const el = frame.current;
@@ -656,6 +700,17 @@ function Viewer({
   useEffect(() => {
     if (fitted.current) return;
     fitted.current = true;
+    const old = (history.state as { mapPlace?: View & { uid: string } } | null)?.mapPlace;
+    if (
+      old?.uid === data.uid &&
+      [old.x, old.y, old.s].every(Number.isFinite) &&
+      old.s >= MIN_SCALE &&
+      old.s <= MAX_SCALE
+    ) {
+      view.current = { x: old.x, y: old.y, s: old.s };
+      apply();
+      return;
+    }
     const f = wanted ? data.features.find((x) => x.uid === wanted) : null;
     if (f) {
       const [a, b, c, d] = f.bounds;
@@ -943,7 +998,11 @@ function Viewer({
       .join(' ');
 
   return (
-    <section className="map-page" aria-labelledby="map-h">
+    <section
+      data-drafting={!!(drafts.size || sketch.length || form || saving || scaleMode)}
+      className="map-page"
+      aria-labelledby="map-h"
+    >
       <header className="map-head">
         <div className="map-title">
           <h1 id="map-h">{data.name}</h1>
@@ -1328,7 +1387,10 @@ function Viewer({
 function FeaturePanel({ f, onClose }: { f: MapFeature; onClose: () => void }) {
   const h = useRef<HTMLHeadingElement>(null);
   useEffect(() => h.current?.focus(), [f.uid]);
-  const page = useReadApi<EntityPageData>(f.entity ? 'entity' : null, f.entity ? { ref: f.entity.uid } : {});
+  const page = useLiveRead<EntityPageData>(
+    f.entity ? 'entity?ref=' + f.entity.uid : null,
+    (s, d) => !!d && affectsPage(d, s),
+  );
   const when = [f.period.start ? `from ${f.period.start}` : '', f.period.end ? `until ${f.period.end}` : '']
     .filter(Boolean)
     .join(' ');
