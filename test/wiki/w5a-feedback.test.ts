@@ -18,8 +18,8 @@ import { checkProse } from '../../src/wiki/checks/live.js';
 import type { BlockContent, Inline } from '../../src/wiki/content.js';
 import { cleanTextDate } from '../../src/wiki/written-dates.js';
 import { search } from '../../src/wiki/reader.js';
-import { PROSE_FEEDBACK_RULE, runUpgrades } from '../../src/wiki/upgrades.js';
-import { freshWiki, importTypedWiki, WIKI } from './helpers.js';
+import { EVENT_CATEGORIES, PROSE_FEEDBACK_RULE, runUpgrades } from '../../src/wiki/upgrades.js';
+import { day, freshWiki, importTypedWiki, WIKI } from './helpers.js';
 import { AGENT, call, IMPORT, OWNER, toolsOf } from './w5a-tools.js';
 
 const t = (text: string): Inline => ({ type: 'text', text });
@@ -223,6 +223,55 @@ describe('FB-006: calendar_date reads “between A and B”', () => {
 });
 
 describe('FB-008: wiki_search lists a type', () => {
+  it('counts and pages only events without a current category', async () => {
+    const w = importTypedWiki(3, { liveChecks: false });
+    runUpgrades(w, [EVENT_CATEGORIES]);
+    w.edit(WIKI, OWNER, [
+      { op: 'create_entity', ref: '$a', type: 'event', name: 'Armistice' },
+      { op: 'set_fact', subject: '$a', property: 'category', value: { enum: 'Military' } },
+      { op: 'create_entity', type: 'event', name: 'Treaty' },
+      { op: 'create_entity', type: 'event', name: 'Coronation' },
+    ]);
+    const tools = toolsOf(w);
+    const query = { type: 'event', missing: 'category', limit: 1 };
+    const one = await call(tools, 'wiki_search', query);
+    expect(one.isError, one.text).toBe(false);
+    expect(one.body).toMatchObject({ total: 2, entities: [{ name: 'Coronation' }] });
+    expect(one.body.next).toBe(one.body.entities[0].uid);
+    const two = await call(tools, 'wiki_search', { ...query, after: one.body.next });
+    expect(two.body).toMatchObject({ total: 2, entities: [{ name: 'Treaty' }], next: null });
+  });
+
+  it('lists a character once if any life lacks a current culture', async () => {
+    const w = freshWiki();
+    const refs = w.edit(WIKI, OWNER, [
+      { op: 'create_entity', ref: '$p', type: 'character', name: 'Leyla', firstLife: '$first' },
+      { op: 'set_fact', subject: '$first', property: 'culture', value: { text: 'Mehrani' } },
+      { op: 'create_entity', type: 'incarnation', name: 'Leyla Reborn', person: '$p' },
+      { op: 'create_entity', ref: '$last', type: 'incarnation', name: 'Leyla Returned', person: '$p' },
+      {
+        op: 'set_fact',
+        subject: '$last',
+        property: 'culture',
+        value: { text: 'Mehrani' },
+        end: day(5900, 'jan', 1),
+      },
+      { op: 'create_entity', type: 'character', name: 'Qasim', firstLife: '$q' },
+      { op: 'set_fact', subject: '$q', property: 'culture', value: { text: 'Mehrani' } },
+    ]).refs;
+    const result = await call(toolsOf(w), 'wiki_search', { type: 'character', missing: 'culture' });
+    expect(result.body).toMatchObject({ total: 1, entities: [{ uid: refs.$p }] });
+    expect(w.listOfType(WIKI, 'incarnation', { missing: 'culture' }).total).toBe(2);
+  });
+
+  it('names the available fields and refuses missing in a text search', async () => {
+    const tools = toolsOf(freshWiki());
+    const bad = await call(tools, 'wiki_search', { type: 'event', missing: 'culture' });
+    expect(bad.isError).toBe(true);
+    expect(bad.text).toMatch(/culture.*event.*name.*main_portrait.*date.*participant.*place/);
+    expect((await call(tools, 'wiki_search', { text: 'ford', missing: 'category' })).isError).toBe(true);
+  });
+
   it('every entity of the type, by name, paged', async () => {
     const w = freshWiki();
     w.edit(
