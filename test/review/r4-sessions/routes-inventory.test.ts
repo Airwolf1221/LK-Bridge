@@ -138,6 +138,7 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/wiki/edit/facts': { kind: 'no' },
   'POST /api/admin/wiki/edit/rename': { kind: 'no' },
   'POST /api/admin/wiki/edit/link': { kind: 'no' },
+  'POST /api/admin/wiki/edit/tag': { kind: 'no' },
   'POST /api/admin/wiki/edit/entity': { kind: 'no' },
   'POST /api/admin/wiki/edit/document': { kind: 'no' },
   // W4c.3 (ADR 0124): collections, each an owner revision in the wiki (no LegendKeeper request).

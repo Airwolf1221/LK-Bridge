@@ -361,7 +361,16 @@ describe('the wiki write tools', () => {
       workstream: w.body.workstream,
       decision: 'Tarek is the elder.',
     });
-    expect(d.body.decisions).toEqual(['Tarek is the elder.']);
+    expect(d.body).toMatchObject({
+      workstream: w.body.workstream,
+      state: 'active',
+      decisionId: 1,
+      summary: 'Tarek is the elder.',
+    });
+    expect(d.body).not.toHaveProperty('decisions');
+    const shown = await call('wiki_workstream', { action: 'show', workstream: w.body.workstream });
+    expect(shown.body.decisions).toEqual(['Tarek is the elder.']);
+    expect(shown.body.decisionRecords[0].id).toBe(d.body.decisionId);
 
     const ru = await call('wiki_ruling', {
       summary: 'Tarek is the elder',
