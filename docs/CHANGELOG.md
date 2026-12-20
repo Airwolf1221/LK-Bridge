@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — Compare a polity across two dates (P-10)
+
+- On a map, choose **Compare dates**, pick a polity and pin the start date. Move the slider and switch dates without losing your position or zoom. The list separates changes of controller, sovereign and claimant. Open a place for events and recorded participants, or **Unlocated events** for the polity's events without a place. See the 20 December amendments to ADRs 0140, 0142 and 0143.
+
 ## Unreleased — Editable tags and wiki tools
 
 - Add or remove tags on an entity page, with Review and Revert for each change. Agents can list tags and their counts, find tagged entities and edit tags directly or in drafts. See [ADR 0158](adr/0158-editable-tags.md).

@@ -45,6 +45,7 @@ import {
   search,
   timelineTab,
 } from '../../wiki/reader.js';
+import { mapComparison, comparisonEvents } from '../../wiki/maps/comparison.js';
 import { mapsList, mapsOf, mapView } from '../../wiki/maps/read.js';
 import { DateProblem, POS_MAX, POS_MIN } from '../../wiki/dates.js';
 import { CalendarError } from '../../calendar/errors.js';
@@ -389,6 +390,38 @@ export const registerWikiRead: Register = (api, ctx) => {
     '/wiki/read/map',
     read(({ svc, slug, q }) =>
       mapView(svc, slug, needRef(q), dateOf(svc, slug, q), { hidden: q.hidden === '1' }),
+    ),
+  );
+
+  const comparisonStart = (svc: WikiService, slug: string, q: Q) => {
+    if (!q.from?.trim()) throw new AdminHttpError(400, 'INVALID', 'Pin a start date.');
+    return readDate(svc, slug, q.from);
+  };
+  api.get(
+    '/wiki/read/map-comparison',
+    read(({ svc, slug, q }) => {
+      if (!q.polity) throw new AdminHttpError(400, 'INVALID', 'Choose a polity.');
+      return mapComparison(
+        svc,
+        slug,
+        needRef(q),
+        q.polity,
+        comparisonStart(svc, slug, q),
+        dateOf(svc, slug, q),
+      );
+    }),
+  );
+  api.get(
+    '/wiki/read/map-events',
+    read(({ svc, slug, q }) =>
+      comparisonEvents(
+        svc,
+        slug,
+        needRef(q),
+        q.unlocated === '1',
+        comparisonStart(svc, slug, q),
+        dateOf(svc, slug, q),
+      ),
     ),
   );
 

@@ -180,3 +180,120 @@ test('a map: tiles, the slider within a frame, the date in the address, the pane
   await phone.close();
   expect(phoneProblems).toEqual([]);
 });
+
+test('P-10 · pin a polity, release the slider and compare the same view with the recorded events', async ({
+  page,
+}) => {
+  const problems = watch(page);
+  await page.setViewportSize({ width: 1440, height: 1200 });
+  await signIn(page, '/ui/w?asOf=5A%20700');
+  const frame = await openMap(page);
+  await page.getByRole('button', { name: 'Compare dates' }).click();
+  const side = page.getByRole('complementary', { name: 'Compare dates' });
+  await side.getByRole('combobox', { name: 'Polity' }).fill('Kingdom of Ashar');
+  await side.getByRole('option', { name: /Kingdom of Ashar/ }).click();
+  await side.getByRole('button', { name: /Pin start date/ }).click();
+  await expect(side).toContainText('Start date pinned');
+  await page.getByRole('checkbox', { name: 'Wells' }).uncheck();
+  await page.getByRole('checkbox', { name: 'Roads' }).uncheck();
+  await frame.press('+');
+  await frame.press('ArrowLeft');
+  const view = await transform(frame);
+  const startShape = frame.locator('[data-truth="true"][data-meaning="control"]').first();
+  const first = await startShape.getAttribute('data-uid');
+  const reads: string[] = [];
+  page.on('request', (req) => {
+    const path = new URL(req.url()).pathname;
+    if (/\/read\/map(-comparison|-events)?$/.test(path)) reads.push(path);
+  });
+  const slider = page.getByTestId('map-slider');
+  const box = (await slider.boundingBox())!;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(box.x + box.width * 0.8, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.97, y, { steps: 12 });
+  await expect(page.locator('.map-slider-said')).not.toHaveText(/5A 700|…/);
+  expect(reads).toEqual([]);
+  await page.mouse.up();
+  await expect(side).toContainText('Controller changed');
+  expect(reads.filter((p) => p.endsWith('/map'))).toHaveLength(1);
+  expect(reads.filter((p) => p.endsWith('/map-comparison'))).toHaveLength(1);
+  await page.locator('.map-ticks').getByRole('button', { name: /900/ }).click();
+  const pair = side.getByRole('group', { name: 'Show date' });
+  const show = (year: number) => pair.getByRole('button', { name: new RegExp(String(year)) });
+  await expect(show(900)).toHaveAttribute('aria-pressed', 'true');
+  await expect(side).toContainText('Sovereign unchanged');
+  await expect(side).toContainText('Claim uncertain');
+  await side.getByRole('button', { name: /Ashar City/ }).click();
+  await expect(side).toContainText('Kingdom of Ashar → The Free Cities');
+  await expect(side).toContainText('Coronation of Ashar');
+  await expect(side).toContainText('life 1');
+  await expect(side).toContainText('witness');
+  await expect(side).not.toContainText('Accord of the Wells');
+  await side.getByRole('button', { name: /Unlocated events/ }).click();
+  await expect(side).toContainText('Accord of the Wells');
+  await expect(side).toContainText('signatory');
+  await expect(side).not.toContainText('Battle of Red Ford');
+  const last = await startShape.getAttribute('data-uid');
+  expect(last).not.toBe(first);
+  reads.length = 0;
+  for (const [year, shape] of [
+    [700, first],
+    [900, last],
+  ] as const) {
+    await show(year).click();
+    await expect(show(year)).toHaveAttribute('aria-pressed', 'true');
+    await expect(page).toHaveURL(new RegExp('asOf=5A(\\+|%20)' + year));
+    await expect(startShape).toHaveAttribute('data-uid', shape!);
+    expect(await transform(frame)).toBe(view);
+    await expect(side).toContainText('Coronation of Ashar');
+    await page.mouse.move(0, 0);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.locator('.map-page').screenshot({ path: `${SHOTS}/P-10-${year}.png` });
+  }
+  expect(reads).toEqual([]);
+  await side.getByRole('button', { name: 'Unpin' }).click();
+  await expect(side).not.toContainText('Controller changed');
+  await page.getByRole('button', { name: 'Close comparison' }).click();
+  await expect(page.getByRole('complementary', { name: 'The chosen feature' })).toBeVisible();
+  expect(problems).toEqual([]);
+});
+
+test('P-10 · compare backwards at phone width and pin the selected polity again', async ({ page }) => {
+  const problems = watch(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, '/ui/w?asOf=5A%20900');
+  const frame = await openMap(page);
+  await page.locator('.map-list-view summary').click();
+  await page.getByRole('button', { name: 'Holding 3.0', exact: true }).click();
+  await page.locator('.map-list-view summary').click();
+  await page.getByRole('checkbox', { name: 'Wells' }).uncheck();
+  await page.getByRole('checkbox', { name: 'Roads' }).uncheck();
+  await frame.press('+');
+  await frame.press('+');
+  await page.getByRole('button', { name: 'Compare dates' }).click();
+  const side = page.getByRole('complementary', { name: 'Compare dates' });
+  await expect(side).toContainText('Kingdom of Ashar');
+  await side.getByRole('button', { name: /Pin start date/ }).click();
+  const slider = page.getByTestId('map-slider');
+  await slider.press('Home');
+  await expect(side).toContainText('Controller missing coverage');
+  await page.locator('.map-ticks').getByRole('button', { name: /700/ }).click();
+  await expect(side).toContainText('Controller changed');
+  await side.getByRole('button', { name: /Ashar City/ }).click();
+  await expect(side).toContainText('The Free Cities → Kingdom of Ashar');
+  await expect(side).toContainText('Coronation of Ashar');
+  await expect(frame.locator('.map-f-chosen')).toHaveCount(1);
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+  ).toBeLessThanOrEqual(1);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: `${SHOTS}/P-10-phone.png`, fullPage: true });
+  await side.getByRole('button', { name: 'Unpin' }).click();
+  await side.getByRole('combobox', { name: 'Polity' }).fill('The Free Cities');
+  await side.getByRole('option', { name: /The Free Cities/ }).click();
+  await side.getByRole('button', { name: /Pin start date · 5A 700/ }).click();
+  await expect(side).toContainText('Start date pinned');
+  await expect(side).not.toContainText('Coronation of Ashar');
+  expect(problems).toEqual([]);
+});

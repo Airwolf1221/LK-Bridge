@@ -200,3 +200,13 @@ W5c.1 and W5c.2 together, so it is changed before it ever runs (`src/wiki/maps/l
 
 Deriving facts from maps. Editing a polygon's individual points (a region is redrawn, or moved whole). Undo inside the
 editor beyond Discard (Revert on Review undoes a save).
+
+## Amendment, 20 December 2026 · P-10 · Comparison and ownership
+
+> “Where a finding proposes changing an ADR, the owner has approved it (20 December 2026)”
+
+The comparison in [ADR 0142](0142-w5c1-maps.md) is a reader view. A pin lives only while comparing that map.
+The reader uses `GET /wiki/read/map-comparison` for the places and `GET /wiki/read/map-events` when a list of
+events opens. Neither read creates a moment, moves a feature or changes facts. The owner still draws every border.
+Physical containment, polygon overlap and painted area supply no evidence of control, sovereignty or a claim.
+The editor, the map finding and the permissions of `wiki_map` stay as they are.

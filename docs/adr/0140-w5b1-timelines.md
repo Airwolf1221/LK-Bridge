@@ -164,3 +164,17 @@ version. `wiki_guide` gains topic `timelines`; `bridge_info`'s newest are W5b.1'
 
 - Overlapping events in one row are drawn over each other at overview; zooming separates them. They are not stacked.
 - A lane cannot be reordered by dragging (remove and add it again).
+
+## Amendment, 20 December 2026 · P-10 · Events between map dates
+
+> “Where a finding proposes changing an ADR, the owner has approved it (20 December 2026)”
+
+For a place selected in the map comparison, list dated events with explicit `place` and `participant` facts.
+Use the timeline's date bounds and sequence, including both chosen dates at their written precision. Read the
+interval in chronological order even when the owner moves backwards. An event spanning the interval can appear.
+Mark a possible overlap as possible and keep competing dates visible. Leave events without a plottable date out.
+
+Show the participants recorded for that event at its own date, including the particular life, role and side where
+given. Participation alone does not establish physical presence. A separate list shows events that name the chosen
+polity as a participant and have no recorded place. Never assign a place from a participant's residence, a capital,
+a mention or a drawing.

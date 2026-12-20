@@ -18,7 +18,7 @@
  * - W5c.2 (ADR 0143): the owner's editor (`edit=1` in the address, writable wikis only; ./map-editor.tsx). Hidden
  *   features are shown faded there; the page's drafts are drawn in place of the server's features until Save.
  */
-import { entityChanged, includes, touches, useLiveRead, affectsPage } from './live';
+import { entityChanged, includes, touches, useLiveRead, useLiveApi, affectsPage } from './live';
 import {
   useCallback,
   useEffect,
@@ -48,6 +48,7 @@ import {
 } from './map-editor';
 import { Loading } from '../components';
 import { useProjectApi } from '../project';
+import { PinnedDates, PinDate, type Pin } from './map-comparison';
 import { MapOwnerMenu } from './map-owner';
 import { useRoute } from '../router';
 import {
@@ -413,12 +414,14 @@ function sovereigntyDiffers(f: MapFeature, all: readonly MapFeature[]): boolean 
 
 // ------------------------------------------------------------------------------------------------ the viewer
 
-export function MapViewer({ uid }: { uid: string }) {
-  const { query } = useRoute();
-  const wanted = query.get('feature');
-  const editing = query.get('edit') === '1';
-  const r = useLiveRead<MapData>(
-    'map?ref=' + encodeURIComponent(uid) + (editing ? '&hidden=1' : ''),
+function useMapRead(uid: string, date: string | null, editing: boolean) {
+  return useLiveApi<MapData>(
+    date === null
+      ? null
+      : '/wiki/read/map?ref=' +
+          encodeURIComponent(uid) +
+          (editing ? '&hidden=1' : '') +
+          (date ? '&asOf=' + encodeURIComponent(date) : ''),
     (s, d) => {
       if (includes(s.maps, uid) || s.features === 'many' || s.features?.some(([map]) => map === uid))
         return true;
@@ -439,10 +442,31 @@ export function MapViewer({ uid }: { uid: string }) {
         '.map-page[data-drafting=true], .map-page [role=dialog], .map-page .map-slider:active',
       ),
   );
-  const [data, setData] = useState<MapData | undefined>(undefined);
+}
+
+export function MapViewer({ uid }: { uid: string }) {
+  const { query } = useRoute();
+  const wanted = query.get('feature');
+  const editing = query.get('edit') === '1';
+  const date = query.get('asOf') ?? '';
+  const [pin, setPin] = useState<Pin | null>(null);
+  // Keep both reads subscribed. Switching dates changes only which answer the
+  // existing stage displays. A preview never changes either request address.
+  const [lastEnd, setLastEnd] = useState<string | null>(null);
+  const atStart = !pin || pin.start === date;
+  const end = atStart ? lastEnd : date;
+  const first = useMapRead(uid, editing ? date : (pin?.start ?? date), editing);
+  const second = useMapRead(uid, pin && !editing ? end : null, false);
   useEffect(() => {
-    if (r.data) setData(r.data);
-  }, [r.data]);
+    if (!atStart) setLastEnd(date);
+    if (!pin || editing) {
+      setLastEnd(null);
+      second.set(() => undefined);
+      setPin(null);
+    }
+  }, [atStart, date, pin, editing, second.set]);
+  const r = atStart || editing ? first : second;
+  const data = r.data ?? first.data;
   useTabTitle(data ? data.name : undefined);
   if (r.error && (!data || r.error.status === 404))
     return (
@@ -451,7 +475,20 @@ export function MapViewer({ uid }: { uid: string }) {
       </p>
     );
   if (!data) return <Loading />;
-  return <Viewer data={data} wanted={wanted} framed={framedOf(query)} reload={r.reload} editMode={editing} />;
+  return (
+    <Viewer
+      data={data}
+      wanted={wanted}
+      framed={framedOf(query)}
+      reload={r.reload}
+      editMode={editing}
+      pin={pin}
+      setPin={setPin}
+      end={second.data?.date.text}
+      loading={r.loading}
+      error={r.error}
+    />
+  );
 }
 
 /**
@@ -480,7 +517,17 @@ function Viewer({
   framed,
   reload,
   editMode,
+  pin,
+  setPin,
+  end,
+  loading,
+  error,
 }: {
+  pin: Pin | null;
+  setPin: (pin: Pin | null) => void;
+  end: string | undefined;
+  loading: boolean;
+  error: ApiError | undefined;
   data: MapData;
   wanted: string | null;
   framed: Framed;
@@ -488,6 +535,7 @@ function Viewer({
   editMode: boolean;
 }) {
   const go = useGo();
+  const { query } = useRoute();
   const api = useProjectApi();
   const info = useReaderInfo();
   const editing = editMode && !!info?.writable;
@@ -601,6 +649,16 @@ function Viewer({
       : new Set(),
   );
   const [chosen, setChosen] = useState<string | null>(wanted);
+  const [comparing, setComparing] = useState(false);
+  // The depicted place can have no feature of its own. Keep it selectable too.
+  const choosePlace = useCallback(
+    (uid: string | null) => {
+      if (!uid) return setChosen(null);
+      const linked = features.filter((f) => f.entity?.uid === uid);
+      setChosen(linked.find((f) => f.truth !== 'false')?.uid ?? linked[0]?.uid ?? uid);
+    },
+    [features],
+  );
   const [hover, setHoverState] = useState<MapFeature | null>(null);
   const tip = useRef<HTMLDivElement>(null);
   const tipAt = useRef({ x: 0, y: 0 });
@@ -955,32 +1013,44 @@ function Viewer({
         .catch(() => undefined);
     }, 120);
   };
+  const clearPreview = useCallback(() => {
+    datesAsked.current++;
+    cancelAnimationFrame(raf.current);
+    setPreview(null);
+    setPreviewText(null);
+    serversTruths();
+  }, [serversTruths]);
+  const changeDate = (text: string) => {
+    clearPreview();
+    go(
+      `/w/map/${data.uid}`,
+      {
+        asOf: text,
+        ...stay,
+        ...(chosenF && !chosenF.uid.startsWith('new-') ? { feature: chosenF.uid } : {}),
+      },
+      { scroll: 'keep' },
+    );
+  };
   const commit = async (pos: number) => {
+    const request = ++datesAsked.current;
     try {
       const x = await api.get<{ dates: { text: string }[] }>(
         `/wiki/read/map-dates?pos=${Math.round(pos)}&detail=${data.sliderDetail}`,
       );
       const text = x.dates[0]?.text;
-      if (text)
-        go(`/w/map/${data.uid}`, {
-          asOf: text,
-          ...stay,
-          ...(chosen && !chosen.startsWith('new-') ? { feature: chosen } : {}),
-        });
+      if (request === datesAsked.current && text) changeDate(text);
+    } catch (e) {
+      if (request === datesAsked.current)
+        setSaid({ bad: true, text: e instanceof Error ? e.message : String(e) });
     } finally {
-      datesAsked.current++;
-      cancelAnimationFrame(raf.current);
-      setPreview(null);
-      setPreviewText(null);
-      serversTruths();
+      if (request === datesAsked.current) clearPreview();
     }
   };
   useEffect(() => {
     // The server's answer arrived: the drawing is the server's again.
-    setPreview(null);
-    setPreviewText(null);
-    serversTruths();
-  }, [data, serversTruths]);
+    clearPreview();
+  }, [data, clearPreview]);
   const sliderValue = preview ?? Math.round((data.at.lo + data.at.hi) / 2);
   const span = Math.max(1, data.range.hi - data.range.lo);
   const step = Math.max(1, Math.round(span / 400));
@@ -1082,6 +1152,19 @@ function Viewer({
             {measure ? 'Stop measuring' : 'Measure'}
           </button>
         )}
+        {!editing && (
+          <button
+            type="button"
+            className="small"
+            aria-pressed={comparing}
+            onClick={() => {
+              setComparing(!comparing);
+              setPin(null);
+            }}
+          >
+            {comparing ? 'Close comparison' : 'Compare dates'}
+          </button>
+        )}
         {info?.writable && !editing && (
           <button type="button" className="small" onClick={() => go(`/w/map/${data.uid}`, { edit: '1' })}>
             Edit the map
@@ -1149,6 +1232,11 @@ function Viewer({
           <TilingProgress uid={data.uid} onDone={tilesDone} />
         )}
 
+      {error && (
+        <p className="note note-bad" role="alert">
+          {error.message} The map still shows {data.date.text}.
+        </p>
+      )}
       <div className="map-body">
         <div
           ref={frame}
@@ -1263,8 +1351,36 @@ function Viewer({
           )}
         </div>
 
-        <aside className="map-side" aria-label="The chosen feature">
-          {chosenF && editing ? (
+        <aside
+          className="map-side"
+          aria-label={comparing && !editing ? 'Compare dates' : 'The chosen feature'}
+        >
+          {comparing && !editing ? (
+            pin ? (
+              <PinnedDates
+                map={data.uid}
+                pin={pin}
+                end={end}
+                date={data.date.text}
+                loading={loading}
+                unpin={() => setPin(null)}
+                changeDate={changeDate}
+                chosen={chosenF?.entity?.uid ?? chosen ?? undefined}
+                choose={choosePlace}
+              />
+            ) : (
+              <PinDate
+                disabled={loading || !!error}
+                key={chosenF?.entity?.uid}
+                selected={chosenF?.entity?.type === 'polity' ? chosenF.entity : null}
+                date={data.date.text}
+                pin={(p) => {
+                  setPin(p);
+                  if (query.get('asOf') !== p.start) changeDate(p.start);
+                }}
+              />
+            )
+          ) : chosenF && editing ? (
             <EditPanel
               f={chosenF}
               onChange={draft}
@@ -1316,11 +1432,7 @@ function Viewer({
                   if (el) el.style.left = `${((t.lo - data.range.lo) / span) * 100}%`;
                 }}
               >
-                <button
-                  type="button"
-                  className="link-button small-text"
-                  onClick={() => go(`/w/map/${data.uid}`, { asOf: t.text, ...stay })}
-                >
+                <button type="button" className="link-button small-text" onClick={() => changeDate(t.text)}>
                   {t.text}
                 </button>
               </li>

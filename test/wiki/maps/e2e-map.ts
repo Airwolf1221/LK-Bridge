@@ -141,6 +141,7 @@ export async function addE2eMap(svc: WikiService, slug: string, imageDir: string
       name: 'Ashar City',
       geometry: { point: [900, 500] },
       entity: uid('Ashar City'),
+      style: { labelVisibility: 'always' },
     },
   );
   for (let i = 0; i < 198; i++)
@@ -164,5 +165,25 @@ export async function addE2eMap(svc: WikiService, slug: string, imageDir: string
       group: 'Roads',
     });
   for (let i = 0; i < ops.length; i += 400) svc.edit(slug, owner, ops.slice(i, i + 400));
+  // P-10. The garrison changes, the sovereign stays, and the claim is undated.
+  // The coronation names a life. The accord names the kingdom but no place.
+  const city = uid('Ashar City');
+  svc.edit(slug, owner, [
+    {
+      op: 'link',
+      from: city,
+      property: 'controlled_by',
+      to: polities[0]!,
+      start: spec('5A 600'),
+      end: spec('5A 888'),
+    },
+    { op: 'link', from: city, property: 'controlled_by', to: made.$free!, start: spec('5A 889') },
+    { op: 'link', from: city, property: 'sovereign', to: polities[0]!, start: spec('5A 600') },
+    { op: 'link', from: city, property: 'claimed_by', to: made.$emirate! },
+    { op: 'link', from: uid('Coronation of Ashar'), property: 'place', to: city },
+    { op: 'create_entity', ref: '$accord', type: 'event', name: 'Accord of the Wells' },
+    { op: 'set_fact', subject: '$accord', property: 'date', value: { date: spec('5A 888') } },
+    { op: 'link', from: '$accord', property: 'participant', to: polities[0]!, role: 'signatory' },
+  ]);
   return { map: made.$map! };
 }

@@ -3509,6 +3509,82 @@ img.ProseMirror-separator {
 .map-panel h2 {
   margin-top: 0;
 }
+/* P-10. The two dates share the map's frame, even with a long list of events. */
+.map-pin-date,
+.map-comparison {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  padding: 0.9rem;
+  overflow-wrap: anywhere;
+}
+.map-pin-date > button {
+  display: block;
+  margin-top: 1rem;
+}
+.map-pin-date h2,
+.map-comparison h2 {
+  margin: 0;
+}
+.map-comparison {
+  max-height: max(18rem, min(70vh, 44rem));
+  overflow-y: auto;
+}
+.map-comparison header,
+.map-pair,
+.map-place dt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+.map-pair {
+  margin-top: 0.7rem;
+}
+.map-pair button {
+  flex: 1;
+  min-width: 0;
+}
+.map-pair button[aria-pressed='true'] {
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+.map-place {
+  border-block: 1px solid var(--line);
+  margin-bottom: 0.6rem;
+  padding-block: 0.65rem;
+}
+.map-place button {
+  font-weight: 600;
+  font-size: 1rem;
+}
+.map-place dl {
+  margin: 0;
+}
+.map-place dt {
+  font-weight: 600;
+  margin-top: 0.5rem;
+}
+.map-place [data-result] {
+  color: var(--warn);
+  font-weight: 500;
+}
+.map-place [data-result='changed'] {
+  color: var(--info);
+  background: var(--info-bg);
+  border-radius: 4px;
+  padding-inline: 0.3rem;
+}
+.map-place [data-result='unchanged'],
+.map-place [data-result='missing coverage'] {
+  color: var(--muted);
+}
+.map-place dd {
+  margin: 0.15rem 0 0.65rem;
+}
+.map-comparison li {
+  padding-block: 0.3rem;
+}
 .map-slider {
   position: relative;
   display: grid;
