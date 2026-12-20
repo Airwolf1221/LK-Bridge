@@ -80,7 +80,7 @@ export function Router({ children }: { children: ReactNode }) {
   const navigate = useCallback((to: string, opts: { replace?: boolean } = {}) => {
     if (!mayLeave()) return;
     const url = to.startsWith('/') ? `${BASE}${to === '/' ? '' : to}` : to;
-    window.dispatchEvent(new Event('wiki-leave'));
+    window.dispatchEvent(new window.Event('wiki-leave'));
     if (opts.replace) window.history.replaceState(window.history.state, '', url);
     else window.history.pushState({}, '', url);
     setLoc(read());

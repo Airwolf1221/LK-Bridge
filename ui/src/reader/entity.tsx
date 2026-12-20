@@ -1375,13 +1375,13 @@ function EntityArticle({
   // R1.1 (ADR 0151): a tab switches in place: the address changes (Back returns to the previous one), the page does
   // not jump.
   const select = (t: Tab, focus = false) => {
-    window.dispatchEvent(new Event('wiki-leave'));
+    window.dispatchEvent(new window.Event('wiki-leave'));
     keepTabBarInView(tabBar.current);
     go(`/w/${encodeURIComponent(address)}/${slugOf(t)}`, carry, { scroll: 'keep' });
     if (focus) refs.current[tabs.indexOf(t)]?.focus();
   };
   const switchLife = (l: EntityPageData['lives'][number]) => {
-    window.dispatchEvent(new Event('wiki-leave'));
+    window.dispatchEvent(new window.Event('wiki-leave'));
     keepTabBarInView(tabBar.current);
     go(
       `/w/${encodeURIComponent(address)}${tab ? `/${encodeURIComponent(tab)}` : ''}`,

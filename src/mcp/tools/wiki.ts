@@ -775,7 +775,7 @@ export function wikiTools(
     name: 'wiki_findings',
     title: 'The wiki’s findings (read-only)',
     access: 'read',
-    description: `What the live checks found and left open: a fact dated outside its subject's life (lifespan), prose that contradicts an identity fact (prose), a deduction whose sources changed (deduction), what a sweep could not fix (sweep), a name left unlinked (unlinked_name), events that may be one (same_event: a pair, or an occasion: a day's events sharing a participant). List them (action list, the default) by entity, kind, group, revision or state, newest first. A finding closes when a revision puts it right, or the owner dismisses it. Action resolve: a sweep finding, with finding, reason and any revisions that fixed it (omit revisions for a tool fix or recheck); a same_event pair or occasion whose events differ, with the reason “different events: …” (no revisions), not raised again unless the owner reopens it. One event: wiki_merge.${SHADOW} Cost: none.`,
+    description: `List live findings by entity, kind, group, revision or state, newest first. These include facts outside a lifespan, contradictory prose, changed deduction sources, unlinked names, sweep findings and possible duplicate events. A revision can close a finding and the owner can dismiss it. To resolve a sweep finding, give action resolve, finding, reason and the revisions that fixed it. Omit revisions for a tool fix or recheck. For a same_event pair or occasion, use the reason “different events: …” without revisions. The decision stands until the owner reopens it. If the events are one, use wiki_merge.${SHADOW} Cost: none.`,
     inputSchema: z.object({
       action: z
         .enum(['list', 'resolve'])

@@ -899,7 +899,8 @@ export class WikiService {
       const after = order.after.get(f.id);
       let start = f.start_date ? (JSON.parse(f.start_date) as DateSpec) : null;
       // FB-079: an imported present-day upper bound cannot be later than the last day this name was held.
-      if (start?.kind === 'unknown' && f.end_date && f.end_hi < f.start_hi) {
+      // Only clamp a stated “by” date. Preserve a bare unknown or an explicit “after” date.
+      if (start?.kind === 'unknown' && start.by && f.end_date && f.end_hi < f.start_hi) {
         const end = JSON.parse(f.end_date) as DateSpec;
         const by =
           end.kind === 'unknown'
