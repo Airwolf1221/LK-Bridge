@@ -70,7 +70,7 @@ describe('the stage each tool arrived in', () => {
     const tools = everyTool();
     expect(newestOfAll(tools)?.stage).toBe('December review');
     expect(newestOfAll(tools)?.words.join(' ')).toMatch(
-      /showGaps.*related.*includeLives.*revisionAfter.*undatedAfter.*tags.*add_tag/,
+      /showGaps.*related.*includeLives.*answerVersion.*revisionAfter.*undatedAfter.*tags.*add_tag/,
     );
     expect(newestOfAll([tool('wiki_search')])?.words).toEqual([
       'wiki_search continuation, missing with showGaps, tag and tags',
@@ -115,7 +115,7 @@ describe('the stage each tool arrived in', () => {
      "wiki_impact depth item limit project ",
      "wiki_map action asOf at certainty end entity feature from group map meaning name offset path project start summary to type version {"type":"string","enum":["read","where","at","held","distance","link","date","rename"]}",
      "wiki_merge allowTypeChange as from into project revision summary ",
-     "wiki_open_questions action answeredBefore answeredFrom carryOut connection direction entity includeLives limit offset outcome project question reason revisions sort state text workstream {"description":"list (the default), or mark an answer.","type":"string","enum":["list","mark"]}",
+     "wiki_open_questions action answerVersion answeredBefore answeredFrom carryOut connection direction entity includeLives limit offset outcome project question reason revisions sort state text workstream {"description":"list (the default), or mark an answer.","type":"string","enum":["list","mark"]}",
      "wiki_promote_from_chapter chapter continuity items names number ownerAsked project story ",
      "wiki_read block document documentName from fromChar fromRow maxChars project section ",
      "wiki_rehome document facts project revision summary to ",

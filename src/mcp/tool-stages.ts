@@ -219,7 +219,7 @@ export const LATER_OPTIONS: readonly {
   { tool: 'wiki_entity', words: 'wiki_entity questions “related”', stage: 'December review' },
   {
     tool: 'wiki_open_questions',
-    words: 'wiki_open_questions includeLives with entity',
+    words: 'wiki_open_questions includeLives with entity and answerVersion when marking an answer',
     stage: 'December review',
   },
   { tool: 'wiki_workstream', words: 'wiki_workstream show with revisionAfter', stage: 'December review' },
