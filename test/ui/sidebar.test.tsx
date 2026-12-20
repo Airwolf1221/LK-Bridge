@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * v3 F3c: the grouped sidebar. Three top links, then expandable groups sorted by name with their pages sorted by label;
+ * v3 F3c: the grouped sidebar. Top links, then expandable groups sorted by name with their pages sorted by label;
  * the current page's group open; the owner's choices remembered per browser; closed groups summing their badges; and
  * every page the router serves reachable from the sidebar or from a parent page.
  */
@@ -56,7 +56,7 @@ function renderSidebar(path: string, items: readonly NavItem[] = NAV, badges: Re
 }
 
 describe('the sidebar', () => {
-  it('shows Overview, Read the wiki, Review, Wiki Questions and Feedback, then the groups and their pages in alphabetical order', async () => {
+  it('shows the wiki links in order, then the groups and their pages in alphabetical order', async () => {
     const api = installApi({
       ...baseRoutes(),
       // W4f (ADR 0135): the wiki's counts, live like Review's.
@@ -67,7 +67,15 @@ describe('the sidebar', () => {
     renderApp('/ui/settings');
     await screen.findByRole('navigation', { name: 'Main' });
     const { top, groups } = rendered();
-    expect(top).toEqual(['Overview', 'Read the wiki', 'Review', 'Workstreams', 'Wiki Questions', 'Feedback']);
+    expect(top).toEqual([
+      'Overview',
+      'Read the wiki',
+      'Review',
+      'Workstreams',
+      'Enrichment',
+      'Wiki Questions',
+      'Feedback',
+    ]);
     expect(groups).toEqual(EXPECTED);
     // Review counts the wiki's revisions not reviewed; Wiki Questions the questions waiting (never the unresolved
     // points); Feedback the open entries.
@@ -210,7 +218,7 @@ describe('the sidebar', () => {
     const listId = access.getAttribute('aria-controls')!;
     expect(document.getElementById(listId)).toHaveAttribute('hidden');
 
-    // Tab order: the six top links, then the first group's button.
+    // Tab order: the seven top links, then the first group's button.
     within(main()).getByRole('link', { name: 'Overview' }).focus();
     await user.tab();
     expect(within(main()).getByRole('link', { name: 'Read the wiki' })).toHaveFocus();
@@ -218,6 +226,8 @@ describe('the sidebar', () => {
     expect(within(main()).getByRole('link', { name: 'Review' })).toHaveFocus();
     await user.tab();
     expect(within(main()).getByRole('link', { name: 'Workstreams' })).toHaveFocus();
+    await user.tab();
+    expect(within(main()).getByRole('link', { name: 'Enrichment' })).toHaveFocus();
     await user.tab();
     await user.tab();
     expect(within(main()).getByRole('link', { name: 'Feedback' })).toHaveFocus();

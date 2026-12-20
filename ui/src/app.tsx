@@ -57,6 +57,7 @@ export const TOP_NAV: NavItem[] = [
   { to: '/w', label: 'Read the wiki' },
   { to: '/review', label: 'Review' },
   { to: '/workstreams', label: 'Workstreams' },
+  { to: '/enrichment', label: 'Enrichment' },
   // W3b (ADR 0114): the wiki's questions for the owner, answered (and made rulings) there.
   { to: '/wiki-questions', label: 'Wiki Questions' },
   // W4d.4 (ADR 0131): the feedback log (agents' reports on the tools; never canon).
