@@ -1,7 +1,7 @@
 /**
  * W4b.2 (ADR 0121): the nightly sweeps. A sweeping agent reviews the wiki a few entities at a time: this hands out the
  * next ones (those changed since their last review first, then the least recently reviewed, never reviewed first of all,
- * up to the night's cap), each with its documents and facts; records each review at the revision the entity stood at;
+ * up to the night's cap), each with its documents and facts; records each review at the version handed out;
  * raises what the agent could not fix as a finding of kind `sweep` (never one the owner dismissed); and sums the night up.
  *
  * The agent applies plain fixes as ordinary revisions and raises canon conflicts with wiki_ask, never picking a side:
@@ -9,7 +9,7 @@
  */
 import { wikiChanged } from './events.js';
 import { createHash } from 'node:crypto';
-import { blocksToMarkdown } from './markdown.js';
+import { markdownPage } from './markdown-page.js';
 import { Findings } from './checks/findings.js';
 import type { WikiService } from './service.js';
 import { WikiError, type FactRow } from './store.js';
@@ -27,8 +27,8 @@ interface RunRow {
   readonly active_at: number | null;
 }
 
-/** How much of each document a handed-out entity carries (the rest: wiki_read, from nextBlock). */
-const DOC_CHARS = 6000;
+/** One rendered Markdown allowance across all documents and lives in the batch. */
+const BATCH_CHARS = 6000;
 const FACTS_SHOWN = 80;
 /**
  * W4d.1 (ADR 0128, item 7): how long an unfinished run still holds the entities it handed out and has not recorded:
@@ -40,10 +40,21 @@ export const SWEEP_HOLD_MS = 6 * 60 * 60 * 1000;
 export const LAST_APPLICATION = `COALESCE((SELECT MAX(r.application_seq) FROM revision_entities t
   CROSS JOIN revisions r ON r.id=t.revision_id WHERE t.person_id=e.id),0)`;
 
+interface SweepRecord {
+  run: string;
+  entity: string;
+  outcome: SweepOutcome;
+  revisions?: readonly string[];
+  questions?: readonly string[];
+  left?: string;
+  note?: string;
+}
+
 export class Sweeps {
   constructor(
     readonly svc: WikiService,
     readonly wiki: string,
+    private readonly author?: string,
   ) {}
 
   private get db() {
@@ -132,18 +143,45 @@ export class Sweeps {
    * part of each, as annotated Markdown) and facts. A run is started when none is given.
    */
   next(o: { run?: string; limit?: number; cap: number }) {
+    const result = this.db.transaction(() => this.handout(o)).immediate();
+    wikiChanged({ wiki: this.wiki, change: 'review' });
+    return result;
+  }
+
+  private handout(o: { run?: string; limit?: number; cap: number }) {
     const run = o.run ? this.run(o.run) : this.start(o.cap);
     if (run.finished_at !== null)
       throw new WikiError('INVALID', `Sweep run ${run.uid} is finished: start a new one (leave run out).`);
     const room = Math.max(0, run.cap - run.handed);
     const want = Math.min(o.limit ?? 5, room);
     const picked = want > 0 ? this.queue(run, want) : [];
-    const hand = this.db.prepare('INSERT OR IGNORE INTO sweep_handed (run_id, entity_id) VALUES (?, ?)');
-    for (const p of picked) hand.run(run.id, p.id);
+    const hand = this.db.prepare('INSERT INTO sweep_handed (run_id, entity_id, handed_seq) VALUES (?, ?, ?)');
+    for (const p of picked) hand.run(run.id, p.id, p.last_seq || null);
     this.db.prepare('UPDATE sweep_runs SET handed = handed + ? WHERE id = ?').run(picked.length, run.id);
     this.touch(run);
     const ctx = this.svc.markdownContext();
-    const revUid = (id: number) => this.revisionUid(id);
+    let remaining = BATCH_CHARS;
+    const excerpt = (uid: string) => {
+      // Below wiki_read's minimum page size leave a pointer, without loading all the omitted prose.
+      if (remaining < 500) {
+        const row = this.db
+          .prepare<[string], { totalBlocks: number; nextBlock: string | null }>(
+            `SELECT COUNT(*) AS totalBlocks, (SELECT uid FROM blocks WHERE document_id=d.id AND deleted=0 ORDER BY position LIMIT 1) AS nextBlock
+             FROM documents d JOIN blocks b ON b.document_id=d.id WHERE d.uid=? AND b.deleted=0`,
+          )
+          .get(uid)!;
+        return {
+          markdown: '',
+          totalBlocks: row.totalBlocks,
+          ...(row.nextBlock ? { nextBlock: row.nextBlock } : {}),
+        };
+      }
+      const page = markdownPage(ctx, this.svc.document(uid).blocks, remaining);
+      remaining -= page.markdown.length;
+      return page;
+    };
+    const subjects =
+      'deleted = 0 AND (subject_id = ? OR subject_id IN (SELECT id FROM entities WHERE person_id = ? AND deleted = 0))';
     const when = (ms: number) => new Date(ms).toISOString().slice(0, 10);
     return {
       run: run.uid,
@@ -152,32 +190,34 @@ export class Sweeps {
       remaining: room - picked.length,
       entities: picked.map((p) => {
         const e = this.svc.entity(this.wiki, p.uid);
-        const docs = e.documents.map((d) => {
-          const doc = this.svc.document(d.uid);
-          let used = 0;
-          let n = 0;
-          for (const b of doc.blocks) {
-            used += b.text.length + 2;
-            if (used > DOC_CHARS && n > 0) break;
-            n++;
-          }
-          return {
+        const documents = (owner: typeof e, life?: string) =>
+          owner.documents.map((d) => ({
             document: d.uid,
             name: d.name,
+            ...(life ? { life } : {}),
             ...(d.routing ? { routing: true } : {}),
-            totalBlocks: doc.blocks.length,
-            markdown: blocksToMarkdown(doc.blocks.slice(0, n), ctx),
-            ...(n < doc.blocks.length
-              ? { nextBlock: doc.blocks[n]!.uid, more: 'read on with wiki_read (from)' }
-              : {}),
-          };
-        });
+            ...excerpt(d.uid),
+          }));
+        const docs = documents(e);
+        for (const life of e.incarnations) {
+          const owner = this.svc.entity(this.wiki, life.uid);
+          docs.push(...documents(owner, life.uid));
+          if (owner.description) {
+            const uid = owner.description.document;
+            docs.push({ document: uid, name: 'Description', life: life.uid, ...excerpt(uid) });
+          }
+        }
         const facts = this.db
-          .prepare<[number, number], FactRow>(
-            `SELECT * FROM facts WHERE deleted = 0 AND (subject_id = ? OR subject_id IN (SELECT id FROM entities WHERE person_id = ? AND deleted = 0))
-              ORDER BY subject_id, property, start_lo, id`,
+          .prepare<[number, number, number], FactRow>(
+            `SELECT * FROM facts WHERE ${subjects} ORDER BY subject_id, property, start_lo, id LIMIT ?`,
           )
-          .all(p.id, p.id);
+          .all(p.id, p.id, FACTS_SHOWN);
+        const moreFacts =
+          facts.length < FACTS_SHOWN
+            ? 0
+            : this.db
+                .prepare<[number, number], { n: number }>(`SELECT COUNT(*) AS n FROM facts WHERE ${subjects}`)
+                .get(p.id, p.id)!.n - FACTS_SHOWN;
         return {
           entity: p.uid,
           name: p.name,
@@ -188,9 +228,10 @@ export class Sweeps {
               : p.last_seq > (p.reviewed_seq ?? 0)
                 ? `changed since its last review (${when(p.reviewed_at)})`
                 : `least recently reviewed (${when(p.reviewed_at)})`,
-          ...(revUid(p.last_seq) ? { revision: revUid(p.last_seq) } : {}),
+          revision: this.revisionUid(p.last_seq),
+          description: e.description?.text ?? null,
           documents: docs,
-          facts: facts.slice(0, FACTS_SHOWN).map((f) => {
+          facts: facts.map((f) => {
             const v = this.svc.factView(f);
             return {
               fact: v.fact,
@@ -202,8 +243,8 @@ export class Sweeps {
               ...(v.canon !== 'established' ? { status: v.canon } : {}),
             };
           }),
-          ...(facts.length > FACTS_SHOWN ? { moreFacts: facts.length - FACTS_SHOWN } : {}),
-          openFindings: this.svc.findings(this.wiki, { entity: p.uid, state: 'open' }).findings.length,
+          ...(moreFacts ? { moreFacts } : {}),
+          openFindings: this.svc.findings(this.wiki, { entity: p.uid, state: 'open', limit: 1 }).total,
         };
       }),
       ...(picked.length < want || room - picked.length === 0
@@ -218,28 +259,34 @@ export class Sweeps {
   }
 
   /**
-   * One entity's review recorded, at the revision it stands at now (after any fix). `left`: what could not be fixed after
+   * One entity's review recorded, at handout, plus fully accounted-for fixes. `left`: what could not be fixed after
    * one retry becomes a finding of kind `sweep` (not raised again once the owner dismissed it).
    */
-  record(o: {
-    run: string;
-    entity: string;
-    outcome: SweepOutcome;
-    revisions?: readonly string[];
-    questions?: readonly string[];
-    left?: string;
-    note?: string;
-  }) {
+  record(o: SweepRecord) {
+    const result = this.db.transaction(() => this.save(o)).immediate();
+    wikiChanged({
+      wiki: this.wiki,
+      change: result.finding ? 'finding' : o.revisions?.length ? 'applied' : 'review',
+      scope: { entities: [result.entity], ...(result.finding ? { findings: [result.finding] } : {}) },
+    });
+    return result;
+  }
+
+  private save(o: SweepRecord) {
     const run = this.run(o.run);
+    if (run.finished_at !== null)
+      throw new WikiError(
+        'INVALID',
+        `Sweep run ${run.uid} is finished. Read its report with wiki_sweep summary.`,
+      );
     const e = this.svc.store.follow(this.svc.store.entity(this.svc.resolveMention(this.wiki, o.entity)));
     const handed = this.db
-      .prepare<[number, number], { n: number }>(
-        'SELECT 1 AS n FROM sweep_handed WHERE run_id = ? AND entity_id = ?',
+      .prepare<[number, number], { handed_seq: number | null }>(
+        'SELECT handed_seq FROM sweep_handed WHERE run_id = ? AND entity_id = ?',
       )
       .get(run.id, e.id);
     if (!handed) throw new WikiError('INVALID', `${e.display_name} was not handed out in ${run.uid}.`);
     const revs = [...new Set(o.revisions ?? [])];
-    for (const r of revs) this.svc.revisionOf(this.wiki, r);
     const qs = [...new Set(o.questions ?? [])];
     if (o.outcome === 'fixed' && !revs.length)
       throw new WikiError('INVALID', 'A fix names the revisions that made it (revisions).');
@@ -247,6 +294,35 @@ export class Sweeps {
       throw new WikiError('INVALID', 'Asked: name the questions raised with wiki_ask (questions).');
     if (o.outcome === 'left' && !o.left?.trim())
       throw new WikiError('INVALID', 'Left: say what could not be fixed, and why (left).');
+    for (const q of qs) {
+      if (!this.db.prepare('SELECT 1 FROM questions WHERE wiki_id=? AND uid=?').get(this.w.id, q))
+        throw new WikiError('NOT_FOUND', `No question ${q} in this wiki.`);
+    }
+
+    // The application sequence, unlike a draft id or clock, orders commits. The
+    // subject index includes both sides of moves, life passages and deletions.
+    const baseline = handed.handed_seq;
+    const changes = this.db
+      .prepare<[number, number], { uid: string; seq: number }>(
+        `SELECT DISTINCT r.uid, r.application_seq AS seq FROM revision_entities t
+        JOIN revisions r ON r.id=t.revision_id
+        WHERE t.person_id=? AND r.application_seq>? ORDER BY seq`,
+      )
+      .all(e.id, baseline ?? 0);
+    for (const uid of revs) {
+      const fix = this.svc.revisionOf(this.wiki, uid);
+      if (fix.application_seq === null || !['applied', 'verified'].includes(fix.state))
+        throw new WikiError('INVALID', `Fix ${uid} must be applied or verified.`);
+      if (this.author !== undefined && fix.author !== this.author)
+        throw new WikiError('INVALID', `Fix ${uid} must be your own revision.`);
+      if (!changes.some((c) => c.uid === uid))
+        throw new WikiError('INVALID', `Fix ${uid} must change this page or a life after handout.`);
+    }
+    const unread = baseline === null ? [] : changes.filter((c) => !revs.includes(c.uid)).map((c) => c.uid);
+    const credited = baseline !== null && !unread.length ? (changes.at(-1)?.seq ?? baseline) : baseline;
+    this.db
+      .prepare('UPDATE sweep_handed SET unread=? WHERE run_id=? AND entity_id=?')
+      .run(JSON.stringify(unread), run.id, e.id);
     let finding: { id: number; uid: string } | null = null;
     let dismissedBefore = false;
     if (o.outcome === 'left') {
@@ -259,9 +335,6 @@ export class Sweeps {
       if (f) finding = { id: f.id, uid: f.uid };
       else dismissedBefore = true;
     }
-    const lastSeq = this.db
-      .prepare<[number], { r: number }>(`SELECT ${LAST_APPLICATION} AS r FROM entities e WHERE e.id = ?`)
-      .get(e.id)!.r;
     this.db
       .prepare(
         `INSERT INTO sweep_reviews (wiki_id, run_id, entity_id, revision_id, outcome, revisions, questions, finding_id, note, reviewed_at)
@@ -271,7 +344,7 @@ export class Sweeps {
         this.w.id,
         run.id,
         e.id,
-        lastSeq || null,
+        credited,
         o.outcome,
         JSON.stringify(revs),
         JSON.stringify(qs),
@@ -285,18 +358,19 @@ export class Sweeps {
       this.db
         .prepare(`UPDATE revisions SET sweep = 1 WHERE uid IN (${revs.map(() => '?').join(', ')})`)
         .run(...revs);
-    if (finding || revs.length)
-      wikiChanged({
-        wiki: this.wiki,
-        change: finding ? 'finding' : 'applied',
-        scope: { entities: [e.uid], ...(finding ? { findings: [finding.uid] } : {}) },
-      });
     return {
       run: run.uid,
       entity: e.uid,
       name: e.display_name,
       outcome: o.outcome,
-      ...(lastSeq ? { reviewedAt: this.revisionUid(lastSeq) } : {}),
+      ...(credited ? { reviewedAt: this.revisionUid(credited) } : {}),
+      ...(!credited ? { warning: 'Unverified: the version handed out is unknown.' } : {}),
+      ...(unread.length
+        ? {
+            warning: 'Changed during review',
+            changes: unread.map((revision) => ({ revision, link: '/ui/review?revision=' + revision })),
+          }
+        : {}),
       ...(finding ? { finding: finding.uid } : {}),
       ...(dismissedBefore
         ? { note: 'The owner dismissed this before: it is remembered, so no finding was raised again.' }
@@ -304,9 +378,8 @@ export class Sweeps {
     };
   }
 
-  /** The night's summary: reviewed, fixed, asked, left (the run report). The run is finished. */
-  summary(runUid: string) {
-    const run = this.run(runUid);
+  /** The last record for each page wins. Reading this never touches a reservation or the clock. */
+  private outcomes(run: RunRow) {
     const rows = this.db
       .prepare<
         [number],
@@ -317,50 +390,105 @@ export class Sweeps {
           revisions: string;
           questions: string;
           finding: string | null;
+          text: string | null;
           note: string | null;
+          unread: string | null;
+          handed_seq: number | null;
         }
       >(
-        `SELECT e.uid AS entity, e.display_name AS name, r.outcome, r.revisions, r.questions, f.uid AS finding, r.note
-           FROM sweep_reviews r JOIN entities e ON e.id = r.entity_id LEFT JOIN findings f ON f.id = r.finding_id
-          WHERE r.run_id = ? ORDER BY r.id`,
+        `SELECT e.uid AS entity, e.display_name AS name, r.outcome, r.revisions, r.questions,
+            f.uid AS finding, f.text, r.note, h.unread, h.handed_seq
+         FROM (SELECT MAX(id) AS id FROM sweep_reviews WHERE run_id=? GROUP BY entity_id) last
+         JOIN sweep_reviews r ON r.id=last.id JOIN entities e ON e.id=r.entity_id
+         LEFT JOIN sweep_handed h ON h.run_id=r.run_id AND h.entity_id=r.entity_id
+         LEFT JOIN findings f ON f.id=r.finding_id ORDER BY r.id`,
       )
       .all(run.id);
-    // The last record of each entity counts (an entity reviewed twice in a night: its later outcome).
-    const last = new Map(rows.map((r) => [r.entity, r]));
-    const of = (k: SweepOutcome) => [...last.values()].filter((r) => r.outcome === k);
-    const now = this.svc.store.now();
-    if (run.finished_at === null)
-      this.db.prepare('UPDATE sweep_runs SET finished_at = ? WHERE id = ?').run(now, run.id);
-    const unreviewed = run.handed - last.size;
+    const reviewed = rows.map((r) => ({
+      entity: r.entity,
+      name: r.name,
+      outcome: r.outcome,
+      revisions: JSON.parse(r.revisions) as string[],
+      questions: JSON.parse(r.questions) as string[],
+      finding: r.finding,
+      text: r.text,
+      note: r.note,
+      unverified: r.handed_seq === null,
+      unread: JSON.parse(r.unread ?? '[]') as string[],
+    }));
+    const of = (k: SweepOutcome) => reviewed.filter((r) => r.outcome === k);
+    const unreviewed = run.handed - reviewed.length;
     return {
       run: run.uid,
-      started: new Date(run.started_at).toISOString(),
-      finished: new Date(run.finished_at ?? now).toISOString(),
-      cap: run.cap,
+      handedOut: run.handed,
+      lastActivity: run.active_at ?? run.started_at,
+      finishedAt: run.finished_at,
       counts: {
-        reviewed: last.size,
+        reviewed: reviewed.length,
         clean: of('clean').length,
         fixed: of('fixed').length,
         asked: of('asked').length,
         left: of('left').length,
         ...(unreviewed > 0 ? { handedOutNotReviewed: unreviewed } : {}),
       },
-      fixed: of('fixed').map((r) => ({
-        entity: r.entity,
-        name: r.name,
-        revisions: JSON.parse(r.revisions) as string[],
-      })),
-      asked: of('asked').map((r) => ({
-        entity: r.entity,
-        name: r.name,
-        questions: JSON.parse(r.questions) as string[],
-      })),
-      left: of('left').map((r) => ({
-        entity: r.entity,
-        name: r.name,
-        ...(r.finding ? { finding: r.finding } : {}),
-      })),
-      report: `Sweep ${run.uid}: ${last.size} reviewed (${of('clean').length} clean), ${of('fixed').length} fixed, ${of('asked').length} asked, ${of('left').length} left${unreviewed > 0 ? `; ${unreviewed} handed out but not reviewed` : ''}.`,
+      reviewed,
     };
+  }
+
+  /** Overview includes the newest run even if it is still in progress. */
+  latest() {
+    return this.db.transaction(() => {
+      const run = this.db
+        .prepare<[number], RunRow>(
+          'SELECT * FROM sweep_runs WHERE wiki_id=? ORDER BY started_at DESC, id DESC LIMIT 1',
+        )
+        .get(this.w.id);
+      if (!run) return null;
+      const result = this.outcomes(run);
+      const changes = result.reviewed.flatMap((r) => [...r.revisions, ...r.unread]);
+      const questions = result.reviewed.flatMap((r) => r.questions);
+      const labels = this.db
+        .prepare<[number, string, number, string], { uid: string; label: string }>(
+          `SELECT uid,summary AS label FROM revisions WHERE wiki_id=? AND uid IN (SELECT value FROM json_each(?))
+         UNION ALL SELECT uid,text FROM questions WHERE wiki_id=? AND uid IN (SELECT value FROM json_each(?))`,
+        )
+        .all(run.wiki_id, JSON.stringify(changes), run.wiki_id, JSON.stringify(questions));
+      return { ...result, labels: Object.fromEntries(labels.map((r) => [r.uid, r.label])) };
+    })();
+  }
+
+  /** Only the agent's summary ends the run. Repeated reads keep the original finish time. */
+  summary(runUid: string) {
+    return this.db
+      .transaction(() => {
+        const run = this.run(runUid);
+        const { reviewed, counts } = this.outcomes(run);
+        const finished = run.finished_at ?? this.svc.store.now();
+        if (run.finished_at === null) {
+          this.db.prepare('UPDATE sweep_runs SET finished_at = ? WHERE id = ?').run(finished, run.id);
+          wikiChanged({ wiki: this.wiki, change: 'review' });
+        }
+        const of = (k: SweepOutcome) => reviewed.filter((r) => r.outcome === k);
+        const unreviewed = counts.handedOutNotReviewed ?? 0;
+        return {
+          run: run.uid,
+          started: new Date(run.started_at).toISOString(),
+          finished: new Date(finished).toISOString(),
+          cap: run.cap,
+          counts,
+          fixed: of('fixed').map(({ entity, name, revisions }) => ({ entity, name, revisions })),
+          asked: of('asked').map(({ entity, name, questions }) => ({ entity, name, questions })),
+          left: of('left').map(({ entity, name, finding }) => ({
+            entity,
+            name,
+            ...(finding ? { finding } : {}),
+          })),
+          recheck: reviewed
+            .filter((r) => r.unverified || r.unread.length)
+            .map(({ entity, unverified, unread }) => ({ entity, unverified, unread })),
+          report: `Sweep ${run.uid}: ${counts.reviewed} reviewed (${counts.clean} clean), ${counts.fixed} fixed, ${counts.asked} asked, ${counts.left} left${unreviewed > 0 ? `; ${unreviewed} handed out but not reviewed` : ''}.`,
+        };
+      })
+      .immediate();
   }
 }

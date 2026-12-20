@@ -8,6 +8,7 @@ import * as z from 'zod';
 import type { McpToolProvider } from '../server.js';
 import { Sweeps } from '../../wiki/sweep.js';
 import { WikiError } from '../../wiki/store.js';
+import { authorOf } from './wiki-write.js';
 import { defineTool } from './define.js';
 import { projectArg, type ToolDeps } from './shape.js';
 import type { FictionKit } from './wiki-fiction.js';
@@ -24,7 +25,7 @@ export function wikiSweepTool(
     title: 'The nightly sweep: the next entities to review, each review, the night’s summary',
     access: 'write',
     description:
-      'The nightly sweep (wiki_guide topic nightly). next: the next entities to review (those changed since their last review first, then the least recently reviewed), a few at a time up to the night’s cap, each with its documents (the first part of each; read on with wiki_read) and facts; leave run out to start the night, then pass the run it returns. record: one entity’s review, at the revision it now stands at: clean; fixed (the revisions you applied); asked (the questions you raised with wiki_ask: a canon conflict is always asked, never decided); or left (what you could not fix after one retry: it becomes a finding of kind sweep, never again once the owner dismissed it). summary: the night’s report (reviewed, fixed, asked, left); it ends the run. Cost: none (the wiki only).',
+      'Nightly review (wiki_guide topic nightly). Omit run to start, then keep its uid. next hands out pages up to the nightly cap, changed first, with description (null if absent), facts and documents including lives. Continue with wiki_read using document, nextBlock as from and any nextChar as fromChar or nextRow as fromRow. record one page as clean, fixed (your applied revisions), asked (questions raised with wiki_ask for canon conflicts) or left (a finding after one retry). Credit stays at handout unless your cited fixes cover every intervening edit. Unseen edits keep priority. summary closes the run and returns its report. Read it again to retry. Cost: none.',
     inputSchema: z.object({
       action: z.enum(['next', 'record', 'summary']),
       run: ref('The night’s run (sw_…), as next returned it. next without it starts a new run.').optional(),
@@ -46,9 +47,9 @@ export function wikiSweepTool(
       project: projectArg,
     }),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-    handler: (a) =>
+    handler: (a, ctx) =>
       kit.write(a, (c) => {
-        const s = new Sweeps(c.svc, c.slug);
+        const s = new Sweeps(c.svc, c.slug, authorOf(ctx));
         if (a.action === 'next')
           return s.next({
             ...(a.run ? { run: a.run } : {}),

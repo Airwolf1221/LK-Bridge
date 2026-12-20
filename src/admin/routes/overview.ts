@@ -5,6 +5,7 @@ import { redactDeep } from '../redact.js';
 import type { Health } from '../health.js';
 import { limitSchema, parseInput, projectParam, type Register } from './util.js';
 import { primarySinceOf } from '../../wiki/freeze.js';
+import { Sweeps } from '../../wiki/sweep.js';
 import { Feedback } from '../../wiki/feedback.js';
 import { unreviewedImages } from '../../wiki/gallery-page.js';
 import { unreviewedCount } from '../../wiki/review.js';
@@ -105,6 +106,7 @@ export const registerOverview: Register = (api, ctx) => {
           unreviewedRevisions: unreviewedCount(svc, w.id),
           questionsWaiting: svc.questions(project.name, { state: 'open', limit: 1 }).total,
           openFeedback: new Feedback(svc, project.name).list({ limit: 1 }).open,
+          lastSweep: new Sweeps(svc, project.name).latest(),
           unreviewedImages: unreviewedImages(svc, w.id),
         };
       })(),

@@ -47,8 +47,14 @@ Wiki card. In the reader, the browser's tab names the page from the wiki's name 
 reader's date, "Search · Arkona").
 
 The **Overview** opens with the **Wiki** card: the wiki's name, since when it is primary, and what waits for you
-(revisions not reviewed, questions waiting, open feedback entries, unreviewed images), each a link to its page. The
-reader's **Types** page (`/ui/w/types`, in the reader's menu) lists every type with its fields and what uses each; you
+(revisions not reviewed, questions waiting, open feedback entries, unreviewed images), each a link to its page.
+
+**Last sweep** shows how many pages the agent reviewed out of those handed out. Expand Reviewed, Clean, Fixed,
+Asked or Left to see the pages, changes, questions and findings. “Last activity” means the agent has yet to close
+the run. A finished run shows how many pages went unread. Opening Overview leaves the run and its reservations
+alone. “Changed during review” links to edits that still need checking.
+
+The reader's **Types** page (`/ui/w/types`, in the reader's menu) lists every type with its fields and what uses each; you
 add types and fields and change them there, each change one revision of yours on Review with Revert
 (`GET /api/admin/wiki/read/types`, `POST /api/admin/wiki/types/change`, `{operation, summary?}`). A change that would
 leave facts that no longer fit (removing a field or a vocabulary value facts use, changing a field's kind) is refused
