@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — Lives and relationships
+
+- **P-07** · Choose **Compare lives** beside the life switcher to read the recorded lives in order. Follow quotations to their passages and dated phases to the events between them.
+- **P-09** · Choose **Around this person** on Relationships to follow one person further at the reading date. Dotted lines explain possible ties. Switch to sentences or show only recorded family roles.
+
 ## Unreleased — Compare a polity across two dates (P-10)
 
 - On a map, choose **Compare dates**, pick a polity and pin the start date. Move the slider and switch dates without losing your position or zoom. The list separates changes of controller, sovereign and claimant. Open a place for events and recorded participants, or **Unlocated events** for the polity's events without a place. See the 20 December amendments to ADRs 0140, 0142 and 0143.

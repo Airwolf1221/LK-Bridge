@@ -38,6 +38,7 @@ import {
   type EntityPageData,
   type ReaderFact,
 } from './common';
+import { AroundPerson, CompareLives, relationshipChange, type Relationships } from './life-relationships';
 import { AddToCollection } from './collections';
 import {
   cached,
@@ -674,35 +675,6 @@ function Names({ page }: { page: EntityPageData }) {
 
 // --------------------------------------------------------------------------------------------- generated tabs
 
-interface Relationships {
-  relationships: {
-    uid: string;
-    name: string;
-    href: string;
-    role: string | null;
-    participation: string;
-    participants: {
-      fact?: string;
-      uid: string;
-      name: string;
-      href: string;
-      role: string | null;
-      truth: string;
-      reason?: string;
-    }[];
-    phases: {
-      fact?: string;
-      phase: string;
-      truth: string;
-      reason?: string;
-      status?: string;
-      start: string | null;
-      end: string | null;
-      importedUndated?: true;
-    }[];
-  }[];
-}
-
 /** A generated tab's own edits reload the tab as well as the page. */
 function useTabEdit(reload: () => void) {
   const outer = useEdit();
@@ -718,10 +690,15 @@ function useTabEdit(reload: () => void) {
   );
 }
 
-function RelationshipsTab({ uid }: { uid: string }) {
-  const r = useCachedRead<Relationships>(`relationships?ref=${uid}`);
+function RelationshipsTab({ page }: { page: EntityPageData }) {
+  const uid = page.uid;
+  const life = page.openLife?.uid;
+  const { query, path } = useRoute();
+  const go = useGo();
+  const around = query.get('around') === '1' && (!!page.openLife || page.type === 'character');
+  const r = useCachedRead<Relationships>(`relationships?ref=${uid}`, life ? { life } : {});
   useLiveView('relationships:' + uid, {
-    match: (s) => includes(s.pages, uid),
+    match: (s) => relationshipChange(s, uid, r.data, life),
     refresh: r.backgroundReload,
     blocked: () => !!document.querySelector('.fact-editor'),
   });
@@ -732,63 +709,84 @@ function RelationshipsTab({ uid }: { uid: string }) {
   if (r.data.relationships.length === 0) return <Empty>No relationship holds at this date.</Empty>;
   return (
     <EditContext.Provider value={edit}>
-      <ul className="plain-list">
-        {r.data.relationships.map((rel) => (
-          <li key={rel.uid} className="card-lite">
-            <h3>
-              <WLink href={rel.href}>{rel.name}</WLink>
-              <Truth truth={rel.participation} />
-            </h3>
-            <p className="small-text">
-              {rel.participants.map((p, i) => (
-                <span key={p.uid}>
-                  {i > 0 && ', '}
-                  <EditableFact fact={p.fact} label={`${p.name} in ${rel.name}`}>
-                    {p.uid === uid ? <strong>{p.name}</strong> : <WLink href={p.href}>{p.name}</WLink>}
-                    {p.role && <span className="muted"> ({p.role})</span>}
-                    <Truth truth={p.truth} {...(p.reason ? { reason: p.reason } : {})} />
-                  </EditableFact>
-                </span>
-              ))}
-            </p>
-            {rel.phases.length > 0 && (
-              <ul className="phases">
-                {rel.phases.map((p, i) => (
-                  <li key={p.fact ?? i}>
-                    <EditableFact fact={p.fact} label={`the phase ${p.phase}`}>
-                      {p.phase} <span className="muted small-text">{dateWords(p.start, p.end)}</span>
-                      <Truth
-                        truth={p.truth}
-                        {...(p.reason ? { reason: p.reason } : {})}
-                        {...(p.status ? { status: p.status } : {})}
-                        quiet
-                      />
-                      {/* R1.1 (ADR 0151): a "possibly"'s reason behind the marker, as the sidebar's notes are. */}
-                      {p.truth === 'possibly' && p.reason && (
-                        <>
-                          {' '}
-                          <NoteMarker note={`Possibly: ${p.reason}`} label={`Note on the phase ${p.phase}`} />
-                        </>
+      {(page.openLife || page.type === 'character') && (
+        <button
+          type="button"
+          className="around-toggle"
+          aria-pressed={around}
+          onClick={() => go(path, { ...queryBesidesDate(), around: around ? '' : '1' }, { scroll: 'keep' })}
+        >
+          {around ? 'Back to relationships' : 'Around this person'}
+        </button>
+      )}
+      {around ? (
+        <AroundPerson key={life} page={page} data={r.data} />
+      ) : (
+        <ul className="plain-list">
+          {r.data.relationships.map((rel) => (
+            <li key={rel.uid} className="card-lite">
+              <h3>
+                <WLink href={rel.href}>{rel.name}</WLink>
+                <Truth truth={rel.participation} />
+              </h3>
+              <p className="small-text">
+                {rel.participants.map((p, i) => (
+                  <span key={p.fact}>
+                    {i > 0 && ', '}
+                    <EditableFact fact={p.fact} label={`${p.name} in ${rel.name}`}>
+                      {p.uid === uid || p.uid === life ? (
+                        <strong>{p.name}</strong>
+                      ) : (
+                        <WLink href={p.href}>{p.name}</WLink>
                       )}
+                      {p.role && <span className="muted"> ({p.role})</span>}
+                      <Truth truth={p.truth} {...(p.reason ? { reason: p.reason } : {})} />
                     </EditableFact>
-                  </li>
+                  </span>
                 ))}
-              </ul>
-            )}
-            <UndatedNote show={rel.phases.some((p) => p.importedUndated)} />
-            <AddFact
-              target={{
-                entity: rel.uid,
-                property: 'phase',
-                fixed: true,
-                title: `Add a phase to ${rel.name}`,
-              }}
-            >
-              Add a phase
-            </AddFact>
-          </li>
-        ))}
-      </ul>
+              </p>
+              {rel.phases.length > 0 && (
+                <ul className="phases">
+                  {rel.phases.map((p, i) => (
+                    <li key={p.fact ?? i}>
+                      <EditableFact fact={p.fact} label={`the phase ${p.phase}`}>
+                        {p.phase} <span className="muted small-text">{dateWords(p.start, p.end)}</span>
+                        <Truth
+                          truth={p.truth}
+                          {...(p.reason ? { reason: p.reason } : {})}
+                          {...(p.status ? { status: p.status } : {})}
+                          quiet
+                        />
+                        {/* R1.1 (ADR 0151): a "possibly"'s reason behind the marker, as the sidebar's notes are. */}
+                        {p.truth === 'possibly' && p.reason && (
+                          <>
+                            {' '}
+                            <NoteMarker
+                              note={`Possibly: ${p.reason}`}
+                              label={`Note on the phase ${p.phase}`}
+                            />
+                          </>
+                        )}
+                      </EditableFact>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <UndatedNote show={rel.phases.some((p) => p.importedUndated)} />
+              <AddFact
+                target={{
+                  entity: rel.uid,
+                  property: 'phase',
+                  fixed: true,
+                  title: `Add a phase to ${rel.name}`,
+                }}
+              >
+                Add a phase
+              </AddFact>
+            </li>
+          ))}
+        </ul>
+      )}
     </EditContext.Provider>
   );
 }
@@ -1250,7 +1248,11 @@ function keepTabBarInView(bar: HTMLElement | null): void {
 function LifeSwitcher({
   page,
   onSwitch,
+  compare,
+  onCompare,
 }: {
+  compare: boolean;
+  onCompare: () => void;
   page: EntityPageData;
   onSwitch: (life: EntityPageData['lives'][number]) => void;
 }) {
@@ -1273,26 +1275,31 @@ function LifeSwitcher({
     refs.current[to]?.focus();
   };
   return (
-    <div className="life-switcher" role="group" aria-label="Lives" data-testid="lives">
-      <span className="life-switcher-label muted small-text">Lives</span>
-      {page.lives.map((l, i) => (
-        <button
-          key={l.uid}
-          ref={(el) => {
-            refs.current[i] = el;
-          }}
-          type="button"
-          className={`life-choice${l.uid === open ? ' life-choice-on' : ''}`}
-          aria-pressed={l.uid === open}
-          onClick={() => l.uid !== open && onSwitch(l)}
-          onKeyDown={(e) => onKey(e, i)}
-          data-testid="life-choice"
-        >
-          <span className="life-name">{l.name}</span>
-          {l.dates && <span className="life-dates">{l.dates}</span>}
-          {l.current && <span className="life-now">the date falls in this life</span>}
-        </button>
-      ))}
+    <div className="life-switcher-wrap">
+      <div className="life-switcher" role="group" aria-label="Lives" data-testid="lives">
+        <span className="life-switcher-label muted small-text">Lives</span>
+        {page.lives.map((l, i) => (
+          <button
+            key={l.uid}
+            ref={(el) => {
+              refs.current[i] = el;
+            }}
+            type="button"
+            className={`life-choice${l.uid === open ? ' life-choice-on' : ''}`}
+            aria-pressed={l.uid === open}
+            onClick={() => l.uid !== open && onSwitch(l)}
+            onKeyDown={(e) => onKey(e, i)}
+            data-testid="life-choice"
+          >
+            <span className="life-name">{l.name}</span>
+            {l.dates && <span className="life-dates">{l.dates}</span>}
+            {l.current && <span className="life-now">the date falls in this life</span>}
+          </button>
+        ))}
+      </div>
+      <button type="button" className="compare-toggle" aria-expanded={compare} onClick={onCompare}>
+        Compare lives
+      </button>
     </div>
   );
 }
@@ -1391,7 +1398,8 @@ function EntityArticle({
   /** The previous life's page, still shown while the life switched to is read. */
   stale: boolean;
 }) {
-  const { query } = useRoute();
+  const { query, path } = useRoute();
+  const compare = query.get('compare') === 'lives' && page.lives.length > 1;
   const tabs: Tab[] = [
     ...page.documents.map((d) => ({
       key: d.uid,
@@ -1443,7 +1451,7 @@ function EntityArticle({
     keepTabBarInView(tabBar.current);
     go(
       `/w/${encodeURIComponent(address)}${tab ? `/${encodeURIComponent(tab)}` : ''}`,
-      { life: l.address },
+      { life: l.address, ...(tab === 'relationships' && query.has('around') ? { around: '1' } : {}) },
       {
         scroll: 'keep',
       },
@@ -1634,9 +1642,21 @@ function EntityArticle({
         )}
 
         {/* R2.2 (ADR 0152): the descriptions stand where the stub notice was (which is gone). */}
-        <Descriptions page={page} />
+        <div hidden={compare}>
+          <Descriptions page={page} />
+        </div>
 
-        {page.lives.length > 1 && <LifeSwitcher page={page} onSwitch={switchLife} />}
+        {page.lives.length > 1 && (
+          <LifeSwitcher
+            page={page}
+            onSwitch={switchLife}
+            compare={compare}
+            onCompare={() =>
+              go(path, { ...queryBesidesDate(), compare: compare ? '' : 'lives' }, { scroll: 'keep' })
+            }
+          />
+        )}
+        {compare && <CompareLives uid={page.uid} />}
 
         {/* R2.2 (ADR 0152, part 7): one tab's worth is a headed section, with no tab bar. */}
         {single && current && (
@@ -1809,7 +1829,7 @@ function EntityArticle({
                 onShown={onShown}
               >
                 {current.key === 'relationships' ? (
-                  <RelationshipsTab uid={page.uid} />
+                  <RelationshipsTab page={page} />
                 ) : current.key === 'timeline' ? (
                   <TimelineTab uid={page.uid} name={page.name.name} address={page.address} />
                 ) : current.key === 'questions' ? (

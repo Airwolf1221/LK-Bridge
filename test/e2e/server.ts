@@ -16,6 +16,7 @@ import { runMigrations } from '../../src/db/migrate.js';
 import { openDatabase } from '../../src/db/open.js';
 import { systemClock } from '../../src/lk/index.js';
 import { createBridge } from '../../src/server.js';
+import { addLifeWorld } from '../wiki/life-world.js';
 import { WikiService } from '../../src/wiki/service.js';
 import {
   addLargeDocument,
@@ -57,6 +58,8 @@ const dir = mkdtempSync(join(tmpdir(), 'lkb-e2e-'));
 // image store. Written before the bridge starts; nothing here is real. W4f (ADR 0135): one wiki; the trial is gone.
 let readerWorld: ReaderWorld | null = null;
 let shaForReader: string;
+let lifeWorld: ReturnType<typeof addLifeWorld> | undefined;
+let lifeArt: { sha: string; bytes: number };
 let timelineWorld: TimelineWorld | null = null;
 let timelineBlock: { document: string; saved: string; slug: string } | null = null;
 const wikiPaths = {
@@ -71,6 +74,13 @@ const wikiPaths = {
   const at = join(wikiPaths.images, sha.slice(0, 2), sha.slice(2, 4));
   mkdirSync(at, { recursive: true });
   writeFileSync(join(at, `${sha}.webp`), webp);
+  const portrait = await sharp(Buffer.from(svg.replace('#d9a35c', '#8bb6ab').replace('#5c3a2e', '#263d46')))
+    .webp()
+    .toBuffer();
+  lifeArt = { sha: createHash('sha256').update(portrait).digest('hex'), bytes: portrait.length };
+  const folder = join(wikiPaths.images, lifeArt.sha.slice(0, 2), lifeArt.sha.slice(2, 4));
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, lifeArt.sha + '.webp'), portrait);
   for (const [path, slug] of [[wikiPaths.live, 'test']] as const) {
     const w = WikiService.open(path);
     const world = buildReaderWorld(w, slug, { portraitSha: sha });
@@ -155,7 +165,12 @@ createServer((req, res) => {
   try {
     const url = new URL(req.url ?? '/', 'http://x');
     res.setHeader('content-type', 'application/json');
-    if (url.pathname === '/wiki-dress') {
+    if (url.pathname === '/wiki-life-world') {
+      const w = runtime.wiki?.wiki();
+      if (!w) throw new Error('no wiki');
+      lifeWorld ??= addLifeWorld(w, 'test', lifeArt.sha, lifeArt.bytes);
+      res.end(JSON.stringify(lifeWorld));
+    } else if (url.pathname === '/wiki-dress') {
       wardrobe ??= dressWorld(live, 'test', wikiPaths.images);
       void wardrobe.then(
         () => res.end('{}'),
