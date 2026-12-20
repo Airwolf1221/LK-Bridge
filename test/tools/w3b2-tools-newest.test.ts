@@ -68,17 +68,25 @@ describe('the stage each tool arrived in', () => {
   });
 
   it('E-24 announces options only for visible tools and keeps earlier stages discoverable', () => {
-    expect(newestOfAll(everyTool())).toEqual({ stage: 'ADR 0160', words: ['wiki_enrichment'] });
+    expect(newestOfAll(everyTool())).toEqual({
+      stage: 'FB-107',
+      words: ['wiki_map start with image and optional place', 'wiki_create image and place for maps'],
+    });
+    const beforeMapStart = LATER_OPTIONS.filter((o) => o.stage !== 'FB-107');
+    expect(newestOfAll(everyTool(), beforeMapStart)).toEqual({
+      stage: 'ADR 0160',
+      words: ['wiki_enrichment'],
+    });
     const tools = beforeEnrichment();
-    expect(newestOfAll(tools)?.stage).toBe('December review');
-    expect(newestOfAll(tools)?.words.join(' ')).toMatch(
+    expect(newestOfAll(tools, beforeMapStart)?.stage).toBe('December review');
+    expect(newestOfAll(tools, beforeMapStart)?.words.join(' ')).toMatch(
       /showGaps.*related.*includeLives.*answerVersion.*revisionAfter.*undatedAfter.*tags.*add_tag/,
     );
     expect(newestOfAll([tool('wiki_search')])?.words).toEqual([
       'wiki_search continuation, missing with showGaps, tag and tags',
     ]);
     expect(newestOfAll([tool('wiki_feedback')])?.stage).toBe('ADR 0155');
-    const earlier = LATER_OPTIONS.filter((o) => o.stage !== 'December review');
+    const earlier = beforeMapStart.filter((o) => o.stage !== 'December review');
     expect(newestOfAll(tools, earlier)?.stage).toBe('ADR 0156');
     expect(newestOfAll([tool('wiki_workstream')], earlier)?.words[0]).toContain('retire');
   });
@@ -106,7 +114,7 @@ describe('the stage each tool arrived in', () => {
      "wiki_chapter_plan act continuity gate markdown number plannedDate pov project questions status story summary title ",
      "wiki_chapter_save act chapter charactersPresent continuity inWorldDate locations markdown number overrideGate place pov project status story summary title ",
      "wiki_collection action add asOf collection delete description entity list offset project query remove summary title {"type":"string","enum":["list","read","make","change"]}",
-     "wiki_create description distinct documents facts name nameFrom names person project revision summary type ",
+     "wiki_create description distinct documents facts image name nameFrom names person place project revision summary type ",
      "wiki_delete document documentName entity factsTo plainText preview project redirect revision summary ",
      "wiki_edit after before block description document documentOrder entity markdown names project revision section summary tags ",
      "wiki_enrichment action handout limit note outcome project revisions type workstream {"type":"string","enum":["next","record","status"]}",
@@ -116,7 +124,7 @@ describe('the stage each tool arrived in', () => {
      "wiki_guide page project topic type ",
      "wiki_image asOf batch cursor entity file import limit prepare project queue retired unreviewed ",
      "wiki_impact depth item limit project ",
-     "wiki_map action asOf at certainty end entity feature from group map meaning name offset path project start summary to type version {"type":"string","enum":["read","where","at","held","distance","link","date","rename"]}",
+     "wiki_map action asOf at certainty end entity feature from group image map meaning name offset path place project start summary to type version {"type":"string","enum":["start","read","where","at","held","distance","link","date","rename"]}",
      "wiki_merge allowTypeChange as from into project revision summary ",
      "wiki_open_questions action answerVersion answeredBefore answeredFrom carryOut connection direction entity includeLives limit offset outcome project question reason revisions sort state text workstream {"description":"list (the default), or mark an answer.","type":"string","enum":["list","mark"]}",
      "wiki_promote_from_chapter chapter continuity items names number ownerAsked project story ",

@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { McpToolProvider } from '../../../src/mcp/server.js';
 import type { ToolDeps } from '../../../src/mcp/tools/shape.js';
 import { wikiWriteTools } from '../../../src/mcp/tools/wiki-write.js';
+import { MISSING_MAPS, runUpgrades } from '../../../src/wiki/upgrades.js';
 import { travelText } from '../../../src/wiki/maps/agent.js';
 import { PROJECT } from '../frozen/worlds.js';
 import { mapWorld, WIKI, type FrozenMapWorld } from './map-world.js';
@@ -34,8 +35,11 @@ afterAll(() => {
   rmSync(w.dir, { recursive: true, force: true });
 });
 
-async function call(args: Record<string, unknown>): Promise<{ body: any; isError: boolean }> {
-  const r = await tool.handler(tool.inputSchema.parse(args), CTX);
+async function call(
+  args: Record<string, unknown>,
+  provider = tool,
+): Promise<{ body: any; isError: boolean }> {
+  const r = await provider.handler(provider.inputSchema.parse(args), CTX);
   const text = (r.content[0] as { text: string }).text;
   return { body: JSON.parse(text.split('\n')[0]!), isError: r.isError === true };
 }
@@ -154,4 +158,51 @@ describe('wiki_map', () => {
       expect(() => tool.inputSchema.parse({ action: 'rename', feature: f, name: 'X', ...extra })).toThrow();
     expect(() => tool.inputSchema.parse({ action: 'move', feature: f })).toThrow();
   });
+});
+
+it('starts only from approved art of this map, closes the finding and reopens it on Revert', async () => {
+  const create = wikiWriteTools(deps, () => w.svc, { mode: 'primary' }).find(
+    (t) => t.name === 'wiki_create',
+  )!;
+  const image = w.svc.db
+    .prepare<[], { uid: string }>(
+      'SELECT e.uid FROM images i JOIN entities e ON e.id=i.entity_id WHERE e.deleted=0 LIMIT 1',
+    )
+    .get()!.uid;
+  const owner = { author: 'owner' };
+  const bare = await call({ type: 'map', name: 'North Sound' }, create);
+  expect(bare.body.mapNote).toMatch(/no map yet.*wiki_map.*start/);
+  expect(bare.body.findings).toContainEqual(
+    expect.objectContaining({ kind: 'map', text: expect.stringContaining('has no map yet') }),
+  );
+  const map = Object.values(bare.body.created)[0] as string;
+  const start = { action: 'start', map, image, place: 'Tidegate' };
+  expect(JSON.stringify((await call(start)).body)).toContain('approved_reference');
+  const failed = await call({ type: 'map', name: 'West Coast', image }, create);
+  expect(failed.isError).toBe(true);
+  expect(() => w.svc.resolveMention(WIKI, 'West Coast')).toThrow();
+  w.svc.edit(WIKI, owner, [
+    { op: 'set_fact', subject: image, property: 'authority', value: { enum: 'approved_reference' } },
+  ]);
+  expect(JSON.stringify((await call(start)).body)).toContain('must depict');
+  w.svc.edit(WIKI, owner, [{ op: 'link', from: image, property: 'depicts', to: map }]);
+  const result = await call(start);
+  expect(result.body).toMatchObject({ applied: true, resolvedFindings: expect.any(Array) });
+  expect(JSON.stringify(result.body.changes)).toContain('started the map');
+  expect(JSON.stringify((await call(start)).body)).toContain('already a map');
+  const reverted = w.svc.revert(WIKI, result.body.revision, owner);
+  expect(reverted.findings?.some((f) => f.kind === 'map')).toBe(true);
+  expect((await call({ action: 'read', map })).isError).toBe(true);
+  const id = w.svc.store.entity(map).id;
+  const open = () =>
+    w.svc.db.prepare("SELECT uid FROM findings WHERE kind='map' AND entity_id=? AND state='open'").all(id);
+  w.svc.db.prepare("UPDATE findings SET state='resolved' WHERE kind='map' AND entity_id=?").run(id);
+  runUpgrades(w.svc, [MISSING_MAPS]);
+  expect(open()).toHaveLength(1);
+  const made = await call({ type: 'map', name: 'West Coast', image, place: 'Tidegate' }, create);
+  expect(made.body).toMatchObject({ applied: true });
+  const coast = Object.values(made.body.created)[0];
+  expect((await call({ action: 'read', map: coast })).body.place.name).toBe('Tidegate');
+  w.svc.revert(WIKI, made.body.revision, owner);
+  expect(w.svc.store.entity(String(coast)).deleted).toBe(1);
 });

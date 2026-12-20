@@ -276,6 +276,7 @@ export function writeMap(store: WikiStore, wikiId: number, rev: number, entityId
     ).run(image, place, JSON.stringify(s), s.deleted ? 1 : 0, rev, now, entityId);
   store.scope?.tryRead(() => store.scope?.add('maps', store.uidOf('entity', entityId)));
   const before = row ? mapStateOf(row) : null;
+  if (!before || before.deleted !== s.deleted) store.scope?.page(store.uidOf('entity', entityId));
   store.scope?.page(before?.place);
   store.scope?.page(s.place);
   recordChange(store, rev, 'map', entityId, before, s);
@@ -465,7 +466,13 @@ export function mapChangeWords(
       const a = JSON.parse(r.after) as MapState;
       const b = r.before ? (JSON.parse(r.before) as MapState) : null;
       const t = `the map “${name(store.entity(r.item_id).uid)}”`;
-      if (!b) out.push(`makes ${t}${a.place ? ` of ${name(a.place)}` : ''}`);
+      if (
+        !b ||
+        (b.deleted &&
+          !a.deleted &&
+          store.db.prepare('SELECT 1 FROM revisions WHERE id=? AND reverts IS NULL').get(revisionId))
+      )
+        out.push(`started ${t}${a.place ? ` of ${name(a.place)}` : ''}`);
       else if (a.deleted && !b.deleted) out.push(`deletes ${t}`);
       else if (!a.deleted && b.deleted) out.push(`brings back ${t}`);
       else {

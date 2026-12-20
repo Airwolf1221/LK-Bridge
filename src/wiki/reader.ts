@@ -26,6 +26,7 @@ import { slugify } from './ids.js';
 import { imageUrlOf } from './images/store.js';
 import { thumbUrlOf } from './images/thumbs.js';
 import { writtenDateSpec } from './written-dates.js';
+import { mapRow } from './maps/model.js';
 import { readerHref, factStatus } from './render.js';
 import { nameStanding, shortDescription, type FactAt, type WikiService } from './service.js';
 import { DESCRIPTION_KIND, WikiError, type EntityRow } from './store.js';
@@ -350,6 +351,7 @@ export interface EntityPage {
     readonly chosen: boolean;
     readonly names: EntityPage['names'];
   } | null;
+  readonly missingMap?: true;
   /** W5a: `chosen` when the owner chose it as the main portrait (else the first approved reference applying then). */
   readonly portrait: {
     readonly uid: string;
@@ -653,6 +655,9 @@ export function entityPage(
           names: first.history,
         }
       : null,
+    ...(e.type_key === 'map' && (mapRow(svc.store, e.id)?.deleted ?? true)
+      ? { missingMap: true as const }
+      : {}),
     // W5a (ADR 0133): the owner's main portrait holding at the date, else the first approved reference applying then.
     portrait: portraitOf(svc, [e.id, ...lives.map((l) => svc.store.entity(l.uid).id)], q),
     stub,
