@@ -326,6 +326,17 @@ export function wikiTools(
                 lives: at.incarnations.map((l) => ({
                   uid: l.uid,
                   name: l.name,
+                  ordinal: l.ordinal,
+                  names: l.facts
+                    .filter((f) => f.property === 'name')
+                    .map((f) => ({
+                      fact: f.fact,
+                      name: f.value,
+                      start: f.start,
+                      end: f.end,
+                      truth: f.truth,
+                      ...(f.reason ? { reason: f.reason } : {}),
+                    })),
                   facts: l.facts.map(factLine),
                 })),
               }
@@ -783,7 +794,7 @@ export function wikiTools(
         .enum(FINDING_KINDS)
         .optional()
         .describe(
-          'lifespan, prose, deduction, sweep, unlinked_name, sequence or same_event (identity_copy: retired).',
+          'lifespan, prose, deduction, sweep, unlinked_name, name, sequence or same_event (identity_copy: retired).',
         ),
       group: z
         .enum(['pairs', 'occasions'])

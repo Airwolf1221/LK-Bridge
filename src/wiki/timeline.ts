@@ -291,6 +291,7 @@ interface Ctx {
   readonly spans: LifeSpans;
   readonly undated: UndatedContext;
   readonly cal: ReturnType<WikiService['calendar']>;
+  readonly at: Range | null;
   readonly present: Range | null;
   readonly range: Range;
   readonly scale: AgeScale;
@@ -345,6 +346,11 @@ function standingOf(c: Ctx, f: FactRow): { truth: Standing; reason?: string } {
       truth: 'possibly',
       reason: `one of its dates does not exist in the current calendar (question ${store.question(f.date_problem).uid})`,
     };
+  if (f.end_date && c.at && f.end_lo < c.at.lo) {
+    const end = JSON.parse(f.end_date) as DateSpec;
+    if (end.kind === 'unknown' && end.after)
+      return { truth: 'possibly', reason: 'its end is ' + c.say.date(end) };
+  }
   return { truth: 'true' };
 }
 
@@ -621,6 +627,12 @@ function factMark(c: Ctx, f: FactRow, label: string, extra: Partial<Mark> = {}):
       to = { lo: c.present.lo, hi: c.present.hi };
       open = 'present';
     } else open = 'unknown';
+  }
+  // Reuse the graded end of a span. Solid through X, faded from then to
+  // the visible horizon, even with no known present or end of life.
+  if (endSpec?.kind === 'unknown' && endSpec.after && finite(f.end_lo)) {
+    const boundary = f.end_lo + 1;
+    to = { lo: Math.min(boundary, to?.lo ?? boundary), hi: Math.max(boundary, to?.hi ?? c.range.hi) };
   }
   if (lifelongSpan && !open) open = undefined;
 
@@ -1532,6 +1544,13 @@ export function timelineView(svc: WikiService, slug: string, r: TimelineRequest)
   const lo = r.lo !== undefined && Number.isFinite(r.lo) ? Math.max(r.lo, scale.lo) : scale.lo;
   const hi = r.hi !== undefined && Number.isFinite(r.hi) ? Math.min(r.hi, scale.hi) : scale.hi;
   const range = hi > lo ? { lo, hi } : { lo: scale.lo, hi: scale.hi };
+  let cursor: TimelineView['cursor'] = null;
+  try {
+    const at = svc.asOfRange(slug, r.asOf.spec);
+    if (finite(at.lo) && finite(at.hi)) cursor = { lo: at.lo, hi: at.hi, text: r.asOf.text };
+  } catch {
+    cursor = null;
+  }
   const c: Ctx = {
     sequence: eventSequence(svc.store, w.id),
     saved: r.saved,
@@ -1542,6 +1561,7 @@ export function timelineView(svc: WikiService, slug: string, r: TimelineRequest)
     spans: new LifeSpans(svc.store, w.id),
     undated: ctxU,
     cal: svc.calendar(slug),
+    at: cursor,
     present: ctxU.present,
     range,
     scale,
@@ -1561,13 +1581,6 @@ export function timelineView(svc: WikiService, slug: string, r: TimelineRequest)
         return allLane(c, l);
     }
   });
-  let cursor: TimelineView['cursor'] = null;
-  try {
-    const at = svc.asOfRange(slug, r.asOf.spec);
-    if (finite(at.lo) && finite(at.hi)) cursor = { lo: at.lo, hi: at.hi, text: r.asOf.text };
-  } catch {
-    cursor = null;
-  }
   return { lanes, range, cursor };
 }
 

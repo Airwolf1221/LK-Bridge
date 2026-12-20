@@ -1171,7 +1171,11 @@ function clausesOf(toks: readonly Tok[]): [number, number][] {
 function subjectOf(toks: readonly Tok[], [from, to]: [number, number]): number | null {
   for (let k = from; k < to; k++) {
     const t = toks[k]!;
-    if (t.t === 'vocab') return null;
+    if (t.t === 'vocab') {
+      const prev = toks[k - 1];
+      if (k > from && prev?.t === 'word' && prev.norm === 'the' && toks[k + 1]?.t === 'ref') continue;
+      return null;
+    }
     if (t.t === 'word' && COPULA.has(t.norm)) return null;
     if (t.t !== 'ref') continue;
     if (t.poss) return null;
@@ -1198,7 +1202,14 @@ function predicated(toks: readonly Tok[], subject: number, at: number): boolean 
   const after = between.slice(v + 1);
   return (
     after.length <= 4 &&
-    after.every((x) => x.t === 'word' && !PREPOSITIONS.has(x.norm)) &&
+    after.every(
+      (x) =>
+        x.t === 'word' &&
+        (DETERMINERS.has(x.norm) ||
+          EARLY.has(x.norm) ||
+          COPULA.has(x.norm) ||
+          /^(?:still|now|also|already|really|truly|actually|always|fully|entirely|once|just)$/u.test(x.norm)),
+    ) &&
     between.slice(0, v).every((x) => x.t !== 'gap' || x.p === ',')
   );
 }
@@ -1216,6 +1227,7 @@ export function checkProse(
   const dict = o.dictionary ?? new NameDictionary(store.db, wikiId);
   const vocab = o.vocabulary ?? vocabulary(store, wikiId, dict);
   const cal = store.calendar(wikiId);
+  const lifeSpans = new LifeSpans(store, wikiId);
   const identity = new Map<number, IdentityFacts>();
   const identityOf = (id: number): IdentityFacts => {
     const hit = identity.get(id);
@@ -1399,7 +1411,7 @@ export function checkProse(
           if (words.some((w) => NEGATION.has(w.norm))) continue;
           if (words.some((w) => OTHER_TIME.has(w.norm))) continue;
           const early = words.some((w) => EARLY.has(w.norm));
-          for (let i = subject + 1; i < c[1]; i++) {
+          for (let i = c[0]; i < c[1]; i++) {
             const t = toks[i]!;
             if (t.t !== 'word' && t.t !== 'vocab') continue;
             let hit: { n: number; list: { property: string; value: string }[]; phrase: string } | null =
@@ -1414,7 +1426,11 @@ export function checkProse(
             if (!hit) continue;
             const at = i;
             i += hit.n - 1;
-            if (!predicated(toks, subject, at)) continue;
+            if (at < subject) {
+              const article = toks[at - 1];
+              if (at === c[0] || article?.t !== 'word' || article.norm !== 'the' || at + hit.n !== subject)
+                continue;
+            } else if (!predicated(toks, subject, at)) continue;
             // Hedged: “Khayali heritage”, “half-Menkheti”.
             const near = [toks[at - 1], toks[at + hit.n]].filter(
               (x): x is Extract<Tok, { t: 'word' }> => x?.t === 'word',
@@ -1508,17 +1524,19 @@ export function checkProse(
           if (!used.length) continue;
           // W4h (ADR 0147, FB-059): “born X” says X was the name at birth, so it is judged at birth, never by another
           // clause's date (“Soraya, born Takamori Ayame, … when appointing her Flame Prophet in 4A 47”). A name the
-          // order puts first is a birth name. With no birth date, only a date in the naming's own clause stands in;
-          // without either, it is raised only when the order puts another name first.
+          // order puts first is a birth name. A birth dated in this clause may belong to a later life.
+          // Without either date, raise only when the order puts another name first.
           let birth: Range | null = null;
           let own: { text: string; range: Range } | null;
           if (cue === 'born') {
             const order = nameOrder(store.db, personOf(store, ref.entity));
             const first = order.ordered ? order.sequence[0] : undefined;
             const placedFirst = first && order.standing.get(first.id) !== 'aka' ? first : null;
-            if (placedFirst && normName(placedFirst.value_text ?? '') === written) continue;
+            // A dated birth may be a later incarnation. A different clause's
+            // date still cannot date the birth (FB-059, FB-080).
+            own = dateInClause(clause);
+            if (!own && placedFirst && normName(placedFirst.value_text ?? '') === written) continue;
             birth = identityOf(ref.entity).birth;
-            own = birth ? null : dateInClause(clause);
             if (!birth && !own) {
               if (!placedFirst || !placedFirst.value_text) continue;
               const name = whoIs(store, ref.entity);
@@ -1541,7 +1559,18 @@ export function checkProse(
           } else own = nearestDate(cue === 'as-then' ? k : clause[0]);
           const date = own ?? (birth ? { text: 'birth', range: birth } : null);
           if (!date) continue;
-          const at = (f: FactRow) => (f.role === RETROSPECTIVE ? 'true' : judgeInterval(f, date.range));
+          const at = (f: FactRow) => {
+            if (f.role === RETROSPECTIVE) return 'true';
+            // A previous life's name can have no written end. Its life
+            // still cannot supply the name for a later, dated birth.
+            if (cue === 'born' && own && store.entity(f.subject_id).person_id !== null) {
+              const life = lifeSpans.existence(f.subject_id);
+              if (life?.end && !life.end.unresolved && life.end.range.hi <= date.range.lo) return 'false';
+              if (life?.begin && !life.begin.unresolved && life.begin.range.lo >= date.range.hi)
+                return 'false';
+            }
+            return judgeInterval(f, date.range);
+          };
           if (heldAt(held, written, at)) continue;
           const then = mine.filter((n) => at(n.fact) === 'true');
           if (!then.length) continue;

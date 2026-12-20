@@ -177,7 +177,7 @@ export interface ReaderFact {
 export function shownDate(d: string | null | undefined): string | null {
   if (d === null || d === undefined) return null;
   const t = d.trim();
-  return t === '' || /^unknown\b/i.test(t) ? null : t;
+  return t === '' || /^unknown\b(?! after )/i.test(t) ? null : t;
 }
 
 /** A fact's note with the import's "imported without dates" taken out (alone, beside others, or in brackets). */
@@ -292,6 +292,7 @@ export interface ReaderLife {
   readonly dates: string | null;
   /** The date falls within this life. */
   readonly current: boolean;
+  readonly history: EntityPage['names'];
   readonly names: readonly { name: string; truth: string; reason?: string }[];
   readonly facts: readonly ReaderFact[];
 }
@@ -312,8 +313,8 @@ export interface EntityPage {
   readonly pronouns: PronounForms;
   /** Its name as of the date, and how true that is. */
   readonly name: { readonly name: string; readonly truth: string; readonly reason?: string };
-  /** Other names that may hold at the date (possibly, unresolved, contested). */
-  /** W4d.1 (ADR 0128): its present name, when the page's date finds it under another. */
+  /** The fact and owning record for the heading, even if several lives share the same words. */
+  readonly nameSource?: { fact: string; record: string; start: string | null; end: string | null };
   readonly presentName: string | null;
   readonly otherNames: readonly { name: string; truth: string; reason?: string }[];
   /** Every name it has had, with its dates (W4c.2: and its name fact, to edit). */
@@ -323,6 +324,9 @@ export interface EntityPage {
     end: string | null;
     current: boolean;
     fact?: string;
+    truth: string;
+    reason?: string;
+    mismatch?: string;
     /** W4d.3 (ADR 0130): a name given later, shown as “later known as”. */
     retrospective?: true;
   }[];
@@ -479,7 +483,27 @@ export function entityPage(
   }
   const view = svc.entity(slug, arrival.uid);
   const e = svc.store.entity(view.uid);
-  const at = svc.asOf(slug, view.uid, date.spec);
+  const at = svc.asOf(slug, view.uid, date.spec, { includeFalse: true });
+  const judgement = new Map(
+    [...at.facts, ...at.incarnations.flatMap((l) => l.facts)].map((f) => [f.fact, f]),
+  );
+  const mismatch = svc.db.prepare<[string], { text: string }>(
+    `SELECT text FROM findings WHERE item_kind='fact' AND item_id=(SELECT id FROM facts WHERE uid=?) AND kind='name' AND state='open'`,
+  );
+  const history = (rows: typeof view.names) =>
+    rows.map((n) => {
+      const f = judgement.get(n.fact);
+      const flag = mismatch.get(n.fact);
+      return {
+        ...n,
+        start: shownDate(n.start),
+        end: shownDate(n.end),
+        truth: f?.truth ?? 'false',
+        ...(f?.reason ? { reason: f.reason } : {}),
+        ...(flag ? { mismatch: flag.text } : {}),
+      };
+    });
+  const ownNames = history(view.names);
   const q = { lo: at.date.lo, hi: at.date.hi };
   const typeLabel = svc.store.typeDef(w.id, e.type_key)?.label ?? e.type_key;
 
@@ -488,7 +512,7 @@ export function entityPage(
   // W4f (ADR 0135, FB-028): a name placed only by the order of names is never claimed for the date: the page is headed
   // by its present name, possibly.
   const orderOnly = (n: (typeof names)[number]) => 'orderOnly' in n;
-  const name =
+  const fallback =
     trueName ??
     names.find((n) => !orderOnly(n)) ??
     (names.length
@@ -509,7 +533,7 @@ export function entityPage(
         (born?.lo === undefined || born.lo === null || born.lo <= q.hi) &&
         (died?.hi === undefined || died.hi === null || died.hi >= q.lo) &&
         (born !== undefined || died !== undefined);
-      const facts = l.facts.map((f) => factWords(svc, w.id, f));
+      const facts = l.facts.filter((f) => f.truth !== 'false').map((f) => factWords(svc, w.id, f));
       return {
         uid: l.uid,
         ordinal: l.ordinal,
@@ -518,8 +542,9 @@ export function entityPage(
         address: row.slug,
         dates: lifeDates(facts),
         current,
+        history: history(svc.namesOf(row)),
         names: l.facts
-          .filter((f) => f.property === 'name')
+          .filter((f) => f.property === 'name' && f.truth !== 'false')
           .map((f) => ({
             name: typeof f.value === 'string' ? f.value : '',
             truth: f.truth,
@@ -530,10 +555,33 @@ export function entityPage(
     })
     .sort((a, b) => Number(b.current) - Number(a.current) || a.ordinal - b.ordinal);
 
-  const own = at.facts.map((f) => factWords(svc, w.id, f));
+  const own = at.facts.filter((f) => f.truth !== 'false').map((f) => factWords(svc, w.id, f));
   // R1.1 (ADR 0151): the open life: the one asked for, else the one the date falls in (first in the list), else the first.
   const asked = lifeRef ? lifeOf(svc, slug, lifeRef, lives) : undefined;
   const first = asked ?? lives[0];
+  // A dated name the open life actually held takes precedence over
+  // the cross-life label. An undated or retrospective label cannot displace it.
+  const lived = first?.history.find(
+    (n) =>
+      n.start && n.truth === 'true' && !n.retrospective && n.fact && judgement.get(n.fact)?.role !== 'alias',
+  );
+  const name = lived ?? fallback;
+  // Preserve the as-of rule. If two records give exactly the same answer
+  // prefer the open life. Never bind Edit by the displayed words alone.
+  const records = [
+    ...(first ? [{ names: first.history, record: first.name + '’s life record' }] : []),
+    {
+      names: ownNames,
+      record: view.name + (first ? '’s person record' : view.person ? '’s life record' : '’s record'),
+    },
+    ...lives.filter((l) => l !== first).map((l) => ({ names: l.history, record: l.name + '’s life record' })),
+  ];
+  const matches = records.flatMap((r) =>
+    r.names.filter((n) => !n.retrospective && n.name === name.name).map((n) => ({ ...n, record: r.record })),
+  );
+  const source = lived
+    ? { ...lived, record: first!.name + '’s life record' }
+    : (matches.find((n) => n.truth === name.truth) ?? matches.find((n) => n.current) ?? matches[0]);
   const pool = [...own, ...(first ? first.facts : [])];
   const identity = pool.filter((f) => IDENTITY.includes(f.property)).sort(byIdentityOrder(IDENTITY));
   // The open life's memberships and offices first, then the person's own.
@@ -583,11 +631,10 @@ export function entityPage(
     // W4d.1 (ADR 0128, item 6): the name it lived under at the date heads the page; its present name stands beside it.
     presentName: name.name !== e.display_name ? e.display_name : null,
     otherNames: otherNamesOf(names, [name.name, e.display_name]),
-    names: view.names.map((n) => ({
-      ...n,
-      start: shownDate(n.start),
-      end: shownDate(n.end),
-    })),
+    ...(source?.fact
+      ? { nameSource: { fact: source.fact, record: source.record, start: source.start, end: source.end } }
+      : {}),
+    names: ownNames,
     person: person ? { uid: person.uid, name: person.display_name, href: readerHref(person.slug) } : null,
     identity,
     lives,
@@ -597,11 +644,7 @@ export function entityPage(
           address: first.address,
           name: first.name,
           chosen: asked !== undefined,
-          names: svc.entity(slug, first.uid).names.map((n) => ({
-            ...n,
-            start: shownDate(n.start),
-            end: shownDate(n.end),
-          })),
+          names: first.history,
         }
       : null,
     // W5a (ADR 0133): the owner's main portrait holding at the date, else the first approved reference applying then.

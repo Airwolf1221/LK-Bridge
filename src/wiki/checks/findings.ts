@@ -30,6 +30,7 @@ export const FINDING_KINDS = [
   // W5c.2 (ADR 0143, migration 0031): a map feature that disagrees with the facts (src/wiki/maps/findings.ts).
   'map',
   'sequence',
+  'name',
 ] as const;
 /** W4e (ADR 0132): the reason an open finding on a retired document's block is resolved with. */
 export const RETIRED_FINDING_REASON = 'document retired';
@@ -132,12 +133,21 @@ export class Findings {
       seen.add(f.key);
       const open = openByKey.get(wikiId, f.key);
       if (open) {
-        if (rev !== null) link.run(open.id, rev);
         const details = JSON.stringify(f.details ?? {});
+        // An indirect recheck can revisit many unchanged documents. Keep their
+        // keys seen for reconciliation, without crediting this revision (FB-084).
+        if (f.kind === 'prose' && open.text === f.text && open.details === details) continue;
+        if (rev !== null) link.run(open.id, rev);
         if (open.text !== f.text || open.details !== details) refresh.run(f.text, details, open.id);
         if (f.kind === 'same_event' && f.entity !== null && open.entity_id !== f.entity)
           move.run(f.entity, open.id);
-        again.push(open);
+        // The reply must use the refreshed wording and surviving occasion (FB-074).
+        again.push({
+          ...open,
+          text: f.text,
+          details,
+          entity_id: f.kind === 'same_event' ? (f.entity ?? open.entity_id) : open.entity_id,
+        });
         continue;
       }
       if (dismissed.get(wikiId, f.key)) continue;

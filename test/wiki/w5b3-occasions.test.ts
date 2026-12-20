@@ -115,6 +115,8 @@ describe('same_event occasions: one finding per occasion', () => {
     const after = occasions(svc);
     expect(after.map((x) => x.finding)).toEqual([f!.finding]);
     expect(after[0]!.occasion!.events).toHaveLength(12);
+    // FB-074: the merge reply quotes the updated occasion too.
+    expect(m.text).toContain(after[0]!.text);
     expect(after[0]!.occasion!.events.map((e) => e.uid)).not.toContain(ids[0]);
     expect(after[0]!.entity).toBe(ids[1]);
     expect(svc.findings(WIKI, { kind: 'same_event', state: 'all' }).total).toBe(1);

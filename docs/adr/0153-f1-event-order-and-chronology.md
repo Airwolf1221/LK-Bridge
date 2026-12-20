@@ -64,3 +64,60 @@ reports two once-only passes across wikis.
   `seeded` and `revisions`. Each affected wiki gets one reversible type edit. New wikis start with the field.
 - `f1-saved-fact-rows` logs `wiki upgrade: counted saved timelines with fact rows` with `saved` and
   `withFactRows`. Count each surviving timeline once, excluding life structure. This pass only counts.
+
+## F1.2 amendment, 19 December 2026
+
+### Names and their records
+
+A dated name must contain both the given name and the surname held on the same calendar day.
+Either order is valid. Compare whole components, ignoring case, accents and hyphenation. Skip
+aliases, retrospective names, absent or unresolved parts, mononym placeholders and ambiguous
+parts. Check the days when a value becomes certain or ceases to be certain, plus the present.
+Wiki migration **0037** admits a `name` finding on the full name fact. Editing either part also
+rechecks the name. The reader shows an open finding beside the affected name.
+
+On a person's page a dated name held by the open life takes precedence. The heading identifies
+the fact and its record, including when the person and a life share the same spelling. Edit opens
+that fact. Show the open life's names first, then the person's, with the dates and truth at the
+reader's date. The separate list across lives follows life order. A new dated name goes on the
+open life unless the owner chooses a name across lives. Each action uses the ordinary fact or
+rename revision. Agents see the full history under each life in `wiki_entity`.
+
+### An end known only up to a point
+
+For a fact known to hold through X, `wiki_set_facts` accepts `end: "unknown after X"`. The owner
+chooses **Unknown after** under **Until**. Store the end as `{kind: "unknown", after: X}`, where
+X is a calendar point at its own precision. Its range is `[pointRange(X).hi - 1, POS_MAX)` in
+calendar seconds. The last second of X is included. The ordinary interval rule therefore says
+true through X and possibly afterwards, subject to the start and the fact's own standing. Checks
+use the same bounds. A saved timeline grades the uncertain end and gives the standing at its
+cursor. An absent end stays open. The existing upper bound `by` and this lower bound exclude one
+another. Only a fact's end can carry the new bound. The sweep chooses the facts that need it.
+
+### Merge and start-up repairs
+
+For one participation or place on an event, keep the specific role or both distinct roles.
+Keep different sides and periods separate. A more precise date within a less precise claim
+survives a merge with its own precision. Preserve spans and dependencies on other events.
+Retain citations, notes and references when folding a duplicate. Recalculate contests in the
+same revision.
+
+Four passes run once per wiki file. Each records counts and the revisions it made. Each wiki
+with changes gets one reversible revision per pass.
+
+- `f1-event-roles` combines duplicate participations and places.
+- `f1-event-dates` combines compatible dates in open contests.
+- `f1-page-titles` retracts only untouched import names and aliases without their own dates.
+  The prefix must be another name on the same entity, followed by a spaced hyphen and a
+  document title on that entity or a recognised LegendKeeper suffix. The import's unknown
+  bounds count as undated. This specific clean-up is housekeeping. The normal restriction on
+  housekeeping edits still applies to agents and the owner. Log the first twenty titles.
+- `f1-name-parts` checks existing names. Revert withdraws still-open findings raised by the
+  pass and respects later dismissals and corrections.
+
+### Dashboard start
+
+A restored tab retries the session request after 0.5, 1, 2, 4 and 8 seconds. Coming online ends
+the current wait. Bound the connection attempt including slow requests to about 16 seconds.
+A 401 goes straight to sign-in. After other lasting failures show the status and code or
+“no network” and let the owner try again in place.

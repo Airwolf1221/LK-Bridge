@@ -37,6 +37,7 @@ export type DateInput =
   | { kind: 'span'; from: string; to: string }
   | { kind: 'event'; event: string }
   | { kind: 'relative'; after?: string[]; before?: string[] }
+  | { kind: 'unknown_after'; text: string }
   | { kind: 'unknown'; by?: string };
 
 interface FormDate {
@@ -150,7 +151,17 @@ function who(by: string | null): string {
 // ---------------------------------------------------------------------------------------------- dates
 
 type Precision =
-  'none' | 'day' | 'month' | 'year' | 'approximate' | 'bounded' | 'span' | 'event' | 'relative' | 'unknown';
+  | 'unknown_after'
+  | 'none'
+  | 'day'
+  | 'month'
+  | 'year'
+  | 'approximate'
+  | 'bounded'
+  | 'span'
+  | 'event'
+  | 'relative'
+  | 'unknown';
 
 const PRECISIONS: { key: Precision; label: string }[] = [
   { key: 'day', label: 'A day' },
@@ -161,6 +172,7 @@ const PRECISIONS: { key: Precision; label: string }[] = [
   { key: 'span', label: 'Lasting from–to' },
   { key: 'event', label: 'At an event' },
   { key: 'relative', label: 'Before or after events' },
+  { key: 'unknown_after', label: 'Unknown after' },
   { key: 'unknown', label: 'Unknown' },
 ];
 
@@ -207,6 +219,8 @@ function blankInput(p: Precision, was: DateInput | null): DateInput | null {
       return { kind: 'event', event: '' };
     case 'relative':
       return { kind: 'relative', after: [], before: [] };
+    case 'unknown_after':
+      return { kind: 'unknown_after', text };
     case 'unknown':
       return { kind: 'unknown' };
   }
@@ -215,6 +229,7 @@ function blankInput(p: Precision, was: DateInput | null): DateInput | null {
 /** Whether there is anything to read yet (nothing is asked of a date not typed). */
 function typed(i: DateInput): boolean {
   switch (i.kind) {
+    case 'unknown_after':
     case 'point':
     case 'approximate':
       return i.text.trim() !== '';
@@ -274,12 +289,14 @@ export function DateField({
   value,
   onChange,
   optional = true,
+  focus = false,
   id,
 }: {
   label: string;
   value: DateState;
   onChange: (d: DateState) => void;
   optional?: boolean;
+  focus?: boolean;
   id: string;
 }) {
   const read = useDateWords(value.input);
@@ -296,6 +313,7 @@ export function DateField({
       <legend>{label}</legend>
       <div className="row">
         <select
+          autoFocus={focus}
           aria-label={`${label}: precision`}
           value={value.precision}
           onChange={(e) => {
@@ -304,7 +322,7 @@ export function DateField({
           }}
         >
           {optional && <option value="none">No date</option>}
-          {PRECISIONS.map((p) => (
+          {PRECISIONS.filter((p) => p.key !== 'unknown_after' || id === 'end').map((p) => (
             <option key={p.key} value={p.key}>
               {p.label}
             </option>
@@ -376,6 +394,16 @@ export function DateField({
               onChange={(e) => set({ ...i, to: e.target.value })}
             />
           </>
+        )}
+        {i?.kind === 'unknown_after' && (
+          <label>
+            Last known to hold on{' '}
+            <input
+              aria-label={label + ' (last known date)'}
+              value={i.text}
+              onChange={(e) => set({ ...i, text: e.target.value })}
+            />
+          </label>
         )}
         {i?.kind === 'unknown' && (
           <input
@@ -819,7 +847,16 @@ function levelsFor(levels: Level[], field: FieldInfo | undefined): Level[] {
   return levels;
 }
 
-export function FactForm({ target, onDone }: { target: FactTarget; onDone: (saved: Saved | null) => void }) {
+type FactAction = 'edit' | 'end' | 'retract';
+export function FactForm({
+  target,
+  onDone,
+  action = 'edit',
+}: {
+  action?: FactAction;
+  target: FactTarget;
+  onDone: (saved: Saved | null) => void;
+}) {
   const api = useEditApi();
   const { asOf } = useReaderParams();
   const [form, setForm] = useState<FactFormData | null>(null);
@@ -857,7 +894,13 @@ export function FactForm({ target, onDone }: { target: FactTarget; onDone: (save
   if (existing ? !form : !fields)
     return <div className="fact-editor muted small-text">Opening the fact…</div>;
   return form ? (
-    <FactFields key={`${form.fact}-${form.version}`} form={form} onDone={onDone} reload={setForm} />
+    <FactFields
+      action={action}
+      key={`${form.fact}-${form.version}`}
+      form={form}
+      onDone={onDone}
+      reload={setForm}
+    />
   ) : (
     <FactFields
       fields={fields!}
@@ -870,6 +913,7 @@ export function FactForm({ target, onDone }: { target: FactTarget; onDone: (save
 }
 
 function FactFields({
+  action,
   form,
   fields,
   initial,
@@ -877,6 +921,7 @@ function FactFields({
   onDone,
   reload,
 }: {
+  action?: FactAction;
   form?: FactFormData;
   fields?: Fields;
   initial?: Extract<FactTarget, { entity: string }>;
@@ -919,7 +964,7 @@ function FactFields({
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [conflict, setConflict] = useState<Conflict[] | null>(null);
-  const [confirmRetract, setConfirmRetract] = useState(false);
+  const [confirmRetract, setConfirmRetract] = useState(action === 'retract');
 
   useEffect(() => {
     if (form || !field) return;
@@ -1110,7 +1155,7 @@ function FactFields({
 
       <div className="fact-period">
         <DateField id="start" label="From" value={start} onChange={setStart} />
-        <DateField id="end" label="Until" value={end} onChange={setEnd} />
+        <DateField id="end" focus={action === 'end'} label="Until" value={end} onChange={setEnd} />
       </div>
 
       <fieldset className="fact-status">
@@ -1205,7 +1250,13 @@ function FactFields({
               <span className="small-text">
                 Retract it? It stays in the history, and Revert brings it back.
               </span>
-              <button type="button" className="danger" disabled={busy} onClick={retract}>
+              <button
+                type="button"
+                className="danger"
+                autoFocus={action === 'retract'}
+                disabled={busy}
+                onClick={retract}
+              >
                 Retract
               </button>
               <button type="button" disabled={busy} onClick={() => setConfirmRetract(false)}>

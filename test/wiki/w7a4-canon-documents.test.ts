@@ -176,3 +176,23 @@ describe('W7a.4 gap 4: design history in current canon', () => {
     expect(check()).toEqual([`prose:${r.$n}:design-history`]);
   });
 });
+
+it('FB-074 and FB-084 report fresh wording without crediting an unchanged neighbouring document', () => {
+  const { w, r, open, add } = world();
+  const b = add(
+    r.$n!,
+    h('Design provenance'),
+    p('This account was superseded by the current canon in the rewrite.'),
+  );
+  const edit = w.edit(WIKI, AGENT, [
+    { op: 'edit_block', block: b.$b1!, content: p('It stands by the sea.') },
+  ]);
+  expect(edit.findings?.map((f) => f.text)).toEqual([open()[0]!.text]);
+  expect(open()[0]!.text).toContain('1 passage');
+  const other = w.edit(WIKI, AGENT, [
+    { op: 'insert_block', document: r.$d!, content: p('The river flows south.') },
+  ]);
+  expect(other.findings).toEqual([]);
+  expect(w.findings(WIKI, { revision: other.revision, state: 'all' }).findings).toEqual([]);
+  expect(open()).toHaveLength(1);
+});

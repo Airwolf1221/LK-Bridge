@@ -348,3 +348,40 @@ describe('the once-only recheck (w4h-checks-recheck)', () => {
     expect(runUpgrades(w, [W4H_CHECKS_RECHECK])).toEqual([]);
   });
 });
+
+it('FB-073 distinguishes a culture predicated of someone from the object of a verb', () => {
+  const { check, r } = world();
+  for (const words of [
+    ' was cultivating Fujimatsuan political relations.',
+    ' was required to adopt Fujimatsuan institutions.',
+  ])
+    expect(check(r.$doc!, m(r.$o!, 'Okiku'), t(words))).toEqual([]);
+  expect(check(r.$doc!, m(r.$o!, 'Okiku'), t(' was Fujimatsuan.'))).toHaveLength(1);
+  expect(check(r.$doc!, t('The Fujimatsuan '), m(r.$o!, 'Okiku'), t(' arrived.'))).toHaveLength(1);
+});
+it('FB-080 uses a birth date in the naming clause instead of the first birth', () => {
+  const { check, r } = world();
+  expect(
+    check(r.$doc!, t('She was born '), m(r.$s!, 'Soraya bint al-Noor'), t(', Camue 1st, 4A 49.')),
+  ).toEqual([]);
+});
+
+it('FB-080 checks a dated birth in a later life against that life and still catches the wrong name', () => {
+  const { w, r, d, check } = world();
+  w.edit(WIKI, IMPORT, [
+    { op: 'set_fact', subject: r.$s1, property: 'died', value: { date: d('4A 29') } },
+    {
+      op: 'create_entity',
+      type: 'incarnation',
+      person: r.$s,
+      name: 'Soraya bint al-Noor',
+      nameStart: d('Camue 1st, 4A 49'),
+      ref: '$second',
+    },
+    { op: 'set_fact', subject: '$second', property: 'born', value: { date: d('Camue 1st, 4A 49') } },
+  ]);
+  const born = (name: string) =>
+    check(r.$doc!, t('She was born '), m(r.$s!, name), t(' on Camue 1st, 4A 49.'));
+  expect(born('Soraya bint al-Noor')).toEqual([]);
+  expect(born('Takamori Ayame')).toHaveLength(1);
+});

@@ -497,7 +497,7 @@ function NameRows({ names }: { names: EntityPageData['names'] }) {
     <ul className="names-list" data-testid="names-list">
       {names.map((n, i) => (
         <li key={`${n.name}-${i}`}>
-          <EditableFact fact={n.fact} label={`the name ${n.name}`}>
+          <EditableFact nameActions fact={n.fact} label={`the name ${n.name}`}>
             {n.retrospective && <span className="muted small-text">later known as </span>}
             {n.alsoKnownAs && <span className="muted small-text">also known as </span>}
             <strong>{n.name}</strong>{' '}
@@ -513,9 +513,11 @@ function NameRows({ names }: { names: EntityPageData['names'] }) {
                       .filter(Boolean)
                       .join(' · ')
                   : dateWords(n.start, n.end) || 'undated'}
+              {n.truth && <span title={n.reason}> · {n.truth}</span>}
               {n.current ? ' · current' : ordered && !n.alsoKnownAs ? ' · formerly' : ''}
             </span>
           </EditableFact>
+          {n.mismatch && <p className="note note-warn">{n.mismatch}</p>}
         </li>
       ))}
     </ul>
@@ -526,13 +528,14 @@ function Names({ page }: { page: EntityPageData }) {
   const [open, setOpen] = useState(false);
   const { writable } = useEdit();
   // R1.1 (ADR 0151): a person's page lists the open life's names too, under the life's own heading.
-  const life = page.lives.length > 1 ? page.openLife : null;
+  const life = page.openLife;
+  const [history, setHistory] = useState(false);
   const lifeNames = life?.names ?? [];
   const all = [...page.names, ...lifeNames];
   const earlier = all.filter((n) => n.name !== page.name.name || !n.current);
   // W4f (ADR 0135): spoken of with its pronouns (a person's recorded ones; they/their when none are; it/its otherwise).
   const p = page.pronouns ?? { subject: 'it', possessive: 'its', has: 'has' };
-  if (earlier.length === 0 && !writable) return null;
+  if (!life && earlier.length === 0 && !writable) return null;
   return (
     <div className="names">
       <button type="button" className="link-button small" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -542,23 +545,56 @@ function Names({ page }: { page: EntityPageData }) {
             ? `${capital(p.possessive)} names`
             : `Every name ${p.subject} ${p.has} had (${all.length})`}
       </button>
+      {life && (
+        <>
+          {' '}
+          ·{' '}
+          <button
+            type="button"
+            className="link-button small"
+            aria-expanded={history}
+            onClick={() => setHistory(!history)}
+          >
+            {history ? 'Hide all lives' : 'Names across all lives'}
+          </button>
+        </>
+      )}
       {open && (
         <>
+          {life && (
+            <div className="names-life" data-testid="life-names">
+              <p className="small-text muted">{life.name}’s life record</p>
+              <NameRows names={lifeNames} />
+              {writable && <p className="muted small-text">A new name goes on this life.</p>}
+              <AddName entity={life.uid} name={life.name} possessive={p.possessive} />
+            </div>
+          )}
+          {life && <p className="small-text muted">Person record · all lives</p>}
           <NameRows names={page.names} />
           <AddName
+            across={!!life}
             entity={page.uid}
             name={page.name.name}
             possessive={p.possessive}
             undated={page.type === 'image'}
           />
-          {life && (
-            <div className="names-life" data-testid="life-names">
-              <p className="small-text muted">In the life {life.name}:</p>
-              {lifeNames.length > 0 && <NameRows names={lifeNames} />}
-              <AddName entity={life.uid} name={life.name} possessive={p.possessive} />
-            </div>
-          )}
         </>
+      )}
+      {history && (
+        <section aria-label="Names across all lives">
+          {[...page.lives]
+            .sort((a, b) => a.ordinal - b.ordinal)
+            .map((l) => (
+              <div key={l.uid}>
+                <h3>
+                  Life {l.ordinal} · {l.name}
+                </h3>
+                <NameRows names={l.history ?? []} />
+              </div>
+            ))}
+          <h3>Person record · all lives</h3>
+          <NameRows names={page.names} />
+        </section>
       )}
     </div>
   );
@@ -1320,10 +1356,31 @@ function EntityArticle({
                 </>
               )}
             </p>
-            <h1 data-testid="entity-name">
-              {page.name.name}
-              <Truth truth={page.name.truth} {...(page.name.reason ? { reason: page.name.reason } : {})} />
-            </h1>
+            <div className="heading-name">
+              <h1
+                data-testid="entity-name"
+                tabIndex={page.nameSource ? 0 : undefined}
+                aria-describedby={page.nameSource ? 'name-source' : undefined}
+              >
+                {page.name.name}
+                <Truth truth={page.name.truth} {...(page.name.reason ? { reason: page.name.reason } : {})} />
+              </h1>
+              {page.nameSource && (
+                <>
+                  <span role="tooltip" id="name-source">
+                    {page.nameSource.record},{' '}
+                    {dateWords(page.nameSource.start, page.nameSource.end) || 'undated'}
+                  </span>
+                  <EditableFact
+                    key={page.nameSource.fact}
+                    fact={page.nameSource.fact}
+                    label={'the displayed name ' + page.name.name}
+                  >
+                    {null}
+                  </EditableFact>
+                </>
+              )}
+            </div>
             {page.presentName && (
               <p className="small-text muted" data-testid="present-name">
                 Known now as {page.presentName}

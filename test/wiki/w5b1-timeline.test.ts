@@ -457,3 +457,38 @@ describe('saved timelines', () => {
     });
   });
 });
+
+it('unknown after is inclusive at its own precision, then possible in as-of, reader and timeline', async () => {
+  const { svc, w } = world();
+  const { toolsOf, call } = await import('./w5a-tools.js');
+  const { entityPage } = await import('../../src/wiki/reader.js');
+  const { formDate, readDateInput } = await import('../../src/wiki/owner-facts.js');
+  const fact = svc
+    .asOf(WIKI, w.kael1, at(svc, '5A 825').spec)
+    .facts.find((f) => f.property === 'title')!.fact;
+  const end = 'unknown after 5A 840';
+  const out = await call(toolsOf(svc), 'wiki_set_facts', { entity: w.kael1, facts: [{ fact, end }] });
+  expect(out.isError, out.text).toBe(false);
+  const d = readDateInput(svc, WIKI, { kind: 'unknown_after', text: '5A 840' });
+  expect(d.words).toBe(end);
+  expect(formDate(svc, WIKI, d.date).input).toEqual({ kind: 'unknown_after', text: '5A 840' });
+  expect(svc.store.fact(fact).end_date).toBe(JSON.stringify(d.date));
+  for (const [text, truth] of [
+    ['5A 839', 'true'],
+    ['5A 840', 'true'],
+    ['5A 841', 'possibly'],
+  ] as const) {
+    const date = at(svc, text);
+    expect(svc.asOf(WIKI, w.kael1, date.spec).facts.find((f) => f.fact === fact)).toMatchObject({
+      truth,
+      end,
+    });
+    expect(
+      entityPage(svc, WIKI, w.kael, date)
+        .lives.flatMap((l) => l.facts)
+        .find((f) => f.fact === fact),
+    ).toMatchObject({ truth, end });
+    const lane = legacyView(svc, WIKI, { lanes: [{ kind: 'entity', entity: w.kael }], asOf: date }).lanes[0]!;
+    expect(mark(lane, 'Lord of the Ford')).toMatchObject({ truth, date: '5A 822 – ' + end });
+  }
+});

@@ -468,7 +468,7 @@ export function reviewDetail(svc: WikiService, slug: string, revision: string): 
     return d;
   };
   const facts: FactChange[] = [];
-  const other: string[] = [];
+  const other: string[] = svc.pointEdits(rev.id);
   for (const c of shown) {
     if (c.kind === 'block') {
       const a = c.before as BlockState | null;

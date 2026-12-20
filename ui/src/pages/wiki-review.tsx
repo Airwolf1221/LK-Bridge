@@ -36,6 +36,7 @@ export interface FindingView {
     | 'mention'
     | 'overlap'
     | 'sequence'
+    | 'name'
     | 'same_event';
   state: 'open' | 'resolved' | 'dismissed';
   text: string;
@@ -82,6 +83,7 @@ const KIND_WORDS: Record<FindingView['kind'], string> = {
   overlap: 'overlap',
   // W5b.2 (ADR 0141): two events that may be one.
   sequence: 'event order',
+  name: 'name and its parts',
   same_event: 'same event?',
 };
 

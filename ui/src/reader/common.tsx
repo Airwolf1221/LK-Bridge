@@ -61,6 +61,7 @@ export interface EntityPageData {
   };
   name: { name: string; truth: string; reason?: string };
   /** W4d.1: its present name, when the page's date finds it under another. */
+  nameSource?: { fact: string; record: string; start: string | null; end: string | null };
   presentName?: string | null;
   otherNames: { name: string; truth: string; reason?: string }[];
   /** W4c.2: each with its name fact, to edit. */
@@ -69,6 +70,9 @@ export interface EntityPageData {
     start: string | null;
     end: string | null;
     current: boolean;
+    truth?: string;
+    reason?: string;
+    mismatch?: string;
     fact?: string;
     retrospective?: boolean;
     /** W4f (ADR 0135, FB-028): in an order of names, the name it came after. */
@@ -88,6 +92,7 @@ export interface EntityPageData {
     /** R1.1: its dates in words ("5A 880 – 5A 905"), or null. */
     dates: string | null;
     current: boolean;
+    history?: EntityPageData['names'];
     names: { name: string; truth: string; reason?: string }[];
     facts: ReaderFact[];
   }[];
@@ -384,6 +389,8 @@ export function Truth({
  * precision ("Isar 5A 910", "c. 5A 910 (± 2 years)"), so the phrase is never wrapped in brackets of its own.
  */
 export function dateWords(start: string | null | undefined, end: string | null | undefined): string {
+  if (end?.startsWith('unknown after '))
+    return [start ? `from ${start}` : '', end].filter(Boolean).join(', ');
   return [start ? `from ${start}` : '', end ? `until ${end}` : ''].filter(Boolean).join(' ');
 }
 

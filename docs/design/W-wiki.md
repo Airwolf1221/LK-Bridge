@@ -59,6 +59,10 @@ type or a field is an edit, not a release.
 - A name, a given name and a surname are each one at a time (the owner's decision, 17 December 2026; ADR 0150): a new
   one ends the old the day before. Names used alongside one another are aliases or epithets; a retrospective name was
   never lived under. Two lived names at once are warned of and raised as an overlap finding, never refused.
+- A dated name contains the given name and surname held on that day, in either order. Ignore case, accents
+  and hyphenation. Check only when both parts are known. The reader lists the open life's names first,
+  then the person's, and offers every life in order. The heading identifies its own editable name fact
+  (the owner's decision of 19 December 2026, ADR 0153).
 
 **D.** One entity has several named documents.
 
@@ -116,6 +120,7 @@ dates follow the events they are anchored to, so moving one event moves everythi
 
 **D.** An as-of query answers true, false, possibly, unresolved or contested, and never invents certainty.
 
+- An end “unknown after X” says that the fact held through X and possibly holds afterwards (ADR 0153).
 - Possibly: the dates aren't precise enough to decide. The reason is shown.
 - Unresolved: the fact itself is an open question. For example, Purandukht II's disappearance is established but her
   fate is not, so a view after it shows her fate as unresolved, never as alive or dead.

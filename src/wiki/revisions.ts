@@ -9,6 +9,8 @@
  * words; any overlap becomes a question for the owner and nothing is overwritten; later work that depends on the
  * reverted change is listed.
  */
+import { checkNameParts } from './checks/name-parts.js';
+import { eventFolds, combinedRole, datesDisagree, type Fold } from './event-facts.js';
 import { checkRecurring, readRecurring, recurringSpecSchema } from './recurring.js';
 import { describer } from './asof.js';
 import {
@@ -128,7 +130,7 @@ import { overlapFindings, overlapsOf, type Overlap } from './checks/overlaps.js'
 import { eventSequence, orderDay } from './sequence.js';
 import { eventsChanged, reconcileSameEvents } from './checks/same-event.js';
 import { between, spread } from './order.js';
-import { Findings, type FindingRow } from './checks/findings.js';
+import { Findings, type FindingRow, type Found } from './checks/findings.js';
 import {
   changedBy,
   checkDeductions,
@@ -880,6 +882,8 @@ function valueHint(issues: readonly { path: readonly PropertyKey[] }[]): string 
 
 const HOUSEKEEPING_OPS = new Set<Op['op']>(['insert_block', 'edit_block', 'delete_block', 'move_block']);
 
+/** Internal to the F1.2 start-up passes. No agent or dashboard operation accepts these. */
+type Repair = { folds: Fold[] } | { titles: string[] } | { names: Found[] };
 /** The import's revisions are not checked live: it has its own report (and records identity-copy findings itself). */
 const UNCHECKED_AUTHOR = 'importer';
 
@@ -1386,7 +1390,16 @@ export class Revisions {
     return out!;
   }
 
-  private applyIn(uid: string, preview = false): ApplyResult {
+  /** Start-up only. No public operation can mark an arbitrary retraction as housekeeping. */
+  repair(wiki: number, name: string, summary: string, repair: Repair): string {
+    return this.db.transaction(() => {
+      const uid = this.open(wiki, { author: 'bridge (' + name + ')', summary });
+      this.applyIn(uid, false, repair);
+      return uid;
+    })();
+  }
+
+  private applyIn(uid: string, preview = false, repair?: Repair): ApplyResult {
     const rev = this.revision(uid);
     if (rev.state !== 'draft')
       throw new WikiError('REVISION_STATE', `Revision ${uid} is ${rev.state}, not a draft.`);
@@ -1405,6 +1418,10 @@ export class Revisions {
       );
     const run = new Applier(this.store, rev);
     for (const op of JSON.parse(rev.ops) as Op[]) run.op(op);
+    if (repair) {
+      if ('titles' in repair) for (const fact of repair.titles) run.op({ op: 'retract_fact', fact });
+      else if ('folds' in repair) run.foldEvents(repair.folds);
+    }
     run.linkPending();
     const revert = rev.reverts !== null ? this.revertAll(run, rev) : undefined;
     // W4d.1 (ADR 0128, item 2): a contest one of whose facts this revision retracted, changed or set again is
@@ -1422,18 +1439,19 @@ export class Revisions {
     // is refused.
     const housekeeping =
       rev.reverts === null &&
-      isHousekeeping(
-        this.db
-          .prepare<[number], { item_kind: ItemKind; before: string | null; after: string }>(
-            'SELECT item_kind, before, after FROM changes WHERE revision_id = ? ORDER BY id',
-          )
-          .all(rev.id)
-          .map((c) => ({
-            kind: c.item_kind,
-            before: c.before ? (JSON.parse(c.before) as ItemState) : null,
-            after: JSON.parse(c.after) as ItemState,
-          })),
-      );
+      ((repair && 'titles' in repair) ||
+        isHousekeeping(
+          this.db
+            .prepare<[number], { item_kind: ItemKind; before: string | null; after: string }>(
+              'SELECT item_kind, before, after FROM changes WHERE revision_id = ? ORDER BY id',
+            )
+            .all(rev.id)
+            .map((c) => ({
+              kind: c.item_kind,
+              before: c.before ? (JSON.parse(c.before) as ItemState) : null,
+              after: JSON.parse(c.after) as ItemState,
+            })),
+        ));
     if (rev.housekeeping === 1 && !housekeeping)
       throw new WikiError(
         'NOT_HOUSEKEEPING',
@@ -1446,6 +1464,29 @@ export class Revisions {
       this.store.liveChecks && rev.author !== UNCHECKED_AUTHOR
         ? this.check(rev, run, housekeeping, preview, sequence)
         : null;
+    if (repair && 'names' in repair) {
+      const batch = new Findings(this.store).reconcile(
+        rev.wiki_id,
+        rev.id,
+        { kinds: ['name'], items: new Set() },
+        repair.names,
+      );
+      live?.raised.push(...batch.raised);
+      // Only withdraw findings still open. A later dismissal or correction
+      // belongs to that later revision, and must survive a Revert of this pass.
+      const reason = 'Reverted the initial name check';
+      for (const f of batch.raised)
+        run.side(
+          {
+            sql: "UPDATE OR IGNORE findings SET state='open',closed_at=NULL,reason=NULL WHERE id=? AND state='resolved' AND reason=?",
+            params: [f.id, reason],
+          },
+          {
+            sql: "UPDATE findings SET state='resolved',closed_at=?,reason=? WHERE id=? AND state='open'",
+            params: [this.store.now(), reason, f.id],
+          },
+        );
+    }
     const changesNow = live
       ? (this.db
           .prepare<[number], { n: number }>('SELECT COUNT(*) AS n FROM changes WHERE revision_id = ?')
@@ -1722,6 +1763,18 @@ export class Revisions {
         ...maps.found,
       ],
     );
+    const inspected = checkNameParts(this.store, rev.wiki_id, changed);
+    if (inspected) {
+      const parts = new Findings(this.store).reconcile(
+        rev.wiki_id,
+        rev.id,
+        { kinds: ['name'], items: inspected.items },
+        inspected.found,
+      );
+      rec.raised.push(...parts.raised);
+      rec.resolved.push(...parts.resolved);
+      rec.again.push(...parts.again);
+    }
     if (sequence) {
       // A link or date can change the order of other events too. Reconcile new and
       // vanished keys without attributing unrelated, unchanged findings to this edit.
@@ -2361,6 +2414,10 @@ class Applier {
         return;
       }
       case 'edit_block': {
+        // FB-087: finish earlier links on the original text before a later edit
+        // replaces that block. Preserve longest-first matching among those links.
+        if (this.pendingLinks.some((p) => p.blocks.some((ref) => this.u(ref) === this.u(o.block))))
+          this.linkPending();
         const b = this.liveBlock(this.u(o.block));
         if (b.deleted) throw new WikiError('NOT_FOUND', `Block ${b.uid} has been deleted.`);
         this.store.writeBlock(this.wiki, this.rev, b.id, {
@@ -3686,6 +3743,16 @@ class Applier {
         this.touched.names.add(into.id);
         continue;
       }
+      // Fold event claims together after moving them all, so the result
+      // depends on precision and role, never the order of the merge.
+      if (
+        mode === 'merge' &&
+        into.type_key === 'event' &&
+        ['date', 'participant', 'place'].includes(fs.property)
+      ) {
+        this.store.writeFact(this.wiki, this.rev, f.id, { ...fs, subject: into.uid }, this.touched);
+        continue;
+      }
       const dup = intoFacts.find((g) => {
         const gs = this.store.factState(g);
         return (
@@ -3722,6 +3789,15 @@ class Applier {
       }
     }
 
+    if (mode === 'merge' && into.type_key === 'event') {
+      this.foldEvents(eventFolds(factsOf(into.id)));
+      const dates = factsOf(into.id).filter((f) => f.property === 'date' && f.status === 'established');
+      const rivals = dates.filter((f) =>
+        dates.some((g) => g.role === f.role && overlaps(f, g) && datesDisagree(f, g)),
+      );
+      if (rivals.length)
+        this.contest(into, 'date', rivals, `${from.display_name} merged into ${into.display_name}`);
+    }
     // 2. What refers to from: facts whose value or dates name it, blocks that mention it (their words kept).
     for (const r of this.db
       .prepare<[number], { from_kind: 'fact' | 'block'; from_id: number }>(
@@ -3892,8 +3968,12 @@ class Applier {
     return out;
   }
 
+  foldEvents(pairs: Fold[]) {
+    for (const { drop, keep } of pairs) this.collapseFact(this.store.fact(drop), this.store.fact(keep), true);
+  }
+
   /** A duplicate fact folds into the one it repeats: what cited it cites that one. */
-  private collapseFact(f: FactRow, keep: FactRow): void {
+  private collapseFact(f: FactRow, keep: FactRow, event = false): void {
     const swap = (u: string) => (u === f.uid ? keep.uid : u);
     for (const r of this.db
       .prepare<[number], { from_kind: 'fact' | 'block'; from_id: number }>(
@@ -3933,7 +4013,13 @@ class Applier {
       keep.id,
       {
         ...ks,
-        sources: [...new Set([...ks.sources, ...fs.sources])],
+        ...(event
+          ? {
+              role: combinedRole(ks.role, fs.role),
+              ...(fs.note ? { note: [...new Set([ks.note, fs.note].filter(Boolean))].join('\n') } : {}),
+            }
+          : {}),
+        sources: [...new Set([...ks.sources, ...fs.sources])].filter((u) => u !== keep.uid && u !== f.uid),
         rulings: [...new Set([...ks.rulings, ...fs.rulings])],
         document: ks.document ?? fs.document,
       },
