@@ -159,6 +159,9 @@ it('makes the import’s unresolved material points and keeps the questions for 
       back(c.after),
       c.id,
     );
+  // The 0040 view reads both point_id columns. Replay it with the points schema.
+  db.exec('DROP VIEW question_entities');
+  db.exec('DROP TABLE answer_resets');
   db.exec('DROP INDEX facts_point');
   db.exec('ALTER TABLE facts DROP COLUMN point_id');
   db.exec('DROP INDEX questions_point');
@@ -169,7 +172,7 @@ it('makes the import’s unresolved material points and keeps the questions for 
   // Rebuilding points also removes its 0038 column, so replay that migration too.
   db.exec('DROP INDEX point_withdrawals');
   db.exec('ALTER TABLE facts DROP COLUMN name_kind');
-  db.prepare("DELETE FROM schema_migrations WHERE version IN ('0017','0038')").run();
+  db.prepare("DELETE FROM schema_migrations WHERE version IN ('0017','0038','0040')").run();
 
   // ---- Before: the import's unresolved material counted among the open questions.
   const openBefore = db

@@ -33,6 +33,7 @@ async function checkReturn(page: Page) {
 }
 
 test('a timeline returns to the event being read', async ({ page }) => {
+  expect((await page.request.get(control + '/wiki-timeline-world')).ok()).toBeTruthy();
   await page.setViewportSize({ width: 1100, height: 560 });
   await signIn(page, 'w/Kael%20Dorn/timeline');
   const list = page.getByTestId('timeline-vertical');
@@ -97,6 +98,19 @@ test('another session adds art to the open gallery and a pin to the panned map',
     await expect(list.getByRole('button', { name: 'Beacon Hill' })).toBeAttached();
     await original(reader);
     expect(await transform()).toBe(moved);
+    // The map batches history writes. Reload only once this exact view is saved.
+    await expect
+      .poll(() =>
+        reader.evaluate(() => {
+          const saved = (history.state as { mapPlace?: { x: number; y: number; s: number } } | null)
+            ?.mapPlace;
+          if (!saved) return null;
+          const style = document.createElement('div').style;
+          style.transform = `translate(${saved.x}px, ${saved.y}px) scale(${saved.s})`;
+          return style.transform;
+        }),
+      )
+      .toBe(moved);
     await reader.reload();
     await expect.poll(transform).toBe(moved);
   } finally {
