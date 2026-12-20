@@ -34,6 +34,7 @@ import { EVENT_CATEGORIES, runUpgrades } from '../../src/wiki/upgrades.js';
 import { addE2eMap } from '../wiki/maps/e2e-map.js';
 import { reviewNamingCulture, reviewSeededChecklists } from '../wiki/helpers.js';
 import { randomBytes } from 'node:crypto';
+import { dressWorld } from '../wiki/dress-world.js';
 import { MockLk } from '../contract/mock-lk.js';
 import { LkModel } from '../jobs/lk-model.js';
 
@@ -148,12 +149,22 @@ if (!runtime.policy.store.getProfileByLabel('Scribe'))
   runtime.policy.commands.createProfile('owner', { label: 'Scribe', kind: 'claude', scope: 'propose' });
 await app.listen({ host: '127.0.0.1', port: PORT });
 
+let wardrobe: ReturnType<typeof dressWorld> | undefined;
 // Control server: the test adds wiki fixtures here. Loopback only.
 createServer((req, res) => {
   try {
     const url = new URL(req.url ?? '/', 'http://x');
     res.setHeader('content-type', 'application/json');
-    if (url.pathname === '/wiki-live-reader') {
+    if (url.pathname === '/wiki-dress') {
+      wardrobe ??= dressWorld(live, 'test', wikiPaths.images);
+      void wardrobe.then(
+        () => res.end('{}'),
+        (error: unknown) => {
+          res.statusCode = 500;
+          res.end(JSON.stringify({ error: String(error) }));
+        },
+      );
+    } else if (url.pathname === '/wiki-live-reader') {
       const w = runtime.wiki?.wiki();
       if (!w || !readerWorld) throw new Error('no wiki');
       if (!w.store.entityByAddress(w.wiki('test').id, 'fangyi')) {

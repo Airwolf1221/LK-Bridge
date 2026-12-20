@@ -138,7 +138,7 @@ export interface EntityPageData {
     text: string;
   }[];
   generated: {
-    key: 'relationships' | 'timeline' | 'questions' | 'mentions' | 'gallery' | 'image';
+    key: 'relationships' | 'timeline' | 'questions' | 'mentions' | 'gallery' | 'dress' | 'image';
     label: string;
   }[];
   sidebar: {
