@@ -288,9 +288,15 @@ export const registerWikiReview: Register = (api, ctx) => {
     const t = target(req.query as { project?: string });
     const uid = (req.params as { question: string }).question;
     try {
-      const body = z.object({ reason: z.string().trim().min(1).max(1000) }).safeParse(req.body);
-      if (!body.success) throw new WikiError('INVALID', 'Give a reason of up to 1,000 characters.');
-      const question = t.svc.answerToCarryOut(t.slug, uid, body.data.reason);
+      const body = z
+        .object({ reason: z.string().trim().min(1).max(1000), decisionVersion: z.string().min(1).max(100) })
+        .safeParse(req.body);
+      if (!body.success)
+        throw new WikiError(
+          'INVALID',
+          'Supply the current decision version and a reason of up to 1,000 characters.',
+        );
+      const question = t.svc.answerToCarryOut(t.slug, uid, body.data.reason, body.data.decisionVersion);
       return {
         question,
         message: `Set back to carry out: agents find ${uid} in the queue again (wiki_open_questions state to_carry_out).`,

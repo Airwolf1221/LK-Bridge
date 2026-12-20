@@ -157,9 +157,9 @@ I reviewed the server and dashboard against `docs/PLAN.md` and the ADRs. Line re
 
 **Evidence and impact** — Add 100 finished runs with 100 handouts and reviews each. Start one fresh run and time the captured `WITH cand` selection with limit five before `ANALYZE`. The correlated hold check considered past runs for each candidate. Two independent warm trials gave the following medians.
 
-| Hold lookup in EXPLAIN QUERY PLAN | Trial 1 | Trial 2 |
-| --- | ---: | ---: |
-| `SEARCH o USING INDEX sweep_runs_wiki (wiki_id=?)` | 68.13 ms | 88.44 ms |
+| Hold lookup in EXPLAIN QUERY PLAN                          |  Trial 1 |  Trial 2 |
+| ---------------------------------------------------------- | -------: | -------: |
+| `SEARCH o USING INDEX sweep_runs_wiki (wiki_id=?)`         | 68.13 ms | 88.44 ms |
 | `SEARCH o USING INDEX active_run (wiki_id=? AND <expr>>?)` | 22.29 ms | 40.40 ms |
 
 Both plans still used a temporary B-tree for ordering. The improvement comes from reducing the work to check outstanding holds. This synchronous query runs once per batch on the same process serving the dashboard.
@@ -259,10 +259,10 @@ WHERE finished_at IS NULL;
 
 **Evidence and impact** — I counted SQLite statement executions while requesting 50 rows. Both page queries already use appropriate indexes. The extra work occurs while building each response.
 
-| Page and fixture | Query plan excerpt | Executions | Observation |
-| --- | --- | ---: | --- |
-| Review, 500 verified revisions with 20,000 prose characters and a 1,000-character result each | `SEARCH r USING INDEX revisions_review (wiki_id=? AND reviewed_at=?)` | 154 | Three lookups per ordinary row for subjects, reverts and open findings, plus page work |
-| Answered questions, 1,000 added to the scale fixture, one entity each and no outcomes | `SEARCH q USING INDEX questions_answered (wiki_id=? AND state=?)` | 253 | Five per row for items, rereading the question, outcome, history and named records, plus three |
+| Page and fixture                                                                              | Query plan excerpt                                                    | Executions | Observation                                                                                    |
+| --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | ---------: | ---------------------------------------------------------------------------------------------- |
+| Review, 500 verified revisions with 20,000 prose characters and a 1,000-character result each | `SEARCH r USING INDEX revisions_review (wiki_id=? AND reviewed_at=?)` |        154 | Three lookups per ordinary row for subjects, reverts and open findings, plus page work         |
+| Answered questions, 1,000 added to the scale fixture, one entity each and no outcomes         | `SEARCH q USING INDEX questions_answered (wiki_id=? AND state=?)`     |        253 | Five per row for items, rereading the question, outcome, history and named records, plus three |
 
 On Review I substituted just the revision columns consumed by the mapper for `r.*`, retaining the workstream join. Median time over 21 calls fell from 16.61 to 11.39 ms with identical serialised output. The large prose is a stress case. Live refreshes multiply these costs on the single server.
 

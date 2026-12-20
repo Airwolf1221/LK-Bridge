@@ -9,3 +9,13 @@ The admin route and `wiki_open_questions` use the same filters and wiki service.
 Wiki migration 0040 links questions to entities directly and through facts, points, documents and passages. It also adds an append-only log of owner resets. In one transaction, save the owner’s reason, time and previous outcome including its evidence, then clear the current mark. Key history to the answer time as well as the question so a replacement answer starts afresh. Earlier resets deleted their evidence and cannot be reconstructed.
 
 Use the existing replayable question events and list position handling. Keep filters and offsets in the history entry. Live reads keep the current page and keyed rows. Only an explicit filter or sort change returns the answered list to its first page. Keep draft answers and reset reasons out of browser history.
+
+## Amendment 1 (20 December 2026) — Inspecting reverted evidence
+
+Owner approval, 20 December 2026 (P-11)
+
+> P-11: shows "1 of 2 cited revisions later reverted" on an answer, in the Questions table and in agents' history. It reuses E-19's shared check.
+
+The Questions table and `wiki_open_questions` show the same warning on the current answer. Expand it to follow the original change, each revert and its overlap questions. A warning leaves the decision in place. The owner can set it back with a reason. A stale reset cannot remove a newer decision. Preserve the previous evidence and warning in the reset log.
+
+Migration 0041 ties outcomes and resets to the answering revision as well as the answer time. An answer given again within one millisecond starts afresh. For earlier answers, use an unambiguous matching journal entry where available. Otherwise retain the existing time association, scoped to that question. A new answer always has its own revision identity.

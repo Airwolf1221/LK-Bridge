@@ -81,6 +81,7 @@ describe('answers carried out', () => {
     const notYet = await call(tools, 'wiki_open_questions', {
       action: 'mark',
       question: q3,
+      answerVersion: 'missing',
       outcome: 'nothing_to_change',
       reason: 'x',
     });
@@ -91,14 +92,21 @@ describe('answers carried out', () => {
     ]);
     // carried_out needs revisions; nothing_to_change needs a reason.
     expect(
-      (await call(tools, 'wiki_open_questions', { action: 'mark', question: q1, outcome: 'carried_out' }))
-        .text,
+      (
+        await call(tools, 'wiki_open_questions', {
+          action: 'mark',
+          question: q1,
+          answerVersion: one(svc, q1).answerVersion!,
+          outcome: 'carried_out',
+        })
+      ).text,
     ).toMatch(/takes the applied revisions/);
     expect(
       (
         await call(tools, 'wiki_open_questions', {
           action: 'mark',
           question: q2,
+          answerVersion: one(svc, q2).answerVersion!,
           outcome: 'nothing_to_change',
         })
       ).text,
@@ -106,6 +114,7 @@ describe('answers carried out', () => {
     const m = await call(tools, 'wiki_open_questions', {
       action: 'mark',
       question: q1,
+      answerVersion: one(svc, q1).answerVersion!,
       outcome: 'carried_out',
       revisions: [fix.revision],
     });
@@ -118,6 +127,7 @@ describe('answers carried out', () => {
     const n = await call(tools, 'wiki_open_questions', {
       action: 'mark',
       question: q2,
+      answerVersion: one(svc, q2).answerVersion!,
       outcome: 'nothing_to_change',
       reason: 'Her page already calls her a reed-witch.',
     });
@@ -130,17 +140,24 @@ describe('answers carried out', () => {
     const again = await call(tools, 'wiki_open_questions', {
       action: 'mark',
       question: q2,
+      answerVersion: one(svc, q2).answerVersion!,
       outcome: 'nothing_to_change',
       reason: 'again',
     });
     expect(again.text).toMatch(/already recorded/);
     // A reverted revision carries nothing out.
-    const reset = svc.answerToCarryOut(WIKI, q1, 'Check the source again.');
+    const reset = svc.answerToCarryOut(
+      WIKI,
+      q1,
+      'Check the source again.',
+      one(svc, q1).carryOut?.decisionVersion ?? 'old',
+    );
     expect(reset.history?.[0]?.previous.revisions).toContain(fix.revision);
     svc.revert(WIKI, fix.revision, { author: 'owner' });
     const reverted = await call(tools, 'wiki_open_questions', {
       action: 'mark',
       question: q1,
+      answerVersion: one(svc, q1).answerVersion!,
       outcome: 'carried_out',
       revisions: [fix.revision],
     });
@@ -154,21 +171,48 @@ describe('answers carried out', () => {
     ]);
     svc.answerQuestion(WIKI, q1, { answer: 'Rangawan by birth.' });
     expect(() =>
-      svc.markAnswer(WIKI, q1, { outcome: 'carried_out', revisions: [early.revision], author: 'mcp:a' }),
+      svc.markAnswer(WIKI, q1, {
+        answerVersion: one(svc, q1).answerVersion!,
+        outcome: 'carried_out',
+        revisions: [early.revision],
+        author: 'mcp:a',
+      }),
     ).toThrow(/applied before/);
   });
 
   it('the owner sets one back to carry out, and an answer given again is to carry out again', () => {
     const { svc, q1 } = world();
     const a = svc.answerQuestion(WIKI, q1, { answer: 'Rangawan by birth.' });
-    svc.markAnswer(WIKI, q1, { outcome: 'nothing_to_change', reason: 'Canon says so.', author: 'mcp:a' });
+    svc.markAnswer(WIKI, q1, {
+      answerVersion: one(svc, q1).answerVersion!,
+      outcome: 'nothing_to_change',
+      reason: 'Canon says so.',
+      author: 'mcp:a',
+    });
     expect(queue(svc)).toEqual([]);
-    const back = svc.answerToCarryOut(WIKI, q1, 'Check the source again.');
+    const back = svc.answerToCarryOut(
+      WIKI,
+      q1,
+      'Check the source again.',
+      one(svc, q1).carryOut?.decisionVersion ?? 'old',
+    );
     expect(back.carryOut).toEqual({ state: 'to_carry_out' });
     expect(queue(svc)).toEqual([q1]);
-    expect(() => svc.answerToCarryOut(WIKI, q1, 'Check the source again.')).toThrow(/nothing to set back/);
+    expect(() =>
+      svc.answerToCarryOut(
+        WIKI,
+        q1,
+        'Check the source again.',
+        one(svc, q1).carryOut?.decisionVersion ?? 'old',
+      ),
+    ).toThrow(/nothing to set back/);
     // Marked, then the answer reverted and given again: the new answer is to carry out.
-    svc.markAnswer(WIKI, q1, { outcome: 'nothing_to_change', reason: 'Canon says so.', author: 'mcp:a' });
+    svc.markAnswer(WIKI, q1, {
+      answerVersion: one(svc, q1).answerVersion!,
+      outcome: 'nothing_to_change',
+      reason: 'Canon says so.',
+      author: 'mcp:a',
+    });
     svc.revert(WIKI, a.revision, { author: 'owner' });
     expect(one(svc, q1).state).toBe('open');
     svc.answerQuestion(WIKI, q1, { answer: 'Khayali, after all.' });

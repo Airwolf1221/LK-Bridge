@@ -41,7 +41,7 @@ interface Detail extends Opening {
   revisions: (Stamp & { uid: string; summary: string; state: string })[];
   questions: { uid: string; text: string; state: string }[];
   feedback: { entry: string; title: string; status: string }[];
-  entities: { uid: string; name: string }[];
+  entities: { uid: string; name: string; inferred?: boolean }[];
 }
 
 function related(s: WikiScope, c: WikiChange, uid?: string) {
@@ -370,6 +370,7 @@ function Workstream({ uid }: { uid: string }) {
             {d.entities.map((e) => (
               <li key={e.uid} data-live-row={e.uid}>
                 <Link to={'/w/' + e.uid}>{e.name}</Link>
+                {e.inferred && ' (inferred from current ownership)'}
               </li>
             ))}
           </Section>

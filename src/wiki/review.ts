@@ -13,7 +13,8 @@ import { SET_WITHDRAWAL_REASON } from './question-state.js';
 import { createHash } from 'node:crypto';
 import { textChange, type TextChange } from './text-change.js';
 import { markdownDiff, type MarkdownDiff } from './markdown-diff.js';
-import { REVERTED_BY_SQL, type ApplyResult, type RevisionRow } from './revisions.js';
+import { REVERTED_BY_SQL } from './reverted.js';
+import type { ApplyResult, RevisionRow } from './revisions.js';
 import type { WikiService } from './service.js';
 import {
   WikiError,
@@ -60,13 +61,14 @@ export interface ReviewItem {
   readonly who: ReviewWho;
   readonly tool: string | null;
   readonly workstream: { readonly uid: string; readonly title: string } | null;
-  readonly entities: readonly { readonly uid: string; readonly name: string }[];
+  readonly entities: readonly { readonly uid: string; readonly name: string; readonly inferred?: boolean }[];
   readonly moreEntities: number;
   readonly reverts: string | null;
   readonly revertsTogether?: readonly string[];
   readonly revertedBy: readonly string[];
   readonly reviewed: { readonly at: number; readonly via: string } | null;
   readonly appliedAt: number | null;
+  readonly orderUncertain?: boolean;
   readonly createdAt: number;
   readonly canRevert: boolean;
   readonly openFindings: number;
@@ -124,37 +126,6 @@ interface Where {
   readonly args: (string | number)[];
 }
 
-/** The entity a filter names, with its lives: the ids a revision may have touched it by. */
-function entityIds(
-  svc: WikiService,
-  slug: string,
-  ref: string,
-): { uid: string; name: string; ids: number[] } {
-  const uid = svc.resolveMention(slug, ref);
-  const e = svc.store.entity(uid);
-  const ids = svc.db
-    .prepare<[number, number], { id: number }>('SELECT id FROM entities WHERE id = ? OR person_id = ?')
-    .all(e.id, e.id)
-    .map((r) => r.id);
-  return { uid: e.uid, name: e.display_name, ids };
-}
-
-/** The revisions that touched any of `ids` (an entity, its facts, its documents, their passages). */
-function touchingSql(ids: readonly number[]): Where {
-  const list = ids.map(() => '?').join(', ');
-  return {
-    sql: `r.id IN (
-      SELECT c.revision_id FROM changes c WHERE c.item_kind = 'entity' AND c.item_id IN (${list})
-      UNION SELECT c.revision_id FROM changes c JOIN facts f ON f.id = c.item_id
-        WHERE c.item_kind = 'fact' AND f.subject_id IN (${list})
-      UNION SELECT c.revision_id FROM changes c JOIN documents d ON d.id = c.item_id
-        WHERE c.item_kind = 'document' AND d.entity_id IN (${list})
-      UNION SELECT c.revision_id FROM changes c JOIN blocks b ON b.id = c.item_id JOIN documents d ON d.id = b.document_id
-        WHERE c.item_kind = 'block' AND d.entity_id IN (${list}))`,
-    args: [...ids, ...ids, ...ids, ...ids],
-  };
-}
-
 function filterSql(
   svc: WikiService,
   slug: string,
@@ -176,11 +147,11 @@ function filterSql(
   }
   let entity: { uid: string; name: string } | null = null;
   if (f.entity) {
-    const e = entityIds(svc, slug, f.entity);
-    entity = { uid: e.uid, name: e.name };
-    const t = touchingSql(e.ids);
-    parts.push(t.sql);
-    args.push(...t.args);
+    const e = svc.store.entity(svc.resolveMention(slug, f.entity));
+    entity = { uid: e.uid, name: e.display_name };
+    parts.push(`r.id IN (SELECT revision_id FROM revision_entities WHERE person_id=?
+      UNION SELECT revision_id FROM revision_entities WHERE entity_id=?)`);
+    args.push(e.id, e.id);
   }
   return { where: { sql: parts.join(' AND '), args }, entity };
 }
@@ -196,29 +167,18 @@ export function fingerprintOf(uids: readonly string[]): string {
 export function touchedEntities(
   svc: WikiService,
   target: number | { workstreamId: number; wikiId: number },
-): { entities: { uid: string; name: string }[]; more: number } {
-  // For the first arm SQLite otherwise scans all entity changes per
-  // visible revision to order the UNION. Start with this revision's index.
+): { entities: { uid: string; name: string; inferred?: boolean }[]; more: number } {
   const single = typeof target === 'number';
   const where = single ? '= ?' : 'IN (SELECT id FROM revisions WHERE workstream_id=? AND wiki_id=?)';
   const args = single ? [target] : [target.workstreamId, target.wikiId];
   const rows = svc.db
-    .prepare<number[], { uid: string; name: string }>(
-      `WITH ids(eid) AS (
-         SELECT c.item_id FROM changes c INDEXED BY changes_revision WHERE c.revision_id ${where} AND c.item_kind = 'entity'
-         UNION SELECT f.subject_id FROM changes c JOIN facts f ON f.id = c.item_id
-           WHERE c.revision_id ${where} AND c.item_kind = 'fact'
-         UNION SELECT d.entity_id FROM changes c JOIN documents d ON d.id = c.item_id
-           WHERE c.revision_id ${where} AND c.item_kind = 'document' AND d.entity_id IS NOT NULL
-         UNION SELECT d.entity_id FROM changes c JOIN blocks b ON b.id = c.item_id JOIN documents d ON d.id = b.document_id
-           WHERE c.revision_id ${where} AND c.item_kind = 'block' AND d.entity_id IS NOT NULL
-       )
-       SELECT DISTINCT e.uid, e.display_name AS name FROM ids
-         JOIN entities x ON x.id = ids.eid
-         JOIN entities e ON e.id = COALESCE(x.person_id, x.id)
-       ORDER BY e.display_name LIMIT ?`,
+    .prepare<number[], { uid: string; name: string; inferred: number }>(
+      `SELECT e.uid,e.display_name AS name,MAX(t.inferred) AS inferred FROM revision_entities t
+       JOIN entities e ON e.id=t.person_id WHERE t.revision_id ${where}
+       GROUP BY e.id ORDER BY e.display_name LIMIT ?`,
     )
-    .all(...args, ...args, ...args, ...args, single ? 201 : -1);
+    .all(...args, single ? 201 : -1)
+    .map(({ uid, name, inferred }) => ({ uid, name, ...(inferred ? { inferred: true } : {}) }));
   const max = single ? 8 : rows.length;
   return { entities: rows.slice(0, max), more: Math.max(0, rows.length - max) };
 }
@@ -253,14 +213,14 @@ export function reviewList(
     .prepare<(string | number)[], Row>(
       `SELECT r.*, ws.uid AS ws_uid, ws.title AS ws_title FROM revisions r
          LEFT JOIN workstreams ws ON ws.id = r.workstream_id
-       WHERE ${full.where.sql} ORDER BY r.id DESC LIMIT ? OFFSET ?`,
+       WHERE ${full.where.sql} ORDER BY r.application_seq DESC LIMIT ? OFFSET ?`,
     )
     .all(...full.where.args, limit, offset);
   // "Mark all reviewed": the unreviewed revisions the filter lists, whatever state it shows.
   const open = filterSql(svc, slug, w.id, { ...f, state: 'unreviewed' }, { state: true, author: true });
   const openUids = db
     .prepare<(string | number)[], { uid: string }>(
-      `SELECT r.uid FROM revisions r WHERE ${open.where.sql} ORDER BY r.id DESC`,
+      `SELECT r.uid FROM revisions r WHERE ${open.where.sql} ORDER BY r.application_seq DESC`,
     )
     .all(...open.where.args)
     .map((r) => r.uid);
@@ -280,7 +240,7 @@ export function reviewList(
         a.sweep === 1
           ? (db
               .prepare<[number], { author: string }>(
-                'SELECT author FROM revisions WHERE wiki_id = ? AND sweep = 1 ORDER BY id DESC LIMIT 1',
+                'SELECT author FROM revisions WHERE wiki_id = ? AND sweep = 1 ORDER BY application_seq DESC LIMIT 1',
               )
               .get(w.id)?.author ?? '')
           : a.author;
@@ -312,6 +272,7 @@ export function reviewList(
       revertedBy: revertedBy.all(r.id, r.id).map((x) => x.uid),
       reviewed: r.reviewed_at !== null ? { at: r.reviewed_at, via: r.reviewed_via ?? 'marked' } : null,
       appliedAt: r.applied_at,
+      ...(r.order_uncertain ? { orderUncertain: true } : {}),
       createdAt: r.created_at,
       canRevert: r.state === 'applied' || r.state === 'verified',
       openFindings: openFindings.get(r.id)!.n,
@@ -368,7 +329,7 @@ export function markAllReviewed(
   const open = filterSql(svc, slug, w.id, { ...f, state: 'unreviewed' }, { state: true, author: true });
   const uids = svc.db
     .prepare<(string | number)[], { uid: string }>(
-      `SELECT r.uid FROM revisions r WHERE ${open.where.sql} ORDER BY r.id DESC`,
+      `SELECT r.uid FROM revisions r WHERE ${open.where.sql} ORDER BY r.application_seq DESC`,
     )
     .all(...open.where.args)
     .map((r) => r.uid);
@@ -643,7 +604,8 @@ export function revertPreview(svc: WikiService, slug: string, revisions: readonl
         const words = svc.revisionInWords(r.revision, { limit: 40 });
         const rep = r.revert;
         const say = svc.sayer(svc.wiki(slug).id);
-        const name = (kind: ItemKind | 'type', uid: string) => {
+        const name = (kind: ItemKind | 'type' | 'point' | 'question' | 'record', uid: string) => {
+          if (kind === 'point' || kind === 'question' || kind === 'record') return `the ${kind} ${uid}`;
           if (kind === 'type') return `the type ${uid}`;
           try {
             if (kind === 'entity') return `the entity ${say.entityName(uid)}`;

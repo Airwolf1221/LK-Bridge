@@ -210,7 +210,7 @@ export function workstreamView(svc: WikiService, wiki: string, workstream: strin
   const wikiId = svc.wiki(wiki).id;
   const revisions = svc.db
     .prepare<[number, number], { uid: string; summary: string; state: string; author: string; at: number }>(
-      'SELECT uid, summary, state, author, COALESCE(applied_at,created_at) AS at FROM revisions WHERE workstream_id=? AND wiki_id=? ORDER BY at DESC, id DESC',
+      'SELECT uid, summary, state, author, COALESCE(applied_at,created_at) AS at FROM revisions WHERE workstream_id=? AND wiki_id=? ORDER BY at DESC, application_seq DESC, id DESC',
     )
     .all(row.id, wikiId)
     .map((r) => ({ ...r, connection: actor(r.author) }));

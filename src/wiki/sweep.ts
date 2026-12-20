@@ -36,20 +36,9 @@ const FACTS_SHOWN = 80;
  */
 export const SWEEP_HOLD_MS = 6 * 60 * 60 * 1000;
 
-/**
- * The latest revision that changed an entity: itself, its lives, their facts, documents and blocks. Deleted rows count
- * (a retraction or a deleted passage is a change), so the partial indexes cannot serve it: each part is a seek on a
- * whole-table index ending in `updated_rev` (migration 0014), the entity's own facts and its lives' apart (an `OR` would
- * scan the table).
- */
-export const LAST_REV = `MAX(
-  COALESCE(e.updated_rev, 0),
-  COALESCE((SELECT MAX(x.updated_rev) FROM entities x WHERE x.person_id = e.id), 0),
-  COALESCE((SELECT MAX(f.updated_rev) FROM facts f WHERE f.subject_id = e.id), 0),
-  COALESCE((SELECT MAX(f.updated_rev) FROM entities x JOIN facts f ON f.subject_id = x.id WHERE x.person_id = e.id), 0),
-  COALESCE((SELECT MAX(d.updated_rev) FROM documents d WHERE d.entity_id = e.id), 0),
-  COALESCE((SELECT MAX(b.updated_rev) FROM documents d JOIN blocks b ON b.document_id = d.id WHERE d.entity_id = e.id), 0)
-)`;
+/** Latest applied change to the person or any life, including departures and deletions. */
+export const LAST_APPLICATION = `COALESCE((SELECT MAX(r.application_seq) FROM revision_entities t
+  CROSS JOIN revisions r ON r.id=t.revision_id WHERE t.person_id=e.id),0)`;
 
 export class Sweeps {
   constructor(
@@ -65,11 +54,12 @@ export class Sweeps {
     return this.svc.wiki(this.wiki);
   }
 
-  private revisionUid(id: number): string | null {
-    if (!id) return null;
+  private revisionUid(seq: number): string | null {
+    if (!seq) return null;
     return (
-      this.db.prepare<[number], { uid: string }>('SELECT uid FROM revisions WHERE id = ?').get(id)?.uid ??
-      null
+      this.db
+        .prepare<[number], { uid: string }>('SELECT uid FROM revisions WHERE application_seq = ?')
+        .get(seq)?.uid ?? null
     );
   }
 
@@ -110,15 +100,15 @@ export class Sweeps {
           uid: string;
           name: string;
           type: string;
-          last_rev: number;
+          last_seq: number;
           reviewed_at: number | null;
-          reviewed_rev: number | null;
+          reviewed_seq: number | null;
         }
       >(
         `WITH cand AS (
-           SELECT e.id, e.uid, e.display_name AS name, e.type_key AS type, ${LAST_REV} AS last_rev,
+           SELECT e.id, e.uid, e.display_name AS name, e.type_key AS type, ${LAST_APPLICATION} AS last_seq,
                   (SELECT r.reviewed_at FROM sweep_reviews r WHERE r.entity_id = e.id ORDER BY r.reviewed_at DESC, r.id DESC LIMIT 1) AS reviewed_at,
-                  (SELECT r.revision_id FROM sweep_reviews r WHERE r.entity_id = e.id ORDER BY r.reviewed_at DESC, r.id DESC LIMIT 1) AS reviewed_rev
+                  (SELECT v.application_seq FROM sweep_reviews r LEFT JOIN revisions v ON v.id=r.revision_id WHERE r.entity_id = e.id ORDER BY r.reviewed_at DESC, r.id DESC LIMIT 1) AS reviewed_seq
              FROM entities e
             WHERE e.wiki_id = ? AND e.deleted = 0 AND e.person_id IS NULL
               -- W5a (ADR 0133): images are worked through the gallery's queues (wiki_image), never handed out here.
@@ -130,7 +120,7 @@ export class Sweeps {
                    AND COALESCE(o.active_at, o.started_at) >= ?
                    AND NOT EXISTS (SELECT 1 FROM sweep_reviews r WHERE r.run_id = o.id AND r.entity_id = e.id)))
          SELECT * FROM cand
-          ORDER BY (reviewed_at IS NOT NULL AND last_rev > COALESCE(reviewed_rev, 0)) DESC,
+          ORDER BY (reviewed_at IS NOT NULL AND last_seq > COALESCE(reviewed_seq, 0)) DESC,
                    reviewed_at IS NOT NULL, reviewed_at, id
           LIMIT ?`,
       )
@@ -195,10 +185,10 @@ export class Sweeps {
           why:
             p.reviewed_at === null
               ? 'never reviewed'
-              : p.last_rev > (p.reviewed_rev ?? 0)
+              : p.last_seq > (p.reviewed_seq ?? 0)
                 ? `changed since its last review (${when(p.reviewed_at)})`
                 : `least recently reviewed (${when(p.reviewed_at)})`,
-          ...(revUid(p.last_rev) ? { revision: revUid(p.last_rev) } : {}),
+          ...(revUid(p.last_seq) ? { revision: revUid(p.last_seq) } : {}),
           documents: docs,
           facts: facts.slice(0, FACTS_SHOWN).map((f) => {
             const v = this.svc.factView(f);
@@ -269,19 +259,19 @@ export class Sweeps {
       if (f) finding = { id: f.id, uid: f.uid };
       else dismissedBefore = true;
     }
-    const lastRev = this.db
-      .prepare<[number], { r: number }>(`SELECT ${LAST_REV} AS r FROM entities e WHERE e.id = ?`)
+    const lastSeq = this.db
+      .prepare<[number], { r: number }>(`SELECT ${LAST_APPLICATION} AS r FROM entities e WHERE e.id = ?`)
       .get(e.id)!.r;
     this.db
       .prepare(
         `INSERT INTO sweep_reviews (wiki_id, run_id, entity_id, revision_id, outcome, revisions, questions, finding_id, note, reviewed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, (SELECT id FROM revisions WHERE application_seq=?), ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         this.w.id,
         run.id,
         e.id,
-        lastRev || null,
+        lastSeq || null,
         o.outcome,
         JSON.stringify(revs),
         JSON.stringify(qs),
@@ -306,7 +296,7 @@ export class Sweeps {
       entity: e.uid,
       name: e.display_name,
       outcome: o.outcome,
-      ...(lastRev ? { reviewedAt: this.revisionUid(lastRev) } : {}),
+      ...(lastSeq ? { reviewedAt: this.revisionUid(lastSeq) } : {}),
       ...(finding ? { finding: finding.uid } : {}),
       ...(dismissedBefore
         ? { note: 'The owner dismissed this before: it is remembered, so no finding was raised again.' }

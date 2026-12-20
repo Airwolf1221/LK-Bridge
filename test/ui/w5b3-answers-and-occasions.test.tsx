@@ -32,6 +32,7 @@ const questions = [
   answered('q_2', {
     state: 'carried_out',
     revisions: ['r_a', 'r_b'],
+    decisionVersion: 'decision2',
     by: 'mcp:Claude Code/nightly',
     at: NOW - 60_000,
   }),
@@ -61,6 +62,32 @@ const routes = () => ({
 const item = (uid: string) => within(document.querySelector<HTMLElement>(`tr[data-question="${uid}"]`)!);
 
 describe('the Wiki Questions page: answers carried out (W5b.3)', () => {
+  it('P-11 expands the warning to the original edit, grouped revert and overlap', async () => {
+    const carryOut = {
+      state: 'carried_out',
+      revisions: ['r_a', 'r_b'],
+      warning: '1 of 2 cited revisions later reverted',
+      reverted: [{ revision: 'r_a', reverts: [{ revision: 'r_group', questions: ['q_overlap'] }] }],
+    };
+    installApi({
+      ...routes(),
+      'GET /wiki/questions': (c: Call) => ({
+        slug: 'baisheng',
+        writable: true,
+        total: 1,
+        questions: c.query.includes('state=answered') ? [answered('q_2', carryOut)] : [],
+      }),
+    });
+    renderApp('/ui/wiki-questions');
+    await userEvent.setup().click(await screen.findByText('1 of 2 cited revisions later reverted'));
+    for (const id of ['r_a', 'r_group', 'q_overlap'])
+      expect(item('q_2').getByRole('link', { name: id })).toHaveAttribute(
+        'href',
+        expect.stringContaining(id),
+      );
+    expect(item('q_2').getByText('Set back')).toBeInTheDocument();
+  });
+
   it('shows each answer’s state, links its revisions, and sets one back', async () => {
     const api = installApi(routes());
     const user = userEvent.setup();
@@ -84,6 +111,10 @@ describe('the Wiki Questions page: answers carried out (W5b.3)', () => {
     await user.type(item('q_2').getByLabelText('Reason'), 'Check the map.');
     await user.click(item('q_2').getByRole('button', { name: 'Set q_2 back to carry out' }));
     await waitFor(() => expect(api.find('POST', '/wiki/questions/q_2/to-carry-out')).toHaveLength(1));
+    expect(api.find('POST', '/wiki/questions/q_2/to-carry-out')[0]?.body).toMatchObject({
+      decisionVersion: 'decision2',
+      reason: 'Check the map.',
+    });
     await waitFor(() =>
       expect(screen.getByTestId('questions-status')).toHaveTextContent('in the queue again'),
     );

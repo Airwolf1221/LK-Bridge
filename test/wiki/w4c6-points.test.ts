@@ -142,7 +142,7 @@ describe('points, in revisions', () => {
     expect(point(u).state).toBe('open');
   });
 
-  it('an unresolved fact cites a point; a question about no point gets one, as the migration gave them', () => {
+  it('E-01 an unresolved fact cites a point; a question about no point gets one, as the migration gave them', () => {
     const life = svc.entity(W, 'Mehrana al-Khalid').incarnations[0]!.uid;
     expect(() =>
       svc.edit(W, owner, [
@@ -167,9 +167,14 @@ describe('points, in revisions', () => {
     expect(p).toMatchObject({ text: 'Which court did she favour?', state: 'open' });
     expect(svc.questions(W).questions.find((q) => q.question === r.refs.$q)?.point?.uid).toBe(p.uid);
     // Reverting it takes back the point it recorded, and the question's tie to it.
-    svc.revert(W, r.revision, owner);
+    const undo = svc.revert(W, r.revision, owner);
+    expect(undo.revert?.questions).toEqual([]);
+    expect(undo.revert?.withdrawn).toEqual([r.refs.$q]);
     expect(svc.store.point(p.uid).state).toBe('withdrawn');
     expect(svc.store.question(r.refs.$q!).point_id).toBeNull();
+    expect(svc.revert(W, undo.revision, owner).revert?.questions).toEqual([]);
+    expect(svc.store.point(p.uid).state).toBe('open');
+    expect(svc.questions(W).questions.find((q) => q.question === r.refs.$q)?.point?.uid).toBe(p.uid);
   });
 
   it('a question about a point: the owner’s answer settles it, and reverting the answer opens it again', () => {

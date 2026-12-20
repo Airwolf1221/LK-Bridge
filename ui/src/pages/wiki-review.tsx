@@ -118,8 +118,9 @@ export interface WikiReviewItem {
   who: ReviewWho;
   tool: string | null;
   workstream: { uid: string; title: string } | null;
-  entities: { uid: string; name: string }[];
+  entities: { uid: string; name: string; inferred?: boolean }[];
   moreEntities: number;
+  orderUncertain?: boolean;
   reverts: string | null;
   revertsTogether?: string[];
   revertedBy: string[];
@@ -789,6 +790,7 @@ function ItemRow(props: RowActions & { r: WikiReviewItem }) {
                 · reverts {r.revertsTogether?.length ? `${r.revertsTogether.join(', ')} together` : r.reverts}
               </>
             )}
+            {r.orderUncertain && ' · approximate application order'}
             {reverted && <> · reverted by {r.revertedBy.join(', ')}</>}
           </p>
           {r.entities.length > 0 && (
@@ -805,6 +807,7 @@ function ItemRow(props: RowActions & { r: WikiReviewItem }) {
                   >
                     {e.name}
                   </button>
+                  {e.inferred && ' (inferred from current ownership)'}
                 </span>
               ))}
               {r.moreEntities > 0 && <span className="muted"> and {r.moreEntities} more</span>}

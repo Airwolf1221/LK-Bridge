@@ -86,7 +86,9 @@ function citedFirst(
 
 const wikiIdOf = (svc: WikiService) => svc.wiki(WIKI).id;
 const both = (svc: WikiService) => ({
-  now: new Answers(svc.store).cited(wikiIdOf(svc)),
+  now: new Answers(svc.store)
+    .cited(wikiIdOf(svc))
+    .map(({ question: { answer_seq: _seq, ...question }, revisions }) => ({ question, revisions })),
   first: citedFirst(svc.db, wikiIdOf(svc)),
 });
 
@@ -215,6 +217,7 @@ function generated(seed: number) {
     } else if (r < 0.95 && stateOf(q) === 'answered') {
       try {
         svc.markAnswer(WIKI, q.uid, {
+          answerVersion: svc.questions(WIKI, { state: 'answered', uid: q.uid }).questions[0]!.answerVersion!,
           outcome: 'nothing_to_change',
           reason: 'Canon said so.',
           author: AGENT.author,

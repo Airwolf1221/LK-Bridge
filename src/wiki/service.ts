@@ -6,6 +6,7 @@
  * stands, open questions, an institution's lifecycle. Write: open a revision (optionally in a workstream), add
  * operations, preview, apply, revert; `edit` wraps a single change in a revision. Calendars and types are versioned data.
  */
+import { REVERTED_BY_SQL } from './reverted.js';
 import {
   openWorkstream,
   workstreamChanged,
@@ -54,14 +55,7 @@ import { entityImpact, impactOf, unlinkedText, type EntityImpact, type Impact } 
 import { viewHref, type WikiView } from './views.js';
 import { RevisionScope } from './scope.js';
 import { wikiChanged } from './events.js';
-import {
-  localRefs,
-  REVERTED_BY_SQL,
-  Revisions,
-  type ApplyResult,
-  type Authorship,
-  type Op,
-} from './revisions.js';
+import { localRefs, Revisions, type ApplyResult, type Authorship, type Op } from './revisions.js';
 import { operationWords, type OpNamer } from './op-words.js';
 import { Findings, type FindingKind, type FindingRow } from './checks/findings.js';
 import type { QuestionOptions } from './question-filter.js';
@@ -425,6 +419,7 @@ export interface QuestionView {
   readonly createdAt: number;
   readonly answer?: string;
   readonly answeredAt?: number;
+  readonly answerVersion?: string;
   readonly ruling?: string;
   /** W4c.6 (ADR 0127): the unresolved point it asks about. */
   readonly point?: { readonly uid: string; readonly text: string; readonly state: PointView['state'] };
@@ -468,7 +463,7 @@ export interface OverlapQuestion {
   readonly question: string;
   readonly text: string;
   readonly reverting: string;
-  readonly kind: ItemKind;
+  readonly kind: ItemKind | 'type' | 'point' | 'question' | 'record';
   readonly uid: string;
   readonly createdAt: number;
   /** What the revert would put back (the record before the reverted revision). */
@@ -2156,7 +2151,7 @@ export class WikiService {
     if (o.carryOut === 'to_carry_out') add(TO_CARRY_OUT);
     else if (o.carryOut)
       add(
-        `${CARRIES_OUT} AND EXISTS (SELECT 1 FROM answer_outcomes a WHERE a.question_id=q.id AND a.answered_at=q.answered_at AND a.outcome=?)`,
+        `${CARRIES_OUT} AND EXISTS (SELECT 1 FROM answer_outcomes a WHERE a.question_id=q.id AND a.answered_at=q.answered_at AND a.answered_rev IS q.answered_rev AND a.outcome=?)`,
         o.carryOut,
       );
     const source =
@@ -2187,6 +2182,7 @@ export class WikiService {
           state: 'open' | 'answered';
           answer: string | null;
           answered_at: number | null;
+          version: string;
           created_at: number;
           ruling: string | null;
           author: string | null;
@@ -2200,6 +2196,7 @@ export class WikiService {
         }
       >(
         `SELECT q.id, q.uid, q.kind, q.text, q.details, q.state, q.answer, q.answered_at, q.created_at,
+                COALESCE((SELECT uid FROM revisions WHERE id=q.answered_rev),'legacy:'||q.id||':'||q.answered_at) AS version,
                 r.uid AS ruling, v.author, p.uid AS point, p.text AS point_text, p.state AS point_state,
                 wr.uid AS withdrawn_by, qw.withdrawn_at, ws.uid AS stream, ws.title
            ${source} LEFT JOIN rulings r ON r.id = q.ruling_id
@@ -2251,7 +2248,7 @@ export class WikiService {
           askedBy: q.author,
           createdAt: q.created_at,
           ...(q.answer !== null ? { answer: q.answer } : {}),
-          ...(q.answered_at !== null ? { answeredAt: q.answered_at } : {}),
+          ...(q.answered_at !== null ? { answeredAt: q.answered_at, answerVersion: q.version } : {}),
           ...(q.ruling ? { ruling: q.ruling } : {}),
           ...(q.point ? { point: { uid: q.point, text: q.point_text!, state: q.point_state! } } : {}),
           ...(carryOut ? { carryOut } : {}),
@@ -2281,6 +2278,7 @@ export class WikiService {
     wiki: string,
     question: string,
     o: {
+      answerVersion: string;
       outcome: 'carried_out' | 'nothing_to_change';
       revisions?: readonly string[];
       reason?: string;
@@ -2289,6 +2287,7 @@ export class WikiService {
   ): QuestionView {
     const w = this.wiki(wiki);
     new Answers(this.store).mark(w.id, question, {
+      answerVersion: o.answerVersion,
       outcome: o.outcome,
       revisions: o.revisions ?? [],
       ...(o.reason !== undefined ? { reason: o.reason } : {}),
@@ -2301,9 +2300,9 @@ export class WikiService {
   }
 
   /** W5b.3 (ADR 0144): the owner sets an answer back to carry out (on the Questions page). */
-  answerToCarryOut(wiki: string, question: string, reason: string): QuestionView {
+  answerToCarryOut(wiki: string, question: string, reason: string, decisionVersion: string): QuestionView {
     const w = this.wiki(wiki);
-    new Answers(this.store).setBack(w.id, question, reason);
+    new Answers(this.store).setBack(w.id, question, reason, decisionVersion);
     const scope = new RevisionScope(this.store);
     scope.tryRead(() => scope.question(this.store.question(question).id));
     wikiChanged({ wiki, change: 'question', scope: scope.result });
@@ -2374,7 +2373,7 @@ export class WikiService {
                   SELECT w.uid FROM side_effects fx JOIN revisions w ON w.id=fx.revision_id
                    WHERE json_extract(fx.do_stmt,'$.sql') = 'UPDATE points SET state = ''withdrawn'' WHERE id = ?'
                      AND json_extract(fx.do_stmt,'$.params[0]') = +p.id
-                   ORDER BY fx.revision_id DESC LIMIT 1
+                   ORDER BY w.application_seq DESC LIMIT 1
                 ) END AS withdrawn
            FROM points p LEFT JOIN revisions c ON c.id = p.created_rev LEFT JOIN revisions s ON s.id = p.settled_rev
                 LEFT JOIN revisions n ON n.id=p.narrowed_rev
@@ -2924,7 +2923,7 @@ export class WikiService {
       .get(w.id)!.n;
     const rows = this.db
       .prepare<[number, number, number], { id: number; uid: string; created_at: number }>(
-        'SELECT id, uid, created_at FROM revisions WHERE wiki_id = ? ORDER BY id DESC LIMIT ? OFFSET ?',
+        'SELECT id, uid, created_at FROM revisions WHERE wiki_id = ? ORDER BY COALESCE(applied_at,created_at) DESC, application_seq DESC, id DESC LIMIT ? OFFSET ?',
       )
       .all(w.id, limit, offset);
     const revertedBy = this.db.prepare<[number, number], { uid: string }>(REVERTED_BY_SQL);
@@ -3078,11 +3077,7 @@ export class WikiService {
           'INVALID',
           `Revision ${uid} is ${r.state === 'draft' ? 'a draft' : r.state}: name an applied revision.`,
         );
-      const undone = this.db
-        .prepare<[number], { n: number }>(
-          "SELECT 1 AS n FROM revisions WHERE reverts = ? AND state IN ('applied', 'verified')",
-        )
-        .get(r.id);
+      const undone = this.db.prepare<[number, number]>(REVERTED_BY_SQL).get(r.id, r.id);
       if (undone) throw new WikiError('INVALID', `Revision ${uid} has been reverted: it puts nothing right.`);
       return r.id;
     });
