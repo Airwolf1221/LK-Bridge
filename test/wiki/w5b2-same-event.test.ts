@@ -162,7 +162,10 @@ describe('same_event: likely duplicate events', () => {
       reason: 'not sure',
     });
     expect(bad.isError).toBe(true);
-    expect(bad.text).toMatch(/merge them \(wiki_merge\)|different events: …/);
+    expect(bad.text).toContain(
+      'The reason must begin “different events:” and explain how the events differ. You gave “not sure”.',
+    );
+
     const r = await call(tools, 'wiki_findings', {
       action: 'resolve',
       finding: f.finding,
