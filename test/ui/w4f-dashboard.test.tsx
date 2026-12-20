@@ -6,10 +6,20 @@
  * unreviewed images, each a link to its page); the Wiki page gone; Review, Wiki Questions and Feedback with no choice of
  * wiki. The Feedback page shows what an agent set on the owner's instruction, with the owner's words, and undoes it.
  */
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
-import { baseRoutes, controls, installApi, renderApp, SESSION, snapshot, useDom } from './helpers';
+import { Status } from '../../ui/src/reader/enrichment';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  openStream,
+  baseRoutes,
+  controls,
+  installApi,
+  renderApp,
+  SESSION,
+  snapshot,
+  useDom,
+} from './helpers';
 
 useDom();
 
@@ -250,4 +260,69 @@ it('P-03 expands all five groups and distinguishes no run, last activity and an 
   await refresh(SINCE + 500);
   expect(await screen.findByText(/Finished with 2 unreviewed/)).toBeInTheDocument();
   expect(api.calls.every((c) => c.method === 'GET')).toBe(true);
+});
+
+it('coalesces continuous writes per tab, requests only changed counters and keeps the other cards', async () => {
+  const api = installApi({ ...baseRoutes(), 'GET /overview': overview(WIKI) });
+  renderApp('/ui', PRIMARY);
+  await screen.findByTestId('wiki-card');
+  const stream = await openStream();
+  await waitFor(() => expect(api.find('GET', '/overview')).toHaveLength(2));
+  api.routes['GET /overview'] = { wiki: { questionsWaiting: 8, unreviewedRevisions: 12 } };
+  vi.useFakeTimers();
+  try {
+    for (let i = 0; i < 30; i++) {
+      await act(async () => {
+        stream.emit('wiki', { wiki: 'other', change: 'feedback' });
+        stream.emit('wiki', { wiki: 'baisheng', change: 'finding', scope: { findings: ['f'] } });
+        stream.emit('wiki', {
+          wiki: 'baisheng',
+          change: 'applied',
+          revision: 'r_' + i,
+          scope: { entities: ['e_1'] },
+        });
+        if (i === 2) stream.emit('wiki', { wiki: 'baisheng', change: 'question' });
+        await vi.advanceTimersByTimeAsync(100);
+      });
+    }
+    const reads = api.find('GET', '/overview');
+    expect(reads).toHaveLength(3);
+    expect(new URLSearchParams(reads[2]!.query).get('parts')).toBe('unreviewedRevisions,questionsWaiting');
+    expect(screen.getByTestId('wiki-questions')).toHaveTextContent('8 questions waiting');
+    expect(screen.getByTestId('wiki-feedback')).toHaveTextContent('1 open feedback entry');
+    await act(async () => {
+      stream.emit('wiki', { wiki: 'baisheng', change: 'enrichment' });
+      await vi.advanceTimersByTimeAsync(2999);
+    });
+    expect(api.find('GET', '/overview')).toHaveLength(3);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(new URLSearchParams(api.find('GET', '/overview')[3]!.query).get('parts')).toBe('enrichment');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('shows three short reason chips and a count for the rest', () => {
+  const base = { kind: 'connected' as const, revision: 'r_last', revisions: ['r_first', 'r_last'] };
+  render(
+    <Status
+      page={{
+        entity: 'e',
+        state: 'due',
+        last: 1,
+        reasons: [
+          { ...base, name: 'Shuelat liman Menkhet', entity: 'one' },
+          { ...base, name: "Shaealat Menkhet Al'arbae", entity: 'two' },
+          { kind: 'checklist', revision: 'r_check' },
+          { kind: 'own', revision: 'r_last', revisions: ['r_last'] },
+          { ...base, name: 'Elsewhere', entity: 'three' },
+        ],
+      }}
+    />,
+  );
+  for (const label of ['Shuelat liman Menkhet', "Shaealat Menkhet Al'arbae", 'checklist', '+2 more'])
+    expect(screen.getByText(label)).toBeInTheDocument();
+  expect(screen.queryByText(/Elsewhere|Content changed|r_last/)).toBeNull();
 });

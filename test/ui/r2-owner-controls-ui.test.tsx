@@ -17,6 +17,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { Enrichment } from '../../src/wiki/enrichment.js';
+import { dueIndex } from '../../src/wiki/enrichment-due.js';
 import { seededRandom } from '../../src/wiki/ids.js';
 import { retireDocument } from '../../src/wiki/owner-facts.js';
 import {
@@ -40,10 +41,11 @@ const W = 'arkona';
 let svc: WikiService;
 let x: ReaderWorld;
 let posted: { path: string; body: unknown }[];
-beforeEach(() => {
+beforeEach(async () => {
   let t = Date.UTC(2026, 11, 18);
   svc = WikiService.open(':memory:', { now: () => (t += 1000), random: seededRandom(18), liveChecks: true });
   x = buildReaderWorld(svc, W);
+  await dueIndex(svc).rebuild();
   posted = [];
   window.localStorage.clear();
 });

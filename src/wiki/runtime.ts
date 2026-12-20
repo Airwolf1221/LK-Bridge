@@ -15,6 +15,7 @@ import { Thumbnails } from './images/thumbs.js';
 import { ArtImports, DEFAULT_ART_LIMITS, type ArtImportLimits } from './images/art-import.js';
 import { MapTiler, type TilingProgress } from './maps/tiles.js';
 import { MAP_IMPORT, runMapFindingsPass } from './maps/findings.js';
+import { dueIndex } from './enrichment-due.js';
 import { onWikiChange } from './events.js';
 import type { CanonSettings } from './checks/canon.js';
 import { dirname, join } from 'node:path';
@@ -162,8 +163,13 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
           'wiki: the map findings pass failed',
         );
       }
+      const index = dueIndex(svc);
+      const failed = (err: unknown) => o.log?.warn({ err }, 'wiki: enrichment update failed');
+      void index.rebuild(o.log).catch(failed);
       syncTiles('start');
       unlisten = onWikiChange((c) => {
+        if (c.change === 'applied' || c.change === 'reverted' || c.change === 'enrichment')
+          void index.drain().catch(failed);
         if (current && c.wiki && (c.change === 'applied' || c.change === 'reverted')) syncTiles('change');
       });
     },

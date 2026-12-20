@@ -17,6 +17,8 @@
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeAll, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { Enrichment } from '../../src/wiki/enrichment.js';
+import { dueIndex } from '../../src/wiki/enrichment-due.js';
 import { seededRandom } from '../../src/wiki/ids.js';
 import { factForm, fieldsFor } from '../../src/wiki/owner-facts.js';
 import {
@@ -41,7 +43,7 @@ useDom();
 const W = 'arkona';
 let svc: WikiService;
 let x: ReaderWorld;
-beforeAll(() => {
+beforeAll(async () => {
   let t = Date.UTC(2026, 11, 18);
   svc = WikiService.open(':memory:', { now: () => (t += 1000), random: seededRandom(11), liveChecks: false });
   x = buildReaderWorld(svc, W);
@@ -54,6 +56,7 @@ beforeAll(() => {
       content: { type: 'heading', level: 2, content: [{ type: 'text', text: 'Where to start' }] },
     },
   ]);
+  await dueIndex(svc).rebuild();
 });
 
 type Scroll = (...args: unknown[]) => void;
@@ -89,6 +92,7 @@ const date = (q: Q) => readDate(svc, W, q.asOf);
 
 const routes = () => ({
   ...baseRoutes(),
+  'GET /wiki/enrichment': read((q) => new Enrichment(svc, W).detail(q.entity!)),
   'GET /wiki/read/info': read((q) => ({
     wiki: 'live',
     slug: W,
@@ -289,9 +293,11 @@ describe('one page per person, with a life switcher', () => {
       expect(new URLSearchParams(window.location.search).get('life')).toBe('mehrana-al-khalid-life-1'),
     );
     expect(
-      within(screen.getByTestId('lives')).getByRole('button', { name: /Mehrana al-Khalid/ }),
+      within(await screen.findByTestId('lives')).getByRole('button', { name: /Mehrana al-Khalid/ }),
     ).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByTestId('entity-name')).toHaveTextContent('Mehrana the Twice-Born');
+    // The life shares its person's stored enrichment page.
+    expect(await screen.findByTestId('enrichment-history')).toHaveTextContent('Never enriched');
   });
 });
 

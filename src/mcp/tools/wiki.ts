@@ -79,7 +79,8 @@ export function wikiCall(
       );
     }
     try {
-      return render(fn({ svc, slug, pd }), pd);
+      const result = fn({ svc, slug, pd });
+      return result instanceof Promise ? result.then((value) => render(value, pd)) : render(result, pd);
     } catch (e) {
       if (e instanceof WikiError)
         return errorResult(
