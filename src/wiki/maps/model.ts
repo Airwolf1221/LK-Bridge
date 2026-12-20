@@ -465,7 +465,7 @@ export function mapChangeWords(
       const a = JSON.parse(r.after) as MapState;
       const b = r.before ? (JSON.parse(r.before) as MapState) : null;
       const t = `the map “${name(store.entity(r.item_id).uid)}”`;
-      if (!b) out.push(`makes ${t}${a.place ? ` of ${name(a.place)}` : ''}`);
+      if (!b) out.push(`started ${t}${a.place ? ` of ${name(a.place)}` : ''}`);
       else if (a.deleted && !b.deleted) out.push(`deletes ${t}`);
       else if (!a.deleted && b.deleted) out.push(`brings back ${t}`);
       else {

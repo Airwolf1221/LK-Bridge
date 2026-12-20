@@ -184,6 +184,9 @@ describe('map operations', () => {
       { op: 'delete_feature', feature: f },
       { op: 'add_feature', map: mapUid, type: 'pin', geometry: { point: [1, 1] } },
       { op: 'change_map', map: mapUid, scale: { perPixel: 1, unit: 'kilometres' } },
+      { op: 'create_map', map: mapUid, image: imageUid, scale: { perPixel: 1, unit: 'kilometres' } },
+      { op: 'create_map', map: mapUid, image: imageUid, painted: [] },
+      { op: 'create_map', map: mapUid, image: imageUid, speeds: [] },
       { op: 'delete_map', map: mapUid },
     ])
       expect(refusal(() => w.svc.edit(WIKI, AGENT, [op])).code).toBe('OWNER_ONLY');

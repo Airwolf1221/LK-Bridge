@@ -103,14 +103,18 @@ export const newMomentSchema = z
   })
   .strict();
 
-export const newMapSchema = z
+const mapBase = z
   .object({
-    name: z.string().trim().min(1).max(200),
     /** The image (an image entity of the wiki, e_…). */
     image: uid('e'),
     place: uid('e').nullable().optional(),
   })
   .strict();
+
+export const newMapSchema = z.union([
+  mapBase.extend({ name: z.string().trim().min(1).max(200) }),
+  mapBase.extend({ map: uid('e') }),
+]);
 
 export const addPaintedSchema = z
   .object({
@@ -321,6 +325,16 @@ export function newMap(svc: WikiService, slug: string, input: z.infer<typeof new
       'INVALID',
       `${img.display_name} is not an image of the wiki: choose one in the Gallery.`,
     );
+  if ('map' in input) {
+    const r = applyOwner(
+      svc,
+      slug,
+      [{ op: 'create_map', map: input.map, image: img.uid, place: input.place ?? null }],
+      {},
+      `Started the map “${svc.store.entity(input.map).display_name}”`,
+    );
+    return { ...done(r), map: input.map };
+  }
   const r = applyOwner(
     svc,
     slug,

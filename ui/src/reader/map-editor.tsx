@@ -646,11 +646,19 @@ export function useArtUpload(setStatus: (s: string | null) => void) {
 }
 
 /** A new map (on the Maps page): of an image the Gallery holds, or one uploaded to it here; then its place. */
-export function NewMapForm({ onCancel }: { onCancel: () => void }) {
+export function NewMapForm({
+  onCancel,
+  map,
+  portrait,
+}: {
+  onCancel: () => void;
+  map?: string;
+  portrait?: { uid: string; name: string } | null;
+}) {
   const api = useProjectApi();
   const go = useGo();
   const [name, setName] = useState('');
-  const [image, setImage] = useState<{ uid: string; name: string } | null>(null);
+  const [image, setImage] = useState<{ uid: string; name: string } | null>(portrait ?? null);
   const [place, setPlace] = useState<{ uid: string; name: string } | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -668,7 +676,7 @@ export function NewMapForm({ onCancel }: { onCancel: () => void }) {
       if (!img) throw new Error('Choose an image from the Gallery, or upload one.');
       setStatus('Making the map…');
       const r = await api.post<{ map: string }>('/wiki/edit/map/new', {
-        name: name.trim(),
+        ...(map ? { map } : { name: name.trim() }),
         image: img,
         ...(place ? { place: place.uid } : {}),
       });
@@ -681,11 +689,17 @@ export function NewMapForm({ onCancel }: { onCancel: () => void }) {
     }
   };
   return (
-    <form className="map-edit-form" aria-label="A new map" onSubmit={(e) => void submit(e)}>
-      <h2>A new map</h2>
-      <label>
-        Name <input value={name} onChange={(e) => setName(e.target.value)} required autoFocus />
-      </label>
+    <form
+      className="map-edit-form"
+      aria-label={map ? 'Start this map' : 'A new map'}
+      onSubmit={(e) => void submit(e)}
+    >
+      <h2>{map ? 'Start this map' : 'A new map'}</h2>
+      {!map && (
+        <label>
+          Name <input value={name} onChange={(e) => setName(e.target.value)} required autoFocus />
+        </label>
+      )}
       <EntityPicker
         label="The image (from the Gallery)"
         types={['image']}
@@ -712,8 +726,8 @@ export function NewMapForm({ onCancel }: { onCancel: () => void }) {
         it is made. A very large image may need the image limits raised on the Settings page
         (IMAGE_MAX_PIXELS, UPLOAD_MAX_BYTES).
       </p>
-      <button type="submit" disabled={busy || !name.trim() || (!image && !file)}>
-        Make the map
+      <button type="submit" disabled={busy || (!map && !name.trim()) || (!image && !file)}>
+        {map ? 'Start this map' : 'Make the map'}
       </button>{' '}
       <button type="button" className="link-button" onClick={onCancel}>
         Cancel

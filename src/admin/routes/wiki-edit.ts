@@ -76,7 +76,7 @@
  * - `POST edit/map/save` `{map, changes: [{op: add|change|delete|place, …}], summary?}`: drawn, moved, restyled,
  *   grouped, linked, dated, hidden or deleted features, and the map's place.
  * - `POST edit/map/moment` `{map, from, at}`: a political layer copied to a new date.
- * - `POST edit/map/new` `{name, image, place?}`: a map of an image the wiki holds; its tiles are cut in the background.
+ * - `POST edit/map/new` `{name | map, image, place?}`: a map of an image the wiki holds; its tiles are cut in the background.
  * - `POST edit/map/painted` `{map, version, image, name, start, end?}`: a painted political image with its period.
  *
  * R2.1 (ADR 0152, part 5): a map's art, each change one owner revision made with the map's version.

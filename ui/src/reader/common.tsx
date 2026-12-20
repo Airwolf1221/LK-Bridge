@@ -106,6 +106,7 @@ export interface EntityPageData {
     chosen: boolean;
     names: EntityPageData['names'];
   } | null;
+  missingMap?: true;
   portrait: { uid: string; name: string; src: string; large: string; href: string; chosen?: true } | null;
   stub: boolean;
   /** A LegendKeeper [INDEX] page's document is last, named "LegendKeeper index", `routing`. */

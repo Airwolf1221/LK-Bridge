@@ -174,7 +174,7 @@ export function operationWords(op: Op, say: OpNamer): string {
       return `unlinks ${say.entity(op.from)} and ${say.entity(op.to)} (${op.rel.replace('_', ' ')})`;
     // W5c.1 (ADR 0142): maps and their features.
     case 'create_map':
-      return `makes ${say.entity(op.map)} a map${op.place ? ` of ${say.entity(op.place)}` : ''}, on the image ${say.entity(op.image)}`;
+      return `starts the map ${say.entity(op.map)}${op.place ? ` of ${say.entity(op.place)}` : ''}, on the image ${say.entity(op.image)}`;
     case 'change_map': {
       const parts = [
         op.image !== undefined ? 'a new base image' : '',

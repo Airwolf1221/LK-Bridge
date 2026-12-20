@@ -60,7 +60,7 @@ import {
 } from './contents';
 import { SwitchingPanel, usePanelReady, usePanelShown } from './panel';
 import { SideSection, useSidebarOpen } from './side';
-import { MapsSection } from './maps';
+import { MapsSection, NewMapForm } from './maps';
 import {
   DeleteDocumentDialog,
   DocumentTabMenu,
@@ -1496,6 +1496,7 @@ function EntityArticle({
     draggedRef.current = k;
     setDraggedState(k);
   };
+  const [startingMap, setStartingMap] = useState(false);
   const [deletingEntity, setDeletingEntity] = useState(false);
   const order = useOrderDocuments();
   const groupOf = (entity: string): OwnedDocument[] =>
@@ -1630,6 +1631,26 @@ function EntityArticle({
             />
           )}
         </header>
+        {page.missingMap && (
+          <section className="note">
+            <h2>No map yet</h2>
+            {writable &&
+              (startingMap ? (
+                <Suspense fallback={null}>
+                  <NewMapForm
+                    key={page.uid}
+                    map={page.uid}
+                    portrait={page.portrait?.chosen ? page.portrait : null}
+                    onCancel={() => setStartingMap(false)}
+                  />
+                </Suspense>
+              ) : (
+                <button type="button" onClick={() => setStartingMap(true)}>
+                  Start map
+                </button>
+              ))}
+          </section>
+        )}
         {deletingEntity && (
           <Suspense fallback={null}>
             <DeleteEntityDialog

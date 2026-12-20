@@ -13,7 +13,7 @@ import { SideSection } from './side';
 
 /** The viewer and its drawing, in their own chunk: no other page loads them. */
 export const MapViewer = lazy(() => import('./map-viewer').then((m) => ({ default: m.MapViewer })));
-const NewMapForm = lazy(() => import('./map-editor').then((m) => ({ default: m.NewMapForm })));
+export const NewMapForm = lazy(() => import('./map-editor').then((m) => ({ default: m.NewMapForm })));
 
 export function MapPage({ uid }: { uid: string }) {
   return (

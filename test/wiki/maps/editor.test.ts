@@ -54,6 +54,20 @@ afterAll(() => {
 });
 
 describe('the owner’s map editor', () => {
+  it('starts this map on the existing entity without making a duplicate', () => {
+    const map = w.svc.edit(WIKI, { author: 'owner' }, [
+      { op: 'create_entity', type: 'map', name: 'Outer Harbour', ref: '$m' },
+    ]).refs.$m!;
+    const count = () => w.svc.db.prepare("SELECT COUNT(*) AS n FROM entities WHERE type_key='map'").get();
+    const before = count();
+    const r = newMap(w.svc, WIKI, { map, image: mapStateOf(theMap()).image });
+    expect(r.map).toBe(map);
+    expect(count()).toEqual(before);
+    expect(author(r.revision)).toBe('owner');
+    w.svc.revert(WIKI, r.revision, { author: 'owner' });
+    expect(w.svc.store.entity(map).deleted).toBe(0);
+  });
+
   it('saves drawing, moving, styling, grouping, linking, dating, hiding and deleting as one revision', () => {
     const port = feat('Port')[0]!;
     const basin = feat('Ranalore Basin')[0]!;

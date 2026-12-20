@@ -134,7 +134,7 @@ import { isHousekeeping } from './wording.js';
 import { collecting, wikiChanged } from './events.js';
 import { RevisionScope } from './scope.js';
 import { stillCompeting } from './contests.js';
-import { checkMapFeatures, featuresConcerned } from './maps/findings.js';
+import { checkMapFeatures, featuresConcerned, missingMaps } from './maps/findings.js';
 import { overlapFindings, overlapsOf, type Overlap } from './checks/overlaps.js';
 import { eventSequence, orderDay } from './sequence.js';
 import { eventsChanged, reconcileSameEvents } from './checks/same-event.js';
@@ -1798,7 +1798,17 @@ export class Revisions {
       changed.filter((c) => c.kind === 'fact').map((c) => c.id),
     );
     // W5c.2 (ADR 0143): the map features this revision concerns, against the facts at each one's own moment.
-    const maps = checkMapFeatures(this.store, rev.wiki_id, this.mapFeaturesConcerned(rev.id, changed));
+    const mapEntities = new Set(changed.filter((c) => c.kind === 'entity').map((c) => c.id));
+    const maps = checkMapFeatures(
+      this.store,
+      rev.wiki_id,
+      this.mapFeaturesConcerned(rev.id, changed, mapEntities),
+    );
+    if (this.mapTables && mapEntities.size) {
+      const missing = missingMaps(this.store, rev.wiki_id, [...mapEntities]);
+      maps.examined.push(...missing.examined);
+      maps.found.push(...missing.found);
+    }
     const items = new Set([
       ...lives.examined,
       ...deductions.examined,
@@ -1807,7 +1817,6 @@ export class Revisions {
       ...unlinked.examined,
       ...mentions.examined,
       ...overlaps.examined,
-      ...maps.examined,
     ]);
     for (const c of [...changed, ...restored])
       if (c.kind === 'block' || c.kind === 'fact') items.add(`${c.kind}:${c.id}`);
@@ -1815,7 +1824,7 @@ export class Revisions {
     const rec = new Findings(this.store).reconcile(
       rev.wiki_id,
       rev.id,
-      { kinds: [...REVISION_KINDS, 'unlinked_name', 'mention', 'overlap', 'map'], items },
+      { kinds: [...REVISION_KINDS, 'unlinked_name', 'mention', 'overlap'], items },
       [
         ...lives.found,
         ...deductions.found,
@@ -1824,9 +1833,20 @@ export class Revisions {
         ...unlinked.found,
         ...mentions.found,
         ...overlaps.found,
-        ...maps.found,
       ],
     );
+    // Entity-level map findings have a different scope from the prose and fact checks.
+    if (maps.examined.length) {
+      const checked = new Findings(this.store).reconcile(
+        rev.wiki_id,
+        rev.id,
+        { kinds: ['map'], items: new Set(maps.examined) },
+        maps.found,
+      );
+      rec.raised.push(...checked.raised);
+      rec.resolved.push(...checked.resolved);
+      rec.again.push(...checked.again);
+    }
     const inspected = checkNameParts(this.store, rev.wiki_id, changed);
     if (inspected) {
       const parts = new Findings(this.store).reconcile(
@@ -1881,7 +1901,11 @@ export class Revisions {
    * deleted or brought back), and those linked to an entity whose facts it changed. None on a database migrated only
    * part-way, before W5c.1's map tables (migration 0030), as older migrations' tests leave it: it holds no maps.
    */
-  private mapFeaturesConcerned(revId: number, changed: readonly Changed[]): number[] {
+  private mapFeaturesConcerned(
+    revId: number,
+    changed: readonly Changed[],
+    mapEntities: Set<number>,
+  ): number[] {
     const db = this.db;
     if (!this.mapTables)
       this.mapTables =
@@ -1895,7 +1919,11 @@ export class Revisions {
       .all(revId);
     const features = rows.filter((r) => r.kind === 'feature').map((r) => r.item_id);
     const ofMap = db.prepare<[number], { id: number }>('SELECT id FROM map_features WHERE map_id = ?');
-    for (const r of rows) if (r.kind === 'map') for (const f of ofMap.all(r.item_id)) features.push(f.id);
+    for (const r of rows)
+      if (r.kind === 'map') {
+        mapEntities.add(r.item_id);
+        for (const f of ofMap.all(r.item_id)) features.push(f.id);
+      }
     const fact = db.prepare<[number], { subject_id: number; value_entity: number | null }>(
       'SELECT subject_id, value_entity FROM facts WHERE id = ?',
     );
@@ -3350,8 +3378,8 @@ class Applier {
   private map(o: Extract<Op, { op: 'create_map' | 'change_map' | 'delete_map' }>): void {
     if (
       this.byAgent &&
-      (o.op !== 'change_map' ||
-        o.image !== undefined ||
+      (o.op === 'delete_map' ||
+        (o.op === 'change_map' && o.image !== undefined) ||
         o.scale !== undefined ||
         o.speeds !== undefined ||
         o.painted !== undefined)
@@ -3386,8 +3414,31 @@ class Applier {
     if (o.op === 'create_map') {
       const had = mapRow(this.store, e.id);
       if (had && !had.deleted) throw new WikiError('INVALID', `${e.display_name} is already a map.`);
+      const base = image(o.image);
+      if (this.byAgent) {
+        const img = this.store.entity(base);
+        if (
+          !this.db
+            .prepare(
+              "SELECT 1 FROM facts WHERE subject_id = ? AND property = 'authority' AND deleted = 0 AND value_text = 'approved_reference'",
+            )
+            .get(img.id)
+        )
+          throw new WikiError(
+            'INVALID',
+            `${img.display_name} is not an approved reference (approved_reference). Ask the owner to review it in the Gallery.`,
+          );
+        const links = this.db.prepare(
+          'SELECT 1 FROM facts WHERE subject_id = ? AND property = ? AND value_entity = ? AND deleted = 0',
+        );
+        if (!links.get(img.id, 'depicts', e.id) && !links.get(e.id, 'main_portrait', img.id))
+          throw new WikiError(
+            'INVALID',
+            `${img.display_name} must depict ${e.display_name} or be its main portrait.`,
+          );
+      }
       const state: MapState = {
-        image: image(o.image),
+        image: base,
         place: o.place ? this.liveUid(o.place, 'place') : null,
         scale: o.scale ?? null,
         speeds: o.speeds ?? [],

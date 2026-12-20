@@ -36,6 +36,34 @@ export interface MapCheck {
   readonly examined: string[];
 }
 
+/** FB-107. Reconcile only map entities touched by this revision, or all on upgrade. */
+export function missingMaps(store: WikiStore, wiki: number, ids?: number[]): MapCheck {
+  const found: Found[] = [];
+  const examined: string[] = [];
+  const rows = store.db.prepare<[number, string], { id: number; display_name: string }>(
+    `SELECT e.id,e.display_name FROM entities e
+     WHERE e.wiki_id=? AND e.type_key='map' AND e.deleted=0 AND e.redirect_id IS NULL
+     AND e.id IN (SELECT value FROM json_each(?))
+     AND NOT EXISTS (SELECT 1 FROM maps m WHERE m.entity_id=e.id AND m.deleted=0)`,
+  );
+  const targets =
+    ids ??
+    store.db
+      .prepare<[number], { id: number }>("SELECT id FROM entities WHERE wiki_id=? AND type_key='map'")
+      .all(wiki)
+      .map((e) => e.id);
+  for (const id of targets) examined.push(`entity:${id}`);
+  for (const e of rows.all(wiki, JSON.stringify(targets)))
+    found.push({
+      kind: 'map',
+      key: `map:missing:${e.id}`,
+      entity: e.id,
+      item: null,
+      text: `${e.display_name} has no map yet: start it from its approved image.`,
+    });
+  return { found, examined };
+}
+
 class Context {
   readonly say: Describer;
   readonly spans: LifeSpans;

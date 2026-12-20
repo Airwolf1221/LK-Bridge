@@ -170,6 +170,15 @@ createServer((req, res) => {
       if (!w) throw new Error('no wiki');
       lifeWorld ??= addLifeWorld(w, 'test', lifeArt.sha, lifeArt.bytes);
       res.end(JSON.stringify(lifeWorld));
+    } else if (url.pathname === '/wiki-empty-map') {
+      const image = live.resolveMention('test', 'The Salahad, painted');
+      const result = live.edit('test', { author: 'owner' }, [
+        { op: 'create_entity', ref: '$map', type: 'map', name: 'Salahad Coast' },
+        { op: 'set_fact', subject: image, property: 'authority', value: { enum: 'approved_reference' } },
+        { op: 'link', from: image, property: 'depicts', to: '$map' },
+        { op: 'link', from: '$map', property: 'main_portrait', to: image },
+      ]);
+      res.end(JSON.stringify({ map: result.refs.$map }));
     } else if (url.pathname === '/wiki-dress') {
       wardrobe ??= dressWorld(live, 'test', wikiPaths.images);
       void wardrobe.then(

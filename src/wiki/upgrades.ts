@@ -11,6 +11,7 @@ import { eventFolds } from './event-facts.js';
 import type { FactRow } from './store.js';
 import { DateProblem, rangeOf, type DateSpec } from './dates.js';
 import { recalculateContests } from './contests.js';
+import { missingMaps } from './maps/findings.js';
 import { Findings, type Found, type FindingRow } from './checks/findings.js';
 import { SameEvents } from './checks/same-event.js';
 import { Answers, TO_CARRY_OUT } from './answers.js';
@@ -763,6 +764,24 @@ export const MAP_TYPE_DEFINED: Upgrade = {
       defined++;
     }
     return { wikis: wikis.length, defined };
+  },
+};
+
+export const MISSING_MAPS: Upgrade = {
+  name: 'fb107-missing-maps',
+  words: 'map entities without a map checked',
+  run(svc) {
+    let raised = 0;
+    for (const { id } of svc.db.prepare<[], { id: number }>('SELECT id FROM wikis').all()) {
+      const r = missingMaps(svc.store, id);
+      raised += new Findings(svc.store).reconcile(
+        id,
+        null,
+        { kinds: ['map'], items: new Set(r.examined) },
+        r.found,
+      ).raised.length;
+    }
+    return { raised };
   },
 };
 
@@ -1690,6 +1709,7 @@ export const UPGRADES: Upgrade[] = [
   DELETED_BLOCK_FINDINGS,
   DESIGN_HISTORY_FINDINGS,
   WIKI_DASHES,
+  MISSING_MAPS,
 ];
 
 /** Runs each upgrade the file has not had yet, in order, each in its own transaction; returns those run now. */
