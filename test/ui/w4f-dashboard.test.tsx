@@ -192,3 +192,62 @@ describe('the Feedback page: a change made on the owner’s instruction', () => 
     expect(await card.findByText('Undone: FB-001 is as it was before that change.')).toBeInTheDocument();
   });
 });
+
+it('P-03 expands all five groups and distinguishes no run, last activity and an incomplete finish', async () => {
+  const api = installApi({ ...baseRoutes(), 'GET /overview': overview({ ...WIKI, lastSweep: null }) });
+  const user = userEvent.setup();
+  renderApp('/ui', PRIMARY);
+  expect(await screen.findByText(/No run recorded/)).toBeInTheDocument();
+  const lastSweep = {
+    run: 'sw_1',
+    handedOut: 6,
+    lastActivity: SINCE,
+    finishedAt: null,
+    counts: { reviewed: 4, clean: 1, fixed: 1, asked: 1, left: 1 },
+    labels: { r_1: 'Updated the account', q_1: 'Which year?', r_2: 'A later edit' },
+    reviewed: ['clean', 'fixed', 'asked', 'left'].map((outcome, i) => ({
+      entity: 'e_' + i,
+      name: ['River', 'Ford', 'Mill', 'Wood'][i],
+      outcome,
+      revisions: i === 1 ? ['r_1'] : [],
+      questions: i === 2 ? ['q_1'] : [],
+      text: i === 3 ? 'Two names remain.' : null,
+      unread: i === 0 ? ['r_2'] : [],
+      unverified: i === 3,
+    })),
+  };
+  const refresh = async (finishedAt: number | null) => {
+    api.routes['GET /overview'] = overview({ ...WIKI, lastSweep: { ...lastSweep, finishedAt } });
+    await user.click(screen.getByRole('button', { name: 'Refresh' }));
+  };
+  await refresh(null);
+  expect(await screen.findByText(/Last activity/)).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Last sweep' })).toBeInTheDocument();
+  expect(screen.queryByText(/Request budget/i)).toBeNull();
+  expect(screen.queryByText('Limits')).toBeNull();
+  const groups = screen.getByTestId('wiki-card').querySelectorAll('details');
+  expect(groups).toHaveLength(5);
+  for (const group of groups) {
+    await user.click(group.querySelector('summary')!);
+    expect(group.open).toBe(true);
+    expect(within(group).getAllByRole('link')[0]).toHaveAttribute(
+      'href',
+      expect.stringMatching(/^\/ui\/w\/e_/),
+    );
+  }
+  expect(groups[0]).toHaveTextContent('4 of 6 handed out were reviewed');
+  expect(groups[1]).toHaveTextContent('Changed during review');
+  expect(within(groups[2]!).getByText('Updated the account')).toHaveAttribute(
+    'href',
+    '/ui/review?revision=r_1',
+  );
+  expect(within(groups[3]!).getByText('Which year?')).toHaveAttribute(
+    'href',
+    '/ui/wiki-questions?question=q_1',
+  );
+  expect(groups[4]).toHaveTextContent('Two names remain.');
+  expect(groups[4]).toHaveTextContent('Unverified handout');
+  await refresh(SINCE + 500);
+  expect(await screen.findByText(/Finished with 2 unreviewed/)).toBeInTheDocument();
+  expect(api.calls.every((c) => c.method === 'GET')).toBe(true);
+});

@@ -11,7 +11,8 @@ import * as z from 'zod';
 import { questionFilters, questionOptions } from '../../wiki/question-filter.js';
 import type { BlockContent, Frame } from '../../wiki/content.js';
 import type { DateSpec } from '../../wiki/dates.js';
-import { blockMarkdown, blocksToMarkdown, tableLines, type MarkdownContext } from '../../wiki/markdown.js';
+import { markdownPage } from '../../wiki/markdown-page.js';
+import type { MarkdownContext } from '../../wiki/markdown.js';
 import type { WikiService, QuestionView } from '../../wiki/service.js';
 import { type FactView } from '../../wiki/service.js';
 import { WikiError } from '../../wiki/store.js';
@@ -1021,33 +1022,6 @@ function page(
   at: { row?: number; char?: number } = {},
 ) {
   const limit = Math.min(maxChars ?? WIKI_READ_DEFAULT_CHARS, WIKI_READ_MAX_CHARS);
-  const ctx = markdownContext(svc);
-  const parts: string[] = [];
-  let used = 0;
-  let prev = previous;
-  let n = 0;
-  let part: ReturnType<typeof partOf> | null = null;
-  for (; n < blocks.length; n++) {
-    const b = blocks[n]!;
-    const continuing = n === 0 && (at.row !== undefined || at.char !== undefined);
-    const md = continuing ? '' : blocksToMarkdown([b], ctx, prev);
-    if (continuing || md.length > limit) {
-      // W2a.1: one block longer than a page (the real data has a 203,688-character table) is never served whole:
-      // a table by ranges of rows under its head, anything else by ranges of characters, each with where to read on.
-      if (n > 0) break;
-      part = partOf(b, ctx, prev, limit, at);
-      parts.push(part.markdown);
-      if (part.next === null) n++;
-      break;
-    }
-    if (used + md.length + 2 > limit && n > 0) break;
-    parts.push(md);
-    used += md.length + 2;
-    prev = b.content.frames ?? [];
-  }
-  // The block after the last one shown, in the whole document (a block or section read says where it continues).
-  const first = blocks[0] ? doc.blocks.findIndex((b) => b.uid === blocks[0]!.uid) : -1;
-  const next = part?.next ? doc.blocks[first] : first >= 0 ? doc.blocks[first + n] : undefined;
   return {
     document: doc.uid,
     name: doc.name,
@@ -1064,62 +1038,6 @@ function page(
         }
       : {}),
     ...(doc.superseded ? { superseded: doc.superseded } : {}),
-    blocks: n,
-    totalBlocks: doc.blocks.length,
-    markdown: parts.join('\n\n'),
-    ...(part?.rows ? { rows: part.rows } : {}),
-    ...(next ? { nextBlock: next.uid } : {}),
-    ...(part?.next && 'row' in part.next ? { nextRow: part.next.row } : {}),
-    ...(part?.next && 'char' in part.next ? { nextChar: part.next.char } : {}),
-  };
-}
-
-/**
- * Part of one block: a table's rows from `at.row` (its head repeated) as many as fit, or another block's Markdown from
- * `at.char`; `next` says where the block continues (null: this part ends it).
- */
-function partOf(
-  b: { uid: string; content: BlockContent },
-  ctx: ReturnType<typeof markdownContext>,
-  prev: readonly Frame[],
-  limit: number,
-  at: { row?: number; char?: number },
-): {
-  markdown: string;
-  rows?: { from: number; to: number; total: number };
-  next: { row: number } | { char: number } | null;
-} {
-  const c = b.content;
-  if (c.type === 'table' && at.char === undefined) {
-    const lines = tableLines(c, ctx);
-    const total = lines.rows.length;
-    const from = Math.min(Math.max(0, at.row ?? 0), total);
-    const quote = (c.frames ?? []).filter((f) => f.kind !== 'column').length * 2;
-    // The anchor, the head and the separator, and room for the anchor's note.
-    let size = 80 + lines.head.length + lines.sep.length + 2 * (quote + 1);
-    let to = from;
-    while (to < total && size + lines.rows[to]!.length + quote + 1 <= limit)
-      size += lines.rows[to++]!.length + quote + 1;
-    if (to === from && from < total) to = from + 1; // one row longer than a page: alone (cut below if need be)
-    const body = c.headerRow ? [c.rows[0]!, ...c.rows.slice(1 + from, 1 + to)] : c.rows.slice(from, to);
-    let markdown = blockMarkdown(
-      { uid: b.uid, content: { ...c, rows: body } },
-      ctx,
-      prev,
-      `rows ${from + 1}–${to} of ${total}`,
-    ).markdown;
-    if (markdown.length > limit)
-      markdown = `${markdown.slice(0, limit - 40)}\n<!-- row cut at ${limit} characters -->`;
-    return { markdown, rows: { from: from + 1, to, total }, next: to < total ? { row: to } : null };
-  }
-  const whole = blocksToMarkdown([b], ctx, prev);
-  const from = Math.min(Math.max(0, at.char ?? 0), whole.length);
-  const head = from > 0 ? `<!-- ${b.uid} continued from character ${from} of ${whole.length} -->\n` : '';
-  const note = (n: number) => `\n<!-- ${b.uid} continues at character ${n} of ${whole.length} -->`;
-  const to = Math.min(whole.length, from + limit - head.length - note(whole.length).length);
-  const tail = to < whole.length ? note(to) : '';
-  return {
-    markdown: `${head}${whole.slice(from, to)}${tail}`,
-    next: to < whole.length ? { char: to } : null,
+    ...markdownPage(markdownContext(svc), doc.blocks, limit, blocks, previous, at),
   };
 }

@@ -260,3 +260,18 @@ before describing someone). It is in the tool table, kept; `arkona_get_art` stay
   pages.
 - No re-import is needed for W4b.2 itself (migration 0012 runs on start); W4b.1's `w4b-1` re-import is the one the
   switch-over needs.
+
+## Amendment of 20 December 2026 · Review credit and Overview
+
+The owner approved these changes to section 3 on 20 December 2026 (E-20, P-12 and P-03).
+
+> A sweep is credited only with the version it was handed out at. Edits made in between stay "changed" for the next run, unless the agent's own cited fixes account for them. Use task 1's application sequence.
+
+> The owner approved showing the last sweep's outcome on Overview: reviewed, clean, fixed, asked and left, each expandable. It must read without closing or releasing a run.
+
+- **Handout.** Migration 0042 stores the latest application sequence for the person and their lives on each reservation. Selection, reservation, the counter and the reading material succeed or roll back together. The six-hour hold in ADR 0128 still applies. The new partial index covers unfinished runs. The history index stays.
+- **Reading.** Each page gives its description or null. The batch shares 6,000 rendered Markdown characters across documents, including those of lives. Continue with `wiki_read` using the document and `nextBlock` as `from`, plus `nextChar` as `fromChar` or `nextRow` as `fromRow` where supplied. Each page includes up to 80 facts and the number omitted.
+- **Recording.** Check the run, questions and applied fixes together. Use the application order and subjects in [ADR 0157](0157-revision-history.md), including life passages and deletions. Advance credit only when the agent cites every relevant intervening revision as their own fix. Otherwise retain the handout version, keep the note and valid fixes, and link the unseen changes. A missing baseline stays unverified. The last record for each page wins until the agent closes the run.
+- **Reporting.** Only `summary` closes a run. The existing Overview Wiki card reads the latest run, including work in progress, without changing its activity time. It compares reviews with actual handouts. The cap is a ceiling. There is no separate dashboard page.
+
+Migration 0042 changes no canon and needs no once-only start-up pass.

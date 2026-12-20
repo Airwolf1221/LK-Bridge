@@ -303,6 +303,7 @@ export interface Overview {
     questionsWaiting: number;
     openFeedback: number;
     unreviewedImages: number;
+    lastSweep: LastSweep | null;
   } | null;
   /** v2 E1b: the off-site copy's health (absent from a bridge without it). */
   offsite?: { state: 'not_set_up' | 'ok' | 'warning' | 'bad'; messages: string[] } | null;
@@ -3126,4 +3127,26 @@ export interface ChronologySplitRecord {
 export interface ChronologySplitsResponse {
   project: ProjectRef;
   splits: ChronologySplitRecord[];
+}
+
+type SweepOutcome = 'clean' | 'fixed' | 'asked' | 'left';
+export interface LastSweep {
+  run: string;
+  handedOut: number;
+  lastActivity: number;
+  finishedAt: number | null;
+  counts: Record<'reviewed' | SweepOutcome, number>;
+  labels: Record<string, string>;
+  reviewed: {
+    entity: string;
+    name: string;
+    outcome: SweepOutcome;
+    revisions: string[];
+    questions: string[];
+    text: string | null;
+    finding: string | null;
+    note: string | null;
+    unread: string[];
+    unverified: boolean;
+  }[];
 }

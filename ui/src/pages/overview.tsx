@@ -1,11 +1,11 @@
 import { Badge, ErrorNote, Gauge, Loading, PageHeader, ProjectStatusBadge } from '../components';
-import { fmtAgo, fmtInt } from '../format';
+import { fmtAgo, fmtInt, fmtTime } from '../format';
 import { useNow } from '../hooks';
 import { useLiveBudget, useProject, useProjectReloadOn, useScopedApi } from '../project';
 import { Link } from '../router';
 import { WaitReasons } from './budgets';
 import { frozenSince } from '../frozen';
-import type { Overview, ProjectStatusSummary } from '../types';
+import type { LastSweep, Overview, ProjectStatusSummary } from '../types';
 
 /** Every project whose status is not `active` (a refused key, a mismatched id, not checked yet, no key), with why. */
 function ProjectsAttention({ projects }: { projects: ProjectStatusSummary[] }) {
@@ -109,6 +109,73 @@ function OffsiteAdvice({ offsite }: { offsite: Overview['offsite'] }) {
   );
 }
 
+function SweepReport({ sweep }: { sweep: LastSweep | null }) {
+  if (!sweep)
+    return (
+      <p className="sweep-report">
+        <strong>Last sweep</strong> · No run recorded
+      </p>
+    );
+  const { counts, handedOut, finishedAt, labels } = sweep;
+  const missing = handedOut - counts.reviewed;
+  const status =
+    finishedAt === null
+      ? 'Last activity ' + fmtTime(sweep.lastActivity)
+      : (missing ? `Finished with ${missing} unreviewed` : 'Finished') + ' · ' + fmtTime(finishedAt);
+  return (
+    <section className="sweep-report" aria-labelledby="last-sweep">
+      <div className="row row-between">
+        <h3 id="last-sweep">Last sweep</h3>
+        <span className="small-text muted">{status}</span>
+      </div>
+      <div className="sweep-groups">
+        {(['reviewed', 'clean', 'fixed', 'asked', 'left'] as const).map((group) => {
+          const all = group === 'reviewed';
+          const pages = all ? sweep.reviewed : sweep.reviewed.filter((r) => r.outcome === group);
+          return (
+            <details key={group}>
+              <summary>
+                <strong>{counts[group]}</strong> {all ? `of ${handedOut} handed out were reviewed` : group}
+              </summary>
+              {pages.length === 0 ? (
+                <p className="muted">No pages in this group.</p>
+              ) : (
+                <ul className="plain stack">
+                  {pages.map((r) => (
+                    <li key={r.entity}>
+                      <Link to={'/w/' + r.entity}>{r.name}</Link>
+                      {all && <> · {r.outcome}</>}
+                      {r.unverified && <strong> · Unverified handout</strong>}
+                      {r.note && <div>{r.note}</div>}
+                      {r.revisions.map((uid) => (
+                        <div key={uid}>
+                          Fix · <Link to={'/review?revision=' + uid}>{labels[uid] || uid}</Link>
+                        </div>
+                      ))}
+                      {r.questions.map((uid) => (
+                        <div key={uid}>
+                          Question · <Link to={'/wiki-questions?question=' + uid}>{labels[uid] || uid}</Link>
+                        </div>
+                      ))}
+                      {r.outcome === 'left' && <div>{r.text ?? r.finding ?? 'No finding recorded'}</div>}
+                      {r.unread.map((uid) => (
+                        <div key={uid}>
+                          Changed during review ·{' '}
+                          <Link to={'/review?revision=' + uid}>{labels[uid] || uid}</Link>
+                        </div>
+                      ))}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </details>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
 /**
  * W4f (ADR 0135): the Wiki card, first on the Overview: since when the wiki is primary (moved here from the shadow
  * sync's Wiki page, which is gone), the way in to the reader, and what waits for the owner, each a link to its page.
@@ -171,6 +238,7 @@ function WikiCard({ wiki }: { wiki: NonNullable<Overview['wiki']> }) {
           </li>
         ))}
       </ul>
+      {wiki.mode === 'primary' && <SweepReport key={wiki.lastSweep?.run} sweep={wiki.lastSweep} />}
     </section>
   );
 }
