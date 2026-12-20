@@ -238,6 +238,23 @@ function WikiCard({ wiki }: { wiki: NonNullable<Overview['wiki']> }) {
           </li>
         ))}
       </ul>
+      {wiki.enrichment && (
+        <section className="sweep-report" aria-label="Enrichment">
+          <div className="row row-between">
+            <h3>Enrichment</h3>
+            <Link to="/enrichment">Review inferred records</Link>
+          </div>
+          <div className="sweep-groups">
+            {wiki.enrichment.length
+              ? wiki.enrichment.map((t) => (
+                  <Link key={t.type} to={'/w/browse?type=' + encodeURIComponent(t.type)}>
+                    {t.label} · {t.due} due
+                  </Link>
+                ))
+              : 'All up to date'}
+          </div>
+        </section>
+      )}
       {wiki.mode === 'primary' && <SweepReport key={wiki.lastSweep?.run} sweep={wiki.lastSweep} />}
     </section>
   );

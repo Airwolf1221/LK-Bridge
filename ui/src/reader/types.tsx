@@ -11,7 +11,7 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { ErrorNote, Loading } from '../components';
 import { useLiveRead } from './live';
 import { useProjectApi } from '../project';
-import { useTabTitle } from './common';
+import { useTabTitle, WLink } from './common';
 import { EventCategories } from './categories';
 
 type Kind = 'text' | 'entity' | 'date' | 'number' | 'vocabulary' | 'recurring';
@@ -203,6 +203,15 @@ function TypeSection({
       </h2>
       <p className="muted">
         {plural(t.entities, 'entity', 'entities')}
+        {t.entities > 0 && t.key !== 'incarnation' && (
+          <>
+            {' '}
+            ·{' '}
+            <WLink href="/w/browse" extra={{ type: t.key }}>
+              View enrichment
+            </WLink>
+          </>
+        )}
         {t.lives ? ' · persons with lives' : ''}
         {t.lifecycle.length ? ` · stages: ${t.lifecycle.join(', ')}` : ''}
       </p>

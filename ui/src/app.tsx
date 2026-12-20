@@ -18,6 +18,7 @@ import { ProjectsPage } from './pages/projects';
 import { SettingsPage } from './pages/settings';
 import { AuditLogPage } from './pages/audit';
 import { OffsitePage } from './pages/offsite';
+import { EnrichmentPage } from './pages/enrichment';
 import { WikiWorkstreamsPage } from './pages/wiki-workstreams';
 import { WikiReviewPage, RefreshReviewCount } from './pages/wiki-review';
 import { WikiQuestionsPage } from './pages/wiki-questions';
@@ -96,6 +97,7 @@ export const ROUTES: {
   { path: '/audit', render: () => <AuditLogPage /> },
   { path: '/budgets', render: () => <BudgetsPage /> },
   { path: '/review', render: () => <WikiReviewPage /> },
+  { path: '/enrichment', render: () => <EnrichmentPage /> },
   { path: '/workstreams', prefix: true, render: () => <WikiWorkstreamsPage /> },
   { path: '/clients', render: (session) => <ClientsPage session={session} /> },
   { path: '/tool-calls', render: () => <ToolCallsPage /> },
@@ -345,7 +347,8 @@ function Frame({ session }: { session: SessionInfo }) {
   );
   const { selected } = useProject();
   const desk =
-    path.startsWith('/workstreams') || ['/review', '/wiki-questions', '/wiki-feedback'].includes(path);
+    path.startsWith('/workstreams') ||
+    ['/review', '/wiki-questions', '/wiki-feedback', '/enrichment'].includes(path);
   return bare ? (
     <>{bare.render(session)}</>
   ) : (

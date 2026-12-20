@@ -15,7 +15,15 @@ export interface WikiChange {
    * 0134): `images`, an art import batch started or finished.
    */
   readonly change:
-    'applied' | 'reverted' | 'finding' | 'question' | 'feedback' | 'images' | 'review' | 'workstream';
+    | 'applied'
+    | 'reverted'
+    | 'finding'
+    | 'question'
+    | 'feedback'
+    | 'images'
+    | 'review'
+    | 'workstream'
+    | 'enrichment';
   readonly revision?: string;
   readonly scope?: WikiScope;
 }

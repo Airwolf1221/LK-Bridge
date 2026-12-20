@@ -4,7 +4,7 @@
  * upload_image's example used to vanish and misfile the image).
  *
  * W7a.2 (ADR 0145): the tools whose descriptions had examples (upload_image, arkona_create_owner, get_resource,
- * set_facts and the rest) are withdrawn, so this now checks all 42 tools an agent sees, and the reader of examples is
+ * set_facts and the rest) are withdrawn, so this now checks all 43 tools an agent sees, and the reader of examples is
  * checked on its own so the rule still holds for the next example a description gains.
  */
 import { describe, expect, it } from 'vitest';
@@ -74,8 +74,8 @@ describe('the JSON examples in tool descriptions (R4 A3-01)', () => {
     .map((t) => ({ t, examples: examplesOf(t.description) }))
     .filter((x) => x.examples.length > 0);
 
-  it('covers the 42 tools, and reads an example and its alternative as an agent would', () => {
-    expect(tools).toHaveLength(42);
+  it('covers the 43 tools, and reads an example and its alternative as an agent would', () => {
+    expect(tools).toHaveLength(43);
     const read = examplesOf(
       'Pass a page. Example: {"page":"Asagiri Miyabi","detail":{"depth":2}} or {"page":"Ilsari"}. Example: {not json}',
     );

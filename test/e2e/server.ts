@@ -16,6 +16,7 @@ import { runMigrations } from '../../src/db/migrate.js';
 import { openDatabase } from '../../src/db/open.js';
 import { systemClock } from '../../src/lk/index.js';
 import { createBridge } from '../../src/server.js';
+import { ENRICHMENT_INFERRED } from '../../src/wiki/enrichment-inference.js';
 import { WikiService } from '../../src/wiki/service.js';
 import {
   addLargeDocument,
@@ -153,7 +154,39 @@ createServer((req, res) => {
   try {
     const url = new URL(req.url ?? '/', 'http://x');
     res.setHeader('content-type', 'application/json');
-    if (url.pathname === '/wiki-live-reader') {
+    if (url.pathname === '/enrichment-fixture') {
+      const author = 'mcp:Claude desktop/writer';
+      const type = 'programme';
+      const { refs } = live.edit('test', { author: 'owner' }, [
+        { op: 'create_entity', type, name: 'Beacon Restoration', ref: '$beacon' },
+        { op: 'create_entity', type, name: 'Harbour Survey', ref: '$survey' },
+        { op: 'create_entity', type, name: 'Coastal Patrol', ref: '$patrol' },
+      ]);
+      const workstream = live.workstream('test', 'Enrichment: Programmes', author);
+      live.edit('test', { author, workstream, summary: 'Check the restoration and the survey' }, [
+        { op: 'create_document', entity: refs.$beacon, name: 'Works', ref: '$d' },
+        {
+          op: 'insert_block',
+          document: '$d',
+          content: {
+            type: 'paragraph',
+            content: [{ type: 'text', text: 'The keepers restore one beacon each spring.' }],
+          },
+        },
+        { op: 'create_document', entity: refs.$survey, name: 'Charts' },
+      ]);
+      live.changeWorkstream(
+        'test',
+        workstream,
+        { action: 'close', summary: 'All programmes checked.' },
+        author,
+      );
+      live.edit('test', { author: 'owner', summary: 'Add a new chart' }, [
+        { op: 'create_document', entity: refs.$survey, name: 'Soundings' },
+        { op: 'create_entity', type, name: 'River Watch' },
+      ]);
+      res.end(JSON.stringify(ENRICHMENT_INFERRED.run(live, {})));
+    } else if (url.pathname === '/wiki-live-reader') {
       const w = runtime.wiki?.wiki();
       if (!w || !readerWorld) throw new Error('no wiki');
       if (!w.store.entityByAddress(w.wiki('test').id, 'fangyi')) {

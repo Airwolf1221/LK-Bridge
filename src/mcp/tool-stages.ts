@@ -69,6 +69,7 @@ export const STAGES = [
   'ADR 0155',
   'ADR 0156',
   'December review',
+  'ADR 0159',
 ] as const;
 
 export type Stage = (typeof STAGES)[number];
@@ -129,6 +130,7 @@ export const TOOL_STAGES: Readonly<Record<string, Stage>> = {
   wiki_timeline: 'W5b.1',
   // W5c.2 (ADR 0143): maps for agents.
   wiki_map: 'W5c.2',
+  wiki_enrichment: 'ADR 0159',
 };
 
 /** Options that arrived after their tool, each with its words for a person and its stage. */

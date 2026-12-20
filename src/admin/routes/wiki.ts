@@ -24,6 +24,8 @@
  * refused (the import is what changes it).
  */
 import * as z from 'zod';
+import { Enrichment } from '../../wiki/enrichment.js';
+import { inferences, clearInferences } from '../../wiki/enrichment-inference.js';
 import { questionFilters, questionOptions } from '../../wiki/question-filter.js';
 import { FINDING_KINDS, type FindingKind } from '../../wiki/checks/findings.js';
 import { WikiError } from '../../wiki/store.js';
@@ -56,6 +58,44 @@ export const registerWikiReview: Register = (api, ctx) => {
   };
   const isWritable = () => ownerWritable(rt.wiki?.mode);
   const writable = () => requireWritable(rt.wiki?.mode);
+
+  api.get('/wiki/enrichment', (req) => {
+    const q = req.query as { project?: string; entity?: string; type?: string; ids?: string };
+    const { svc, slug } = target(q);
+    const queue = new Enrichment(svc, slug);
+    try {
+      if (q.entity) return queue.detail(q.entity);
+      if (q.type) return queue.list(q.type, q.ids?.split(',').slice(0, 100) ?? []);
+      return { rows: inferences(svc, slug), writable: isWritable() };
+    } catch (e) {
+      return wikiFail(e);
+    }
+  });
+  const ref = z.string().trim().min(1).max(200);
+  const instruction = z.discriminatedUnion('action', [
+    z.strictObject({
+      action: z.literal('flag'),
+      entity: ref.optional(),
+      type: ref.optional(),
+      on: z.boolean(),
+      note: z.string().max(600).optional(),
+    }),
+    z.strictObject({ action: z.literal('clear'), entity: ref.optional(), workstream: ref.optional() }),
+  ]);
+  api.post('/wiki/enrichment', (req) => {
+    const { svc, slug } = target(req.query as { project?: string });
+    writable();
+    const input = instruction.safeParse(req.body);
+    if (!input.success) throw new AdminHttpError(400, 'INVALID', 'Check the target and note.');
+    const b = input.data;
+    try {
+      return b.action === 'flag'
+        ? new Enrichment(svc, slug).flag(b, b.on, b.note)
+        : clearInferences(svc, slug, b);
+    } catch (e) {
+      return wikiFail(e);
+    }
+  });
 
   api.get('/wiki/revisions', (req) => {
     const q = req.query as { project?: string; offset?: string; limit?: string };

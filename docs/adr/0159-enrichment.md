@@ -1,0 +1,27 @@
+# ADR 0159 — Enrichment history and checks against later changes
+
+**Proposed, 20 December 2026.** The owner wants to spend agent quota on the pages that need attention. Extends [sweep handouts](0121-w4b2-primary-and-nightly-sweeps.md), [checklists](0146-e1-enrichment-checklists-in-the-bridge.md), [live views](0154-live-entity-pages.md), [workstreams](0155-owner-workstreams.md) and [application order](0157-revision-history.md).
+
+## Credit
+
+Migration 0043 adds a history of outcomes, holds, owner flags and pointers into the existing immutable type definitions. For each type, track the last version to change the checklist separately from the last to change fields, lives or lifecycle stages. Start at the version in force on migration. A label alone leaves both unchanged. A revert that changes the checklist or fields advances the corresponding version.
+
+The unit of work is the page, including its lives. A handout captures the wiki's latest applied sequence in the same immediate transaction as selection, reservation and reading. That sequence covers both the page and its neighbours. A single-use token belongs to one page, connection and wiki for six hours. Return it with `wiki_enrichment record`. Cite only your own applied revisions that touched the page or a life after handout. Keep credit at handout and exclude the exact citations, so an unseen change remains due even between two cited edits.
+
+A completed check closes the reasons seen at handout. Partly and skipped require a sentence explaining what remains or why. Keep these attempts in history and offer the note and previous workstream to the next agent. Keep the last completed baseline where one exists. The first partial attempt gives an initial point from which to report later changes. Owner flags apply to the individual page or to the current members of a type. Each page clears independently on completion. An instruction given after handout survives. Removing a type flag preserves individual requests.
+
+## Selecting and checking
+
+Start with `wiki_enrichment next`. With a type, an optional workstream attributes the run. With a workstream alone, use the pages its applied revisions touched, as in Workstreams. Return up to five by default, twenty at most. Give priority to owner flags, then never enriched and unfinished pages, own changes, checklist changes and finally connected checks. Within a group prefer older attempts. `status` counts each page once per reason, even for several changed neighbours. Total due includes never enriched pages.
+
+Use the historical subjects in `revision_entities` for edits, including departures and deletions. Follow current indexed references and typed links in both directions. Resolve documents and facts to their owners and lives to their person. Only participants of the same event or relationship share a direct connection through that record. Never propagate a due state. A connected-only handout asks for agreement with the supplied change. It gives the revision and summary, a compact diff of up to twelve affected items per neighbour and revision, a truncation indicator and the mentioning passages. Compare old type definitions with the current ones to show added checklist lines, new and altered fields, removals and new stages.
+
+Browse and the type lists share the same reader. The entity page shows history and links to Review. Overview lists counts and links to the inference report. The existing replayable wiki stream refreshes mounted views. Enrichment metadata makes no canon revision.
+
+## Existing work
+
+The once-only `enrichment-workstreams` upgrade reads workstreams whose titles begin with “Enrichment:”. It matches type keys and labels, singulars, plurals and lists, or resolves one entity by name. Ambiguous or unknown subjects give no credit. Revision summaries alone give none. Use the last applied subject revision and its author and time, retaining the stream's citations. Exclude incidental work on other subjects, link-only edits and stubs created in the stream. An open stream gives partial credit only.
+
+For a closed, unnumbered type stream with a recorded close and no indication of unfinished work, infer unchanged coverage for other members already present at close. Use the last application sequence at or before that time. A numbered batch or range cannot prove which untouched members belonged to it. Hand-offs are free text. The pass recognises common expressions of unfinished work and the older journal's close sentences. It logs record counts by type and kind and the number of pages still without a record.
+
+On Overview, **Review inferred records** groups these inferences by workstream and type. Clearing a page removes its inferences across workstreams. Clearing a workstream removes only its inferences. Cancel affected handouts, keep direct records, and leave the upgrade marked complete. A page without remaining history returns to “Never enriched”.

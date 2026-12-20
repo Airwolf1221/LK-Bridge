@@ -4540,3 +4540,39 @@ ul.stream-lines > li {
 .review-detail .changes {
   scroll-margin-top: 5rem;
 }
+
+.enrichment-history {
+  border-block: 1px solid var(--line);
+  margin-block: 0.9rem;
+  padding-block: 0.55rem;
+  overflow-wrap: anywhere;
+}
+.enrichment-history summary,
+.inferred-group summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.enrichment-history[open] summary,
+.enrichment-form {
+  margin-bottom: 0.65rem;
+}
+.enrichment-status {
+  color: var(--muted);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.browse-list .enrichment-status {
+  display: block;
+  margin: 0.2rem 0 0.75rem;
+}
+.inferred-group {
+  border-top: 1px solid var(--line);
+  padding-block: 0.7rem;
+}
+.inferred-group summary .row {
+  display: inline-flex;
+  margin-inline-start: 0.65rem;
+}
+.inferred-group li {
+  padding-block: 0.35rem;
+}

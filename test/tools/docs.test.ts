@@ -8,7 +8,7 @@ import { wikiWriteTools } from '../../src/mcp/tools/wiki-write.js';
 
 const docs = readFileSync(new URL('../../docs/tools.md', import.meta.url), 'utf8');
 const deps = { settings: DEFAULT_TOOLS_SETTINGS } as unknown as ToolDeps;
-/** W7a.2 (ADR 0145): the tools a primary connection can be shown, the bridge's five and the wiki's 37. */
+/** W7a.2 (ADR 0145): the tools a primary connection can be shown, the bridge's five and the wiki's 38. */
 const every = () => [
   ...createBridgeTools(deps, { wiki: () => null }),
   ...wikiTools(deps, () => null),
@@ -23,13 +23,13 @@ describe('docs/tools.md', () => {
     for (const t of every()) expect(current, t.name).toContain(`\`${t.name}\``);
   });
 
-  it('states the tool counts (W7a.2: 42, the bridge’s five and the wiki’s 37; 17 of them read tools)', () => {
+  it('states the tool counts (ADR 0159: 43, the bridge’s five and the wiki’s 38; 17 of them read tools)', () => {
     const tools = every();
-    expect(tools).toHaveLength(42);
+    expect(tools).toHaveLength(43);
     expect(createBridgeTools(deps, { wiki: () => null })).toHaveLength(5);
     expect(createBridgeTools(deps)).toHaveLength(4);
     expect(tools.filter((t) => t.access === 'read')).toHaveLength(17);
-    expect(current).toContain('**42 tools**');
+    expect(current).toContain('**43 tools**');
     expect(current).toContain('17 read tools');
   });
 

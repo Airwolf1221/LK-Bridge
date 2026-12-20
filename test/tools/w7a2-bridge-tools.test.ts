@@ -6,7 +6,7 @@
  *   the same dates.
  * - `bridge_errors_recent` lists the caller's own failed calls from the tool-call log, and no one else's.
  * - `bridge_info` keeps LegendKeeper's frozen state and the wiki's, and lost the removed areas and the read-only block.
- * - A connection in primary is shown exactly the 42 tools: the bridge's five and the wiki's 37.
+ * - A connection in primary is shown exactly the 43 tools: the bridge's five and the wiki's 38.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DEFAULT_DATE_STYLE } from '../../src/calendar/index.js';
@@ -91,10 +91,10 @@ describe('the running bridge in primary', () => {
   }, 60_000);
   afterAll(async () => stack?.close());
 
-  it('shows a connection exactly the 42 tools, none of them asking LegendKeeper for anything', async () => {
+  it('shows a connection exactly the 43 tools, none of them asking LegendKeeper for anything', async () => {
     const c = await stack.connect();
     const names = (await c.listTools()).tools.map((t) => t.name).sort();
-    expect(names).toHaveLength(42);
+    expect(names).toHaveLength(43);
     expect(names.filter((n) => !n.startsWith('wiki_'))).toEqual([
       'bridge_errors_recent',
       'bridge_info',

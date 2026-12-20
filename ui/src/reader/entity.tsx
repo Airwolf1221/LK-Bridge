@@ -38,6 +38,7 @@ import {
   type EntityPageData,
   type ReaderFact,
 } from './common';
+import { EnrichmentHistory } from './enrichment';
 import { AddToCollection } from './collections';
 import {
   cached,
@@ -1634,6 +1635,7 @@ function EntityArticle({
 
         {/* R2.2 (ADR 0152): the descriptions stand where the stub notice was (which is gone). */}
         <Descriptions page={page} />
+        {!page.person && <EnrichmentHistory key={page.uid} entity={page.uid} />}
 
         {page.lives.length > 1 && <LifeSwitcher page={page} onSwitch={switchLife} />}
 
