@@ -23,7 +23,8 @@ const OWNER = { author: 'owner' };
 const TABLES: Record<string, string> = {
   entities: 'SELECT uid, type_key, display_name, deleted FROM entities ORDER BY id',
   facts: 'SELECT uid, subject_id, property, value_text, value_entity, deleted FROM facts ORDER BY id',
-  maps: 'SELECT entity_id, place_id, state, deleted FROM maps ORDER BY entity_id',
+  mapPlaces: 'SELECT map_id, place_id FROM map_places ORDER BY map_id, place_id',
+  maps: 'SELECT entity_id, state, deleted FROM maps ORDER BY entity_id',
   features: 'SELECT uid, entity_id, state, deleted FROM map_features ORDER BY id',
   images: 'SELECT * FROM images ORDER BY entity_id',
 };
@@ -74,15 +75,15 @@ describe('a map’s name and what it shows', () => {
         "SELECT uid FROM entities WHERE display_name = 'Tidegate' AND type_key != 'map'",
       )
       .get()!.uid;
-    const was = stateOf(ranalore.id).place;
+    const was = stateOf(ranalore.id).places;
     const v = versionOf(ranalore.id);
     const r = saveMap(w, WIKI, { map: ranalore.uid, changes: [{ op: 'place', version: v, place }] });
-    expect(stateOf(ranalore.id).place).toBe(place);
+    expect(stateOf(ranalore.id).places).toEqual([place]);
     expect(() =>
       saveMap(w, WIKI, { map: ranalore.uid, changes: [{ op: 'place', version: v, place: null }] }),
     ).toThrow(/changed while you had it open/);
     w.revert(WIKI, r.revision, OWNER);
-    expect(stateOf(ranalore.id).place).toBe(was);
+    expect(stateOf(ranalore.id).places).toEqual(was);
   });
 });
 

@@ -4,7 +4,7 @@
  * with Revert.
  *
  * - Rename…: the same dated rename the entity pages use.
- * - What it shows…: the map's place (the region it is attached to), with the entity picker.
+ * - What it shows…: the map's ordered places, with the entity picker.
  * - Base image…: another image from the Gallery, or one uploaded; the features stay over the same part of the picture,
  *   and a new image of a different shape is warned about before saving.
  * - Painted images…: replace or remove each (adding one stays in the map's editor). The art stays in the Gallery.
@@ -16,7 +16,7 @@ import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react';
 import { useProjectApi } from '../project';
 import type { Saved } from './editable';
 import { EntityPicker } from './facts';
-import { useArtUpload } from './map-editor';
+import { MapPlaces, useArtUpload } from './map-editor';
 import type { MapData } from './map-viewer';
 import { Dialog, OwnerMenu, said, useOwnerApi } from './owner';
 
@@ -126,7 +126,7 @@ export function MapOwnerMenu({
   );
 }
 
-/** What the map shows: its place, with the entity picker (or none). */
+/** What the map shows: its ordered places. */
 function PlaceDialog({
   data,
   onClose,
@@ -137,9 +137,7 @@ function PlaceDialog({
   onDone: (message: string) => void;
 }) {
   const api = useProjectApi();
-  const [place, setPlace] = useState<Named | null>(
-    data.place ? { uid: data.place.uid, name: data.place.name } : null,
-  );
+  const [places, setPlaces] = useState<Named[]>(data.places);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const submit = async (e: FormEvent) => {
@@ -148,9 +146,9 @@ function PlaceDialog({
     try {
       const r = await api.post<{ message: string }>('/wiki/edit/map/save', {
         map: data.uid,
-        changes: [{ op: 'place', version: data.version, place: place?.uid ?? null }],
-        summary: place
-          ? `The map “${data.name}” shows ${place.name}`
+        changes: [{ op: 'places', version: data.version, places: places.map((p) => p.uid) }],
+        summary: places.length
+          ? `Changed the places shown on “${data.name}”`
           : `The map “${data.name}” is no longer attached to a place`,
       });
       onDone(r.message);
@@ -159,22 +157,12 @@ function PlaceDialog({
       setBusy(false);
     }
   };
-  const same = (place?.uid ?? null) === (data.place?.uid ?? null);
+  const same = places.length === data.places.length && places.every((p, i) => p.uid === data.places[i]?.uid);
   return (
     <Dialog label={`What ${data.name} shows`} onClose={onClose} testid="map-place-dialog">
       <form onSubmit={(e) => void submit(e)}>
         <h3>What {data.name} shows</h3>
-        <p className="muted small-text">
-          The place (or region) the map is of: its page lists the map, and the map says “The map of …”.
-        </p>
-        <EntityPicker label="The place" value={place} onChange={setPlace} />
-        {place && (
-          <p>
-            <button type="button" className="link-button small-text" onClick={() => setPlace(null)}>
-              Attach it to no place
-            </button>
-          </p>
-        )}
+        <MapPlaces places={places} onChange={setPlaces} />
         {problem && (
           <p className="note note-bad" role="alert">
             {problem}

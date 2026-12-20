@@ -6,7 +6,7 @@
  */
 import { rmSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { search } from '../../../src/wiki/reader.js';
+import { readDate, search } from '../../../src/wiki/reader.js';
 import {
   featureStateOf,
   mapChangeWords,
@@ -14,6 +14,7 @@ import {
   type FeatureRow,
   type MapRow,
 } from '../../../src/wiki/maps/model.js';
+import { mapsList } from '../../../src/wiki/maps/read.js';
 import { scaleFrom, setMapScale } from '../../../src/wiki/maps/owner.js';
 import { WikiError } from '../../../src/wiki/store.js';
 import { mapWorld, WIKI, type FrozenMapWorld } from './map-world.js';
@@ -60,10 +61,44 @@ afterAll(() => {
 });
 
 describe('map operations', () => {
+  it('migrates the frozen single place and its creation history, then reverts ordered agent edits', () => {
+    const original = map();
+    const first = uidOf('Ranalore');
+    const second = uidOf('Tidegate');
+    expect(original.s.places).toEqual([first]);
+    expect(original.s).not.toHaveProperty('place');
+    const created = w.svc.db
+      .prepare<[number], { before: string | null; after: string }>(
+        "SELECT before, after FROM map_changes WHERE item_id=? AND kind='map' ORDER BY revision_id,seq",
+      )
+      .get(original.row.entity_id)!;
+    expect(created.before).toBeNull();
+    expect(JSON.parse(created.after)).toEqual(original.s);
+    const change = (places: string[]) => w.svc.edit(WIKI, AGENT, [{ op: 'change_map', map: mapUid, places }]);
+    const added = change([first, second]);
+    const both = map().s;
+    expect(both.places).toEqual([first, second]);
+    const list = mapsList(w.svc, WIKI, readDate(w.svc, WIKI, '4A 300'));
+    expect(list.maps.find((m) => m.uid === mapUid)?.places.map((p) => p.uid)).toEqual([first, second]);
+    const reordered = change([second, first]);
+    expect(map().s.places).toEqual([second, first]);
+    expect(() => change([first, first])).toThrow(/only once/);
+    w.svc.revert(WIKI, reordered.revision, OWNER);
+    expect(map().s).toEqual(both);
+    w.svc.revert(WIKI, added.revision, OWNER);
+    expect(map().s).toEqual(original.s);
+    const old = w.svc.edit(WIKI, AGENT, [{ op: 'change_map', map: mapUid, place: second }]);
+    expect(map().s.places).toEqual([second]);
+    w.svc.revert(WIKI, old.revision, OWNER);
+    const cleared = change([]);
+    expect(map().s.places).toEqual([]);
+    w.svc.revert(WIKI, cleared.revision, OWNER);
+  });
+
   it('makes a map and draws on it as the owner, each change kept whole, and reverts exactly', () => {
     const made = w.svc.edit(WIKI, OWNER, [
       { op: 'create_entity', ref: '$m', type: 'map', name: 'Tidegate Harbour Chart', distinct: true },
-      { op: 'create_map', map: '$m', image: imageUid, place: uidOf('Tidegate') },
+      { op: 'create_map', map: '$m', image: imageUid, places: [uidOf('Tidegate'), uidOf('Ranalore')] },
       {
         op: 'add_feature',
         ref: '$p',
@@ -91,6 +126,10 @@ describe('map operations', () => {
         certainty: 'at_start',
       },
     ]);
+    const created = w.svc.db
+      .prepare<[number], MapRow>('SELECT * FROM maps WHERE entity_id=?')
+      .get(w.svc.store.entity(made.refs.$m!).id)!;
+    expect(mapStateOf(created).places).toEqual([uidOf('Tidegate'), uidOf('Ranalore')]);
     const pin = made.refs.$p!;
     expect(pin).toMatch(/^mf_[0-9a-z]{16}$/);
     // A thousandth of a pixel.

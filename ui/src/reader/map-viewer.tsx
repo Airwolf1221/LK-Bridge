@@ -49,6 +49,7 @@ import {
 import { Loading } from '../components';
 import { useProjectApi } from '../project';
 import { PinnedDates, PinDate, type Pin } from './map-comparison';
+import { PlaceLinks } from './maps';
 import { MapOwnerMenu } from './map-owner';
 import { useRoute } from '../router';
 import {
@@ -120,7 +121,7 @@ export interface MapData {
   name: string;
   href: string;
   date: ReaderDate;
-  place: EntityRef | null;
+  places: EntityRef[];
   image: MapImage;
   shown: { painted: number | null; image: MapImage; truth: Truthy; reason?: string };
   painted: (MapImage & { title: string; start: string | null; end: string | null; spans: Span[] })[];
@@ -428,7 +429,7 @@ function useMapRead(uid: string, date: string | null, editing: boolean) {
       if (!d) return false;
       if (touches(new Set([d.image.uid, ...d.painted.map((p) => p.uid)]), s.images)) return true;
       const linked = new Set([uid]);
-      if (d.place) linked.add(d.place.uid);
+      for (const p of d.places) linked.add(p.uid);
       if (d.parent) linked.add(d.parent.uid);
       for (const f of d.features)
         if (f.entity) {
@@ -1088,9 +1089,9 @@ function Viewer({
           )}
         </div>
         <p className="muted small-text">
-          {data.place && (
+          {data.places.length > 0 && (
             <>
-              The map of <WLink href={data.place.href}>{data.place.name}</WLink>
+              The map of <PlaceLinks places={data.places} />
               {' · '}
             </>
           )}

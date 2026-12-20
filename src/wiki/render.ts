@@ -245,7 +245,13 @@ export function fill(svc: WikiService, wikiId: number, html: string): string {
       if (view.zoom) q.set('zoom', String(view.zoom));
       if (view.layers) q.set('layers', view.layers.join(','));
       const href = `/ui/w/map/${target.uid}${q.size ? `?${q.toString()}` : ''}`;
-      const image = (JSON.parse(row.state) as { image: string }).image;
+      const { image, places } = JSON.parse(row.state) as { image: string; places: string[] };
+      const names = places
+        .map(entityOf)
+        .filter((p) => p !== null)
+        .map((p) => store.follow(p))
+        .filter((p) => !p.deleted)
+        .map((p) => escapeHtml(p.display_name));
       const file = svc.db
         .prepare<[string], { sha: string; width: number; height: number }>(
           `SELECT f.sha256 AS sha, f.width, f.height FROM entities e JOIN images i ON i.entity_id = e.id
@@ -258,7 +264,7 @@ export function fill(svc: WikiService, wikiId: number, html: string): string {
           ? `<img class="wiki-map-picture" src="${escapeAttr(tiles.url.replace('{z}', '0').replace('{y}', '0').replace('{x}', '0'))}" alt="${escapeAttr(target.display_name)}" loading="lazy" decoding="async">`
           : `<span class="wiki-map-picture wiki-map-picture-none">${escapeHtml(target.display_name)}</span>`;
       const when = view.date ? ` as of ${escapeHtml(view.date)}` : '';
-      return `<figure${id ?? ''} class="wiki-map" data-map="${target.uid}"><a class="wiki-map-link" href="${escapeAttr(href)}">${picture}</a>${cap}<p class="wiki-map-open"><a href="${escapeAttr(href)}">Open map</a> · ${escapeHtml(target.display_name)}${when}</p></figure>`;
+      return `<figure${id ?? ''} class="wiki-map" data-map="${target.uid}"><a class="wiki-map-link" href="${escapeAttr(href)}">${picture}</a>${cap}<p class="wiki-map-open"><a href="${escapeAttr(href)}">Open map</a> · ${escapeHtml(target.display_name)}${when}${names.length ? ' · ' + names.join(', ') : ''}</p></figure>`;
     },
   );
   out = out.replace(

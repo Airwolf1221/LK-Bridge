@@ -173,12 +173,19 @@ export function operationWords(op: Op, say: OpNamer): string {
     case 'unlink_images':
       return `unlinks ${say.entity(op.from)} and ${say.entity(op.to)} (${op.rel.replace('_', ' ')})`;
     // W5c.1 (ADR 0142): maps and their features.
-    case 'create_map':
-      return `starts the map ${say.entity(op.map)}${op.place ? ` of ${say.entity(op.place)}` : ''}, on the image ${say.entity(op.image)}`;
+    case 'create_map': {
+      const places = op.places ?? (op.place ? [op.place] : []);
+      return `starts the map ${say.entity(op.map)}${places.length ? ` of ${places.map((p) => say.entity(p)).join(', ')}` : ''}, on the image ${say.entity(op.image)}`;
+    }
     case 'change_map': {
+      const places = op.places ?? (op.place ? [op.place] : []);
       const parts = [
         op.image !== undefined ? 'a new base image' : '',
-        op.place !== undefined ? (op.place ? `of ${say.entity(op.place)}` : 'no place') : '',
+        op.place !== undefined || op.places !== undefined
+          ? places.length
+            ? `of ${places.map((p) => say.entity(p)).join(', ')}`
+            : 'no place'
+          : '',
         op.scale !== undefined
           ? op.scale
             ? `its scale (${op.scale.perPixel} ${op.scale.unit} a pixel)`

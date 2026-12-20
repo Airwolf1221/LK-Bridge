@@ -25,7 +25,7 @@ import { LifeSpans } from '../checks/live.js';
 import { Findings, type Found } from '../checks/findings.js';
 import type { FactRow, WikiStore } from '../store.js';
 import { insidePolygons } from './period.js';
-import { featureStateOf, type FeatureRow, type FeatureState } from './model.js';
+import { mapRow, mapStateOf, featureStateOf, type FeatureRow, type FeatureState } from './model.js';
 
 /** The meanings whose regions say who held the area. */
 const POLITICAL = new Set(['control', 'sovereignty', 'claim']);
@@ -65,6 +65,16 @@ export function missingMaps(store: WikiStore, wiki: number, ids?: number[]): Map
 }
 
 class Context {
+  private readonly depicted = new Map<number, readonly string[]>();
+
+  mapPlaces(id: number) {
+    const cached = this.depicted.get(id);
+    if (cached) return cached;
+    const places = mapStateOf(mapRow(this.store, id)!).places;
+    this.depicted.set(id, places);
+    return places;
+  }
+
   readonly say: Describer;
   readonly spans: LifeSpans;
   private readonly ranges = new Map<string, Range | null>();
@@ -150,6 +160,7 @@ function regionFindings(c: Context, r: FeatureRow, s: FeatureState, out: Found[]
         text: `On the map “${mapName(c, r)}”, the region ${label(s)} shows ${c.name(polity)}’s ${s.meaning} at ${when}, but ${c.name(polity)} did not exist then (${j.side === 'before' ? ex.words.begin : ex.words.end}: ${j.bound.date}).`,
         details: {
           map: c.store.entity(r.map_id).uid,
+          places: c.mapPlaces(r.map_id),
           feature: r.uid,
           case: 'a',
           polity: c.store.entity(polity).uid,
@@ -168,6 +179,7 @@ function regionFindings(c: Context, r: FeatureRow, s: FeatureState, out: Found[]
       text: `On the map “${mapName(c, r)}”, the region ${label(s)} shows ${c.name(polity)} in control at ${when}, but ${c.name(polity)}’s own facts put it under the effective control of ${others} then.`,
       details: {
         map: c.store.entity(r.map_id).uid,
+        places: c.mapPlaces(r.map_id),
         feature: r.uid,
         case: 'c',
         polity: c.store.entity(polity).uid,
@@ -204,6 +216,7 @@ function pinFindings(c: Context, r: FeatureRow, regions: readonly FeatureRow[], 
       text: `On the map “${mapName(c, r)}”, ${c.name(place)}’s pin${pin.name && pin.name !== c.name(place) ? ` (“${pin.name}”)` : ''} lies inside ${label(s)}, ${c.name(polity)}’s control at ${s.start ? c.say.date(s.start) : ''}, but ${c.name(place)}’s own facts name ${others} then.`,
       details: {
         map: c.store.entity(r.map_id).uid,
+        places: c.mapPlaces(r.map_id),
         feature: r.uid,
         region: g.uid,
         case: 'b',

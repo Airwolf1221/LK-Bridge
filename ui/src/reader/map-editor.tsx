@@ -645,7 +645,62 @@ export function useArtUpload(setStatus: (s: string | null) => void) {
   };
 }
 
-/** A new map (on the Maps page): of an image the Gallery holds, or one uploaded to it here; then its place. */
+type NamedPlace = { uid: string; name: string };
+
+export function MapPlaces({
+  places,
+  onChange,
+}: {
+  places: NamedPlace[];
+  onChange: (next: NamedPlace[]) => void;
+}) {
+  const move = (index: number, delta: number) => {
+    const next = [...places];
+    next.splice(index + delta, 0, ...next.splice(index, 1));
+    onChange(next);
+  };
+  return (
+    <fieldset>
+      <legend>Places shown</legend>
+      <p className="muted small-text">Each place lists this map. The first is its main place.</p>
+      {places.map((p, i) => (
+        <p className="row" key={p.uid}>
+          <strong>{p.name}</strong>
+          {i === 0 && <span className="muted small-text">Main</span>}
+          <button type="button" disabled={!i} aria-label={`Move ${p.name} up`} onClick={() => move(i, -1)}>
+            Up
+          </button>
+          <button
+            type="button"
+            disabled={i === places.length - 1}
+            aria-label={`Move ${p.name} down`}
+            onClick={() => move(i, 1)}
+          >
+            Down
+          </button>
+          <button
+            type="button"
+            className="link-button"
+            aria-label={`Remove ${p.name}`}
+            onClick={() => onChange(places.filter((item) => item.uid !== p.uid))}
+          >
+            Remove
+          </button>
+        </p>
+      ))}
+      <p>Add a place</p>
+      <EntityPicker
+        label="Add a place"
+        value={null}
+        onChange={(p) => {
+          if (p && !places.some((item) => item.uid === p.uid)) onChange([...places, p]);
+        }}
+      />
+    </fieldset>
+  );
+}
+
+/** A new map (on the Maps page): of an image the Gallery holds, or one uploaded to it here; then its places. */
 export function NewMapForm({
   onCancel,
   map,
@@ -659,7 +714,7 @@ export function NewMapForm({
   const go = useGo();
   const [name, setName] = useState('');
   const [image, setImage] = useState<{ uid: string; name: string } | null>(portrait ?? null);
-  const [place, setPlace] = useState<{ uid: string; name: string } | null>(null);
+  const [places, setPlaces] = useState<NamedPlace[]>([]);
   const [file, setFile] = useState<File | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -678,7 +733,7 @@ export function NewMapForm({
       const r = await api.post<{ map: string }>('/wiki/edit/map/new', {
         ...(map ? { map } : { name: name.trim() }),
         image: img,
-        ...(place ? { place: place.uid } : {}),
+        places: places.map((p) => p.uid),
       });
       go(`/w/map/${r.map}`, { edit: '1' });
     } catch (x) {
@@ -722,7 +777,7 @@ export function NewMapForm({
           />
         </label>
       </div>
-      <EntityPicker label="The place it shows (optional)" value={place} onChange={setPlace} />
+      <MapPlaces places={places} onChange={setPlaces} />
       <p className="muted small-text">
         Its tiles are cut in the background; the map page shows how far it has got. Set its scale there once
         it is made. A very large image may need the image limits raised on the Settings page

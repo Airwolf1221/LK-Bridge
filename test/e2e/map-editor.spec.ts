@@ -84,3 +84,54 @@ test('the owner draws, saves, moves and deletes a pin', async ({ page }) => {
   await expect(page).not.toHaveURL(/edit=1/);
   expect(problems).toEqual([]);
 });
+
+test('the owner adds, reorders and removes depicted places', async ({ page }, info) => {
+  const problems = watch(page);
+  await page.goto('/ui/w');
+  await page.getByLabel('Username').fill('owner');
+  await page.getByLabel('Password').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('link', { name: 'Maps' }).click();
+  await page.getByRole('link', { name: 'The Salahad' }).click();
+  const open = async () => {
+    await page.getByTestId('map-menu').click();
+    await page.getByTestId('map-place').click();
+  };
+  const dialog = page.getByTestId('map-place-dialog');
+  const save = async () => {
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    await expect(dialog).toBeHidden();
+  };
+  await open();
+  await dialog.getByRole('combobox', { name: 'Add a place' }).fill('Ashar City');
+  await dialog
+    .getByRole('option', { name: /Ashar City/ })
+    .first()
+    .click();
+  await dialog.getByRole('button', { name: 'Move Ashar City up' }).click();
+  await expect(dialog.getByRole('button', { name: 'Move Ashar City up' })).toBeDisabled();
+  await page.screenshot({ path: info.outputPath('places.png') });
+  await save();
+  await page.reload();
+  await expect(page.getByText(/The map of Ashar City, Arka/)).toBeVisible();
+  await page.screenshot({ path: info.outputPath('map.png') });
+  const url = page.url();
+  for (const name of ['Ashar City', 'Arka']) {
+    await page
+      .getByText(/The map of Ashar City, Arka/)
+      .getByRole('link', { name, exact: true })
+      .click();
+    const section = page.getByTestId('sidebar-maps');
+    const toggle = section.getByRole('button', { name: /Maps/ });
+    if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
+    const link = section.getByRole('link', { name: 'Open the map of ' + name });
+    await expect(link).toBeVisible();
+    await expect(link).toHaveAttribute('href', new RegExp(new URL(url).pathname));
+    await page.goto(url);
+  }
+  await open();
+  await dialog.getByRole('button', { name: 'Remove Ashar City' }).click();
+  await save();
+  await expect(page.getByText(/The map of Arka/)).toBeVisible();
+  expect(problems).toEqual([]);
+});

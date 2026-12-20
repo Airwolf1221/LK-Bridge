@@ -58,7 +58,9 @@ describe('the map finding', () => {
   it('finds each case live, at the feature’s own moment, from dated facts only', () => {
     const map = uidOf('Ranalore - Map');
     const ashar = uidOf('Kingdom of Ashar');
+    const places = [uidOf('Ranalore'), uidOf('Tidegate')];
     const r = w.svc.edit(WIKI, OWNER, [
+      { op: 'change_map', map, places },
       { op: 'create_entity', ref: '$free', type: 'polity', name: 'The Free Port' },
       { op: 'create_entity', ref: '$empire', type: 'polity', name: 'The Old Empire' },
       { op: 'create_entity', ref: '$salt', type: 'place', name: 'Saltmarsh' },
@@ -129,6 +131,7 @@ describe('the map finding', () => {
     ] as never);
     const kinds = r.findings!.filter((f) => f.kind === 'map').map((f) => f.text);
     expect(kinds).toHaveLength(3);
+    for (const f of open()) expect(JSON.parse(f.details)).toMatchObject({ places });
     expect(kinds).toEqual(
       expect.arrayContaining([
         expect.stringMatching(

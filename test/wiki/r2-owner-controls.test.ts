@@ -262,7 +262,8 @@ const TABLES: Record<string, string> = {
   tags: 'SELECT * FROM tags ORDER BY 1, 2, 3',
   collections: 'SELECT uid, items, deleted FROM collections ORDER BY id',
   timelines: 'SELECT uid, lanes, deleted FROM timelines ORDER BY id',
-  maps: 'SELECT entity_id, place_id, state, deleted FROM maps ORDER BY entity_id',
+  mapPlaces: 'SELECT map_id, place_id FROM map_places ORDER BY map_id, place_id',
+  maps: 'SELECT entity_id, state, deleted FROM maps ORDER BY entity_id',
   features: 'SELECT uid, entity_id, state, deleted FROM map_features ORDER BY id',
   points: 'SELECT uid, entity_id, state FROM points ORDER BY id',
   addresses: 'SELECT * FROM addresses ORDER BY 1, 2',
@@ -278,6 +279,7 @@ function tidegate() {
       .prepare<[string], { uid: string }>('SELECT uid FROM entities WHERE display_name = ? AND deleted = 0')
       .get(name)!.uid;
   const x = {
+    map: e('Ranalore - Map'),
     tidegate: e('Tidegate'),
     ranalore: e('Ranalore'),
     ashar: e('Kingdom of Ashar'),
@@ -306,6 +308,7 @@ function tidegate() {
       document: doc(x.ashar, 'Polity Reference'),
       content: p(t('The crown taxed '), m(x.tidegate, 'Tidegate'), t('.')),
     },
+    { op: 'change_map', map: x.map, places: [x.tidegate, x.ranalore] },
     { op: 'link', from: x.ranalore, property: 'contained_in', to: x.tidegate },
     { op: 'set_fact', subject: x.image, property: 'depicts', value: { entity: x.tidegate } },
     { op: 'set_link', from: x.ranalore, rel: 'related', to: x.tidegate },
@@ -336,7 +339,7 @@ describe('deleting an entity', () => {
     expect(pv.refers.collections.map((c) => c.name)).toEqual(['Ports']);
     expect(pv.refers.timelines.map((c) => c.name)).toEqual(['The coast']);
     expect(pv.refers.features.map((f) => f.name).sort()).toEqual(['Port', 'Tidegate']);
-    expect(pv.refers.maps.map((m) => m.name)).toEqual(['Ranalore - Map — Tidegate']);
+    expect(pv.refers.maps.map((m) => m.name).sort()).toEqual(['Ranalore - Map', 'Ranalore - Map — Tidegate']);
     expect(pv.words.plain).toMatch(
       /^Deletes Tidegate with its 1 document; 4 mentions in 2 documents become plain text/,
     );
@@ -361,6 +364,11 @@ describe('deleting an entity', () => {
     expect(texts.some((c) => c.includes('"text":"Tidegate","marks":["bold"]'))).toBe(true);
     const after = dump(w);
     expect(w.store.entity(x.tidegate).deleted).toBe(1);
+    expect(
+      w.db
+        .prepare("SELECT json_extract(state,'$.places') AS places FROM maps WHERE entity_id=?")
+        .get(w.store.entity(x.map).id),
+    ).toEqual({ places: JSON.stringify([x.ranalore]) });
     expect(JSON.stringify(after.collections)).not.toContain(x.tidegate);
     expect(after.timelines!.every((t) => (t as { deleted: number }).deleted === 1)).toBe(true);
     expect(
@@ -385,6 +393,9 @@ describe('deleting an entity', () => {
       references: 'send',
       to: x.ranalore,
     });
+    expect(
+      w.db.prepare('SELECT map_id FROM map_places WHERE place_id=?').all(w.store.entity(x.ranalore).id),
+    ).toHaveLength(2);
     expect(w.entity(WIKI, x.tidegate).uid).toBe(x.ranalore);
     expect(w.entity(WIKI, x.ranalore).documents.map((d) => d.name)).not.toContain('Settlement');
     w.revert(WIKI, r.revision, OWNER);

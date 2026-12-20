@@ -430,7 +430,7 @@ export function entityDeletePreview(
     .map((f) => ({ uid: f.uid, name: f.name || '(unnamed)', map: name(f.map) }));
   const maps = db
     .prepare<number[], { id: number }>(
-      `SELECT entity_id AS id FROM maps WHERE place_id IN (${marks}) AND deleted = 0`,
+      `SELECT DISTINCT map_id AS id FROM map_places JOIN maps ON entity_id = map_id WHERE place_id IN (${marks}) AND deleted = 0`,
     )
     .all(...family)
     .map((m) => name(m.id));

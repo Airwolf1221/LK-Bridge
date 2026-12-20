@@ -511,6 +511,7 @@ export const opSchema = z.discriminatedUnion('op', [
       map: ref,
       image: ref,
       place: ref.nullable().optional(),
+      places: z.array(ref).optional(),
       scale: scaleSchema.nullable().optional(),
       speeds: z.array(speedSchema).max(20).optional(),
       painted: z.array(paintedSchema).max(50).optional(),
@@ -525,6 +526,7 @@ export const opSchema = z.discriminatedUnion('op', [
       version: z.number().int().positive().optional(),
       image: ref.optional(),
       place: ref.nullable().optional(),
+      places: z.array(ref).optional(),
       scale: scaleSchema.nullable().optional(),
       speeds: z.array(speedSchema).max(20).optional(),
       painted: z.array(paintedSchema).max(50).optional(),
@@ -3386,7 +3388,7 @@ class Applier {
     )
       throw new WikiError(
         'OWNER_ONLY',
-        'A map’s image, scale, speeds and painted images, and making or deleting a map, are the owner’s (the map’s editor in the reader). An agent may name the place a map depicts, and link, date and rename its features.',
+        'Changing a map’s image, scale, speeds or painted images and deleting a map are the owner’s. An agent may set and reorder the places a map depicts, and link, date and rename its features.',
       );
     const e = this.store.entity(this.u(o.map));
     if (e.wiki_id !== this.wiki || (e.deleted && o.op !== 'delete_map'))
@@ -3411,6 +3413,16 @@ class Applier {
         const period = this.periodOf(this.date(p.start), this.date(p.end), p.certainty);
         return { image: image(p.image), name: p.name.trim(), ...period, certainty: p.certainty };
       });
+    const placesOf = (input: { place?: string | null | undefined; places?: string[] | undefined }) => {
+      if (input.place !== undefined && input.places !== undefined)
+        throw new WikiError('INVALID', 'Give either place or places.');
+      const places = (input.places ?? (input.place ? [input.place] : [])).map((p) =>
+        this.liveUid(p, 'place'),
+      );
+      if (new Set(places).size !== places.length)
+        throw new WikiError('INVALID', 'List each place only once.');
+      return places;
+    };
     if (o.op === 'create_map') {
       const had = mapRow(this.store, e.id);
       if (had && !had.deleted) throw new WikiError('INVALID', `${e.display_name} is already a map.`);
@@ -3439,7 +3451,7 @@ class Applier {
       }
       const state: MapState = {
         image: base,
-        place: o.place ? this.liveUid(o.place, 'place') : null,
+        places: placesOf(o),
         scale: o.scale ?? null,
         speeds: o.speeds ?? [],
         painted: painted(o.painted ?? []),
@@ -3465,7 +3477,7 @@ class Applier {
     const next: MapState = {
       ...was,
       ...(o.image !== undefined ? { image: image(o.image) } : {}),
-      ...(o.place !== undefined ? { place: o.place === null ? null : this.liveUid(o.place, 'place') } : {}),
+      places: o.place !== undefined || o.places !== undefined ? placesOf(o) : was.places,
       ...(o.scale !== undefined ? { scale: o.scale } : {}),
       ...(o.speeds !== undefined ? { speeds: o.speeds } : {}),
       ...(o.painted !== undefined ? { painted: painted(o.painted) } : {}),
@@ -4124,6 +4136,7 @@ class Applier {
         },
       );
 
+    this.updateMapPlaces(from, into);
     // 5. From becomes a redirect: its addresses and old names still lead to into.
     const cur = this.store.entity(from.id);
     this.store.writeEntity(this.wiki, this.rev, from.id, {
@@ -5184,6 +5197,7 @@ class Applier {
     this.withdrawOwnPoints(e.id);
     this.dropRows('tags', 'entity_id', e.id);
     this.dropRows('links', 'from_entity', e.id);
+    this.updateMapPlaces(e);
     this.store.writeEntity(this.wiki, this.rev, e.id, { ...this.store.entityState(e), deleted: true });
   }
 
@@ -5315,11 +5329,28 @@ class Applier {
         entity: null,
         meaning: null,
       });
-    for (const m of this.db
-      .prepare<[number], MapRow>('SELECT * FROM maps WHERE place_id = ? AND deleted = 0')
-      .all(e.id))
-      writeMap(this.store, this.wiki, this.rev, m.entity_id, { ...mapStateOf(m), place: null });
+    this.updateMapPlaces(e);
     this.store.writeEntity(this.wiki, this.rev, e.id, { ...this.store.entityState(e), deleted: true });
+  }
+
+  /** A deleted place drops out. On a merge keep the first occurrence of the surviving place. */
+  private updateMapPlaces(from: EntityRow, into?: EntityRow): void {
+    // Some upgrade passes run on databases predating the membership index.
+    if (!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='map_places'").get())
+      return;
+    for (const m of this.db
+      .prepare<[number], MapRow>(
+        'SELECT m.* FROM maps m JOIN map_places p ON p.map_id=m.entity_id WHERE p.place_id = ? AND m.deleted = 0',
+      )
+      .all(from.id)) {
+      const state = mapStateOf(m);
+      writeMap(this.store, this.wiki, this.rev, m.entity_id, {
+        ...state,
+        places: [
+          ...new Set(state.places.flatMap((uid) => (uid === from.uid ? (into ? [into.uid] : []) : [uid]))),
+        ],
+      });
+    }
   }
 
   /** Rows without history of their own removed, each recorded with the statement that puts it back. */

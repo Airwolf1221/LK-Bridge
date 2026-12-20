@@ -4,7 +4,7 @@
  * what was there and refuses, naming the later revision, when it changed again since (as collections do, ADR 0124).
  *
  * - A map is an entity of type `map` (its name a fact, searched like any other). Its record holds its base image (an
- *   image entity), the place it depicts, its scale and named speeds, and its painted political images (each an image
+ *   image entity), the places it depicts, its scale and named speeds, and its painted political images (each an image
  *   with a validity period, chosen by the date: the design record's "painted political images are also supported").
  * - A feature is a pin, label, region or path, its geometry in the base image's pixel frame (x right, y down, from the
  *   top-left corner), with its style, group, the entity it shows, what a region means, its period and a hidden flag.
@@ -113,7 +113,7 @@ export type Painted = z.infer<typeof paintedSchema>;
 /** A map's whole record, as each change keeps it (entities by uid). */
 export interface MapState {
   readonly image: string;
-  readonly place: string | null;
+  readonly places: readonly string[];
   readonly scale: Scale | null;
   readonly speeds: readonly Speed[];
   readonly painted: readonly Painted[];
@@ -142,7 +142,6 @@ export interface MapRow {
   entity_id: number;
   wiki_id: number;
   image_id: number;
-  place_id: number | null;
   state: string;
   version: number;
   deleted: number;
@@ -262,23 +261,24 @@ export function writeMap(store: WikiStore, wikiId: number, rev: number, entityId
   const db = store.db;
   const now = store.now();
   const image = store.entity(s.image).id;
-  const place = s.place === null ? null : store.entity(s.place).id;
   const row = mapRow(store, entityId);
   if (!row)
     db.prepare(
-      `INSERT INTO maps (entity_id, wiki_id, image_id, place_id, state, version, deleted, created_rev, updated_rev,
-         updated_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
-    ).run(entityId, wikiId, image, place, JSON.stringify(s), s.deleted ? 1 : 0, rev, rev, now);
+      `INSERT INTO maps (entity_id, wiki_id, image_id, state, version, deleted, created_rev, updated_rev,
+         updated_at) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)`,
+    ).run(entityId, wikiId, image, JSON.stringify(s), s.deleted ? 1 : 0, rev, rev, now);
   else
     db.prepare(
-      `UPDATE maps SET image_id = ?, place_id = ?, state = ?, deleted = ?, version = version + 1, updated_rev = ?,
+      `UPDATE maps SET image_id = ?, state = ?, deleted = ?, version = version + 1, updated_rev = ?,
          updated_at = ? WHERE entity_id = ?`,
-    ).run(image, place, JSON.stringify(s), s.deleted ? 1 : 0, rev, now, entityId);
+    ).run(image, JSON.stringify(s), s.deleted ? 1 : 0, rev, now, entityId);
   store.scope?.tryRead(() => store.scope?.add('maps', store.uidOf('entity', entityId)));
   const before = row ? mapStateOf(row) : null;
   if (!before || before.deleted !== s.deleted) store.scope?.page(store.uidOf('entity', entityId));
-  store.scope?.page(before?.place);
-  store.scope?.page(s.place);
+  db.prepare('DELETE FROM map_places WHERE map_id = ?').run(entityId);
+  const add = db.prepare('INSERT INTO map_places (map_id, place_id) VALUES (?, ?)');
+  for (const uid of s.places) add.run(entityId, store.entity(uid).id);
+  for (const uid of new Set([...(before?.places ?? []), ...s.places])) store.scope?.page(uid);
   recordChange(store, rev, 'map', entityId, before, s);
 }
 
@@ -472,13 +472,14 @@ export function mapChangeWords(
           !a.deleted &&
           store.db.prepare('SELECT 1 FROM revisions WHERE id=? AND reverts IS NULL').get(revisionId))
       )
-        out.push(`started ${t}${a.place ? ` of ${name(a.place)}` : ''}`);
+        out.push(`started ${t}${a.places.length ? ` of ${a.places.map(name).join(', ')}` : ''}`);
       else if (a.deleted && !b.deleted) out.push(`deletes ${t}`);
       else if (!a.deleted && b.deleted) out.push(`brings back ${t}`);
       else {
         const parts: string[] = [];
         if (a.image !== b.image) parts.push('a new base image');
-        if (a.place !== b.place) parts.push(a.place ? `now of ${name(a.place)}` : 'no place');
+        if (canonical(a.places) !== canonical(b.places))
+          parts.push(a.places.length ? `now of ${a.places.map(name).join(', ')}` : 'no place');
         if (canonical(a.scale) !== canonical(b.scale))
           parts.push(a.scale ? 'its scale set' : 'its scale taken away');
         if (canonical(a.speeds) !== canonical(b.speeds)) parts.push('its speeds');

@@ -26,9 +26,12 @@ let w: FrozenMapWorld;
 let tool: McpToolProvider;
 const MAP = 'Ranalore - Map';
 
-beforeAll(() => {
+const places = ['Ranalore', 'Tidegate'];
+beforeAll(async () => {
   w = mapWorld();
   tool = wikiWriteTools(deps, () => w.svc, { mode: 'primary' }).find((t) => t.name === 'wiki_map')!;
+  const set = await call({ action: 'places', map: MAP, places });
+  expect(set.body).toMatchObject({ applied: true });
 });
 afterAll(() => {
   w.svc.close();
@@ -59,6 +62,24 @@ describe('wiki_map', () => {
     expect(tool.description).toMatch(/Cost: none/);
   });
 
+  it('sets the places on the fixture map and finds it from both pages', async () => {
+    for (const entity of places) {
+      const where = (await call({ action: 'where', entity })).body;
+      expect(where.own).toContainEqual(expect.objectContaining({ name: MAP }));
+    }
+    const read = (await call({ action: 'read', map: 'Tidegate' })).body;
+    expect(read).toMatchObject({ name: MAP, places: places.map((name) => ({ name })) });
+    const reverse = await call({
+      action: 'places',
+      map: MAP,
+      places: places.toReversed(),
+      version: read.version,
+    });
+    expect(reverse.body).toMatchObject({ applied: true });
+    expect((await call({ action: 'read', map: MAP })).body.place.name).toBe('Tidegate');
+    w.svc.revert(WIKI, reverse.body.revision, { author: 'owner' });
+  });
+
   it('reads a map as of a date, with no geometry', async () => {
     const r = (await call({ action: 'read', map: MAP, asOf: '4A 300' })).body;
     expect(r).toMatchObject({ name: MAP, size: { width: 1000, height: 500 }, scale: null });
@@ -76,23 +97,27 @@ describe('wiki_map', () => {
     const where = (await call({ action: 'where', entity: 'Tidegate' })).body;
     expect(JSON.stringify(where)).toContain(MAP);
     // Tidegate's first pin (“Port”, linked by its uri) is at (500, 250); its second at (200, 400), in the basin.
-    const at = (await call({ action: 'at', map: MAP, at: 'Tidegate', asOf: '4A 300' })).body;
+    const at = (await call({ action: 'at', map: 'Tidegate', at: 'Tidegate', asOf: '4A 300' })).body;
+    expect(at.map.places).toMatchObject(places.map((name) => ({ name })));
     expect(at.point).toEqual([500, 250]);
     expect(at.regions.map((f: any) => f.name)).toContain('Kingdom of Ashar');
     expect(at.nearest[0]).toMatchObject({ name: 'Port', entity: { name: 'Tidegate' }, away: '0 pixels' });
-    const basin = (await call({ action: 'at', map: MAP, at: [200, 400], asOf: '4A 300' })).body;
+    const basin = (await call({ action: 'at', map: 'Tidegate', at: [200, 400], asOf: '4A 300' })).body;
     expect(basin.regions.map((f: any) => f.name).sort()).toEqual(['Kingdom of Ashar', 'Ranalore Basin']);
-    const off = await call({ action: 'at', map: MAP, at: [5000, 1] });
+    const off = await call({ action: 'at', map: 'Tidegate', at: [5000, 1] });
     expect(off.isError).toBe(true);
-    const held = (await call({ action: 'held', map: MAP, entity: 'Kingdom of Ashar', asOf: '4A 300' })).body;
+    const held = (await call({ action: 'held', map: 'Tidegate', entity: 'Kingdom of Ashar', asOf: '4A 300' }))
+      .body;
+    expect(held.map.places).toMatchObject(places.map((name) => ({ name })));
     expect(held.regions).toHaveLength(1);
     expect(held.regions[0]).toMatchObject({ meaning: 'control', truth: 'true' });
     expect(held.regions[0].places.map((p: any) => p.name)).toEqual(['Tidegate']);
   });
 
   it('measures, in pixels without a scale, and with travel times in the world’s days once the owner sets one', async () => {
-    const bare = (await call({ action: 'distance', map: MAP, path: 'River Ash' })).body;
+    const bare = (await call({ action: 'distance', map: 'Tidegate', path: 'River Ash' })).body;
     expect(bare).toMatchObject({ pixels: 1118, how: 'along the path “River Ash”' });
+    expect(bare.map.places).toMatchObject(places.map((name) => ({ name })));
     expect(bare.note).toMatch(/no scale/);
     const m = w.svc.db
       .prepare<[], { uid: string }>(
@@ -107,7 +132,7 @@ describe('wiki_map', () => {
         speeds: [{ name: 'On foot', perDay: 30 }],
       },
     ]);
-    const d = (await call({ action: 'distance', map: MAP, from: [500, 250], to: [200, 400] })).body;
+    const d = (await call({ action: 'distance', map: 'Tidegate', from: [500, 250], to: [200, 400] })).body;
     // Port (500, 250) to Tidegate (200, 400): 335.4 pixels, 167.7 km; 5.59 days on foot in a 30-hour day.
     expect(d).toMatchObject({
       distance: '168 kilometres',
@@ -176,7 +201,8 @@ it('starts only from approved art of this map, closes the finding and reopens it
     expect.objectContaining({ kind: 'map', text: expect.stringContaining('has no map yet') }),
   );
   const map = Object.values(bare.body.created)[0] as string;
-  const start = { action: 'start', map, image, place: 'Tidegate' };
+  const places = ['Tidegate', 'Ranalore'];
+  const start = { action: 'start', map, image, places };
   expect(JSON.stringify((await call(start)).body)).toContain('approved_reference');
   const failed = await call({ type: 'map', name: 'West Coast', image }, create);
   expect(failed.isError).toBe(true);
@@ -188,6 +214,7 @@ it('starts only from approved art of this map, closes the finding and reopens it
   w.svc.edit(WIKI, owner, [{ op: 'link', from: image, property: 'depicts', to: map }]);
   const result = await call(start);
   expect(result.body).toMatchObject({ applied: true, resolvedFindings: expect.any(Array) });
+  expect((await call({ action: 'read', map })).body.places).toMatchObject(places.map((name) => ({ name })));
   expect(JSON.stringify(result.body.changes)).toContain('started the map');
   expect(JSON.stringify((await call(start)).body)).toContain('already a map');
   const reverted = w.svc.revert(WIKI, result.body.revision, owner);
@@ -199,10 +226,16 @@ it('starts only from approved art of this map, closes the finding and reopens it
   w.svc.db.prepare("UPDATE findings SET state='resolved' WHERE kind='map' AND entity_id=?").run(id);
   runUpgrades(w.svc, [MISSING_MAPS]);
   expect(open()).toHaveLength(1);
-  const made = await call({ type: 'map', name: 'West Coast', image, place: 'Tidegate' }, create);
+  const made = await call({ type: 'map', name: 'West Coast', image, places }, create);
   expect(made.body).toMatchObject({ applied: true });
   const coast = Object.values(made.body.created)[0];
-  expect((await call({ action: 'read', map: coast })).body.place.name).toBe('Tidegate');
+  expect((await call({ action: 'read', map: coast })).body.places).toMatchObject(
+    places.map((name) => ({ name })),
+  );
   w.svc.revert(WIKI, made.body.revision, owner);
   expect(w.svc.store.entity(String(coast)).deleted).toBe(1);
+  const legacy = await call({ action: 'start', map, image, place: 'Ranalore' });
+  expect(legacy.body.applied).toBe(true);
+  expect((await call({ action: 'read', map })).body.places).toMatchObject([{ name: 'Ranalore' }]);
+  w.svc.revert(WIKI, legacy.body.revision, owner);
 });

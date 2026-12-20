@@ -40,7 +40,8 @@ beforeAll(() => {
     { op: 'create_entity', ref: '$hidden', type: 'place', name: 'Hidden Harbour' },
     pin('$port', 10),
     pin('$port', 900),
-    pin('$also', 10),
+    // The second place has no pin. The first is also pinned twice.
+    { op: 'change_map', map, places: ['$port', '$also'] },
     pin('$hidden', 100, true),
     { op: 'link', from: '$hidden', property: 'controlled_by', to: '$kingdom', start: d(210) },
     { op: 'link', from: '$port', property: 'contained_in', to: '$also', start: d(210) },
