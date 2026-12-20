@@ -1,8 +1,8 @@
 /**
  * W4c.5 (ADR 0126): migration 0016 on an imported wiki. Today's code writes the new revision columns as it imports, so
  * the wiki is imported at the full schema, given revisions as the live wiki has them (agents' edits, the owner's own, a
- * revert, a revert of several together, a nightly sweep's fix), and then taken back to schema 0015 exactly (the new
- * index and columns dropped, 0016 unrecorded). Then 0016 runs: every record of every table comes through, the revisions
+ * revert, a revert of several together, a nightly sweep's fix), and then taken back to the pre-0016 review schema
+ * (dependent indexes and columns dropped, 0016 unrecorded). Then 0016 runs: every record comes through, the revisions
  * gain their tool, sweep and reviewed state as the ADR says, and Review lists the agents' revisions not reverted as
  * unreviewed. Nothing needs a re-import.
  */
@@ -44,7 +44,8 @@ it('adds the reviewed state to an imported wiki’s revisions, carrying every re
     "INSERT INTO sweep_reviews (wiki_id, entity_id, outcome, revisions, reviewed_at) VALUES (?, ?, 'fixed', ?, ?)",
   ).run(wikiId, entity, JSON.stringify([swept]), Date.now());
 
-  // Back to schema 0015, exactly.
+  // Both the Overview index from 0044 and the Review index from 0016 depend on reviewed_at.
+  db.exec('DROP INDEX overview_unreviewed');
   db.exec('DROP INDEX revisions_review');
   for (const c of NEW) db.exec(`ALTER TABLE revisions DROP COLUMN ${c}`);
   db.prepare("DELETE FROM schema_migrations WHERE version = '0016'").run();

@@ -1,47 +1,15 @@
 /** ADR 0160. All readers and handouts use the same computation. Only a
  * completed check advances the baseline. A citation is an exception for
  * that exact change, never a jump over a concurrent edit. */
-import { changesSince, checklistChanges, connectedChange, latestTypeEdit } from './enrichment-changes.js';
+import { checklistChanges, connectedChange } from './enrichment-changes.js';
 import type { Reason } from './enrichment-types.js';
 import { wikiChanged } from './events.js';
 import type { WikiService } from './service.js';
 import { WikiError } from './store.js';
 import { SWEEP_HOLD_MS } from './sweep.js';
 
-type Outcome = 'enriched' | 'partly' | 'skipped';
-interface Version {
-  type: string;
-  checklist: number;
-  fields: number;
-}
-interface Candidate extends Version {
-  id: number;
-  entity: string;
-  name: string;
-  seq: number | null;
-  last: number | null;
-  previousType: string | null;
-  oldChecklist: number | null;
-  oldFields: number | null;
-  attempt: number | null;
-  outcome: Outcome | null;
-  note: string | null;
-  held: number;
-  credit: number | null;
-}
-const priority = ['owner', 'never', 'partly', 'skipped', 'own', 'checklist', 'connected'] as const;
-interface Page extends Candidate {
-  reasons: Reason[];
-  previous: Version | null;
-}
-function summary(p: Page) {
-  const state: 'enriched' | 'never' | 'due' = !p.reasons.length
-    ? 'enriched'
-    : p.outcome === null
-      ? 'never'
-      : 'due';
-  return { entity: p.entity, name: p.name, type: p.type, state, last: p.last, reasons: p.reasons };
-}
+import { computePages, priority, summary, type Outcome, type Version, dueIndex } from './enrichment-due.js';
+
 interface Scope {
   type?: string | undefined;
   workstream?: string | undefined;
@@ -70,135 +38,71 @@ export class Enrichment {
     if (!this.svc.store.typeDef(this.wikiId, type))
       throw new WikiError('NOT_FOUND', `Unknown type “${type}”.`);
   }
-  private pages(type?: string, stream?: number | null, entities?: string[]) {
-    if (type) this.checkType(type);
-    const rows = this.db
-      .prepare<
-        { now: number; wiki: number; type: string | null; stream: number | null; entities: string | null },
-        Candidate
-      >(
-        `SELECT e.id,e.uid entity,e.display_name name,e.type_key type,v.checklist_version checklist,v.fields_version fields,
-    c.id credit,c.application_seq seq,c.type_key previousType,c.checklist_version oldChecklist,c.fields_version oldFields,
-    a.id attempt,a.recorded_at last,a.outcome,a.note,h.entity_id IS NOT NULL held
-   FROM entities e JOIN enrichment_types v ON v.wiki_id=e.wiki_id AND v.type_key=e.type_key
-   LEFT JOIN enrichments c ON c.id=coalesce(
-     (SELECT max(id) FROM enrichments WHERE entity_id=e.id AND outcome='enriched'),
-     (SELECT min(id) FROM enrichments WHERE entity_id=e.id AND outcome='partly'))
-   LEFT JOIN enrichments a ON a.id=(SELECT max(id) FROM enrichments WHERE entity_id=e.id)
-   LEFT JOIN enrichment_handed h ON h.entity_id=e.id AND h.expires>@now
-   WHERE e.wiki_id=@wiki AND e.deleted=0 AND e.person_id IS NULL AND (@type IS NULL OR e.type_key=@type)
-   AND (@stream IS NULL OR e.id IN (SELECT t.person_id FROM revision_entities t JOIN revisions r ON r.id=t.revision_id
-             WHERE r.workstream_id=@stream AND r.application_seq IS NOT NULL))
-   AND (@entities IS NULL OR e.uid IN (SELECT value FROM json_each(@entities)))
-   ORDER BY e.display_name COLLATE NOCASE,e.uid`,
-      )
-      .all({
-        now: this.svc.store.now(),
-        wiki: this.wikiId,
-        type: type ?? null,
-        stream: stream ?? null,
-        entities: entities ? JSON.stringify(entities) : null,
-      });
-    const pages = new Map<number, Page>();
-    const typeRevisions = new Map<string, ReturnType<typeof latestTypeEdit>>();
-    const retype = this.db.prepare<[number, number], { uid: string }>(`
-      SELECT r.uid FROM changes c JOIN revisions r ON r.id=c.revision_id
-      WHERE c.item_kind='entity' AND c.item_id=? AND r.application_seq>?
-        AND r.housekeeping=0 AND r.author NOT GLOB 'bridge (*)'
-        AND c.before ->> 'type' IS NOT c.after ->> 'type'
-      ORDER BY r.application_seq DESC LIMIT 1`);
-    const bases: { id: number; seq: number }[] = [];
-    for (const row of rows) {
-      const reasons: Reason[] = [];
-      const previous =
-        row.seq === null
-          ? null
-          : { type: row.previousType!, checklist: row.oldChecklist!, fields: row.oldFields! };
-      if (!previous) reasons.push({ kind: 'never' });
-      else {
-        bases.push({ id: row.id, seq: row.seq! });
-        if (
-          row.type !== previous.type ||
-          row.checklist > previous.checklist ||
-          row.fields > previous.fields
-        ) {
-          if (!typeRevisions.has(row.type))
-            typeRevisions.set(row.type, latestTypeEdit(this.svc, this.wikiId, row.type));
-          const change = typeRevisions.get(row.type);
-          const moved = row.type !== previous.type ? retype.get(row.id, row.seq!) : null;
-          if (moved) reasons.push({ kind: 'checklist', revision: moved.uid });
-          else if (change && change.seq > row.seq!) reasons.push({ kind: 'checklist', revision: change.uid });
-          else if (change === undefined && row.type === previous.type)
-            reasons.push({ kind: 'checklist', revision: null });
-        }
-      }
-      if (row.outcome && row.outcome !== 'enriched') reasons.push({ kind: row.outcome, note: row.note! });
-      pages.set(row.id, { ...row, previous, reasons });
-    }
-    for (const f of this.db
-      .prepare<[number], { id: number; origin: string; note: string | null; at: number }>(
-        'SELECT entity_id id,origin,note,flagged_at at FROM enrichment_flags f JOIN entities e ON e.id=f.entity_id WHERE e.wiki_id=? ORDER BY f.id',
-      )
-      .all(this.wikiId))
-      pages.get(f.id)?.reasons.push({ kind: 'owner', origin: f.origin, note: f.note, at: f.at });
-    const changes = changesSince(this.svc, bases);
-    if (changes.length) {
-      const cited = new Set(
-        this.db
-          .prepare<[string], { key: string }>(
-            `SELECT a.entity_id||':'||j.value AS key
-       FROM json_each(?) p JOIN enrichments a ON a.entity_id=p.value ->> 'id' AND a.id>=p.value ->> 'credit'
-       JOIN json_each(a.revisions) j`,
-          )
-          .all(JSON.stringify([...pages.values()].map(({ id, credit }) => ({ id, credit }))))
-          .map((x) => x.key),
-      );
-      for (const { page, entity, name, revision, own } of changes) {
-        if (cited.has(page + ':' + revision)) continue;
-        pages
-          .get(page)!
-          .reasons.push(own ? { kind: 'own', revision } : { kind: 'connected', entity, name, revision });
-      }
-    }
-    for (const p of pages.values())
-      p.reasons.sort((a, b) => priority.indexOf(a.kind) - priority.indexOf(b.kind));
-    return [...pages.values()];
-  }
-
   status(type: string) {
-    const pages = this.pages(type);
-    const states = { never: 0, due: 0, enriched: 0 };
-    const reasons = Object.fromEntries(priority.map((k) => [k, 0]));
-    for (const page of pages) {
-      states[summary(page).state]++;
-      for (const kind of new Set(page.reasons.map((r) => r.kind))) reasons[kind] = reasons[kind]! + 1;
-    }
+    this.checkType(type);
+    const row = this.db
+      .prepare<[number, number, string], Record<string, number>>(
+        `
+      SELECT count(*) total,count(*) FILTER(WHERE state='never') neverState,
+        count(*) FILTER(WHERE state='due') dueState,count(*) FILTER(WHERE state='enriched') enriched,
+        ${priority.map((key, i) => `count(*) FILTER(WHERE mask & ${1 << i}) AS "${key}"`).join(',')},
+        count(h.entity_id) reserved
+      FROM enrichment_due d LEFT JOIN enrichment_handed h ON h.entity_id=d.entity_id AND h.expires>?
+      WHERE d.wiki_id=? AND d.type_key=?`,
+      )
+      .get(this.svc.store.now(), this.wikiId, type)!;
+    const states = { never: row.neverState!, due: row.dueState!, enriched: row.enriched! };
     return {
       type,
-      total: pages.length,
+      total: row.total!,
       due: states.never + states.due,
       states,
-      reasons,
-      reserved: pages.filter((p) => p.held).length,
+      reasons: Object.fromEntries(priority.map((k) => [k, row[k]!])),
+      reserved: row.reserved!,
     };
   }
   overview() {
-    const counts = new Map<string, number>();
-    for (const p of this.pages()) if (p.reasons.length) counts.set(p.type, (counts.get(p.type) ?? 0) + 1);
-    return [...counts]
-      .sort()
-      .map(([type, due]) => ({ type, due, label: this.svc.store.typeDef(this.wikiId, type)?.label ?? type }));
+    return this.db
+      .prepare<[number], { type: string; due: number; label: string }>(
+        `
+      SELECT type_key type,count(*) due,coalesce((SELECT definition ->> 'label' FROM types
+        WHERE wiki_id=d.wiki_id AND key=d.type_key ORDER BY approved DESC,version DESC LIMIT 1),type_key) label
+      FROM enrichment_due d WHERE wiki_id=? AND priority IS NOT NULL GROUP BY type_key ORDER BY type_key`,
+      )
+      .all(this.wikiId);
+  }
+  private stored(entities: string[], type?: string) {
+    return this.db
+      .prepare<
+        [number, string, string | null, string | null],
+        {
+          id: number;
+          entity: string;
+          name: string;
+          type: string;
+          last: number | null;
+          state: 'due' | 'never' | 'enriched';
+          reasons: string;
+        }
+      >(
+        `SELECT entity_id id,uid entity,name,type_key type,last_attempt last,state,reasons FROM enrichment_due
+      WHERE wiki_id=? AND entity_id IN (SELECT id FROM entities WHERE uid IN (SELECT value FROM json_each(?)))
+      AND (? IS NULL OR type_key=?) ORDER BY name COLLATE NOCASE,uid`,
+      )
+      .all(this.wikiId, JSON.stringify(entities), type ?? null, type ?? null)
+      .map((r) => ({ ...r, reasons: JSON.parse(r.reasons) as Reason[] }));
   }
   list(type: string, entities: string[]) {
+    this.checkType(type);
     const flagged = !!this.db
       .prepare(
         'SELECT 1 FROM enrichment_flags f JOIN entities e ON e.id=f.entity_id WHERE e.wiki_id=? AND f.origin=? AND e.deleted=0 LIMIT 1',
       )
       .get(this.wikiId, type);
-    return { flagged, pages: this.pages(type, null, entities).map(summary) };
+    return { flagged, pages: this.stored(entities, type).map(({ id: _id, ...page }) => page) };
   }
   detail(entity: string) {
-    const p = this.pages(undefined, null, [entity])[0];
+    const p = this.stored([entity])[0];
     if (!p) throw new WikiError('NOT_FOUND', 'Unknown page in this wiki.');
     const history = this.db
       .prepare<
@@ -221,7 +125,8 @@ export class Enrichment {
       )
       .all(p.id)
       .map((r) => ({ ...r, inferred: !!r.inferred, revisions: JSON.parse(r.revisions) as string[] }));
-    return { ...summary(p), history };
+    const { id: _id, ...page } = p;
+    return { ...page, history };
   }
   flag(target: { entity?: string | undefined; type?: string | undefined }, on: boolean, note?: string) {
     const { type, entity } = target;
@@ -268,14 +173,28 @@ export class Enrichment {
     return this.db
       .transaction(() => {
         const stream = this.stream(o.workstream);
-        const picked = this.pages(o.type, o.type ? null : stream)
-          .filter((p) => p.reasons.length && !p.held)
-          .sort(
-            (a, b) =>
-              priority.indexOf(a.reasons[0]!.kind) - priority.indexOf(b.reasons[0]!.kind) ||
-              (a.last ?? 0) - (b.last ?? 0),
+        if (o.type) this.checkType(o.type);
+        const ids = this.db
+          .prepare<[number, number, string | number, number], { id: number }>(
+            `
+          SELECT d.entity_id id FROM enrichment_due d
+          LEFT JOIN enrichment_handed h ON h.entity_id=d.entity_id AND h.expires>?
+          WHERE d.wiki_id=? AND d.priority IS NOT NULL AND h.entity_id IS NULL
+          AND ${
+            o.type
+              ? 'd.type_key=?'
+              : `d.entity_id IN (SELECT t.person_id FROM revision_entities t JOIN revisions r ON r.id=t.revision_id
+             WHERE r.workstream_id=? AND r.application_seq IS NOT NULL)`
+          }
+          ORDER BY d.priority,d.last_attempt,d.name COLLATE NOCASE,d.uid LIMIT ?`,
           )
-          .slice(0, o.limit ?? 5);
+          .all(this.svc.store.now(), this.wikiId, o.type || stream!, Math.max(0, Math.min(20, o.limit ?? 5)))
+          .map((r) => r.id);
+        const refreshed = new Map(computePages(this.svc, this.wikiId, ids).map((p) => [p.id, p]));
+        const picked = ids.flatMap((id) => {
+          const page = refreshed.get(id);
+          return page?.reasons.length && (!o.type || page.type === o.type) ? [page] : [];
+        });
         // One wiki watermark covers every neighbour, including ones added later.
         const seq = this.db
           .prepare<[number], { n: number }>(
@@ -318,7 +237,7 @@ export class Enrichment {
               ...(connected.length
                 ? {
                     changes: connected.map((r) =>
-                      connectedChange(this.svc, this.wiki, p.id, r.entity, r.revision),
+                      connectedChange(this.svc, this.wiki, p.id, r.entity, r.revisions, p.seq!),
                     ),
                   }
                 : {}),
@@ -387,10 +306,14 @@ export class Enrichment {
         if (o.outcome === 'enriched')
           this.db.prepare('DELETE FROM enrichment_flags WHERE entity_id=? AND id<=?').run(h.id, h.flag);
         this.db.prepare('DELETE FROM enrichment_handed WHERE entity_id=?').run(h.id);
-        return summary(this.pages(undefined, null, [h.uid])[0]!);
+        return h;
       })
       .immediate();
-    wikiChanged({ wiki: this.wiki, change: 'enrichment', scope: { entities: [result.entity] } });
-    return { outcome: o.outcome, ...result };
+    return dueIndex(this.svc)
+      .recorded(result.id)
+      .then(() => {
+        const { id: _id, ...page } = this.stored([result.uid])[0]!;
+        return { outcome: o.outcome, ...page };
+      });
   }
 }
