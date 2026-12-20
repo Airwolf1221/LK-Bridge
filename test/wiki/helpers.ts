@@ -9,7 +9,7 @@ import { seededRandom } from '../../src/wiki/ids.js';
 import { IMPORT_TYPES } from '../../src/wiki/types.js';
 import { markReviewed } from '../../src/wiki/review.js';
 import { WikiService } from '../../src/wiki/service.js';
-import { CHECKLISTS_AUTHOR } from '../../src/wiki/upgrades.js';
+import { CHECKLISTS_AUTHOR, NAMING_CULTURE } from '../../src/wiki/upgrades.js';
 
 export const ARKONA_CALENDAR = (
   JSON.parse(
@@ -66,12 +66,21 @@ export const at = (event: string) => ({ kind: 'event' as const, event });
  * would); returns how many it marked.
  */
 export function reviewSeededChecklists(svc: WikiService): number {
+  return reviewSeed(svc, CHECKLISTS_AUTHOR);
+}
+
+/** Only fixtures that require an empty Review queue acknowledge the new field on startup. */
+export function reviewNamingCulture(svc: WikiService): number {
+  return reviewSeed(svc, 'bridge (' + NAMING_CULTURE.name + ')');
+}
+
+function reviewSeed(svc: WikiService, author: string): number {
   let n = 0;
   for (const r of svc.db
     .prepare<[string], { uid: string; slug: string }>(
       'SELECT r.uid, w.slug FROM revisions r JOIN wikis w ON w.id = r.wiki_id WHERE r.author = ? ORDER BY r.id',
     )
-    .all(CHECKLISTS_AUTHOR))
+    .all(author))
     n += markReviewed(svc, r.slug, [r.uid]);
   return n;
 }

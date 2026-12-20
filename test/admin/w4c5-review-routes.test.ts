@@ -13,7 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { markReviewed, reviewList } from '../../src/wiki/review.js';
 import type { WikiService } from '../../src/wiki/service.js';
 import { frozenWiki, worldFor } from '../wiki/frozen/worlds.js';
-import { reviewSeededChecklists } from '../wiki/helpers.js';
+import { reviewNamingCulture, reviewSeededChecklists } from '../wiki/helpers.js';
 import { inMode, startAdminStack, type AdminStack } from './helpers.js';
 import { seedReviewed } from '../wiki/r1-timeline-world.js';
 
@@ -36,6 +36,7 @@ beforeAll(async () => {
   stack.runtime.wiki.attach(live);
   // E1 (ADR 0146): the first start's seeded checklists wait on Review for the owner; this list begins with nothing there.
   expect(reviewSeededChecklists(live)).toBe(1);
+  expect(reviewNamingCulture(live)).toBe(1);
   w = live;
   slug = name;
   // R1.2 (ADR 0151): the start seeds the event categories as a revision of the bridge's, on Review; marked reviewed
