@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — Lives and relationships
+
+- **P-07** · Choose **Compare lives** beside the life switcher to read the recorded lives in order. Follow quotations to their passages and dated phases to the events between them.
+- **P-09** · Choose **Around this person** on Relationships to follow one person further at the reading date. Dotted lines explain possible ties. Switch to sentences or show only recorded family roles.
+
 ## Unreleased — Editable tags and wiki tools
 
 - Add or remove tags on an entity page, with Review and Revert for each change. Agents can list tags and their counts, find tagged entities and edit tags directly or in drafts. See [ADR 0158](adr/0158-editable-tags.md).

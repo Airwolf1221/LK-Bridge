@@ -133,3 +133,15 @@ Offer “Add its date” only where no date exists. The Chronology loads 50 unpl
 appends more on request. In `wiki_timeline`, each such row gives `undatedShown`, `undatedTotal` and
 `undatedItems`. Pass `undatedNext` as `undatedAfter` with the same lanes to continue that row.
 The marks offset is independent. Date bounds and truth are unchanged.
+
+## Amendment of 20 December 2026 — Reading between phases (P-07)
+
+Owner approval, 20 December 2026
+
+> Where a finding proposes changing an ADR, the owner has approved it (20 December 2026)
+
+Read the full history of recorded participations, including ended phases. Check each life’s own participation
+against its lifespan and the phase dates. Keep person-level roles on the person. A phase opens a passage
+displaying its fact, its owning document or the fact itself. Where successive phases have separate calendar
+bounds, link the person’s event lane over that interval. Leave the gap visible. An event supplies no explanation
+for a change of phase. Generated timelines still contain events only.

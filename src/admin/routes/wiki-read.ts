@@ -28,6 +28,7 @@
  *   with its lanes drawn (`view=0`: without). `timelines-of?entity=`: those an entity has a lane in, or could be added to.
  * - W5c.2 (ADR 0143): `map-tiles?ref=`: how far the cutting of a map's images has gone (the editor's progress).
  */
+import { compareLives } from '../../wiki/life-relationships.js';
 import { tilingOf } from '../../wiki/maps/editor.js';
 import { categoriesOf } from '../../wiki/categories.js';
 import {
@@ -42,6 +43,7 @@ import {
   questionsTab,
   readDate,
   relationshipsTab,
+  resolve,
   search,
   timelineTab,
 } from '../../wiki/reader.js';
@@ -192,8 +194,12 @@ export const registerWikiRead: Register = (api, ctx) => {
   );
 
   api.get(
+    '/wiki/read/compare-lives',
+    read(({ svc, slug, q }) => compareLives(svc, slug, resolve(svc, slug, needRef(q)).uid)),
+  );
+  api.get(
     '/wiki/read/relationships',
-    read(({ svc, slug, q }) => relationshipsTab(svc, slug, needRef(q), dateOf(svc, slug, q))),
+    read(({ svc, slug, q }) => relationshipsTab(svc, slug, needRef(q), dateOf(svc, slug, q), q.life)),
   );
   api.get(
     '/wiki/read/timeline',

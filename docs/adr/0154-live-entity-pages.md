@@ -57,3 +57,14 @@ A draft that creates the short description says “writes the description of” 
 - Wiki migration `0038_name_kinds_and_points.sql` adds nullable `facts.name_kind` and `points.narrowed_rev`, fills earlier narrowings from applied revisions and indexes withdrawals in the reversible journal.
 - FB-097 runs `r32-recheck-name-parts` once. It logs `wiki upgrade: rechecked open name findings and closed stale ones` with `checked`, `closed` and `revisions`. Only stale open findings close, in one revertible revision per affected wiki.
 - `r32-naming-culture` logs `wiki upgrade: seeded the naming culture field on character lives` with `seeded`, `had`, `skipped` and `revisions`. The type edit is revertible and moves no facts. Both passes record completion even when no revision was needed.
+
+## Amendment of 20 December 2026 — Following sources and returning (P-07)
+
+Owner approval, 20 December 2026
+
+> Where a finding proposes changing an ADR, the owner has approved it (20 December 2026)
+
+Keep `compare=lives` and the Relationships view’s `around=1` in the reader address so Back returns to the
+view after following a source. Use the existing live queue while mounted. The comparison watches the person,
+their lives, prose, depictions and relationships. The relationship view also watches the named participants,
+including the expanded record. Pause and reconnect follow the existing reader rules.

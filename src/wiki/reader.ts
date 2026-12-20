@@ -12,11 +12,12 @@
  * - The generated tabs (`relationshipsTab`, `timelineTab`, `questionsTab`, `mentionsTab`), `search`, `browse`,
  *   `geography`.
  */
+import { junctions, lifeHasRelationship, relationshipDates } from './life-relationships.js';
 import type { NameKind } from './name-kind.js';
 import { OPEN_QUESTION } from './question-state.js';
 import { eventSequence } from './sequence.js';
 import { pronounForms, type PronounForms } from './pronouns.js';
-import { describer, distinctNames } from './asof.js';
+import { describer, distinctNames, judge } from './asof.js';
 import type { BlockContent } from './content.js';
 import { runsOf } from './content.js';
 import { IMPORTED_WITHOUT_DATES, type DateSpec } from './dates.js';
@@ -668,7 +669,12 @@ export function entityPage(
       formerSlugs: chars.get(d.uid)?.formerSlugs ?? [],
     })),
     documentOrder,
-    generated: generatedTabs(svc, w.id, e, at.relationships.length > 0),
+    generated: generatedTabs(
+      svc,
+      w.id,
+      e,
+      at.relationships.length > 0 || (!!first && lifeHasRelationship(svc, first.uid, q)),
+    ),
     descriptions: [describedAs(svc, view.uid, false), ...(first ? [describedAs(svc, first.uid, true)] : [])],
     sidebar: {
       belongs,
@@ -1061,59 +1067,85 @@ function selfAndLives(svc: WikiService, entityId: number): number[] {
 }
 
 /** Relationships as of the date: each with its participants and phases, and their dates. */
-export function relationshipsTab(svc: WikiService, slug: string, ref: string, date: ReaderDate) {
+export function relationshipsTab(
+  svc: WikiService,
+  slug: string,
+  ref: string,
+  date: ReaderDate,
+  life?: string,
+) {
   const w = svc.wiki(slug);
   const { uid } = resolve(svc, slug, ref);
-  const at = svc.asOf(slug, uid, date.spec);
+  const root = svc.store.entity(uid);
+  const records = [root];
+  if (life) {
+    const row = svc.store.entity(resolve(svc, slug, life).uid);
+    if (row.person_id !== root.id) throw new WikiError('INVALID', 'Choose a life of this person.');
+    records.push(row);
+  }
+  const q = svc.asOfRange(slug, date.spec);
   const say = describer(svc.store, w.id);
   const ctx = svc.undatedContext(w.id);
-  const q = { lo: at.date.lo, hi: at.date.hi };
-  const parts = svc.db.prepare<[number], { id: number }>(
-    "SELECT id FROM facts WHERE subject_id = ? AND property = 'participant' AND deleted = 0 ORDER BY id",
-  );
-  return {
-    date,
-    relationships: at.relationships.map((r) => {
-      const rel = svc.store.entity(r.uid);
-      return {
-        uid: r.uid,
-        name: rel.display_name,
-        href: readerHref(rel.slug),
-        role: r.role,
-        participation: r.participation,
-        participants: parts
-          .all(rel.id)
-          .map(({ id }) => svc.store.fact(id))
-          .filter((f) => f.value_entity !== null)
-          .map((f) => {
-            const j = svc.asOfFact(f, q, say, ctx);
-            const p = svc.store.follow(svc.store.entity(f.value_entity!));
-            return {
-              fact: f.uid,
-              uid: p.uid,
-              name: p.display_name,
-              href: readerHref(p.slug),
-              role: f.role,
-              truth: j.truth,
-              ...(j.reason ? { reason: j.reason } : {}),
-              start: shownDate(f.start_date ? say.date(JSON.parse(f.start_date) as DateSpec) : null),
-              end: shownDate(f.end_date ? say.date(JSON.parse(f.end_date) as DateSpec) : null),
-            };
-          })
-          .filter((p) => p.truth !== 'false'),
-        phases: r.phases.map((p) => ({
+  const rank = ['true', 'possibly', 'contested', 'unresolved'];
+  const relationships = junctions(
+    svc,
+    records.map((r) => r.id),
+    q,
+  ).flatMap((group) => {
+    const participants = group.participants.flatMap((f) => {
+      const j = judge(svc.store, f, q, say, ctx);
+      if (j.truth === 'false') return [];
+      const { start, end } = relationshipDates(f, say);
+      return [
+        {
+          fact: f.uid,
+          uid: f.participant,
+          name: f.participant_name,
+          href: readerHref(f.participant_slug),
+          role: f.role,
+          type: f.participant_type,
+          ordinal: f.ordinal,
+          ...j,
+          status: factStatus({ canon: f.status, ...(f.stale ? { stale: true as const } : {}) }),
+          start: shownDate(start),
+          end: shownDate(end),
+        },
+      ];
+    });
+    // FB-034: one junction even when several participations hold. Keep every role on its own record.
+    const own = participants
+      .filter((p) => records.some((r) => r.uid === p.uid))
+      .sort((a, b) => rank.indexOf(a.truth) - rank.indexOf(b.truth))[0];
+    if (!own) return [];
+    const phases = group.phases.flatMap((f) => {
+      const p = svc.asOfFact(f, q, say, ctx);
+      if (p.truth === 'false') return [];
+      return [
+        {
           fact: p.fact,
           phase: typeof p.value === 'string' ? p.value : '',
           truth: p.truth,
-          ...(p.reason ? { reason: p.reason } : {}),
+          reason: p.reason,
           ...(factStatus(p) ? { status: factStatus(p) } : {}),
           start: shownDate(p.start),
           end: shownDate(p.end),
           ...(noteWithoutImport(p.note).importedUndated ? { importedUndated: true as const } : {}),
-        })),
-      };
-    }),
-  };
+        },
+      ];
+    });
+    return [
+      {
+        uid: group.uid,
+        name: group.name,
+        href: group.href,
+        role: own.role,
+        participation: own.truth,
+        participants,
+        phases,
+      },
+    ];
+  });
+  return { date, relationships };
 }
 
 /** The lived timeline: every event it or one of its lives took part in, in calendar order, with its precision. */
