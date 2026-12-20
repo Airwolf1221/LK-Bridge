@@ -10,7 +10,7 @@
  * - A change on a collection someone else changed meanwhile is refused in words, and nothing is saved.
  * - Read only where the wiki is not writable.
  */
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -29,7 +29,7 @@ import { WikiService } from '../../src/wiki/service.js';
 import { WikiError } from '../../src/wiki/store.js';
 import { buildReaderWorld, type ReaderWorld } from '../wiki/reader-world.js';
 import type { Call } from './helpers';
-import { baseRoutes, installApi, renderApp, useDom } from './helpers';
+import { baseRoutes, installApi, openStream, renderApp, useDom } from './helpers';
 
 useDom();
 
@@ -213,4 +213,24 @@ describe('collections in the reader', () => {
     await screen.findByTestId('collection-members');
     expect(screen.queryByRole('button', { name: /Move|Take|Delete|Edit/ })).toBeNull();
   });
+});
+
+it('updates the named list in place and ignores changes to another list', async () => {
+  const made = makeCollection(svc, W, {
+    title: 'Two places',
+    list: [{ entity: x.city }, { entity: x.arka }],
+  });
+  const uid = made.collection!.uid;
+  const api = installApi(routes());
+  renderApp('/ui/w/collection/' + uid);
+  await screen.findByTestId('collection-members');
+  const stream = await openStream();
+  const emit = (id: string) =>
+    act(() => stream.emit('wiki', { wiki: W, change: 'applied', scope: { collections: [id] } }));
+  emit('c_elsewhere');
+  await act(() => new Promise<void>((r) => setTimeout(r, 160)));
+  expect(api.find('GET', '/wiki/read/collection')).toHaveLength(1);
+  changeCollection(svc, W, { collection: uid, version: made.collection!.version, title: 'Two harbours' });
+  emit(uid);
+  expect(await screen.findByRole('heading', { level: 1, name: 'Two harbours' })).toBeInTheDocument();
 });

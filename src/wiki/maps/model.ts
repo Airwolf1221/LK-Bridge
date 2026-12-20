@@ -275,7 +275,10 @@ export function writeMap(store: WikiStore, wikiId: number, rev: number, entityId
          updated_at = ? WHERE entity_id = ?`,
     ).run(image, place, JSON.stringify(s), s.deleted ? 1 : 0, rev, now, entityId);
   store.scope?.tryRead(() => store.scope?.add('maps', store.uidOf('entity', entityId)));
-  recordChange(store, rev, 'map', entityId, row ? mapStateOf(row) : null, s);
+  const before = row ? mapStateOf(row) : null;
+  store.scope?.page(before?.place);
+  store.scope?.page(s.place);
+  recordChange(store, rev, 'map', entityId, before, s);
 }
 
 /**

@@ -2578,12 +2578,18 @@ export class WikiService {
         return r;
       }
     };
+    // FB-090. A tab can also be named “Description”. Only the flag or
+    // stored kind identifies the entity's short description.
+    const names = this.sayer(rev.wiki_id);
     const say: OpNamer = {
+      descriptionOwner: (ref) => names.descriptionOwner(ref),
       entity: (r) => local(r) ?? safe(() => `“${this.store.follow(this.store.entity(r)).display_name}”`, r),
       document: (r) =>
         local(r) ??
         safe(() => {
           const d = this.store.document(r);
+          if (d.kind === 'description' && d.entity_id !== null)
+            return `the description of ${this.store.entity(d.entity_id).display_name}`;
           return `document “${d.name}”${d.entity_id !== null ? ` of ${this.store.entity(d.entity_id).display_name}` : ''}`;
         }, r),
       fact: (r) =>
@@ -2601,6 +2607,10 @@ export class WikiService {
         }, r),
       other: (r) => local(r) ?? r,
     };
+    for (const op of ops) {
+      if (op.op === 'create_document' && op.description && op.entity && op.ref)
+        refs[op.ref] = `the description of ${say.entity(op.entity)}`;
+    }
     return ops.map((op, i) => `${i + 1}. ${operationWords(op, say)}`);
   }
 
@@ -3236,6 +3246,21 @@ export class WikiService {
   sayer(wikiId: number): Sayer {
     const d = describer(this.store, wikiId);
     const ctx = this.markdownContext();
+    // Most changes to prose name the same document repeatedly.
+    let last: DocumentRow | undefined;
+    const document = (ref: string | number) => {
+      if (last && (last.uid === ref || last.id === ref)) return last;
+      try {
+        const row = this.store.document(ref);
+        if (row.wiki_id === wikiId) {
+          last = row;
+          return row;
+        }
+      } catch {
+        /* Fall back to the uid when a historical record is unavailable. */
+      }
+      return undefined;
+    };
     return {
       entityName: (uid) => {
         try {
@@ -3246,12 +3271,17 @@ export class WikiService {
       },
       date: (x) => d.date(x),
       recurring: (r) => d.recurring(r),
-      documentName: (uid) => {
+      documentName: (uid) => document(uid)?.name ?? uid,
+      descriptionOwner: (ref) => {
+        if (ref.startsWith('$')) return undefined;
         try {
-          return this.store.document(uid).name;
+          const doc = document(ref.startsWith('b_') ? this.store.block(ref).document_id : ref);
+          if (doc?.kind === 'description' && doc.entity_id !== null)
+            return this.store.entity(doc.entity_id).display_name;
         } catch {
-          return uid;
+          // An invalid draft can still be shown by its references.
         }
+        return undefined;
       },
       factText: (uid) =>
         this.db

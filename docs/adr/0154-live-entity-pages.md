@@ -32,3 +32,19 @@ Deploy the dashboard and bridge together. Older unscoped revision events still i
 ## FB-093 amendment of 20 December
 
 An entity's own unresolved points go with it. Ordinary and plain-text deletion withdraw each point in the deletion revision and preserve its previous state for Revert. Preview, the applied change list and Review each identify the point and quote its words at withdrawal. An open point on a different entity citing a live fact or passage still needs attention. Impact and the owner's preview identify the affected points by uid. The check uses structured references. An unrelated point, a withdrawn point and a passing mention in its wording do not hold up deletion. A redirect retains the existing transfer of points to the survivor.
+
+## R3.2 amendment of 20 December
+
+Extend the same stream, queue and pause preference to the rest of the reader and to Review, Questions and the feedback log. Only a mounted view listens. It owns its reconnect read so an epoch change cannot bypass pause or trigger a second fetch. The dashboard badge asks for a count. The full Review list uses the existing revision index to find the entities each row touches.
+
+- A change to an event can bring it into the Chronology even if the previous result did not contain it. Named lanes watch their members and facts. A saved search can gain a new member, so it also watches changes that could affect membership. The same distinction applies to collections.
+- Keep the nearest visible item and its offset in the history entry, with a second item in case the first disappears. A virtual list uses estimated positions to mount the item and corrects the offset as its neighbours are measured. User input stops the return. Keep list filters with the entry and keep a map's transform by map id. Never put a draft in the address or history.
+- Keep a question or feedback entry with an unfinished answer or note mounted even if another session takes it out of the open list. Count new ids across the sections of a list. Review decisions emit a scoped notification after a successful change.
+- A running art import can announce a change of phase or count once a second. Only the progress display reads it. Publish the images together when the batch commits so that a reader cannot see half a revision. Keep the selected image by id when the gallery changes.
+- Browse and search retain their order until the owner refreshes. Read fresh names, addresses and descriptions for the affected results by permanent id. A chip offers to rerun the query. Types, guide and governance documents, image details and maps read their affected resources in place.
+
+The optional scope gains `events`, `reviews` and `progress`. They use the existing limit of 500 ids. A map change also identifies its old and new places. There is no migration, start-up pass or new setting. Deploy the UI and server together.
+
+## FB-090 amendment of 20 December
+
+A draft that creates the short description says “writes the description of” and names the entity. A subsequent edit says “changes the description of” and retains the prose diff in Review. The flag on creation and the stored document kind distinguish this from an ordinary tab that the owner has called “Description”.

@@ -25,12 +25,14 @@ import { checkColour, UNCATEGORISED, type Category } from '../../../src/wiki/cat
 import { gapWords, lastedWords, marginDate, placeOf, type Placed } from '../../../src/wiki/timeline-gaps';
 import { laneParam, type LaneSpec } from '../../../src/wiki/timeline-lanes';
 import type { AgeBand } from '../../../src/wiki/timescale';
-import { remembered, Truth, useReadApi, useReaderInfo, WLink } from './common';
+import { useListPlace } from './list-place';
+import { remembered, Truth, useReaderInfo, WLink } from './common';
 import { AddFact, EditableFact, EditContext, useEdit, type Saved } from './editable';
 import {
   MarkPanel,
   NarrowAll,
   useScale,
+  useTimeline,
   useSetAddress,
   type Undated,
   type ViewData,
@@ -155,7 +157,7 @@ export function buildList(data: ListData, cal: WikiCalendar) {
       }
       row.undated.forEach((u, i) =>
         undated.push({
-          key: `${li}:${row.id}:${i}`,
+          key: `${li}:${row.id}:${u.fact ?? u.entity ?? i}`,
           u,
           row: row.label,
           rowKey: row.key,
@@ -329,10 +331,11 @@ function List({
   const params = lanes.map(laneParam);
   const laneQ = params.map((p) => `lane=${encodeURIComponent(p)}`).join('&');
   const range = `${from ? `&from=${encodeURIComponent(from)}` : ''}${to ? `&to=${encodeURIComponent(to)}` : ''}`;
-  const r = useReadApi<ListData>(
+  const r = useTimeline<ListData>(
     lanes.length
       ? `timeline-view?${laneQ}&list=1${range}${saved ? '&saved=' + encodeURIComponent(saved) : ''}`
       : null,
+    lanes,
   );
   const [filters, setFilters] = useFilters(params.join('|'), embedded);
   const hide = useMemo(() => new Set(filters.hide), [filters.hide.join('\n')]);
@@ -354,6 +357,9 @@ function List({
   );
   const [open, setOpen] = useState<string | null>(null);
 
+  const root = useRef<HTMLDivElement>(null);
+  const virtualTop = useRef<((id: string) => number | undefined) | null>(null);
+  useListPlace(embedded ? '' : 'timeline:' + laneQ, root, shown, (id) => virtualTop.current?.(id));
   if (!lanes.length) return <Empty>No lanes yet: add one above.</Empty>;
   if (r.error && !r.data) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!built || !shown) return <Loading />;
@@ -369,7 +375,7 @@ function List({
   const items = shown.entries.filter((e) => e.kind === 'item').length;
   return (
     <EditContext.Provider value={edit}>
-      <div className="tl-list-wrap" data-testid="timeline-vertical">
+      <div ref={root} className="tl-list-wrap" data-testid="timeline-vertical">
         {onLanes && (
           <LaneControls
             lanes={lanes}
@@ -419,6 +425,7 @@ function List({
         </p>
         {virtual ? (
           <VirtualLine
+            virtualTop={virtualTop}
             entries={shown.entries}
             render={(e) => (
               <EntryView
@@ -580,6 +587,7 @@ function EntryView({
   return (
     <li
       className={['tl-item', `tl-at-${s.kind}`, faded ? 'tl-faded' : ''].filter(Boolean).join(' ')}
+      data-live-row={e.key}
       data-track={e.track}
     >
       <div className="tl-when">
@@ -719,10 +727,12 @@ function DayMoves({ mark, onClose }: { mark: Mark; onClose: () => void }) {
  * there); the dividers are always drawn, so the contents column lists them and takes the reader to them.
  */
 function VirtualLine({
+  virtualTop,
   entries,
   render,
   label,
 }: {
+  virtualTop: { current: ((id: string) => number | undefined) | null };
   entries: Entry[];
   render: (e: Entry) => ReactNode;
   label: string;
@@ -741,6 +751,19 @@ function VirtualLine({
     out.push(y);
     return out;
   }, [entries, heights, version]);
+  // An off-screen item has no DOM node yet. Place the window using the
+  // measured prefix heights, then let the usual row measurement refine it.
+  useLayoutEffect(() => {
+    virtualTop.current = (id) => {
+      const el = box.current;
+      const index = entries.findIndex((e) => e.key === id);
+      if (!el || index < 0) return;
+      return el.getBoundingClientRect().top + tops[index]! * zoom(el);
+    };
+    return () => {
+      virtualTop.current = null;
+    };
+  }, [entries, tops, virtualTop]);
   const [win, setWin] = useState<[number, number]>([0, 0]);
   // Measure natural (including wrapped and expanded) rows before paint and again
   // after fonts, zoom or width change. Compensate only for changes above the
@@ -847,7 +870,7 @@ function UndatedSection({
       </h3>
       <ul className="plain-list small-text">
         {undated.map(({ key, u, row, rowKey, track }) => (
-          <li key={key}>
+          <li key={key} data-live-row={key}>
             <Chip track={trackOf(tracks, track)} />{' '}
             {u.fact ? (
               <EditableFact fact={u.fact} label={u.label}>

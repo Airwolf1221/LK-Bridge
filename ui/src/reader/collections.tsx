@@ -8,10 +8,12 @@
  * reordering, notes, the query's filters, its title and description, and Delete. Each change is one revision by the
  * owner, on Wiki review with Revert; a change made on a collection someone else changed meanwhile is refused in words.
  */
-import { useMemo, useState, type FormEvent } from 'react';
+import { useRef, useMemo, useState, type FormEvent } from 'react';
 import { ApiError } from '../api';
 import { Empty, ErrorNote, Loading } from '../components';
 import { useProjectApi } from '../project';
+import { useLiveRead, includes, entityChanged } from './live';
+import { useListPlace } from './list-place';
 import { DescriptionLine, TYPE_NAMES, useGo, useReadApi, useReaderInfo, useTabTitle, WLink } from './common';
 
 // ------------------------------------------------------------------------------------------------- shapes
@@ -91,7 +93,7 @@ function Refusal({ error, onReload }: { error: string; onReload: () => void }) {
 // ------------------------------------------------------------------------------------------------ the list
 
 export function CollectionsView() {
-  const r = useReadApi<{ collections: Summary[] }>('collections');
+  const r = useLiveRead<{ collections: Summary[] }>('collections', (s) => !!s.collections);
   useTabTitle('Collections');
   const writable = useReaderInfo()?.writable === true;
   const [making, setMaking] = useState(false);
@@ -249,8 +251,9 @@ export function AddToCollection({ entity, name }: { entity: string; name: string
 }
 
 function AddPanel({ entity, name, onClose }: { entity: string; name: string; onClose: () => void }) {
-  const r = useReadApi<{ lists: { uid: string; title: string; count: number; has: boolean }[] }>(
+  const r = useLiveRead<{ lists: { uid: string; title: string; count: number; has: boolean }[] }>(
     `collections-of?entity=${encodeURIComponent(entity)}`,
+    (s) => !!s.collections,
   );
   const api = useCollectionApi();
   const [note, setNote] = useState('');
@@ -348,9 +351,18 @@ function AddPanel({ entity, name, onClose }: { entity: string; name: string; onC
 
 export function CollectionView({ uid }: { uid: string }) {
   const [offset, setOffset] = useState(0);
-  const r = useReadApi<CollectionData>(
+  const root = useRef<HTMLElement>(null);
+  const r = useLiveRead<CollectionData>(
     `collection?uid=${encodeURIComponent(uid)}${offset ? `&offset=${offset}` : ''}`,
+    (s, d) =>
+      includes(s.collections, uid) ||
+      (!!d &&
+        ((d.kind === 'query' && !!(s.pages || s.types)) ||
+          entityChanged(new Set([...d.members.map((m) => m.uid), ...d.gone.map((m) => m.entity)]), s) ||
+          d.members.some((m) => includes(s.types, m.type)))),
+    () => !!root.current?.querySelector('form'),
   );
+  useListPlace('collection:' + uid + ':' + offset, root, r.data);
   useTabTitle(r.data ? r.data.title : undefined);
   const writable = useReaderInfo()?.writable === true;
   const api = useCollectionApi();
@@ -404,7 +416,7 @@ export function CollectionView({ uid }: { uid: string }) {
   };
 
   return (
-    <article className="collection" data-testid="collection">
+    <article ref={root} className="collection" data-testid="collection">
       <p className="muted small-text">
         <WLink href="/w/collections">Collections</WLink> ·{' '}
         {c.kind === 'list' ? 'a list' : 'a saved search, as of the reading date'}
@@ -476,7 +488,7 @@ export function CollectionView({ uid }: { uid: string }) {
           {c.members.map((m) => {
             const i = indexOf(m);
             return (
-              <li key={m.uid}>
+              <li key={m.uid} data-live-row={m.uid}>
                 <div className="member-head">
                   <WLink href={m.href}>{m.name}</WLink>{' '}
                   <span className="muted small-text">
@@ -598,7 +610,10 @@ function MemberEdit({
             <button
               type="button"
               className="small link-button"
-              onClick={() => setOpen(true)}
+              onClick={() => {
+                setText(note);
+                setOpen(true);
+              }}
               aria-label={`Note on ${name}`}
             >
               {note ? 'Edit note' : 'Add a note'}

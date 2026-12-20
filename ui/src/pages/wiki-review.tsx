@@ -2,8 +2,10 @@ import { useState, type ReactNode } from 'react';
 import { qs } from '../api';
 import { Badge, Button, Empty, ErrorNote, Loading, PageHeader, useAction, useConfirm } from '../components';
 import { fmtAgo, fmtTime } from '../format';
-import { useNow, useReloadOn } from '../hooks';
-import { useProject, useProjectApi, useScopedApi } from '../project';
+import { useNow } from '../hooks';
+import { useListFilter, useActivity, questionsChanged } from './wiki-live';
+import { useLiveApi, includes } from '../reader/live';
+import { useProject, useProjectApi } from '../project';
 import { Link } from '../router';
 import { TextChangesList } from '../text-change';
 import type { MarkdownDiff, TextChange } from '../types';
@@ -185,20 +187,35 @@ export function WikiReviewPage() {
   const { selected } = useProject();
   // W5b.3 (ADR 0144): `?revision=r_…` (the Questions page's link to a revision that carried an answer out) shows it first.
   const linked = new URLSearchParams(window.location.search).get('revision')?.match(/^r_\w+$/)?.[0] ?? null;
-  const [show, setShow] = useState<Show>('unreviewed');
-  const [author, setAuthor] = useState('');
-  const [entity, setEntity] = useState('');
-  const [entityInput, setEntityInput] = useState('');
-  const [offset, setOffset] = useState(0);
+  const [show, setShow] = useListFilter<Show>(selected + '.show', 'unreviewed');
+  const [author, setAuthor] = useListFilter<string>(selected + '.author', '');
+  const [entity, setEntity] = useListFilter<string>(selected + '.entity', '');
+  const [entityInput, setEntityInput] = useState(entity);
+  const [offset, setOffset] = useListFilter<number>(selected + '.offset', 0);
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const filter = { ...(author ? { author } : {}), ...(entity ? { entity } : {}) };
-  const list = useScopedApi<ReviewPayload>(
+  const list = useLiveApi<ReviewPayload>(
     `/wiki/review${qs({ state: show, ...filter, offset, limit: PAGE })}`,
+    (s, d, c) =>
+      c.change === 'review' ||
+      ((c.change === 'applied' || c.change === 'reverted') &&
+        (!entity || includes(s.entities, entity) || !!d?.items.some((r) => includes(s.reviews, r.revision)))),
+    () => !!document.querySelector('.review-item [data-drafting=true]'),
   );
-  const overlaps = useScopedApi<{ questions: OverlapQuestion[] }>('/wiki/revisions?limit=1');
-  const open = useScopedApi<FindingsPayload>(`/wiki/findings?limit=${PAGE}`);
+  const overlaps = useLiveApi<{ questions: OverlapQuestion[] }>('/wiki/revisions?limit=1', questionsChanged);
+  const open = useLiveApi<FindingsPayload>(
+    `/wiki/findings?limit=${PAGE}`,
+    (s, d, c) =>
+      c.change === 'finding' ||
+      !!s.findings ||
+      !!d?.findings.some((f) => !!f.entity && includes(s.names, f.entity)),
+    () => !!document.querySelector('#wf-h ~ .findings [data-drafting=true]'),
+  );
   // W5b.2 (ADR 0141): the pairs agents resolved as different events, each with Reopen.
-  const different = useScopedApi<FindingsPayload>(`/wiki/findings?state=resolved&different=1&limit=${PAGE}`);
+  const different = useLiveApi<FindingsPayload>(
+    `/wiki/findings?state=resolved&different=1&limit=${PAGE}`,
+    (s, _d, c) => c.change === 'finding' || !!s.findings,
+  );
   const distinct = different.data?.findings.filter((f) => f.different) ?? [];
   const api = useProjectApi();
   const confirm = useConfirm();
@@ -212,12 +229,6 @@ export function WikiReviewPage() {
     open.reload();
     different.reload();
   };
-  // A revision applied or reverted, a question or finding opened or closed, in this wiki (or one the page cannot tell).
-  useReloadOn(['wiki'], reloadAll, 500, (data) => {
-    const w = (data as { wiki?: string } | null)?.wiki;
-    return !w || !list.data || w === list.data.slug;
-  });
-
   const act = async <T extends { message: string }>(doing: string, fn: () => Promise<T>) => {
     setStatus({ doing });
     const r = await run(fn);
@@ -241,6 +252,7 @@ export function WikiReviewPage() {
 
   const markAll = async () => {
     const d = list.data;
+
     if (!d) return;
     const n = d.markAll.count;
     const ok = await confirm({
@@ -309,6 +321,17 @@ export function WikiReviewPage() {
     );
 
   const d = list.data;
+  const { root, notice } = useActivity(
+    JSON.stringify([selected, show, author, entity, offset]),
+    d && open.data && different.data && overlaps.data
+      ? [
+          ...d.items.map((i) => i.revision),
+          ...open.data.findings.map((f) => f.finding),
+          ...distinct.map((f) => f.finding),
+          ...overlaps.data.questions.map((q) => q.question),
+        ]
+      : undefined,
+  );
   const writable = d?.writable ?? false;
   const toggle = (rev: string) =>
     setPicked((s) => {
@@ -319,7 +342,8 @@ export function WikiReviewPage() {
     });
 
   return (
-    <>
+    <div ref={root}>
+      {notice}
       <PageHeader title="Review" project={selected}>
         <span className="muted small-text">Every change to the wiki, to look at afterwards</span>
       </PageHeader>
@@ -530,6 +554,7 @@ export function WikiReviewPage() {
                   key={f.finding}
                   className="finding"
                   data-finding={f.finding}
+                  data-live-row={f.finding}
                   data-occasion={f.occasion ? f.occasion.events.length : undefined}
                 >
                   {f.occasion ? occasionLine(f.occasion) : f.text}
@@ -559,7 +584,7 @@ export function WikiReviewPage() {
           </>
         )}
       </section>
-    </>
+    </div>
   );
 }
 
@@ -725,7 +750,12 @@ function ItemRow(props: RowActions & { r: WikiReviewItem }) {
   const reverted = r.revertedBy.length > 0;
   const title = r.summary || (r.reverts ? `Revert of ${r.reverts}` : r.revision);
   return (
-    <li className="review-item card" data-revision={r.revision} aria-label={`Revision ${r.revision}`}>
+    <li
+      className="review-item card"
+      data-revision={r.revision}
+      data-live-row={r.revision}
+      aria-label={`Revision ${r.revision}`}
+    >
       <div className="row row-between">
         <div>
           <p>
@@ -831,8 +861,14 @@ function ItemDetail(props: {
   busy: boolean;
   onDismiss: (f: FindingView, reason: string) => void;
 }) {
-  const d = useScopedApi<DetailPayload>(`/wiki/review/${props.revision}`);
-  useReloadOn(['wiki'], d.reload, 800);
+  const d = useLiveApi<DetailPayload>(
+    `/wiki/review/${props.revision}`,
+    (s, data, c) =>
+      includes(s.reviews, props.revision) ||
+      c.change === 'reverted' ||
+      !!data?.findings.some((f) => includes(s.findings, f.finding)),
+    () => !!document.querySelector('.review-item [data-drafting=true]'),
+  );
   if (d.error) return <ErrorNote error={d.error} onRetry={d.reload} />;
   if (!d.data) return <Loading />;
   const x = d.data;
@@ -913,7 +949,7 @@ function Finding(props: { f: FindingView; busy: boolean; onDismiss: (reason: str
   const [reason, setReason] = useState('');
   const id = `dismiss-${f.finding}`;
   return (
-    <li className="finding" data-finding={f.finding}>
+    <li className="finding" data-drafting={!!reason} data-finding={f.finding} data-live-row={f.finding}>
       <Badge tone={f.state === 'open' ? 'warn' : 'neutral'}>{KIND_WORDS[f.kind] ?? f.kind}</Badge>{' '}
       {f.state !== 'open' && <Badge tone="neutral">{f.state}</Badge>} {f.text}
       {f.entityName && <span className="muted"> · {f.entityName}</span>}
@@ -952,7 +988,12 @@ function Question(props: {
 }) {
   const { q } = props;
   return (
-    <article className="card overlap" data-question={q.question} aria-label={`Question ${q.question}`}>
+    <article
+      className="card overlap"
+      data-question={q.question}
+      data-live-row={q.question}
+      aria-label={`Question ${q.question}`}
+    >
       <p>{q.text}</p>
       <div className="versions">
         <div>

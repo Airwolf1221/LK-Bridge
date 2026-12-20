@@ -7,11 +7,12 @@
  *
  * Only applied (and verified) revisions are listed: a draft or an abandoned revision changed nothing.
  */
+import { quietly, wikiChanged } from './events.js';
+import { SCOPE_LIMIT } from './scope.js';
 import { SET_WITHDRAWAL_REASON } from './question-state.js';
 import { createHash } from 'node:crypto';
 import { textChange, type TextChange } from './text-change.js';
 import { markdownDiff, type MarkdownDiff } from './markdown-diff.js';
-import { quietly } from './events.js';
 import { REVERTED_BY_SQL, type ApplyResult, type RevisionRow } from './revisions.js';
 import type { WikiService } from './service.js';
 import {
@@ -197,10 +198,12 @@ function touchedEntities(
   revisionId: number,
   max = 8,
 ): { entities: { uid: string; name: string }[]; more: number } {
+  // For the first arm SQLite otherwise scans all entity changes per
+  // visible revision to order the UNION. Start with this revision's index.
   const rows = svc.db
     .prepare<number[], { uid: string; name: string }>(
       `WITH ids(eid) AS (
-         SELECT c.item_id FROM changes c WHERE c.revision_id = ? AND c.item_kind = 'entity'
+         SELECT c.item_id FROM changes c INDEXED BY changes_revision WHERE c.revision_id = ? AND c.item_kind = 'entity'
          UNION SELECT f.subject_id FROM changes c JOIN facts f ON f.id = c.item_id
            WHERE c.revision_id = ? AND c.item_kind = 'fact'
          UNION SELECT d.entity_id FROM changes c JOIN documents d ON d.id = c.item_id
@@ -215,6 +218,15 @@ function touchedEntities(
     )
     .all(revisionId, revisionId, revisionId, revisionId);
   return { entities: rows.slice(0, max), more: Math.max(0, rows.length - max) };
+}
+
+/** The dashboard badge needs neither the list nor its mark-all fingerprint. */
+export function unreviewedCount(svc: WikiService, wikiId: number): number {
+  return svc.db
+    .prepare<[number], { n: number }>(
+      "SELECT COUNT(*) AS n FROM revisions WHERE wiki_id = ? AND state IN ('applied', 'verified') AND reviewed_at IS NULL",
+    )
+    .get(wikiId)!.n;
 }
 
 /** Review's list: the filtered revisions, newest first, with the counts, the authors and the set "Mark all" marks. */
@@ -233,7 +245,7 @@ export function reviewList(
     db
       .prepare<(string | number)[], { n: number }>(`SELECT COUNT(*) AS n FROM revisions r WHERE ${where.sql}`)
       .get(...where.args)!.n;
-  const total = count(full.where);
+  const unreviewedOnly = !f.state || f.state === 'unreviewed';
   const rows = db
     .prepare<(string | number)[], Row>(
       `SELECT r.*, ws.uid AS ws_uid, ws.title AS ws_title FROM revisions r
@@ -249,11 +261,8 @@ export function reviewList(
     )
     .all(...open.where.args)
     .map((r) => r.uid);
-  const unreviewed = db
-    .prepare<[number], { n: number }>(
-      "SELECT COUNT(*) AS n FROM revisions WHERE wiki_id = ? AND state IN ('applied', 'verified') AND reviewed_at IS NULL",
-    )
-    .get(w.id)!.n;
+  const total = unreviewedOnly ? openUids.length : count(full.where);
+  const unreviewed = !f.author && !f.entity ? openUids.length : unreviewedCount(svc, w.id);
   // The authors to filter by: those of the revisions the state (and entity) shows.
   const facetWhere = filterSql(svc, slug, w.id, f, { state: true, author: false }).where;
   const authors = db
@@ -333,6 +342,12 @@ export function markReviewed(svc: WikiService, slug: string, uids: readonly stri
       n += mark.run(now, u, w.id).changes;
     }
   })();
+  if (n)
+    wikiChanged({
+      wiki: slug,
+      change: 'review',
+      scope: { reviews: uids.length > SCOPE_LIMIT ? 'many' : [...uids] },
+    });
   return n;
 }
 
@@ -553,6 +568,10 @@ export function reviewDetail(svc: WikiService, slug: string, revision: string): 
       doc = null;
     }
     const entity = doc?.entity ? { uid: doc.entity, name: say.entityName(doc.entity) } : null;
+    // Prose bypasses describeChange. Name a description edit once alongside
+    // the word-level diff, unless its document change already names it.
+    if (doc?.kind === 'description' && entity && !shown.some((c) => c.kind === 'document' && c.uid === uid))
+      other.push(`changes the description of ${entity.name} (${uid})`);
     const before = d.before
       .sort(byPos)
       .map((x) => x.text)

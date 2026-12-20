@@ -27,8 +27,10 @@ import {
 } from 'react';
 import { apiConfig } from '../api';
 import { Empty, ErrorNote, Loading } from '../components';
-import { useReloadOn, type Resource } from '../hooks';
-import { useProject, useProjectApi, useScopedApi } from '../project';
+import type { Resource } from '../hooks';
+import { includes, touches, useLiveApi } from './live';
+import { useListPlace } from './list-place';
+import { useProject, useProjectApi } from '../project';
 import { useRoute } from '../router';
 import { useReaderInfo, useReaderParams, useTabTitle, WLink } from './common';
 import { EntityPicker } from './facts';
@@ -126,16 +128,58 @@ const said = (e: unknown) => (e instanceof Error ? e.message : String(e));
 // ------------------------------------------------------------------------------------------- the API
 
 /** A gallery read with the reader's date, reloaded on the live `wiki` event. */
-function useGalleryRead<T>(path: string | null): Resource<T> {
+function useGalleryRead<T extends ImageData | EntityGallery | ListData>(path: string | null): Resource<T> {
   const p = useReaderParams();
   const q = new URLSearchParams();
   if (p.asOf) q.set('asOf', p.asOf);
   const s = q.toString();
-  const r = useScopedApi<T>(
+  const id = new URLSearchParams(path?.split('?')[1]).get('ref');
+  return useLiveApi<T>(
     path === null ? null : `/wiki/gallery/${path}${s ? `${path.includes('?') ? '&' : '?'}${s}` : ''}`,
+    (scope, d, c) => {
+      if (!c.scope) return c.change === 'images';
+      if (!id) {
+        if (scope.images || scope.batches || scope.depictions) return true;
+        return (
+          !!d &&
+          'images' in d &&
+          d.images.some((t) =>
+            [t.life, ...t.outfits].some(
+              (e) => e && (includes(scope.names, e.uid) || includes(scope.renamed, e.uid)),
+            ),
+          )
+        );
+      }
+      if (path?.startsWith('entity?')) {
+        if (includes(scope.depicted, id) || includes(scope.names, id) || includes(scope.renamed, id))
+          return true;
+        if (!d || !('sections' in d)) return false;
+        const tiles = [
+          ...d.sections.flatMap((x) => x.groups.flatMap((g) => g.images)),
+          ...d.unreviewed.images,
+          ...(d.retired.images ?? []),
+        ];
+        return tiles.some(
+          (t) =>
+            includes(scope.images, t.uid) ||
+            [t.life, ...t.outfits].some(
+              (e) => e && (includes(scope.names, e.uid) || includes(scope.renamed, e.uid)),
+            ),
+        );
+      }
+      if (includes(scope.images, id) || includes(scope.pages, id) || includes(scope.mentions, id))
+        return true;
+      if (!d || !('depicts' in d)) return false;
+      return (
+        touches(new Set(d.depicts.map((e) => e.uid)), scope.names, scope.renamed, scope.pages) ||
+        d.links.some((l) => includes(scope.images, l.image.uid)) ||
+        d.documents.some((doc) => includes(scope.tabs, doc.uid))
+      );
+    },
+    () =>
+      !!path?.startsWith('image?') &&
+      !!document.querySelector('.image-editor .note-form,.image-drawing,.image-dragging'),
   );
-  useReloadOn(['wiki'], r.reload, 500);
-  return r;
 }
 
 /** The gallery's changes, on the wiki. */
@@ -462,12 +506,13 @@ export function Lightbox({
 
 /** A grid of tiles; clicking one opens the lightbox over the grid's images. */
 function TileGrid({ images, label }: { images: Tile[]; label: string }) {
-  const [open, setOpen] = useState<number | null>(null);
+  const [current, choose] = useState<string | null>(null);
+  const setOpen = (index: number | null) => choose(index === null ? null : (images[index]?.uid ?? null));
   return (
     <>
       <ul className="gallery-grid" aria-label={label}>
         {images.map((t, i) => (
-          <li key={t.uid}>
+          <li key={t.uid} data-live-row={t.uid}>
             <figure className="gallery-tile">
               <TileLink t={t} onOpen={() => setOpen(i)} />
               <TileCaption t={t} />
@@ -475,8 +520,13 @@ function TileGrid({ images, label }: { images: Tile[]; label: string }) {
           </li>
         ))}
       </ul>
-      {open !== null && (
-        <Lightbox images={images} index={open} onIndex={setOpen} onClose={() => setOpen(null)} />
+      {current && (
+        <Lightbox
+          images={images}
+          index={images.findIndex((t) => t.uid === current)}
+          onIndex={setOpen}
+          onClose={() => setOpen(null)}
+        />
       )}
     </>
   );
@@ -1320,7 +1370,7 @@ export function ImportDialog({ onClose, depicting }: { onClose: () => void; depi
   const [problem, setProblem] = useState<string | null>(null);
   const [batch, setBatch] = useState<string | null>(null);
   const [over, setOver] = useState(false);
-  const status = useScopedApi<{
+  const status = useLiveApi<{
     uid: string;
     name: string;
     state: string;
@@ -1336,12 +1386,10 @@ export function ImportDialog({ onClose, depicting }: { onClose: () => void; depi
       revision: string | null;
       error?: string;
     } | null;
-  }>(batch ? `/wiki/gallery/import/batch?uid=${batch}` : null);
-  useEffect(() => {
-    if (!batch || status.data?.state !== 'running') return;
-    const t = setTimeout(status.reload, 1000);
-    return () => clearTimeout(t);
-  }, [batch, status.data, status.reload]);
+  }>(
+    batch ? `/wiki/gallery/import/batch?uid=${batch}` : null,
+    (s) => !!batch && (includes(s.progress, batch) || includes(s.batches, batch)),
+  );
   const add = (list: FileList | null) => list && setFiles((f) => [...f, ...Array.from(list)]);
   const start = async () => {
     setProblem(null);
@@ -1585,6 +1633,25 @@ export function ImportDialog({ onClose, depicting }: { onClose: () => void; depi
   );
 }
 
+function BatchProgress({ batch }: { batch: Batch }) {
+  const r = useLiveApi<{ progress: { phase: string; done: number; total: number } | null }>(
+    '/wiki/gallery/import/batch?uid=' + batch.uid,
+    (s) => includes(s.progress, batch.uid),
+  );
+  const p = r.data?.progress;
+  return (
+    <p role="status">
+      Importing {batch.name}
+      {p && (
+        <>
+          {' '}
+          · {p.phase} · {p.done} of {p.total} <progress max={Math.max(1, p.total)} value={p.done} />
+        </>
+      )}
+    </p>
+  );
+}
+
 export function GalleryPage() {
   useTabTitle('Gallery');
   const { query, path, navigate } = useRoute();
@@ -1602,9 +1669,12 @@ export function GalleryPage() {
   const [after, setAfter] = useState<number[]>([]);
   const base = `list?${qs.toString()}`;
   const r = useGalleryRead<ListData>(`${base}${after.length ? `&after=${after[after.length - 1]}` : ''}`);
+  const root = useRef<HTMLDivElement>(null);
+  useListPlace(base, root, r.data);
   const [selected, setSelected] = useState<string[]>([]);
   const last = useRef<number | null>(null);
-  const [open, setOpen] = useState<number | null>(null);
+  const [current, choose] = useState<string | null>(null);
+  const setOpen = (index: number | null) => choose(index === null ? null : (images[index]?.uid ?? null));
   const [importing, setImporting] = useState(false);
   const [depName, setDepName] = useState<Picked | null>(null);
   const [outName, setOutName] = useState<Picked | null>(null);
@@ -1635,7 +1705,7 @@ export function GalleryPage() {
     filter.authority ||
     (filter.unidentified || filter.batch || filter.depicts || filter.outfit ? 'all' : 'unreviewed');
   return (
-    <div className="gallery-page" data-testid="gallery-page">
+    <div ref={root} className="gallery-page" data-testid="gallery-page">
       <div className="row gallery-head">
         <h1>Gallery</h1>
         {r.data && (
@@ -1749,6 +1819,10 @@ export function GalleryPage() {
           Unidentified (depicts nothing)
         </label>
       </form>
+      {!importing &&
+        r.data?.batches
+          .filter((b) => b.state === 'running')
+          .map((b) => <BatchProgress key={b.uid} batch={b} />)}
       {r.error ? (
         <ErrorNote error={r.error} onRetry={r.reload} />
       ) : !r.data ? (
@@ -1785,7 +1859,7 @@ export function GalleryPage() {
           ) : (
             <ul className="gallery-grid" aria-label="Images" aria-multiselectable={writable}>
               {images.map((t, i) => (
-                <li key={t.uid}>
+                <li key={t.uid} data-live-row={t.uid}>
                   <figure className={`gallery-tile ${selected.includes(t.uid) ? 'tile-selected' : ''}`}>
                     <TileLink
                       t={t}
@@ -1820,10 +1894,10 @@ export function GalleryPage() {
           </div>
         </>
       )}
-      {open !== null && images.length > 0 && (
+      {current && images.length > 0 && (
         <Lightbox
           images={images}
-          index={Math.min(open, images.length - 1)}
+          index={images.findIndex((t) => t.uid === current)}
           onIndex={setOpen}
           onClose={() => setOpen(null)}
         />

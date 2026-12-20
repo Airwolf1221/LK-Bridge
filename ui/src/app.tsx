@@ -5,7 +5,7 @@ import { Link, Router, useRoute } from './router';
 import { Sidebar, type NavItem } from './sidebar';
 import { StreamProvider, useStream, useStreamEvent, type SourceFactory } from './stream';
 import { useApi, useNow, useReloadOn } from './hooks';
-import { ProjectProvider, useProject, useScopedApi } from './project';
+import { ProjectProvider, useProject } from './project';
 import { ReauthProvider } from './reauth';
 import type { LkHistory, SessionInfo } from './types';
 import { AccountPage } from './pages/account';
@@ -21,6 +21,8 @@ import { OffsitePage } from './pages/offsite';
 import { WikiReviewPage } from './pages/wiki-review';
 import { WikiQuestionsPage } from './pages/wiki-questions';
 import { WikiFeedbackPage } from './pages/wiki-feedback';
+import { LiveReader, useLiveApi } from './reader/live';
+import { questionsChanged, feedbackChanged } from './pages/wiki-live';
 import { ReaderPage } from './pages/reader';
 
 type Theme = 'system' | 'light' | 'dark';
@@ -242,22 +244,25 @@ function SandboxVisibleBanner() {
   );
 }
 
-function Shell({ session }: { session: SessionInfo }) {
+function Shell({ session, control }: { session: SessionInfo; control: ReactNode }) {
   const { path } = useRoute();
   const { status } = useStream();
   const [theme, cycleTheme] = useTheme();
   const { ready, selected } = useProject();
   // W4c.5 (ADR 0126): the wiki's revisions not reviewed yet.
-  const wikiReview = useScopedApi<{ counts: { unreviewed: number } }>('/wiki/review?limit=1');
-  useReloadOn(['wiki', 'project'], wikiReview.reload, 1000);
+  const wikiReview = useLiveApi<{ counts: { unreviewed: number } }>(
+    '/wiki/review?limit=1&countOnly=1',
+    (_s, _d, c) => ['review', 'applied', 'reverted'].includes(c.change),
+  );
+  useReloadOn(['project'], wikiReview.reload, 1000);
   const wikiUnreviewed = wikiReview.data?.counts.unreviewed ?? 0;
   // W4f (ADR 0135): the wiki's questions waiting for the owner (open questions; unresolved points are not counted).
-  const questions = useScopedApi<{ total: number }>('/wiki/questions?state=open&limit=1');
-  useReloadOn(['wiki', 'project'], questions.reload, 1000);
+  const questions = useLiveApi<{ total: number }>('/wiki/questions?state=open&limit=1', questionsChanged);
+  useReloadOn(['project'], questions.reload, 1000);
   const questionsWaiting = questions.data?.total ?? 0;
   // W4d.4 (ADR 0131): the wiki's feedback entries still open (observed or reproduced).
-  const feedback = useScopedApi<{ open: number }>('/wiki/feedback?limit=1');
-  useReloadOn(['wiki', 'project'], feedback.reload, 1000);
+  const feedback = useLiveApi<{ open: number }>('/wiki/feedback?limit=1', feedbackChanged);
+  useReloadOn(['project'], feedback.reload, 1000);
   const feedbackOpen = feedback.data?.open ?? 0;
   // C1.2 (ADR 0100): settings whose built-in defaults changed since the owner last looked; a save or Acknowledge clears it.
   const attention = useApi<{ count: number }>('/settings/attention');
@@ -319,6 +324,7 @@ function Shell({ session }: { session: SessionInfo }) {
       </aside>
       <main id="content">
         <SandboxVisibleBanner />
+        {control}
         {/* Scoped pages wait for the project list; a new project remounts the page, so nothing of the last one stays. */}
         {ready ? <Routes key={selected ?? ''} session={session} /> : <Loading />}
       </main>
@@ -332,7 +338,15 @@ function Frame({ session }: { session: SessionInfo }) {
   const bare = ROUTES.find(
     (r) => r.bare && (path === r.path || (r.prefix === true && path.startsWith(`${r.path}/`))),
   );
-  return bare ? <>{bare.render(session)}</> : <Shell session={session} />;
+  const { selected } = useProject();
+  const desk = ['/review', '/wiki-questions', '/wiki-feedback'].includes(path);
+  return bare ? (
+    <>{bare.render(session)}</>
+  ) : (
+    <LiveReader wiki={selected ?? undefined} enabled pauseControl={desk}>
+      {(control) => <Shell session={session} control={control} />}
+    </LiveReader>
+  );
 }
 
 export function App({ session, createSource }: { session: SessionInfo; createSource?: SourceFactory }) {

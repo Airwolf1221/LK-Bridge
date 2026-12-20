@@ -1,8 +1,10 @@
-import { useState } from 'react';
+import { useState, useLayoutEffect } from 'react';
 import { Badge, Button, Empty, ErrorNote, Loading, PageHeader, useAction } from '../components';
 import { fmtAgo } from '../format';
-import { useNow, useReloadOn } from '../hooks';
-import { useProject, useProjectApi, useScopedApi } from '../project';
+import { useNow } from '../hooks';
+import { useActivity, questionsChanged } from './wiki-live';
+import { useLiveApi } from '../reader/live';
+import { useProject, useProjectApi } from '../project';
 import { Link } from '../router';
 import { authorText } from './wiki-review';
 
@@ -62,19 +64,21 @@ const KIND_WORDS: Record<string, string> = {
 
 export function WikiQuestionsPage() {
   const { selected } = useProject();
-  const open = useScopedApi<QuestionsPayload>('/wiki/questions?state=open&limit=100');
-  const answered = useScopedApi<QuestionsPayload>('/wiki/questions?state=answered&limit=20');
+  const open = useLiveApi<QuestionsPayload>('/wiki/questions?state=open&limit=100', questionsChanged);
+  const answered = useLiveApi<QuestionsPayload>('/wiki/questions?state=answered&limit=20', questionsChanged);
   const api = useProjectApi();
   const { run, busy } = useAction();
   const now = useNow(30_000);
-  // W4c.5 (ADR 0126): a question opened or answered, here or by an agent.
-  useReloadOn(
-    ['wiki'],
-    () => {
-      open.reload();
-      answered.reload();
-    },
-    500,
+  const [drafts, setDrafts] = useState<Map<string, QuestionView>>(() => new Map());
+  const questions = [...(open.data?.questions ?? [])];
+  // The open page may roll over, or another browser may answer the
+  // very question being drafted. Keep its keyed editor until dismissed.
+  for (const q of drafts.values()) if (!questions.some((x) => x.question === q.question)) questions.push(q);
+  const { root, notice } = useActivity(
+    'questions:' + selected,
+    open.data && answered.data
+      ? [...open.data.questions, ...answered.data.questions].map((q) => q.question)
+      : undefined,
   );
   const [status, setStatus] = useState<{ doing?: string; done?: string; failed?: boolean } | null>(null);
 
@@ -103,7 +107,8 @@ export function WikiQuestionsPage() {
   };
 
   return (
-    <>
+    <div ref={root}>
+      {notice}
       <PageHeader title="Wiki Questions" project={selected} />
       <p className="muted">
         What agents, reverts and the calendar could not decide for themselves. Pick a side or answer in your
@@ -129,13 +134,23 @@ export function WikiQuestionsPage() {
                 is primary.
               </p>
             )}
-            {open.data.questions.length === 0 ? (
+            {questions.length === 0 ? (
               <Empty>No open questions.</Empty>
             ) : (
-              open.data.questions.map((q) => (
+              questions.map((q) => (
                 <Question
                   key={q.question}
                   q={q}
+                  displaced={!open.data!.questions.some((x) => x.question === q.question)}
+                  onDraft={(keep) =>
+                    setDrafts((prev) => {
+                      if (prev.has(q.question) === keep) return prev;
+                      const next = new Map(prev);
+                      if (keep) next.set(q.question, q);
+                      else next.delete(q.question);
+                      return next;
+                    })
+                  }
                   now={now}
                   busy={busy}
                   writable={open.data!.writable}
@@ -158,7 +173,7 @@ export function WikiQuestionsPage() {
         ) : (
           <ul className="answered" data-testid="answered">
             {answered.data.questions.map((q) => (
-              <li key={q.question} data-question={q.question}>
+              <li key={q.question} data-question={q.question} data-live-row={q.question}>
                 <strong>{q.text}</strong>
                 {q.items.length > 0 && (
                   <span className="muted">
@@ -220,13 +235,15 @@ export function WikiQuestionsPage() {
           </ul>
         )}
       </section>
-    </>
+    </div>
   );
 }
 
 /** One open question: its sides as one-click answers, or the owner's own words; and, optionally, a ruling. */
 function Question(props: {
   q: QuestionView;
+  displaced: boolean;
+  onDraft: (keep: boolean) => void;
   now: number;
   busy: boolean;
   writable: boolean;
@@ -240,16 +257,30 @@ function Question(props: {
   // owner ticks it, never by default: a narrow answer (what type a thing is) must not settle a broad point it is part of.
   const canSettle = q.point?.state === 'open';
   const [settles, setSettles] = useState(false);
+  const dirty = !!(words || makeRuling || summary || settles);
+  useLayoutEffect(() => props.onDraft(dirty), [dirty]);
   const send = async (text: string) => {
     if (await props.onAnswer(text, makeRuling ? summary : null, canSettle && settles)) {
       setWords('');
       setMakeRuling(false);
       setSummary('');
+      setSettles(false);
     }
   };
-  const off = !props.writable;
+  const off = !props.writable || props.displaced;
   return (
-    <article className="question card" aria-label={`Question ${q.question}`} data-question={q.question}>
+    <article
+      className="question card"
+      aria-label={`Question ${q.question}`}
+      data-question={q.question}
+      data-live-row={q.question}
+    >
+      {props.displaced && (
+        <p role="status">
+          This question has left the open list. Your draft is kept here.{' '}
+          <button onClick={() => props.onDraft(false)}>Discard draft</button>
+        </p>
+      )}
       <header className="revision-head">
         <h3>{q.text}</h3>
         <Badge tone="warn">{KIND_WORDS[q.kind] ?? q.kind}</Badge>
@@ -289,7 +320,8 @@ function Question(props: {
         rows={3}
         maxLength={2000}
         value={words}
-        disabled={off}
+        readOnly={props.displaced}
+        disabled={!props.writable}
         onChange={(e) => setWords(e.target.value)}
       />
       <label className="inline">

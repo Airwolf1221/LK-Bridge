@@ -27,6 +27,9 @@ conversation has to follow.
 - There is no approval queue. Agents write what the owner has agreed in conversation; every change applies directly and
   is revertible (topic 3). "Not canon yet" lives in two places only: the owner's Draft pages in LegendKeeper, and a
   revision that has not been applied, which is never visible half-done.
+- The owner wants changes to appear where they are reading and to return to the same passage, item or map view.
+  [ADR 0154](../adr/0154-live-entity-pages.md) records the live views, pause control, handling of drafts and the
+  choice to leave Browse and search in their current order until the owner refreshes them.
 
 ### Images
 

@@ -11,6 +11,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { BlockContent, Inline } from '../../src/wiki/content.js';
+import { reviewDetail } from '../../src/wiki/review.js';
 import { shortDescription } from '../../src/wiki/service.js';
 import { freshWiki, WIKI } from './helpers.js';
 
@@ -35,6 +36,38 @@ const describe1 = (entity: string, content: BlockContent) => [
 ];
 
 describe('a description', () => {
+  it('FB-090 names the description and its owner in the draft, preview, history and Review', () => {
+    const { w, z } = world();
+    const first = w.openRevision(WIKI, OWNER);
+    w.addOperations(first, describe1(z, p(t('A lacquered hall.'))));
+    const preview = w.previewInWords(first);
+    expect(preview.operations?.[0]).toContain('writes the description of “Zhuang Hall”');
+    expect(preview.operations?.join(' ')).not.toContain('document “Description”');
+    const writes = 'writes the description of Zhuang Hall';
+    expect(preview.changes.join(' ')).toContain(writes);
+    w.apply(first);
+    expect(w.revisionInWords(first).changes.join(' ')).toContain(writes);
+    expect(reviewDetail(w, WIKI, first).other).toEqual([expect.stringContaining(writes)]);
+    const block = w.entity(WIKI, z).description!.blocks[0]!.uid;
+    const edit = w.openRevision(WIKI, OWNER);
+    w.addOperations(edit, [{ op: 'edit_block', block, content: p(t('A tiled hall.')) }]);
+    const changes = 'changes the description of Zhuang Hall';
+    const next = w.previewInWords(edit);
+    expect(next.operations?.[0]).toContain(changes);
+    expect(next.changes[0]).toContain(changes);
+    expect(next.changes[0]).toContain('tiled');
+    w.apply(edit);
+    expect(w.revisionInWords(edit).changes[0]).toContain(changes);
+    const detail = reviewDetail(w, WIKI, edit);
+    expect(detail.other).toEqual([expect.stringContaining(changes)]);
+    expect(detail.prose[0]?.diff).toBeTruthy();
+    const ordinary = w.openRevision(WIKI, OWNER);
+    w.addOperations(ordinary, [{ op: 'create_document', entity: z, name: 'Description' }]);
+    const tab = w.previewInWords(ordinary);
+    expect(tab.operations?.[0]).toContain('creates document “Description”');
+    expect(tab.changes[0]).toContain('creates document “Description”');
+  });
+
   it('is a document of its own kind, out of the documents and their order, returned by wiki_entity', () => {
     const { w, z, core } = world();
     w.edit(WIKI, OWNER, describe1(z, p(t('A lacquered hall on the river. It keeps the lineage’s tablets.'))));

@@ -1,9 +1,11 @@
-import { useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { Badge, Button, copyText, Empty, ErrorNote, Loading, PageHeader, useAction } from '../components';
 import { api as plainApi } from '../api';
 import { fmtAgo, fmtTime } from '../format';
-import { useApi, useNow, useReloadOn } from '../hooks';
-import { useProject, useProjectApi, useScopedApi } from '../project';
+import { useApi, useNow } from '../hooks';
+import { useListFilter, useActivity, feedbackChanged } from './wiki-live';
+import { useLiveApi, includes, useLiveView } from '../reader/live';
+import { useProject, useProjectApi } from '../project';
 import { Link } from '../router';
 import { authorText } from './wiki-review';
 
@@ -130,17 +132,26 @@ const qs = (o: Record<string, string>) => {
 
 export function WikiFeedbackPage() {
   const { selected } = useProject();
-  const [status, setStatus] = useState<string>('open');
-  const [kind, setKind] = useState('');
-  const [tool, setTool] = useState('');
-  const [item, setItem] = useState('');
-  const list = useScopedApi<ListPayload>(
+  const [status, setStatus] = useListFilter<string>(selected + '.status', 'open');
+  const [kind, setKind] = useListFilter<string>(selected + '.kind', '');
+  const [tool, setTool] = useListFilter<string>(selected + '.tool', '');
+  const [item, setItem] = useListFilter<string>(selected + '.item', '');
+  const list = useLiveApi<ListPayload>(
     `/wiki/feedback${qs({ status: status === 'all' ? '' : status, kind, tool: tool.trim(), item: item.trim(), limit: '100' })}`,
+    feedbackChanged,
   );
-  // An agent's report, note or status, here or elsewhere, arrives on the wiki's event stream.
-  useReloadOn(['wiki'], list.reload, 500);
+  const { root, notice } = useActivity(
+    JSON.stringify([selected, status, kind, tool, item]),
+    list.data?.entries.map((e) => e.entry),
+  );
   const now = useNow(30_000);
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<Summary | null>(null);
+  const [drafting, setDrafting] = useState(false);
+  // The entry can leave the filter or fall off the end during a sweep.
+  // Keep its keyed editor mounted while still admitting new reports.
+  const entries = list.data?.entries ?? [];
+  const pinned = drafting && open && !entries.some((e) => e.entry === open.entry) ? open : null;
+  const visible = pinned ? [...entries, pinned] : entries;
   const [chosen, setChosen] = useState<Set<string>>(new Set());
   const [brief, setBrief] = useState<{ text: string; copied: boolean } | null>(null);
   const api = useProjectApi();
@@ -161,7 +172,8 @@ export function WikiFeedbackPage() {
   };
 
   return (
-    <>
+    <div ref={root}>
+      {notice}
       <PageHeader title="Feedback" project={selected} />
       <p className="muted">
         What agents found wrong or hard in the bridge’s tools: defects, lost data, friction, unclear words, a
@@ -239,12 +251,12 @@ export function WikiFeedbackPage() {
           <ErrorNote error={list.error} onRetry={list.reload} />
         ) : !list.data ? (
           <Loading />
-        ) : list.data.entries.length === 0 ? (
+        ) : visible.length === 0 ? (
           <Empty>No entries {status === 'open' ? 'open ' : ''}in the log.</Empty>
         ) : (
           <ul className="feedback-list" data-testid="feedback-list">
-            {list.data.entries.map((e) => (
-              <li key={e.entry} data-entry={e.entry} className="card-lite">
+            {visible.map((e) => (
+              <li key={e.entry} data-entry={e.entry} data-live-row={e.entry} className="card-lite">
                 <label className="inline">
                   <input
                     type="checkbox"
@@ -256,8 +268,8 @@ export function WikiFeedbackPage() {
                 <button
                   type="button"
                   className="link-button"
-                  aria-expanded={open === e.entry}
-                  onClick={() => setOpen(open === e.entry ? null : e.entry)}
+                  aria-expanded={open?.entry === e.entry}
+                  onClick={() => setOpen(open?.entry === e.entry ? null : e)}
                 >
                   <strong>{e.entry}</strong> {e.title}
                 </button>{' '}
@@ -267,13 +279,21 @@ export function WikiFeedbackPage() {
                   {e.tool && <> · {e.tool}</>} · {authorText(e.author)} · {fmtAgo(e.updatedAt, now)}
                   {e.notes > 0 && <> · {e.notes === 1 ? '1 note' : `${e.notes} notes`}</>}
                 </span>
-                {open === e.entry && <Detail entry={e.entry} now={now} onChanged={list.reload} />}
+                {open?.entry === e.entry && (
+                  <Detail
+                    pinned={pinned === e}
+                    onDraft={setDrafting}
+                    entry={e.entry}
+                    now={now}
+                    onChanged={list.reload}
+                  />
+                )}
               </li>
             ))}
           </ul>
         )}
       </section>
-    </>
+    </div>
   );
 }
 
@@ -304,8 +324,12 @@ interface ExportPayload {
  * error; when Drive is not connected, a pointer to the Off-site copy page.
  */
 function DriveExport({ now }: { now: number }) {
-  const x = useApi<ExportPayload>('/wiki/feedback/export');
-  useReloadOn(['wiki'], x.reload, 2000);
+  const x = useApi<ExportPayload>('/wiki/feedback/export', false);
+  useLiveView('drive-export', {
+    match: (_, c) => c.change === 'feedback',
+    refresh: x.reload,
+    blocked: () => x.loading,
+  });
   const { run, busy } = useAction();
   const d = x.data;
   const upload = async () => {
@@ -381,9 +405,17 @@ function DriveExport({ now }: { now: number }) {
   );
 }
 
-function Detail(props: { entry: string; now: number; onChanged: () => void }) {
-  const e = useScopedApi<Entry>(`/wiki/feedback/${props.entry}`);
-  useReloadOn(['wiki'], e.reload, 500);
+function Detail(props: {
+  pinned: boolean;
+  onDraft: (v: boolean) => void;
+  entry: string;
+  now: number;
+  onChanged: () => void;
+}) {
+  const e = useLiveApi<Entry>(
+    `/wiki/feedback/${props.entry}`,
+    (s, _d, c) => c.change === 'feedback' && (!s.feedback || includes(s.feedback, props.entry)),
+  );
   const api = useProjectApi();
   const { run, busy } = useAction();
   const [text, setText] = useState('');
@@ -391,7 +423,12 @@ function Detail(props: { entry: string; now: number; onChanged: () => void }) {
   const [fixedIn, setFixedIn] = useState('');
   const [of, setOf] = useState('');
   const [said, setSaid] = useState<string | null>(null);
-  if (e.error) return <ErrorNote error={e.error} onRetry={e.reload} />;
+  const drafting = !!(text || status || fixedIn || of);
+  useLayoutEffect(() => {
+    props.onDraft(drafting);
+    return () => props.onDraft(false);
+  }, [drafting, props.onDraft]);
+  if (e.error && !e.data) return <ErrorNote error={e.error} onRetry={e.reload} />;
   if (!e.data) return <Loading />;
   const f = e.data;
   const r = f.report;
@@ -426,6 +463,7 @@ function Detail(props: { entry: string; now: number; onChanged: () => void }) {
   };
   return (
     <article className="feedback-detail" aria-label={`Entry ${f.entry}`}>
+      {props.pinned && <p role="status">This entry has left the list. Your draft is kept here.</p>}
       <dl>
         <dt>What was done</dt>
         <dd>

@@ -11,7 +11,7 @@
  *   all; key 1 makes the selection approved references in one change.
  * - The note editor's geometry: a region moved stays within the image; a rectangle from two corners.
  */
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -28,7 +28,7 @@ import { OUTFITS, runUpgrades } from '../../src/wiki/upgrades.js';
 import { movedRegion, rectOf } from '../../ui/src/reader/gallery';
 import { imageWorld, WIKI, type ImageWorld } from '../wiki/w5a-world.js';
 import type { Call } from './helpers';
-import { baseRoutes, installApi, renderApp, useDom } from './helpers';
+import { baseRoutes, installApi, openStream, renderApp, useDom } from './helpers';
 
 useDom();
 
@@ -234,4 +234,25 @@ describe('the note editor’s geometry', () => {
     expect(rectOf([0.6, 0.6], [0.2, 0.1])).toEqual({ kind: 'rect', x: 0.2, y: 0.1, w: 0.4, h: 0.5 });
     expect(rectOf([0.2, 0.2], [0.201, 0.5])).toBeNull();
   });
+});
+
+it('refreshes a note on the open image without fetching it for another image', async () => {
+  const image = x.imageOf('as_art1');
+  const api = installApi(routes());
+  renderApp('/ui/w/' + image);
+  await screen.findByTestId('image-tab');
+  const stream = await openStream();
+  const emit = (id: string) =>
+    act(() => stream.emit('wiki', { wiki: WIKI, change: 'images', scope: { images: [id] } }));
+  const reads = api.find('GET', '/wiki/gallery/image').length;
+  emit(x.imageOf('as_art2'));
+  await act(() => new Promise<void>((r) => setTimeout(r, 160)));
+  expect(api.find('GET', '/wiki/gallery/image')).toHaveLength(reads);
+  saveImageNote(x.svc, WIKI, {
+    image,
+    region: { kind: 'rect', x: 0.1, y: 0.1, w: 0.2, h: 0.2 },
+    text: 'A bird in flight',
+  });
+  emit(image);
+  expect(await screen.findByRole('button', { name: 'A bird in flight' })).toBeInTheDocument();
 });

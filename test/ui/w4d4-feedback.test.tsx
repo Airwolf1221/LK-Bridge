@@ -3,11 +3,11 @@
  * W4d.4 (ADR 0131) on the Feedback page: entries by status with filters, the open count in the sidebar, an entry's
  * report with its items opening in the reader, the owner's status (fixed with its version), and "Copy for a build brief".
  */
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import type { Call } from './helpers';
-import { baseRoutes, installApi, renderApp, useDom } from './helpers';
+import { baseRoutes, installApi, openStream, renderApp, useDom } from './helpers';
 
 useDom();
 
@@ -136,4 +136,25 @@ describe('the Feedback page', () => {
       '# Feedback from the wiki (2)\n\n## FB-002 — Ships have no type',
     );
   });
+});
+
+it('admits a new report while retaining a draft on an entry outside the filter', async () => {
+  let entries = [fb1];
+  const api = installApi({
+    ...routes(),
+    'GET /wiki/feedback': () => ({ wiki: 'live', slug: 'baisheng', open: 1, total: 1, counts, entries }),
+  });
+  const user = userEvent.setup();
+  renderApp('/ui/wiki-feedback');
+  await user.click(await screen.findByRole('button', { name: /FB-001/ }));
+  const note = await screen.findByLabelText('Your note');
+  await user.type(note, 'An unsaved observation');
+  const stream = await openStream();
+  entries = [{ ...fb1, entry: 'FB-003', title: 'More ships' }];
+  act(() => stream.emit('wiki', { wiki: 'baisheng', change: 'feedback', scope: { feedback: ['FB-003'] } }));
+  await screen.findByRole('button', { name: /FB-003/ });
+  expect(await screen.findByText(/This entry has left/)).toBeInTheDocument();
+  expect(screen.getByLabelText('Your note')).toBe(note);
+  expect(note).toHaveValue('An unsaved observation');
+  expect(api.find('GET', '/wiki/feedback/FB-001')).toHaveLength(1);
 });

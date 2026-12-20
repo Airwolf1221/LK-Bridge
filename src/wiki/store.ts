@@ -1108,6 +1108,7 @@ export class WikiStore {
     }
     const row = this.fact(rowId);
     const after = this.factState(row);
+    if (subject.type_key === 'event') this.scope?.add('events', after.subject);
     if (before) this.scope?.fact(row.uid, before, subject.type_key === 'image');
     this.scope?.fact(row.uid, after, subject.type_key === 'image');
     this.record(rev, 'fact', rowId, before, after, prev?.version ?? null, row.version);

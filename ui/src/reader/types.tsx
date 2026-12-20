@@ -9,9 +9,9 @@
  */
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { ErrorNote, Loading } from '../components';
-import { useReloadOn } from '../hooks';
+import { useLiveRead } from './live';
 import { useProjectApi } from '../project';
-import { useReadApi, useTabTitle } from './common';
+import { useTabTitle } from './common';
 import { EventCategories } from './categories';
 
 type Kind = 'text' | 'entity' | 'date' | 'number' | 'vocabulary' | 'recurring';
@@ -103,9 +103,12 @@ function Labelled({ label, children }: { label: string; children: ReactNode }) {
 }
 
 export function TypesPage() {
-  const r = useReadApi<TypesData>('types');
+  const r = useLiveRead<TypesData>(
+    'types',
+    (s) => !!s.types,
+    () => !!document.querySelector('.types-page .types-form'),
+  );
   useTabTitle('Types');
-  useReloadOn(['wiki'], r.reload, 500);
   if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   const { types, writable } = r.data;

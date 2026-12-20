@@ -2980,6 +2980,21 @@ img.ProseMirror-separator {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
+.tl-layer-stack {
+  position: relative;
+  overflow: clip;
+}
+/* Move a dense lane as a composited layer. The row labels, cursor and
+   grid remain at their own positions while the owner pans or zooms. */
+.tl-mark-layer {
+  position: absolute;
+  inset: 0;
+  transform-origin: left top;
+  will-change: transform;
+}
+.tl-mark-layer svg {
+  overflow: visible;
+}
 .tl-plot {
   display: block;
   /* Vertical swipes still scroll the page on a phone; sideways drags and pinches move the timeline. */
@@ -4291,4 +4306,15 @@ img.ProseMirror-separator {
       box-shadow: none;
     }
   }
+}
+
+/* ADR 0154. A live notice never displaces the result under the pointer. */
+.live-results,
+.live-arrivals {
+  position: fixed;
+  z-index: 12;
+  bottom: 1.25rem;
+  right: 1.25rem;
+  border-radius: 2rem;
+  box-shadow: 0 2px 8px #0002;
 }

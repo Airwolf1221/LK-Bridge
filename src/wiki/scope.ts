@@ -54,6 +54,8 @@ export class RevisionScope {
   }
   entity(uid: string, a: EntityState | null, b: EntityState) {
     this.page(uid);
+    if (b.type === 'event' || a?.type === 'event') this.add('events', uid);
+    if (b.type === 'map' || a?.type === 'map') this.add('maps', uid);
     this.page(a?.person);
     this.page(b.person);
     if (b.type === 'image' || a?.type === 'image') this.image(uid);

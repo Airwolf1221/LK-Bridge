@@ -1412,6 +1412,31 @@ export function search(
 
 // ------------------------------------------------------------------------------------------------ browse
 
+// The current page of results can change order or stop matching while
+// someone is reading it. Return only labels for the ids they still see.
+export function resultLabels(svc: WikiService, slug: string, ids: string[]) {
+  if (ids.length > 150 || ids.some((id) => !/^e_[a-z0-9]{16}$/.test(id)))
+    throw new WikiError('INVALID', 'Name up to 150 entities.');
+  const rows = svc.db
+    .prepare(
+      `SELECT id,uid,slug,display_name FROM entities
+    WHERE wiki_id=? AND deleted=0 AND uid IN (SELECT value FROM json_each(?))`,
+    )
+    .all(svc.wiki(slug).id, JSON.stringify(ids)) as {
+    id: number;
+    uid: string;
+    slug: string;
+    display_name: string;
+  }[];
+  const descriptions = svc.shortDescriptions(rows.map((r) => r.id));
+  return rows.map((r) => ({
+    uid: r.uid,
+    href: readerHref(r.slug),
+    name: r.display_name,
+    description: descriptions.get(r.id) ?? null,
+  }));
+}
+
 export interface BrowseFilter {
   readonly type?: string;
   readonly species?: string;

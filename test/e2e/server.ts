@@ -187,6 +187,29 @@ createServer((req, res) => {
         w.edit('test', { author: 'importer' }, ops);
       }
       res.end('{}');
+    } else if (url.pathname === '/wiki-live-event' || url.pathname === '/wiki-live-many') {
+      const w = runtime.wiki?.wiki();
+      if (!w) throw new Error('no wiki');
+      const many = url.pathname.endsWith('many');
+      const date = textDate(w.calendar('test'), '5A 400');
+      if ('why' in date) throw new Error(date.why);
+      for (let batch = 0; batch < (many ? 11 : 1); batch++) {
+        const ops: unknown[] = [];
+        for (let i = 0; i < (many ? 100 : 1); i++) {
+          const ref = '$event' + i;
+          const name = many ? 'The voyage of ship ' + (batch * 100 + i) : 'The arrival of the ice fleet';
+          ops.push(
+            { op: 'create_entity', type: 'event', name, ref, distinct: true },
+            { op: 'set_fact', subject: ref, property: 'date', value: { date: date.date } },
+          );
+        }
+        w.edit(
+          'test',
+          { author: many ? 'importer' : 'mcp:Claude desktop/writer', summary: 'Record the ice fleet' },
+          ops,
+        );
+      }
+      res.end('{}');
     } else if (url.pathname === '/wiki-agent-edit') {
       // W4c.5 (ADR 0126): an agent's revision in the wiki, as wiki_create makes it, for Review to show live.
       const w = runtime.wiki?.wiki();

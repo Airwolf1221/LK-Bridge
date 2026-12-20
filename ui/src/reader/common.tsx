@@ -226,13 +226,19 @@ export function paramsOf(p: { asOf: string | null }, extra: Record<string, strin
 }
 
 /** An API path of the reader's, with the date of the address. */
-export function useReadApi<T>(path: string | null, extra: Record<string, string> = {}): Resource<T> {
+export function useReadApi<T>(
+  path: string | null,
+  extra: Record<string, string> = {},
+  reconnect = true,
+): Resource<T> {
   const p = useReaderParams();
   const q = new URLSearchParams(extra);
   if (p.asOf) q.set('asOf', p.asOf);
   const s = q.toString();
   return useScopedApi<T>(
     path === null ? null : `/wiki/read/${path}${s ? `${path.includes('?') ? '&' : '?'}${s}` : ''}`,
+    undefined,
+    reconnect,
   );
 }
 

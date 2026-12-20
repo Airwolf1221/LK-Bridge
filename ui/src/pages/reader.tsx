@@ -201,7 +201,7 @@ function Body() {
     );
   if (first === 'doc' && second) return <WikiDocumentView uid={second} />;
   if (first === 'story' && second) return <StoryView uid={second} />;
-  return <EntityView key={first} address={first} tab={second ?? null} />;
+  return <EntityView address={first} tab={second ?? null} />;
 }
 
 export function ReaderPage() {
@@ -264,7 +264,7 @@ export function ReaderPage() {
     return () => o.disconnect();
   }, []);
   return (
-    <LiveReader wiki={info.data?.slug} enabled={wide && first !== 'doc' && first !== 'story'}>
+    <LiveReader wiki={info.data?.slug} enabled>
       {(control) => (
         <div ref={page} className="reader">
           <a className="skip" href="#reader-content">

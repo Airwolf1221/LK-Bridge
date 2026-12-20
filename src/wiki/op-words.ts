@@ -10,6 +10,7 @@ import { typeOpWords } from './type-changes.js';
 export interface OpNamer {
   entity(ref: string): string;
   document(ref: string): string;
+  descriptionOwner(ref: string): string | undefined;
   fact(ref: string): string;
   block(ref: string): string;
   other(ref: string): string;
@@ -99,19 +100,32 @@ export function operationWords(op: Op, say: OpNamer): string {
     case 'delete_timeline':
       return `deletes the saved timeline ${say.other(op.timeline)}`;
     case 'create_document':
+      if (op.description && op.entity)
+        return `writes the description of ${say.entity(op.entity)}${op.ref ? ` as ${op.ref}` : ''}`;
       return `creates document “${op.name}”${op.entity ? ` of ${say.entity(op.entity)}` : ''}${op.ref ? ` as ${op.ref}` : ''}`;
     case 'update_document':
       return op.deleted
         ? `deletes ${say.document(op.document)}`
         : `${op.name ? `renames ${say.document(op.document)} “${op.name}”` : `changes ${say.document(op.document)}`}${op.scope ? `${op.name ? ',' : ':'} its scope to ${op.scope.length ? op.scope.map((x) => `“${clip(x, 120)}”`).join(', ') : '(none)'}` : ''}`;
-    case 'insert_block':
+    case 'insert_block': {
+      const owner = say.descriptionOwner(op.document);
+      if (owner)
+        return `changes the description of ${owner} by adding a ${op.content.type}: ${contentWords(op.content)}`;
       return `adds a ${op.content.type} to ${say.document(op.document)}: ${contentWords(op.content)}`;
+    }
     case 'edit_block':
-      return `edits ${say.block(op.block)}: ${contentWords(op.content)}`;
     case 'delete_block':
-      return `deletes ${say.block(op.block)}`;
-    case 'move_block':
-      return `moves ${say.block(op.block)}`;
+    case 'move_block': {
+      const owner = say.descriptionOwner(op.block);
+      const block = say.block(op.block);
+      const action =
+        op.op === 'edit_block'
+          ? `edits ${block}: ${contentWords(op.content)}`
+          : op.op === 'delete_block'
+            ? `deletes ${block}`
+            : `moves ${block}`;
+      return owner ? `changes the description of ${owner} (${action})` : action;
+    }
     case 'open_question':
       return `asks: “${clip(op.text, 100)}”${op.point ? ` (about ${say.other(op.point)})` : ''}`;
     case 'answer_question':
