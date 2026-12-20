@@ -23,7 +23,7 @@ describe('docs/tools.md', () => {
     for (const t of every()) expect(current, t.name).toContain(`\`${t.name}\``);
   });
 
-  it('states the tool counts (ADR 0159: 43, the bridge’s five and the wiki’s 38; 17 of them read tools)', () => {
+  it('states the tool counts (ADR 0160: 43, the bridge’s five and the wiki’s 38; 17 of them read tools)', () => {
     const tools = every();
     expect(tools).toHaveLength(43);
     expect(createBridgeTools(deps, { wiki: () => null })).toHaveLength(5);

@@ -1,4 +1,4 @@
--- ADR 0159. Keep the existing immutable types.version as the address of
+-- ADR 0160. Keep the existing immutable types.version as the address of
 -- each definition. A label-only edit must not invalidate enrichment.
 CREATE TABLE enrichment_versions (
   wiki_id INTEGER NOT NULL, type_key TEXT NOT NULL, version INTEGER NOT NULL,

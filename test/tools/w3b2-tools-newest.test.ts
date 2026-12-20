@@ -68,7 +68,7 @@ describe('the stage each tool arrived in', () => {
   });
 
   it('E-24 announces options only for visible tools and keeps earlier stages discoverable', () => {
-    expect(newestOfAll(everyTool())).toEqual({ stage: 'ADR 0159', words: ['wiki_enrichment'] });
+    expect(newestOfAll(everyTool())).toEqual({ stage: 'ADR 0160', words: ['wiki_enrichment'] });
     const tools = beforeEnrichment();
     expect(newestOfAll(tools)?.stage).toBe('December review');
     expect(newestOfAll(tools)?.words.join(' ')).toMatch(

@@ -1,7 +1,7 @@
-/** ADR 0159. All readers and handouts use the same computation. Only a
+/** ADR 0160. All readers and handouts use the same computation. Only a
  * completed check advances the baseline. A citation is an exception for
  * that exact change, never a jump over a concurrent edit. */
-import { changesSince, checklistChanges, connectedChange } from './enrichment-changes.js';
+import { changesSince, checklistChanges, connectedChange, latestTypeEdit } from './enrichment-changes.js';
 import type { Reason } from './enrichment-types.js';
 import { wikiChanged } from './events.js';
 import type { WikiService } from './service.js';
@@ -100,15 +100,13 @@ export class Enrichment {
         entities: entities ? JSON.stringify(entities) : null,
       });
     const pages = new Map<number, Page>();
-    const latestType = this.db.prepare<
-      [number, string],
-      { uid: string }
-    >(`SELECT r.uid FROM type_changes t JOIN revisions r ON r.id=t.revision_id
-     WHERE r.wiki_id=? AND t.type_key=? AND r.application_seq IS NOT NULL AND
-      json_extract(t.before,'$.checklist','$.fields','$.lifecycle','$.incarnations') IS NOT
-      json_extract(t.after,'$.checklist','$.fields','$.lifecycle','$.incarnations')
+    const typeRevisions = new Map<string, ReturnType<typeof latestTypeEdit>>();
+    const retype = this.db.prepare<[number, number], { uid: string }>(`
+      SELECT r.uid FROM changes c JOIN revisions r ON r.id=c.revision_id
+      WHERE c.item_kind='entity' AND c.item_id=? AND r.application_seq>?
+        AND r.housekeeping=0 AND r.author NOT GLOB 'bridge (*)'
+        AND c.before ->> 'type' IS NOT c.after ->> 'type'
       ORDER BY r.application_seq DESC LIMIT 1`);
-    const typeRevisions = new Map<string, string | null>();
     const bases: { id: number; seq: number }[] = [];
     for (const row of rows) {
       const reasons: Reason[] = [];
@@ -125,11 +123,13 @@ export class Enrichment {
           row.fields > previous.fields
         ) {
           if (!typeRevisions.has(row.type))
-            typeRevisions.set(row.type, latestType.get(this.wikiId, row.type)?.uid ?? null);
-          reasons.push({
-            kind: 'checklist',
-            revision: row.type !== previous.type ? null : typeRevisions.get(row.type)!,
-          });
+            typeRevisions.set(row.type, latestTypeEdit(this.svc, this.wikiId, row.type));
+          const change = typeRevisions.get(row.type);
+          const moved = row.type !== previous.type ? retype.get(row.id, row.seq!) : null;
+          if (moved) reasons.push({ kind: 'checklist', revision: moved.uid });
+          else if (change && change.seq > row.seq!) reasons.push({ kind: 'checklist', revision: change.uid });
+          else if (change === undefined && row.type === previous.type)
+            reasons.push({ kind: 'checklist', revision: null });
         }
       }
       if (row.outcome && row.outcome !== 'enriched') reasons.push({ kind: row.outcome, note: row.note! });

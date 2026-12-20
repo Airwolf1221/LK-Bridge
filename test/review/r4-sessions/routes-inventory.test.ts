@@ -110,7 +110,7 @@ const ROUTES: Record<string, Route> = {
   // W4c.5 (ADR 0126): Review for the wiki.
   'POST /api/admin/wiki/workstreams': { kind: 'no' },
   'POST /api/admin/wiki/workstreams/:uid': { kind: 'no' },
-  'POST /api/admin/wiki/enrichment': { kind: 'no' }, // ADR 0159: owner flags and clearing inferred records
+  'POST /api/admin/wiki/enrichment': { kind: 'no' }, // ADR 0160: owner flags and clearing inferred records
   'POST /api/admin/wiki/review/mark': { kind: 'no' },
   'POST /api/admin/wiki/review/mark-all': { kind: 'no' },
   'POST /api/admin/wiki/revisions/revert-together': { kind: 'no' },

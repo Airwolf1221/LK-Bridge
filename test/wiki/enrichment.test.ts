@@ -1,13 +1,19 @@
 import { expect, it, vi } from 'vitest';
+import { WIKI_DASHES } from '../../src/wiki/dash-repair.js';
+import { Dashes } from '../../src/wiki/dashes.js';
 import { Enrichment } from '../../src/wiki/enrichment.js';
 import { clearInferences, ENRICHMENT_INFERRED, inferences } from '../../src/wiki/enrichment-inference.js';
-import { runUpgrades } from '../../src/wiki/upgrades.js';
-import { freshWiki, importTypedWiki, WIKI } from './helpers.js';
+import { EVENT_CATEGORIES, runUpgrades } from '../../src/wiki/upgrades.js';
+import { day, freshWiki, importTypedWiki, WIKI } from './helpers.js';
 import { AGENT, OWNER, toolsOf, call } from './w5a-tools.js';
 
 const make = (ref: string, name: string, type = 'place') => ({ op: 'create_entity', type, name, ref });
 const paragraph = (text: string) => ({ type: 'paragraph', content: [{ type: 'text', text }] });
 const doc = (entity: string, name = 'Notes') => ({ op: 'create_document', entity, name });
+const prose = (entity: string, name = 'Notes') => [
+  { ...doc(entity, name), ref: '$prose' },
+  { op: 'insert_block', document: '$prose', content: paragraph('The harbour opened in spring.') },
+];
 const write = (block: string, text: string) => ({ op: 'edit_block', block, content: paragraph(text) });
 function world() {
   const svc = freshWiki();
@@ -50,7 +56,7 @@ it('reserves in an immediate transaction and credits only cited edits, even acro
   expect(() => other.record({ ...h, outcome: 'enriched' })).toThrow(/handout/);
   const edit = svc.edit(WIKI, AGENT, [doc(a, 'Notes from the agent')]);
   svc.apply(draft);
-  const elsewhere = svc.edit(WIKI, AGENT, [doc(b, 'Other')]);
+  const elsewhere = svc.edit(WIKI, AGENT, prose(b, 'Other'));
   for (const revision of [draft, elsewhere.revision])
     expect(() => q.record({ ...h, outcome: 'enriched', revisions: [revision] })).toThrow(/own applied/);
   const result = q.record({ ...h, outcome: 'enriched', revisions: [edit.revision] });
@@ -88,10 +94,10 @@ it('hands out a compact passage diff, the mentioning passage and no unrelated ba
 it('walks references in both directions but never cascades', () => {
   const { svc, q, a, b, c } = world();
   finish(q);
-  svc.edit(WIKI, OWNER, [doc(a, 'A change')]);
+  svc.edit(WIKI, OWNER, prose(a, 'A change'));
   expect(q.detail(b).reasons).toMatchObject([{ kind: 'connected', entity: a }]);
   expect(q.detail(c).reasons).toEqual([]);
-  svc.edit(WIKI, OWNER, [doc(c)]);
+  svc.edit(WIKI, OWNER, prose(c));
   expect(q.detail(b).reasons).toMatchObject([{ entity: a }, { entity: c }]);
   expect(q.detail(a).reasons).toMatchObject([{ kind: 'own' }]);
 });
@@ -115,7 +121,7 @@ it.each(['event', 'relationship'])(
     expect(q.detail(refs.$m!).reasons).toMatchObject([{ kind: 'own' }]);
     expect(q.detail(b).reasons).toEqual([]);
     expect(q.detail(c).reasons).toEqual([]);
-    svc.edit(WIKI, OWNER, [doc(refs.$ev!)]);
+    svc.edit(WIKI, OWNER, prose(refs.$ev!));
     expect(q.detail(a).reasons.at(-1)).toMatchObject({ kind: 'connected', entity: refs.$ev });
   },
 );
@@ -129,7 +135,7 @@ it('keeps independent owner flags, versions and unseen edits open across handout
   expect(q.status('place').reasons.owner).toBe(1);
   const h = q.next({ type: 'place' }).entities[0]!;
   q.flag({ type: 'place' }, true, 'Later');
-  svc.edit(WIKI, OWNER, [doc(a, 'New'), doc(b, 'New')]);
+  svc.edit(WIKI, OWNER, [doc(a, 'New'), ...prose(b, 'New')]);
   svc.edit(WIKI, OWNER, [{ op: 'change_type', type: 'place', checklist: '- Check the map' }]);
   const r = svc.edit(WIKI, OWNER, [
     {
@@ -153,7 +159,7 @@ it('keeps independent owner flags, versions and unseen edits open across handout
   });
   q.record({ ...page, outcome: 'enriched' });
   expect(q.detail(a).reasons).toEqual([]);
-  expect(q.status('place')).toMatchObject({ due: 2, reasons: { owner: 2, checklist: 2, connected: 2 } });
+  expect(q.status('place')).toMatchObject({ due: 2, reasons: { owner: 2, checklist: 2, connected: 1 } });
   q.flag({ type: 'place' }, false);
   expect(q.status('place').reasons.owner).toBe(0);
 });
@@ -163,7 +169,7 @@ it('orders flags, never, own, checklist and connected, scopes by workstream, and
   const workstream = svc.workstream(WIKI, 'Coast', AGENT.author);
   finish(q);
   const d = svc.edit(WIKI, { ...AGENT, workstream }, [make('$d', 'Delta')]).refs.$d!;
-  svc.edit(WIKI, OWNER, [doc(b, 'Shore')]);
+  svc.edit(WIKI, OWNER, prose(b, 'Shore'));
   q.flag({ entity: c }, true);
   const tools = toolsOf(svc);
   const ask = (args: Record<string, unknown>) => call(tools, 'wiki_enrichment', args);
@@ -229,7 +235,7 @@ it('infers only workstream subjects, honours ranges, close times and unfinished 
   const open = stream('Institutions 02');
   w.edit(WIKI, { ...AGENT, workstream: open }, [doc(ids.$e!)]);
   const one = stream('Old river');
-  w.edit(WIKI, { ...AGENT, workstream: one }, [doc(ids.$g!), doc(ids.$h!, 'Incidental')]);
+  w.edit(WIKI, { ...AGENT, workstream: one }, [...prose(ids.$g!), doc(ids.$h!, 'Incidental')]);
   close(one);
   close(stream('Artefacts & Equipment'));
   close(stream('All Programmes, Ceremonies, Conditions, and Creatures'));
@@ -286,7 +292,7 @@ it('keeps the priority order when some pages have already used the new checklist
   const checked = q.next({ type: 'place', limit: 1 }).entities[0]!;
   expect(checked.entity).toBe(a);
   q.record({ ...checked, outcome: 'enriched' });
-  const fresh = svc.edit(WIKI, OWNER, [make('$new', 'Fresh'), doc(b, 'Changed')]).refs.$new!;
+  const fresh = svc.edit(WIKI, OWNER, [make('$new', 'Fresh'), ...prose(b, 'Changed')]).refs.$new!;
   q.flag({ entity: refs.$e! }, true);
   expect(q.next({ type: 'place' }).entities.map((p) => p.entity)).toEqual([refs.$e, fresh, b, c, refs.$d]);
   expect(q.next({ type: 'place' }).entities.map((p) => p.entity)).toEqual([a]);
@@ -351,4 +357,103 @@ it('ignores link-only neighbours even for a closed type and recognises a legacy 
   expect(q.detail(a).state).toBe('enriched');
   expect(q.detail(b).history[0]!.note).toMatch(/covered by/);
   expect(q.detail(c).state).toBe('never');
+});
+
+it('ignores the actual dash pass, bridge repairs, housekeeping and separator-only text even on Revert', () => {
+  const { svc, q, b, bb } = world();
+  const old = vi.spyOn(Dashes.prototype, 'text').mockImplementation((s) => s);
+  try {
+    svc.edit(WIKI, OWNER, [write(bb, 'The east—west light.')]);
+  } finally {
+    old.mockRestore();
+  }
+  finish(q);
+  const counts = runUpgrades(svc, [WIKI_DASHES])[0]!.counts;
+  expect(counts.proseBlocks).toBe(1);
+  expect(q.status('place').due).toBe(0);
+  svc.revert(WIKI, (counts.revisions as string[])[0]!, OWNER);
+  expect(q.status('place').due).toBe(0);
+  svc.edit(WIKI, { author: 'bridge (repair)' }, [write(bb, 'A repaired lighthouse.')]);
+  const h = svc.edit(WIKI, OWNER, [write(bb, 'A repaired lighthous.')]);
+  expect(svc.revisionOf(WIKI, h.revision).housekeeping).toBe(1);
+  expect(q.status('place').due).toBe(0);
+  const name = svc.entity(WIKI, b).names[0]!.fact;
+  svc.edit(WIKI, OWNER, [{ op: 'set_fact', fact: name, value: { text: 'B  ay' } }]);
+  expect(q.status('place').due).toBe(0);
+});
+
+it('keeps a category batch, its revert and tags quiet but hands out a changed neighbouring event date', () => {
+  const { svc, q, a } = world();
+  const { refs } = svc.edit(WIKI, OWNER, [
+    make('$e', 'Opening', 'event'),
+    make('$f', 'Closure', 'event'),
+    { op: 'link', from: '$e', property: 'participant', to: a },
+    { op: 'set_fact', subject: '$e', property: 'date', ref: '$when', value: { date: day(5900, 'feb', 3) } },
+  ]);
+  finish(q);
+  finish(q, 'event');
+  runUpgrades(svc, [EVENT_CATEGORIES]);
+  expect(q.overview()).toEqual([]);
+  const batch = svc.edit(
+    WIKI,
+    OWNER,
+    [refs.$e, refs.$f].map((subject) => ({
+      op: 'set_fact',
+      subject,
+      property: 'category',
+      value: { enum: 'Military' },
+    })),
+  );
+  expect(q.overview()).toEqual([]);
+  svc.revert(WIKI, batch.revision, OWNER);
+  svc.edit(WIKI, OWNER, [{ op: 'add_tag', entity: refs.$e, tag: 'harbour' }]);
+  expect(q.overview()).toEqual([]);
+  const date = svc.edit(WIKI, OWNER, [
+    { op: 'set_fact', fact: refs.$when, value: { date: day(5901, 'feb', 3) } },
+    { op: 'set_fact', subject: refs.$f, property: 'category', value: { enum: 'Historical' } },
+    { op: 'set_fact', subject: refs.$e, property: 'category', value: { enum: 'Military' } },
+  ]);
+  expect(q.detail(refs.$f!).reasons).toEqual([]);
+  expect(q.detail(refs.$e!).reasons).toEqual([{ kind: 'own', revision: date.revision }]);
+  const handout = q.next({ type: 'place' }).entities;
+  expect(handout).toMatchObject([
+    {
+      entity: a,
+      checkOnly: true,
+      reasons: [{ kind: 'connected', entity: refs.$e, revision: date.revision }],
+      changes: [{ diff: [{ uid: refs.$when }] }],
+    },
+  ]);
+});
+
+it('keeps name classification, evidence, notes and document metadata local, including reversions', () => {
+  const { svc, q, a, b } = world();
+  finish(q);
+  const name = svc.entity(WIKI, b).names[0]!.fact;
+  for (const edit of [
+    { nameKind: 'regnal' },
+    { note: 'Check this spelling.' },
+    { sources: [svc.entity(WIKI, a).names[0]!.fact] },
+  ]) {
+    const r = svc.edit(WIKI, OWNER, [{ op: 'set_fact', fact: name, ...edit }]);
+    expect(q.detail(b).reasons.at(-1)).toEqual({ kind: 'own', revision: r.revision });
+    expect(q.detail(a).reasons).toEqual([]);
+    svc.revert(WIKI, r.revision, OWNER);
+    expect(q.detail(a).reasons).toEqual([]);
+  }
+  svc.edit(WIKI, OWNER, [doc(b, 'Empty tab')]);
+  expect(q.detail(a).reasons).toEqual([]);
+  const change = svc.edit(WIKI, OWNER, [{ op: 'set_fact', fact: name, value: { text: 'East Bay' } }]);
+  expect(q.detail(a).reasons).toMatchObject([{ kind: 'connected', revision: change.revision }]);
+});
+
+it('does not turn a bridge retype into a checklist request, but honours later schema edits', () => {
+  const { svc, q, a } = world();
+  finish(q);
+  svc.edit(WIKI, { author: 'bridge (repair)' }, [{ op: 'retype', entity: a, type: 'polity' }]);
+  expect(q.overview()).toEqual([]);
+  const revision = svc.edit(WIKI, OWNER, [
+    { op: 'change_type', type: 'polity', checklist: 'Check the capital.' },
+  ]).revision;
+  expect(q.detail(a).reasons).toEqual([{ kind: 'checklist', revision }]);
 });

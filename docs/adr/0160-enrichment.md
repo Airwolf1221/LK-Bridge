@@ -1,4 +1,4 @@
-# ADR 0159 — Enrichment history and checks against later changes
+# ADR 0160 - Enrichment history and checks against later changes
 
 **Proposed, 20 December 2026.** The owner wants to spend agent quota on the pages that need attention. Extends [sweep handouts](0121-w4b2-primary-and-nightly-sweeps.md), [checklists](0146-e1-enrichment-checklists-in-the-bridge.md), [live views](0154-live-entity-pages.md), [workstreams](0155-owner-workstreams.md) and [application order](0157-revision-history.md).
 
@@ -17,6 +17,14 @@ Start with `wiki_enrichment next`. With a type, an optional workstream attribute
 Use the historical subjects in `revision_entities` for edits, including departures and deletions. Follow current indexed references and typed links in both directions. Resolve documents and facts to their owners and lives to their person. Only participants of the same event or relationship share a direct connection through that record. Never propagate a due state. A connected-only handout asks for agreement with the supplied change. It gives the revision and summary, a compact diff of up to twelve affected items per neighbour and revision, a truncation indicator and the mentioning passages. Compare old type definitions with the current ones to show added checklist lines, new and altered fields, removals and new stages.
 
 Browse and the type lists share the same reader. The entity page shows history and links to Review. Overview lists counts and links to the inference report. The existing replayable wiki stream refreshes mounted views. Enrichment metadata makes no canon revision.
+
+## Meaningful changes
+
+Read the before and after images for each affected page within a revision. Skip housekeeping, start-up and repair authors of the form `bridge (…)` and text changes confined to dashes or spacing. This includes the [separator dash pass](0159-wiki-dashes.md). Versions still advance when a pass changes a type. A pass alone cannot make the type due.
+
+An edit to the page itself counts even when it changes only a note, a source, a name kind or a document title. Tags carry no page content. Treat assigning categories to several events in one revision as mechanical, including on Revert. A single category edit stays local to its event. Other changes in a batch keep their own effect.
+
+For a neighbour, compare prose and descriptions, names, lives, identity, relationships, participation, dates and places. Ignore changes to classification, sources and notes alone in either direction. Use the same selection for the handout diff. For example, moving one event to another year in a batch of category edits gives its participants a date check. The other events produce no checks.
 
 ## Existing work
 

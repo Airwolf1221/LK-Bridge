@@ -1,4 +1,4 @@
-/** ADR 0159. Evidence comes from the subject and journal of an enrichment
+/** ADR 0160. Evidence comes from the subject and journal of an enrichment
  * workstream. An incidental mention of enrichment in a summary proves nothing. */
 import { plainText } from './content.js';
 import { wikiChanged } from './events.js';
