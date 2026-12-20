@@ -19,6 +19,8 @@ import type { Bin, Mark } from './timeline-draw';
 // ------------------------------------------------------------------------------------------------- shapes
 
 export interface Undated {
+  dates?: { fact: string; date: string }[];
+  via?: number;
   label: string;
   entity?: string;
   fact?: string;
@@ -37,6 +39,7 @@ export interface Row {
   total: number;
   undated: Undated[];
   undatedTotal: number;
+  undatedNext?: string;
   member?: { uid: string; name: string; href: string };
 }
 

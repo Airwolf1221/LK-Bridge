@@ -30,3 +30,14 @@ Two start-up passes run in order. Each logs `upgrade`, `checked`, `closed` and `
 
 1. `fb-098-deleted-blocks` closes findings whose cited blocks have all been deleted. For a shortened list of passages, recheck the document before closing. The log reads `wiki upgrade: closed findings whose cited blocks were all deleted`.
 2. `fb-102-design-history` checks the remaining open design-history findings against current prose and closes those that no longer apply. The log reads `wiki upgrade: rechecked open design-history findings and closed stale ones`.
+
+## Amendment of 20 December 2026 — Workstream replies (E-16)
+
+Owner approval, 20 December 2026
+
+> Where a finding proposes changing an ADR, the owner has approved it (20 December 2026)
+
+Mutations acknowledge the workstream, state, summary and any affected decision id. The agent’s
+`show` returns ten recent revisions by default, `revisionTotal` and, when needed, `next.revisionAfter`.
+Repeat `show` with `revisionAfter` and optionally `limit`. Keep attribution, stable journal positions,
+retired decisions and the full dashboard view.

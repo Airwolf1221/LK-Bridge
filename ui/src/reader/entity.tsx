@@ -1862,6 +1862,70 @@ function seedReaderCacheFrom(
  * section folds with a count in its heading, remembered per browser, the first two open by default. The whole sidebar
  * folds away too, giving the document the width.
  */
+function EntityTags({ entity, tags }: { entity: string; tags: readonly string[] }) {
+  const { writable, saved } = useEdit();
+  const api = useOwnerApi();
+  const [value, setValue] = useState('');
+  const [problem, setProblem] = useState('');
+  const [busy, setBusy] = useState(false);
+  const change = async (tag: string, remove: boolean) => {
+    setBusy(true);
+    setProblem('');
+    try {
+      const result = await api.post<Saved>('tag', { entity, tag, remove });
+      if (!remove) setValue('');
+      saved(result);
+    } catch (e) {
+      setProblem(said(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <div className="tags">
+        {tags.map((t) => (
+          <Badge key={t}>
+            {t}
+            {writable && (
+              <button
+                type="button"
+                disabled={busy}
+                className="link-button"
+                aria-label={`Remove tag ${t}`}
+                onClick={() => void change(t, true)}
+              >
+                {' '}
+                ×
+              </button>
+            )}
+          </Badge>
+        ))}
+      </div>
+      {writable && (
+        <form
+          className="tag-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (value.trim() && !busy) void change(value, false);
+          }}
+        >
+          <input
+            aria-label="Tag name"
+            placeholder="Tag name"
+            value={value}
+            disabled={busy}
+            onChange={(e) => setValue(e.target.value)}
+          />
+          <button type="submit" className="small" disabled={!value.trim() || busy}>
+            Add tag
+          </button>
+        </form>
+      )}
+      {problem && <p role="alert">{problem}</p>}
+    </>
+  );
+}
 function Sidebar({
   page,
   open,
@@ -2038,18 +2102,12 @@ function Sidebar({
         </div>
       ),
     });
-  if (page.sidebar.tags.length)
+  if (page.sidebar.tags.length || info?.writable)
     after.push({
       id: 'tags',
       title: 'Tags',
       count: page.sidebar.tags.length,
-      body: (
-        <p className="tags">
-          {page.sidebar.tags.map((t) => (
-            <Badge key={t}>{t}</Badge>
-          ))}
-        </p>
-      ),
+      body: <EntityTags key={page.uid} entity={page.uid} tags={page.sidebar.tags} />,
     });
   if (page.sidebar.workstreams.length)
     after.push({

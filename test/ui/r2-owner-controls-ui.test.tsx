@@ -230,3 +230,22 @@ describe('a page that is not writable', () => {
     expect(screen.getByTestId('portrait-link').getAttribute('href')).toMatch(/\.webp$/);
   });
 });
+
+it('FB-103 adds and removes a tag from the entity sidebar', async () => {
+  installApi({
+    ...routes(),
+    'POST /wiki/edit/tag': (c: Call) => {
+      const { entity, tag, remove } = c.body as { entity: string; tag: string; remove: boolean };
+      const r = svc.edit(W, { author: 'owner' }, [{ op: remove ? 'remove_tag' : 'add_tag', entity, tag }]);
+      return { revision: r.revision, message: 'Saved', findings: [] };
+    },
+  });
+  renderApp(`/ui/w/${x.mehrana}`);
+  const toggle = await screen.findByRole('button', { name: /^Tags/ });
+  if (toggle.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle);
+  fireEvent.change(screen.getByLabelText('Tag name'), { target: { value: 'Continent' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Add tag' }));
+  const remove = await screen.findByRole('button', { name: 'Remove tag Continent' });
+  fireEvent.click(remove);
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Remove tag Continent' })).toBeNull());
+});

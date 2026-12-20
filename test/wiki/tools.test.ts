@@ -32,7 +32,7 @@ async function call(name: string, args: Record<string, unknown>): Promise<{ body
 }
 
 describe('the wiki tools', () => {
-  it('are nine, read-only but wiki_image (W5a.3 imports art), each with a short description (W3a; W3b: wiki_findings)', () => {
+  it('E-10: advertise mixed actions conservatively, each with a short description (W3a; W3b: wiki_findings)', () => {
     expect([...tools.keys()]).toEqual([
       'wiki_entity',
       'wiki_read',
@@ -49,7 +49,12 @@ describe('the wiki tools', () => {
       // W5a.3 (ADR 0139): wiki_image also imports art, so it is a write tool whose looking stays read-scoped.
       const write = t.name === 'wiki_image';
       expect(t.access, t.name).toBe(write ? 'write' : 'read');
-      expect(t.annotations?.readOnlyHint, t.name).toBe(!write);
+      const mixed = ['wiki_findings', 'wiki_open_questions'].includes(t.name);
+      expect(t.annotations?.readOnlyHint, t.name).toBe(!write && !mixed);
+      if (mixed) {
+        expect(t.annotations?.idempotentHint).toBe(false);
+        expect(t.title).not.toContain('read-only');
+      }
       expect(t.description.length, t.name).toBeLessThan(900);
     }
   });

@@ -48,8 +48,7 @@ export const MAX_ROW_MARKS = 300;
  * and bins past it as the chart does.
  */
 export const LIST_MAX_MARKS = 20_000;
-/** R1.2: the undated items the list takes from a row. */
-const LIST_MAX_UNDATED = 1_000;
+
 /** The most members a collection's or a saved query's lane shows (one row each). */
 export const MAX_MEMBERS = 100;
 /** The most lanes one timeline has. */
@@ -165,6 +164,8 @@ export interface Bin {
 }
 
 export interface Undated extends EventLinks {
+  readonly dates?: { fact: string; date: string }[];
+  readonly via?: number;
   readonly label: string;
   /** An event's uid (the owner's “Add its date”), or the fact's subject. */
   readonly entity?: string;
@@ -188,6 +189,7 @@ export interface Row {
   readonly total: number;
   readonly undated: readonly Undated[];
   readonly undatedTotal: number;
+  readonly undatedNext?: string;
   /** A collection's or a query's row: the member. */
   readonly member?: { readonly uid: string; readonly name: string; readonly href: string };
 }
@@ -284,6 +286,8 @@ function defaultOn(type: string, key: string, fieldDated: boolean): boolean {
 // ------------------------------------------------------------------------------------------------------ context
 
 interface Ctx {
+  readonly lane: string;
+  readonly after?: { lane: string; row: string; key: string };
   readonly sequence: ReturnType<typeof eventSequence>;
   readonly saved?: TimelineRequest['saved'];
   readonly svc: WikiService;
@@ -809,6 +813,8 @@ function eventMarks(
         label: r.name,
         entity: r.euid,
         fact: d.uid,
+        via: r.via,
+        dates: [{ fact: d.uid, date: spec ? c.say.date(spec) : 'unknown' }],
         href,
         ...extra,
         reason: spec ? `${c.say.date(spec)}: it cannot be placed` : 'it has no date',
@@ -1070,7 +1076,19 @@ const inRange = (c: Ctx, m: Mark) => {
   return e.lo < c.range.hi && e.hi > c.range.lo;
 };
 
+function continuation(c: Ctx, row: string, key: string) {
+  return Buffer.from(JSON.stringify([c.wikiId, c.lane, row, key])).toString('base64url');
+}
+function rowAfter(c: Ctx, row: string) {
+  return c.after?.lane === c.lane && c.after.row === row ? c.after.key : undefined;
+}
 function finish(c: Ctx, d: Draft): Row {
+  const key = (u: Undated) => JSON.stringify([u.fact, u.entity, u.via]);
+  const anchor = rowAfter(c, d.id);
+  const start = anchor && d.undated.length ? d.undated.findIndex((u) => key(u) === anchor) + 1 : 0;
+  if (anchor && d.undated.length && !start)
+    throw new WikiError('INVALID', 'The row changed. Restart its undated list.');
+  const undated = d.undated.slice(start, start + MAX_UNDATED);
   const marks = d.marks
     .filter((m) => inRange(c, m))
     .sort(
@@ -1082,7 +1100,10 @@ function finish(c: Ctx, d: Draft): Row {
     key: d.key,
     label: d.label,
     total: marks.length,
-    undated: d.undated.slice(0, c.list ? LIST_MAX_UNDATED : MAX_UNDATED),
+    undated,
+    ...(start + undated.length < d.undated.length
+      ? { undatedNext: continuation(c, d.id, key(undated.at(-1)!)) }
+      : {}),
     undatedTotal: d.undated.length,
     ...(d.member ? { member: d.member } : {}),
   };
@@ -1409,20 +1430,29 @@ function allLane(c: Ctx, spec: Extract<LaneSpec, { kind: 'all' }>): Lane {
   const undatedTotal = (
     c.svc.db.prepare(`SELECT COUNT(*) AS n ${undatedWhere}`).get(uParams) as { n: number }
   ).n;
-  const undated = (
-    c.svc.db
-      .prepare(
-        `SELECT ev.id, ev.uid, ev.display_name AS name, ev.slug ${undatedWhere} ORDER BY ev.id LIMIT ${c.list ? LIST_MAX_UNDATED : MAX_UNDATED}`,
-      )
-      .all(uParams) as { id: number; uid: string; name: string; slug: string }[]
-  ).map((r) => {
+  const candidates = c.svc.db
+    .prepare<[Record<string, string | number>], { id: number; uid: string; name: string; slug: string }>(
+      `SELECT ev.id,ev.uid,ev.display_name AS name,ev.slug ${undatedWhere} AND ev.id>@after ORDER BY ev.id LIMIT ${MAX_UNDATED + 1}`,
+    )
+    .all({ ...uParams, after: Number(rowAfter(c, 'events') ?? 0) });
+  const more = candidates.length > MAX_UNDATED;
+  if (more) candidates.pop();
+  const claims = c.svc.db.prepare<[number], { uid: string; value_date: string | null }>(
+    "SELECT uid,value_date FROM facts WHERE subject_id=? AND property='date' AND deleted=0 ORDER BY id",
+  );
+  const undated = candidates.map((r) => {
+    const dates = claims.all(r.id).map((f) => ({
+      fact: f.uid,
+      date: f.value_date ? c.say.date(JSON.parse(f.value_date) as DateSpec) : 'unknown',
+    }));
     const category = c.category(r.id);
     return {
       ...c.sequence.info(r.uid),
       label: r.name,
       entity: r.uid,
       href: readerHref(r.slug),
-      reason: 'it has no date that can be placed',
+      ...(dates.length ? { fact: dates[0]!.fact, dates } : {}),
+      reason: dates.length ? dates.map((d) => d.date).join(' / ') + ' (cannot be placed)' : 'it has no date',
       ...(category ? { category } : {}),
     };
   });
@@ -1432,7 +1462,14 @@ function allLane(c: Ctx, spec: Extract<LaneSpec, { kind: 'all' }>): Lane {
     kind: 'all',
     name: `Every event${words.length ? ` ${words.join(', ')}` : ''}`,
     bands: [],
-    rows: [{ ...out, undated, undatedTotal }],
+    rows: [
+      {
+        ...out,
+        undated,
+        undatedTotal,
+        ...(more ? { undatedNext: continuation(c, 'events', String(candidates.at(-1)!.id)) } : {}),
+      },
+    ],
     extent: ext.lo !== null && ext.hi !== null ? { lo: ext.lo, hi: ext.hi } : null,
   };
 }
@@ -1525,6 +1562,7 @@ export interface TimelineRequest {
    * row up to {@link LIST_MAX_MARKS} rather than bins. The marks themselves are the same.
    */
   readonly list?: boolean;
+  readonly undatedAfter?: string;
 }
 
 export interface TimelineView {
@@ -1554,7 +1592,27 @@ export function timelineView(svc: WikiService, slug: string, r: TimelineRequest)
   } catch {
     cursor = null;
   }
-  const c: Ctx = {
+  let after: Ctx['after'];
+  if (r.undatedAfter) {
+    let a: unknown;
+    try {
+      a = JSON.parse(Buffer.from(r.undatedAfter, 'base64url').toString());
+    } catch {
+      a = null;
+    }
+    if (
+      !Array.isArray(a) ||
+      a[0] !== w.id ||
+      typeof a[1] !== 'string' ||
+      typeof a[2] !== 'string' ||
+      typeof a[3] !== 'string'
+    )
+      throw new WikiError('INVALID', 'Restart the undated list.');
+    after = { lane: a[1], row: a[2], key: a[3] };
+  }
+  const context: Ctx = {
+    lane: '',
+    ...(after ? { after } : {}),
     sequence: eventSequence(svc.store, w.id),
     saved: r.saved,
     svc,
@@ -1573,6 +1631,7 @@ export function timelineView(svc: WikiService, slug: string, r: TimelineRequest)
     list: r.list === true,
   };
   const lanes = r.lanes.map((l) => {
+    const c = { ...context, lane: laneParam(l) };
     switch (l.kind) {
       case 'entity':
         return entityLane(c, l);
@@ -1584,6 +1643,8 @@ export function timelineView(svc: WikiService, slug: string, r: TimelineRequest)
         return allLane(c, l);
     }
   });
+  if (after && !lanes.some((l) => l.param === after.lane && l.rows.some((row) => row.id === after.row)))
+    throw new WikiError('INVALID', 'Restart the undated list with the same lanes.');
   return { lanes, range, cursor };
 }
 

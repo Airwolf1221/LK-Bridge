@@ -15,7 +15,7 @@
  *   before it is sent; an add sent as one type change; a category in use cannot be removed.
  * - A long timeline (5,000 items) draws only what is near the screen, quickly.
  */
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { checkColour, SEED_CATEGORIES } from '../../src/wiki/categories.js';
@@ -100,6 +100,7 @@ function viewOf(q: URLSearchParams) {
     lanes,
     ...rangeOfTimeline(svc, W, from, to),
     asOf: date(q),
+    ...(q.get('undatedAfter') ? { undatedAfter: q.get('undatedAfter')! } : {}),
     ...(q.get('list') === '1' ? { list: true } : {}),
     ...(q.get('width') ? { width: Number(q.get('width')) } : {}),
   });
@@ -457,3 +458,46 @@ function rgb(hex: string): string {
   const n = parseInt(hex.slice(1), 16);
   return `rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`;
 }
+
+it('E-17 / E-18 Chronology edits existing dates and appends without replacing rows', async () => {
+  const { toolsOf, call } = await import('../wiki/w5a-tools.js');
+  const tools = toolsOf(svc);
+  for (const [name, dates] of [
+    ['Bound', ['after 4A 628']],
+    ['Unknown', ['unknown']],
+    ['Conflict', ['after 4A 628', 'before 4A 500']],
+  ] as const) {
+    const entity = svc.edit(W, { author: 'owner' }, [{ op: 'create_entity', type: 'event', name, ref: '$e' }])
+      .refs.$e!;
+    for (const date of dates) {
+      const result = await call(tools, 'wiki_set_facts', {
+        entity,
+        facts: [{ property: 'date', value: { date } }],
+      });
+      expect(result.isError, result.text).toBe(false);
+    }
+  }
+  svc.edit(
+    W,
+    { author: 'owner' },
+    Array.from({ length: 60 }, (_, i) => ({ op: 'create_entity', type: 'event', name: 'Undated ' + i })),
+  );
+  installApi(routes());
+  renderApp('/ui/w/chronology');
+  const section = await screen.findByTestId('timeline-vertical-undated');
+  const row = (name: string) => within(section).getByRole('link', { name }).closest('li')!;
+  const first = row('Bound');
+  expect(first).toHaveTextContent('after 4A 628');
+  for (const name of ['Bound', 'Unknown', 'Conflict']) {
+    expect(row(name)).not.toHaveTextContent('Add its date');
+    expect(within(row(name)).getAllByRole('button', { name: /^Edit/ })).toHaveLength(
+      name === 'Conflict' ? 2 : 1,
+    );
+  }
+  expect(row('Undated 0')).toHaveTextContent('Add its date');
+  expect(section.querySelectorAll('li')).toHaveLength(50);
+  fireEvent.click(screen.getByRole('button', { name: 'Show more undated' }));
+  await within(section).findByText('Undated 59');
+  expect(row('Bound')).toBe(first);
+  expect(screen.queryByRole('button', { name: 'Show more undated' })).toBeNull();
+});

@@ -6,6 +6,7 @@ export const questionFilters = z.object({
   carryOut: z.enum(['to_carry_out', 'carried_out', 'nothing_to_change']).optional(),
   connection: z.string().min(1).max(300).optional(),
   workstream: z.string().min(1).max(100).optional(),
+  includeLives: z.boolean().optional().describe('With entity, include questions about its lives.'),
   entity: z.string().min(1).max(100).optional(),
   text: z.string().min(1).max(500).optional(),
   answeredFrom: z.string().min(4).max(40).optional().describe('Inclusive start, ISO 8601.'),

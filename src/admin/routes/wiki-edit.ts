@@ -488,6 +488,25 @@ export const registerWikiEdit: Register = (api, ctx) => {
     return run(() => moveEvent(t.svc, t.slug, b));
   });
 
+  api.post('/wiki/edit/tag', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable();
+    const b = body(
+      z.object({ entity: z.string().min(1), tag: z.string().trim().min(1), remove: z.boolean() }),
+      req.body,
+      'The tag',
+    );
+    return run(() => {
+      const r = t.svc.edit(t.slug, { author: 'owner', summary: b.remove ? 'Removed a tag' : 'Added a tag' }, [
+        { op: b.remove ? 'remove_tag' : 'add_tag', entity: b.entity, tag: b.tag },
+      ]);
+      return {
+        revision: r.revision,
+        findings: r.findings ?? [],
+        message: r.newTags?.length ? 'Added a new tag to the wiki.' : 'Saved the tags.',
+      };
+    });
+  });
   api.post('/wiki/edit/documents/order', (req) => {
     const t = target((req.query ?? {}) as Q);
     writable();

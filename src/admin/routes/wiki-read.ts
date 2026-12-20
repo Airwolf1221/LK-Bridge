@@ -312,6 +312,7 @@ export const registerWikiRead: Register = (api, ctx) => {
         ...written,
         ...range(q),
         asOf: dateOf(svc, slug, q),
+        ...(q.undatedAfter ? { undatedAfter: q.undatedAfter } : {}),
         ...(q.list === '1' ? { list: true } : {}),
       });
       if (q.list !== '1') return view;

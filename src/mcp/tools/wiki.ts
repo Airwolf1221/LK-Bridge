@@ -6,12 +6,13 @@
  *
  * The wiki for a project is the one whose slug is the project's name (the importer names it so).
  */
+import { tagKey, tagIndex } from '../../wiki/tags.js';
 import * as z from 'zod';
 import { questionFilters, questionOptions } from '../../wiki/question-filter.js';
 import type { BlockContent, Frame } from '../../wiki/content.js';
 import type { DateSpec } from '../../wiki/dates.js';
 import { blockMarkdown, blocksToMarkdown, tableLines, type MarkdownContext } from '../../wiki/markdown.js';
-import type { WikiService } from '../../wiki/service.js';
+import type { WikiService, QuestionView } from '../../wiki/service.js';
 import { type FactView } from '../../wiki/service.js';
 import { WikiError } from '../../wiki/store.js';
 import { writtenDateSpec } from '../../wiki/written-dates.js';
@@ -169,6 +170,10 @@ export function wikiTools(
     description: `An entity, found by uid, address or any name it has ever had (a former name is labelled): type, names with dates, its description (null: none), documents with scopes in the page's order (documentOrder; routing: an old [INDEX] page, last), facts as of a date (default the present) with each one's truth and reason (asOf adds nameAsOf), a person’s pronouns (null: none recorded; past its last life, that life’s: pronounsFrom), relationships, typed links, tags, its unresolved points and, apart, open questions naming it. A shared name returns the matches by type with address: ask again by uid or address. An exact name wins; names only beginning with it are also. A folded, merged or deleted uid says what became of it.${SHADOW} Cost: none.`,
     inputSchema: z.object({
       entity: ref('Entity uid (e_…), address or any name, current or former.'),
+      questions: z
+        .literal('related')
+        .optional()
+        .describe('Include life and passage matches and three recent answers.'),
       asOf: dateArg,
       project: projectArg,
     }),
@@ -219,23 +224,44 @@ export function wikiTools(
           state: 'all',
           entities: [e.uid, ...e.incarnations.map((l) => l.uid)],
         }).points;
-        const questions = svc
-          .openQuestions(slug)
-          .filter(
-            (q) =>
-              q.items.includes(e.uid) ||
-              at.facts.some((f) => q.items.includes(f.fact)) ||
-              points.some((p) => p.questions.some((pq) => pq.question === q.question)),
-          )
-          .map((q) => {
-            const about = points.find((p) => p.questions.some((pq) => pq.question === q.question));
-            return {
-              question: q.question,
-              kind: q.kind,
-              text: q.text,
-              ...(about ? { point: about.point } : {}),
-            };
-          });
+        const related = a.questions === 'related';
+        const historyFilter = {
+          entity: e.uid,
+          includeLives: true,
+          state: 'answered' as const,
+          sort: 'answered' as const,
+          direction: 'desc' as const,
+        };
+        const answers = related ? svc.questions(slug, { ...historyFilter, limit: 3 }) : null;
+        const subjects = new Set([e.uid, ...e.incarnations.map((l) => l.uid)]);
+        const match = (q: QuestionView) => ({
+          question: q.question,
+          kind: q.kind,
+          text: q.text,
+          ...(q.point ? { point: q.point.uid } : {}),
+          matches: q.records?.filter((r) => subjects.has(r.uid)).map(({ uid, name }) => ({ uid, name })),
+          passages: q.items.filter((i) => i.startsWith('b_')),
+        });
+        const open = related ? svc.questions(slug, { entity: e.uid, includeLives: true, limit: 50 }) : null;
+        const questions = open
+          ? open.questions.map(match)
+          : svc
+              .openQuestions(slug)
+              .filter(
+                (q) =>
+                  q.items.includes(e.uid) ||
+                  at.facts.some((f) => q.items.includes(f.fact)) ||
+                  points.some((p) => p.questions.some((pq) => pq.question === q.question)),
+              )
+              .map((q) => {
+                const about = points.find((p) => p.questions.some((pq) => pq.question === q.question));
+                return {
+                  question: q.question,
+                  kind: q.kind,
+                  text: q.text,
+                  ...(about ? { point: about.point } : {}),
+                };
+              });
         return {
           ...(gone
             ? {
@@ -375,6 +401,23 @@ export function wikiTools(
             ...(p.settlement ? { settledBy: p.settlement } : {}),
           })),
           openQuestions: questions,
+          ...(answers && open
+            ? {
+                relatedQuestions: {
+                  openRemaining: open.total - open.questions.length,
+                  answers: answers.questions.map((q) => ({
+                    ...match(q),
+                    answer: q.answer!.length > 200 ? q.answer!.slice(0, 199) + '…' : q.answer,
+                    ruling: q.ruling,
+                    carryOut: q.carryOut?.state,
+                    answeredAt: q.answeredAt,
+                  })),
+                  remaining: answers.total - answers.questions.length,
+                  historyFilter,
+                  note: 'Use wiki_open_questions with historyFilter for details or state open for open matches. A similar answer cannot settle another point.',
+                },
+              }
+            : {}),
         };
       }),
   });
@@ -544,6 +587,20 @@ export function wikiTools(
         .describe(
           'With type only, list entities lacking a current fact for this field on the entity or, for a life field, on at least one life.',
         ),
+      tag: z.string().trim().min(1).optional().describe('List entities with this tag.'),
+      tags: z.literal(true).optional().describe('List the wiki’s tags and entity counts.'),
+      offset: z.number().int().nonnegative().optional().describe('Tag searches only.'),
+      showGaps: z
+        .boolean()
+        .optional()
+        .describe(
+          'With missing, show each subject or life lacking an unretracted entry without an end date.',
+        ),
+      continuation: z
+        .string()
+        .min(1)
+        .optional()
+        .describe('Resume a type list with the same filters. Renames can move results across the boundary.'),
       after: z.string().min(1).max(40).optional().describe('With type: the last uid of the page before.'),
       limit: z
         .number()
@@ -563,14 +620,49 @@ export function wikiTools(
     annotations: READ_ANNOTATIONS,
     handler: (a) =>
       call(a, ({ svc, slug }) => {
+        if (a.tag || a.tags) {
+          if (
+            (a.tag && a.tags) ||
+            a.type ||
+            a.text ||
+            a.missing ||
+            a.after ||
+            a.continuation ||
+            a.showGaps ||
+            a.stubs !== undefined
+          )
+            throw new WikiError('INVALID', 'Give tag or tags alone with optional limit and offset.');
+          const index = tagIndex(svc.store, svc.wiki(slug).id);
+          const offset = a.offset ?? 0,
+            end = offset + (a.limit ?? 50);
+          const page = <T>(list: T[]) => ({
+            total: list.length,
+            ...(list.length > end ? { next: { offset: end } } : {}),
+            [a.tag ? 'entities' : 'tags']: list.slice(offset, end),
+          });
+          if (a.tag)
+            return page(
+              [...(index.get(tagKey(a.tag))?.members.values() ?? [])]
+                .map(({ uid, name, type }) => ({ uid, name, type }))
+                .sort((a, b) => a.name.localeCompare(b.name, 'en')),
+            );
+          return page(
+            [...index.values()]
+              .map((g) => ({ tag: g.tag, count: g.members.size }))
+              .sort((a, b) => a.tag.localeCompare(b.tag, 'en')),
+          );
+        }
         if (a.type !== undefined && a.text === undefined)
           return svc.listOfType(slug, a.type, {
             limit: a.limit ?? 50,
+            ...(a.showGaps ? { showGaps: true } : {}),
+            ...(a.continuation ? { continuation: a.continuation } : {}),
             ...(a.missing !== undefined ? { missing: a.missing } : {}),
             ...(a.after ? { after: a.after } : {}),
             ...(a.stubs === false ? { stubs: false } : {}),
           });
-        if (a.missing !== undefined) throw new WikiError('INVALID', 'Give missing with type and no text.');
+        if (a.missing !== undefined || a.showGaps || a.continuation)
+          throw new WikiError('INVALID', 'Give missing or continuation with type and no text.');
         if (a.text === undefined || a.type !== undefined)
           throw new WikiError(
             'INVALID',
@@ -701,7 +793,7 @@ export function wikiTools(
 
   const questions = defineTool({
     name: 'wiki_open_questions',
-    title: 'The wiki’s questions and their answers (read-only)',
+    title: 'List questions and answers or mark an answer',
     access: 'read',
     description: `The wiki's questions for the owner (wiki_ask's, a revert's overlap, a date a calendar change could not keep, the import's; never an unresolved point: see wiki_entity), each with its sides, context and the records it names, open first; and the owner's answers, each with its ruling when it settles canon and carryOut: to_carry_out, carried_out or nothing_to_change. state: open (the default; the latest answers come too), answered, all, or to_carry_out: the answers not yet carried out, oldest first (answeredBefore: only those given before a time, such as your run's start). Paged. Action mark, once you have carried an answer out: question, outcome carried_out with the revisions (r_…), or nothing_to_change with reason (canon already says it). Not a revision; the owner may set it back.${SHADOW} Cost: none.`,
     inputSchema: z.object({
@@ -723,7 +815,7 @@ export function wikiTools(
       offset: z.number().int().min(0).max(100_000).optional(),
       project: projectArg,
     }),
-    annotations: READ_ANNOTATIONS,
+    annotations: { ...READ_ANNOTATIONS, readOnlyHint: false, idempotentHint: false },
     handler: (a, ctx) => {
       if (a.action === 'mark')
         return wikiCall(
@@ -786,7 +878,7 @@ export function wikiTools(
 
   const findings = defineTool({
     name: 'wiki_findings',
-    title: 'The wiki’s findings (read-only)',
+    title: 'List findings or resolve a finding',
     access: 'read',
     description: `List live findings by entity, kind, group, revision or state, newest first. These include facts outside a lifespan, contradictory prose, changed deduction sources, unlinked names, sweep findings and possible duplicate events. A revision can close a finding and the owner can dismiss it. To resolve a sweep finding, give action resolve, finding, reason and the revisions that fixed it. Omit revisions for a tool fix or recheck. For a same_event pair or occasion, use the reason “different events: …” without revisions. The decision stands until the owner reopens it. If the events are one, use wiki_merge.${SHADOW} Cost: none.`,
     inputSchema: z.object({
@@ -822,7 +914,7 @@ export function wikiTools(
       offset: z.number().int().min(0).max(100_000).optional(),
       project: projectArg,
     }),
-    annotations: READ_ANNOTATIONS,
+    annotations: { ...READ_ANNOTATIONS, readOnlyHint: false, idempotentHint: false },
     handler: (a, ctx) => {
       if (a.action === 'resolve') {
         return wikiCall(

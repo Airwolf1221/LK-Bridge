@@ -121,3 +121,15 @@ A restored tab retries the session request after 0.5, 1, 2, 4 and 8 seconds. Com
 the current wait. Bound the connection attempt including slow requests to about 16 seconds.
 A 401 goes straight to sign-in. After other lasting failures show the status and code or
 “no network” and let the owner try again in place.
+
+## Amendment of 20 December 2026 — Unplaced events (E-17 and E-18)
+
+Owner approval, 20 December 2026
+
+> Where a finding proposes changing an ADR, the owner has approved it (20 December 2026)
+
+Keep every unplaceable date claim with its fact uid and wording. The owner can edit each claim.
+Offer “Add its date” only where no date exists. The Chronology loads 50 unplaced entries per row and
+appends more on request. In `wiki_timeline`, each such row gives `undatedShown`, `undatedTotal` and
+`undatedItems`. Pass `undatedNext` as `undatedAfter` with the same lanes to continue that row.
+The marks offset is independent. Date bounds and truth are unchanged.

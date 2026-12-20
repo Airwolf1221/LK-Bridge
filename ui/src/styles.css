@@ -4465,3 +4465,31 @@ ul.stream-lines > li {
 .question-pages strong {
   margin-right: auto;
 }
+
+.tag-form {
+  display: flex;
+  gap: 0.4rem;
+  margin-top: 0.5rem;
+}
+.tag-form input {
+  flex: 1;
+  min-width: 0;
+  width: 0;
+}
+.entity-side .tags,
+.tl-undated-more {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+.entity-side .tags button {
+  margin-left: 0.35rem;
+  text-decoration: none;
+  padding: 0.1rem 0.2rem;
+}
+.tl-undated-more {
+  font-size: 0.9rem;
+  color: var(--muted);
+  gap: 0.75rem;
+}

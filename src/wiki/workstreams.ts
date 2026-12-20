@@ -76,7 +76,7 @@ export function changeWorkstream(
   action: WorkstreamAction,
   author: string,
 ) {
-  svc.db.transaction(() => {
+  const result = svc.db.transaction(() => {
     const r = rowOf(svc, wiki, uid);
     const entries = journal(r);
     const at = svc.store.now();
@@ -115,8 +115,21 @@ export function changeWorkstream(
     svc.db
       .prepare('UPDATE workstreams SET title=?, state=?, decisions=? WHERE id=?')
       .run(r.title, r.state, JSON.stringify(entries), r.id);
+    const decisionId =
+      action.action === 'decide'
+        ? entries.length
+        : action.action === 'retire'
+          ? action.decisionId
+          : undefined;
+    return {
+      workstream: uid,
+      state: r.state,
+      ...(decisionId ? { decisionId } : {}),
+      summary: entries[(decisionId ?? entries.length) - 1]!.text,
+    };
   })();
   workstreamChanged(wiki, uid);
+  return result;
 }
 
 export function listWorkstreams(
@@ -186,7 +199,12 @@ export function listWorkstreams(
   return { total: rows.length, workstreams: rows.slice(offset, offset + (o.limit ?? 50)) };
 }
 
-export function workstreamView(svc: WikiService, wiki: string, workstream: string) {
+export function workstreamView(
+  svc: WikiService,
+  wiki: string,
+  workstream: string,
+  page?: { limit: number; after?: string },
+) {
   const row = rowOf(svc, wiki, workstream);
   const entries = journal(row).map((e, i) => ({
     ...e,
@@ -208,12 +226,24 @@ export function workstreamView(svc: WikiService, wiki: string, workstream: strin
     .all(row.id)
     .map((f) => ({ entry: entryName(f.number), title: f.title, status: shownStatus(f.status) }));
   const wikiId = svc.wiki(wiki).id;
+  const source = 'FROM revisions WHERE workstream_id=? AND wiki_id=?';
+  const anchor = page?.after
+    ? svc.db
+        .prepare<[number, number, string], { at: number; id: number }>(
+          `SELECT COALESCE(applied_at,created_at) AS at,id ${source} AND uid=?`,
+        )
+        .get(row.id, wikiId, page.after)
+    : null;
+  if (page?.after && !anchor) throw new WikiError('INVALID', 'Restart show without revisionAfter.');
   const revisions = svc.db
-    .prepare<[number, number], { uid: string; summary: string; state: string; author: string; at: number }>(
-      'SELECT uid, summary, state, author, COALESCE(applied_at,created_at) AS at FROM revisions WHERE workstream_id=? AND wiki_id=? ORDER BY at DESC, id DESC',
+    .prepare<number[], { uid: string; summary: string; state: string; author: string; at: number }>(
+      `SELECT uid,summary,state,author,COALESCE(applied_at,created_at) AS at ${source}
+ ${anchor ? 'AND (COALESCE(applied_at,created_at),id)<(?,?)' : ''} ORDER BY at DESC,id DESC LIMIT ?`,
     )
-    .all(row.id, wikiId)
+    .all(row.id, wikiId, ...(anchor ? [anchor.at, anchor.id] : []), page ? page.limit + 1 : -1)
     .map((r) => ({ ...r, connection: actor(r.author) }));
+  const more = page && revisions.length > page.limit;
+  if (more) revisions.pop();
   return {
     workstream,
     title: row.title,
@@ -229,6 +259,14 @@ export function workstreamView(svc: WikiService, wiki: string, workstream: strin
     questions,
     feedback,
     revisions,
+    ...(page
+      ? {
+          revisionTotal: svc.db
+            .prepare<[number, number], { n: number }>(`SELECT count(*) n ${source}`)
+            .get(row.id, wikiId)!.n,
+          ...(more ? { next: { revisionAfter: revisions.at(-1)!.uid } } : {}),
+        }
+      : {}),
     entities: touchedEntities(svc, { workstreamId: row.id, wikiId }).entities,
   };
 }

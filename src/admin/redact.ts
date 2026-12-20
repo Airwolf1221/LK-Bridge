@@ -7,6 +7,7 @@
 
 const SECRET_KEYS = new Set([
   'uploadurl',
+  'downloadurl',
   'headers',
   'uploadkey',
   'database64',
@@ -32,6 +33,7 @@ const SECRET_KEYS = new Set([
 export const REDACTED = '[redacted]';
 
 export interface RedactOptions {
+  readonly cleanString?: (value: string) => string;
   /** Strings longer than this are cut (default 2000 characters). */
   readonly maxString?: number;
   /** Arrays longer than this are cut (default 200 items). */
@@ -52,7 +54,10 @@ export function redactDeep(value: unknown, opts: RedactOptions = {}): unknown {
   const maxDepth = opts.maxDepth ?? 12;
   const walk = (v: unknown, depth: number): unknown => {
     if (typeof v === 'string') {
-      return v.length > maxString ? `${v.slice(0, maxString)}… [${v.length - maxString} more characters]` : v;
+      const text = opts.cleanString?.(v) ?? v;
+      return text.length > maxString
+        ? `${text.slice(0, maxString)}… [${text.length - maxString} more characters]`
+        : text;
     }
     if (v === null || typeof v !== 'object') return v;
     if (depth >= maxDepth) return '[nested too deeply to show]';

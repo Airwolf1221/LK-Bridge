@@ -30,7 +30,7 @@ import {
   type FeedbackExportDb,
 } from '../offsite/feedback-export.js';
 import { onWikiChange } from './events.js';
-import { entryMarkdown, exportTime, Feedback, FEEDBACK_STATUSES } from './feedback.js';
+import { redactSignedLinks, entryMarkdown, exportTime, Feedback, FEEDBACK_STATUSES } from './feedback.js';
 import type { WikiService } from './service.js';
 
 /** The line that says what the entries are, word for word (build sessions read it). */
@@ -84,7 +84,7 @@ export function renderFeedbackLog(
         : []),
       '',
     );
-  let markdown = `${out.join('\n').trimEnd()}\n`;
+  let markdown = redactSignedLinks(`${out.join('\n').trimEnd()}\n`);
   for (const v of [...(o.secrets ?? [])].sort((a, b) => b.length - a.length))
     if (v.length >= 8) markdown = markdown.split(v).join(REDACTED);
   return { markdown, open: open.length, closed: closed.length };

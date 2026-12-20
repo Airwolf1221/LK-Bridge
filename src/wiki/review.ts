@@ -145,13 +145,15 @@ function touchingSql(ids: readonly number[]): Where {
   return {
     sql: `r.id IN (
       SELECT c.revision_id FROM changes c WHERE c.item_kind = 'entity' AND c.item_id IN (${list})
+      UNION SELECT s.revision_id FROM side_effects s WHERE json_extract(s.do_stmt,'$.tagChange') IS NOT NULL
+        AND json_extract(s.do_stmt,'$.params[1]') IN (${list})
       UNION SELECT c.revision_id FROM changes c JOIN facts f ON f.id = c.item_id
         WHERE c.item_kind = 'fact' AND f.subject_id IN (${list})
       UNION SELECT c.revision_id FROM changes c JOIN documents d ON d.id = c.item_id
         WHERE c.item_kind = 'document' AND d.entity_id IN (${list})
       UNION SELECT c.revision_id FROM changes c JOIN blocks b ON b.id = c.item_id JOIN documents d ON d.id = b.document_id
         WHERE c.item_kind = 'block' AND d.entity_id IN (${list}))`,
-    args: [...ids, ...ids, ...ids, ...ids],
+    args: [...ids, ...ids, ...ids, ...ids, ...ids],
   };
 }
 
@@ -206,6 +208,7 @@ export function touchedEntities(
     .prepare<number[], { uid: string; name: string }>(
       `WITH ids(eid) AS (
          SELECT c.item_id FROM changes c INDEXED BY changes_revision WHERE c.revision_id ${where} AND c.item_kind = 'entity'
+         UNION SELECT json_extract(s.do_stmt,'$.params[1]') FROM side_effects s WHERE s.revision_id ${where} AND json_extract(s.do_stmt,'$.tagChange') IS NOT NULL
          UNION SELECT f.subject_id FROM changes c JOIN facts f ON f.id = c.item_id
            WHERE c.revision_id ${where} AND c.item_kind = 'fact'
          UNION SELECT d.entity_id FROM changes c JOIN documents d ON d.id = c.item_id
@@ -218,7 +221,7 @@ export function touchedEntities(
          JOIN entities e ON e.id = COALESCE(x.person_id, x.id)
        ORDER BY e.display_name LIMIT ?`,
     )
-    .all(...args, ...args, ...args, ...args, single ? 201 : -1);
+    .all(...args, ...args, ...args, ...args, ...args, single ? 201 : -1);
   const max = single ? 8 : rows.length;
   return { entities: rows.slice(0, max), more: Math.max(0, rows.length - max) };
 }
@@ -487,7 +490,7 @@ export function reviewDetail(svc: WikiService, slug: string, revision: string): 
     return d;
   };
   const facts: FactChange[] = [];
-  const other: string[] = svc.pointEdits(rev.id);
+  const other: string[] = [...svc.pointEdits(rev.id), ...svc.tagEdits(rev.id)];
   for (const q of svc.db
     .prepare<[number, string], { uid: string; text: string; reason: string }>(
       `SELECT q.uid, q.text, json_extract(s.do_stmt,'$.params[0]') AS reason

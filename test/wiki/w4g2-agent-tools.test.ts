@@ -8,6 +8,7 @@ import type { McpToolProvider } from '../../src/mcp/server.js';
 import type { ToolDeps } from '../../src/mcp/tools/shape.js';
 import { wikiTools } from '../../src/mcp/tools/wiki.js';
 import { wikiWriteTools } from '../../src/mcp/tools/wiki-write.js';
+import { reviewDetail, reviewList } from '../../src/wiki/review.js';
 import { Findings } from '../../src/wiki/checks/findings.js';
 import type { WikiService } from '../../src/wiki/service.js';
 import { freshWiki, WIKI } from './helpers.js';
@@ -240,4 +241,114 @@ it('groups each question, entity and linked report once, with quiet and recent s
     confidence: 'certain',
   });
   expect(svc.workstreamView(WIKI, uid).feedback.map((f) => f.entry)).toEqual(['FB-002', 'FB-001']);
+});
+
+it('E-16 replies briefly and pages 300 revisions even at equal times', async () => {
+  const uid = svc.workstream(WIKI, 'Archive');
+  for (let i = 0; i < 300; i++)
+    svc.edit(WIKI, { ...AGENT, summary: 'x'.repeat(100), workstream: uid }, [
+      { op: 'create_entity', type: 'place', name: 'Place ' + i },
+    ]);
+  const tool = async (action: string, extra = {}) =>
+    (await call('wiki_workstream', { action, workstream: uid, ...extra })).body;
+  for (const result of [
+    await tool('decide', { decision: 'Keep' }),
+    await tool('retire', { decisionId: 1 }),
+    await tool('close', { summary: 'Done' }),
+    await tool('reopen'),
+  ]) {
+    expect(result.workstream).toBe(uid);
+    expect(JSON.stringify(result).length).toBeLessThan(250);
+  }
+  svc.db
+    .prepare(
+      'UPDATE revisions SET applied_at=1000000000000 WHERE workstream_id=(SELECT id FROM workstreams WHERE uid=?)',
+    )
+    .run(uid);
+  const first = await tool('show');
+  expect(first.revisionTotal).toBe(300);
+  expect(first.revisions).toHaveLength(10);
+  const next = await tool('show', first.next as { revisionAfter: string });
+  expect([...first.revisions, ...next.revisions]).toEqual(
+    svc.workstreamView(WIKI, uid).revisions.slice(0, 20),
+  );
+  expect(next.retiredDecisions[0].id).toBe(1);
+});
+it('E-10 read grants list but cannot mark or resolve, write and propose pass the scope gate', async () => {
+  for (const [name, action] of [
+    ['wiki_findings', 'resolve'],
+    ['wiki_open_questions', 'mark'],
+  ] as const) {
+    expect((await call(name, {}, READER)).isError).toBe(false);
+    expect((await call(name, { action }, READER)).body.error.code).toBe('READ_ONLY');
+    for (const scope of ['write', 'propose'])
+      expect((await call(name, { action }, { principal, scope } as never)).body.error.code).not.toBe(
+        'READ_ONLY',
+      );
+  }
+});
+it('P-06 finds a passage alone and deduplicates earlier answers across lives', async () => {
+  const r = svc.edit(WIKI, AGENT, [
+    { op: 'create_entity', name: 'Leyla', type: 'character', ref: '$e', firstLife: '$l' },
+    { op: 'create_document', entity: '$l', name: 'Story', ref: '$d' },
+    {
+      op: 'insert_block',
+      document: '$d',
+      ref: '$b',
+      content: { type: 'paragraph', content: [{ type: 'text', text: 'A story.' }] },
+    },
+    { op: 'open_question', items: ['$b'], text: 'Where?', ref: '$q' },
+  ]).refs;
+  for (let i = 0; i < 4; i++) {
+    const q = svc.edit(WIKI, AGENT, [
+      { op: 'open_question', items: [r.$e!, r.$b!], text: 'When ' + i + '?', ref: '$q' },
+    ]).refs.$q!;
+    svc.edit(WIKI, { author: 'owner' }, [{ op: 'answer_question', question: q, answer: 'Later ' + i }]);
+  }
+  expect((await call('wiki_entity', { asOf: '5A 931', entity: r.$e })).body.relatedQuestions).toBeUndefined();
+  const { body } = await call('wiki_entity', { asOf: '5A 931', entity: r.$e, questions: 'related' });
+  expect(body.openQuestions).toMatchObject([{ question: r.$q, passages: [r.$b], matches: [{ uid: r.$l }] }]);
+  expect(body.relatedQuestions.answers).toHaveLength(3);
+  expect(body.relatedQuestions.remaining).toBe(1);
+  expect(
+    (await call('wiki_open_questions', body.relatedQuestions.historyFilter as Record<string, unknown>)).body
+      .total,
+  ).toBe(4);
+});
+
+it('FB-103 edits Valdrath’s Continent tag, keeps spelling and reverts either operation', async () => {
+  const r = svc.edit(WIKI, AGENT, [
+    { op: 'create_entity', type: 'place', name: 'Valdrath', ref: '$e' },
+    { op: 'create_entity', type: 'place', name: 'East', ref: '$f' },
+  ]).refs;
+  const entity = r.$e!;
+  const add = await call('wiki_edit', { entity, tags: { add: [' Continent '] } });
+  expect(add.body).toMatchObject({ newTags: ['Continent'], changes: ['tags Valdrath ‘Continent’'] });
+  expect(reviewDetail(svc, WIKI, add.body.revision as string).other).toContain('tags Valdrath ‘Continent’');
+  expect(reviewList(svc, WIKI, { entity }).items.map((i) => i.revision)).toContain(add.body.revision);
+  const draft = (await call('wiki_revision', { action: 'open' })).body.revision as string;
+  await call('wiki_revision', {
+    action: 'add',
+    revision: draft,
+    operations: [{ op: 'add_tag', entity: r.$f, tag: ' continent ' }],
+  });
+  const planned = await call('wiki_edit', { entity, revision: draft, tags: { add: ['Ocean'] } });
+  expect(planned.body.newTags).toEqual(['Ocean']);
+  expect(svc.tags(WIKI, entity)).toEqual(['Continent']);
+  await call('wiki_revision', { action: 'remove', revision: draft, index: 2 });
+  const applied = await call('wiki_revision', { action: 'apply', revision: draft });
+  expect(applied.body.newTags).toBeUndefined();
+  expect(svc.tags(WIKI, r.$f!)).toEqual(['Continent']);
+  expect((await call('wiki_search', { tags: true })).body.tags).toEqual([{ tag: 'Continent', count: 2 }]);
+  expect((await call('wiki_search', { tag: 'CONTINENT' })).body.entities).toMatchObject([
+    { name: 'East' },
+    { name: 'Valdrath' },
+  ]);
+  const remove = await call('wiki_edit', { entity, tags: { remove: ['CONTINENT'] } });
+  expect(svc.tags(WIKI, entity)).toEqual([]);
+  svc.revert(WIKI, remove.body.revision as string, AGENT);
+  expect(svc.tags(WIKI, entity)).toEqual(['Continent']);
+  svc.revert(WIKI, add.body.revision as string, AGENT);
+  expect(svc.tags(WIKI, entity)).toEqual([]);
+  expect(svc.tags(WIKI, r.$f!)).toEqual(['Continent']);
 });
