@@ -21,7 +21,7 @@ test('the owner can reach the oldest answer, combine filters and see a live mark
   await expect(rows).toHaveCount(50);
   await pager.getByText('Next').click();
   await expect(rows).toHaveCount(10);
-  await expect(rows.last()).toContainText('Coral Haven — Can ships anchor here in winter?');
+  await expect(rows.last()).toContainText('Coral Haven - Can ships anchor here in winter?');
   const row = rows.last();
   const id = await row.getAttribute('data-question');
   await row.locator('summary').first().click();
