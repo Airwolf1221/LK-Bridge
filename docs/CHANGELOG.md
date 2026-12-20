@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — Lives and relationships
+
+- **P-07** · Choose **Compare lives** beside the life switcher to read the recorded lives in order. Follow quotations to their passages and dated phases to the events between them.
+- **P-09** · Choose **Around this person** on Relationships to follow one person further at the reading date. Dotted lines explain possible ties. Switch to sentences or show only recorded family roles.
+
 ## Unreleased — P-08, Dress and adornment
 
 - On a culture, compare approved outfit references across periods, see who wore each outfit and follow the evidence back to the wearer or image. Alternatives and mood pieces open separately.

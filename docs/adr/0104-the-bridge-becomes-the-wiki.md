@@ -158,3 +158,14 @@ a recheck. The B-tree wins on both counts and is the index. An entity's own fact
   the F6c audit faster again (or the rule's measurement cheaper), which W1 leaves to the owner.
 - The owner's measurement of Arkona (`npm run wiki:measure` on the server) replaces the provisional sizes; the budgets
   are then re-run at three times the measured world.
+
+## Amendment of 20 December 2026 — Relationships at a date (P-09)
+
+Owner approval, 20 December 2026
+
+> Where a finding proposes changing an ADR, the owner has approved it (20 December 2026)
+
+Keep each relationship as one junction with its own uid. Judge its participant and phase facts individually
+at the reader’s date. Show a possible participation with a dotted line and the reason from the date judge.
+Keep the distinction between a person and a particular life at both ends of a path. A role on one participant
+never supplies a role for another, and membership of a group establishes no pairwise ties.

@@ -248,3 +248,14 @@ each withdrawal and Revert reopens those questions. Rulings still prevent plain-
 The withdrawal record from migration 0029 determines whether a question is closed even when its stored state is
 open. Answered and withdrawn questions retain their words and item ids. The dashboard labels a deleted entity
 “(deleted)”. Existing withdrawals need no repair pass.
+
+## Amendment of 20 December 2026 — Words as written (P-07)
+
+Owner approval, 20 December 2026
+
+> Where a finding proposes changing an ADR, the owner has approved it (20 December 2026)
+
+Show each record’s own description. Quote up to 280 characters of a paragraph under an explicit Personality
+heading or at the start of a Personality document. Link to the original block. Mark the words “as written”.
+Leave missing material out. Keep the existing description editor and its draft on the page. The comparison
+adds no tab and writes no biography.
