@@ -263,7 +263,7 @@ export interface EntityDeletePreview {
     readonly images: readonly Named[];
   };
   /** Open questions and rulings naming it: plain text withdraws questions and refuses rulings. */
-  readonly held: { readonly questions: number; readonly rulings: number };
+  readonly held: { readonly questions: number; readonly rulings: number; readonly externalPoints?: string[] };
   /** Something refers to it: the owner chooses send-to or plain text. */
   readonly referred: boolean;
   /** Mentions of one of its lives (send-to is not offered for those: a life is merged, not redirected). */
@@ -434,7 +434,9 @@ export function entityDeletePreview(
     )
     .all(...family)
     .map((m) => name(m.id));
+  const externalPoints = svc.store.externalPoints(family);
   const held = {
+    ...(externalPoints.length ? { externalPoints } : {}),
     questions: svc.store.openQuestionsNaming(family).length,
     rulings: db
       .prepare<number[], { n: number }>(
@@ -454,6 +456,9 @@ export function entityDeletePreview(
   };
   const mentionCount = mentions.reduce((n, m) => n + m.count, 0);
   const parts = [
+    externalPoints.length
+      ? plural(externalPoints.length, 'point linked to another entity', 'points linked to other entities')
+      : '',
     held.questions ? plural(held.questions, 'open question') : '',
     held.rulings ? plural(held.rulings, 'ruling') : '',
     mentionCount ? `${plural(mentionCount, 'mention')} in ${plural(mentions.length, 'document')}` : '',

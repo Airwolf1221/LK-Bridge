@@ -10,7 +10,7 @@
  *   and scrolls inside itself when long; it can be collapsed, remembered per browser. On narrower screens, a "Contents"
  *   button at the top of the document opens the same list as a drawer. Which shows is the stylesheet's choice.
  * - A click scrolls smoothly to the section (at once, for those who ask for less motion), under the sticky header. It
- *   never changes the address and never opens a section for editing.
+ *   replaces the current fragment without opening an editor.
  */
 import {
   useCallback,
@@ -51,7 +51,7 @@ export function readContents(root: HTMLElement | null): ContentsEntry[] {
   const top = Math.min(...found.map((f) => f.raw));
   return found
     .filter((f) => f.raw - top < 3)
-    .map((f) => ({ id: f.el.id, label: f.label, level: f.raw - top + 1, el: f.el }));
+    .map((f) => ({ id: f.el.dataset.anchor ?? f.el.id, label: f.label, level: f.raw - top + 1, el: f.el }));
 }
 
 /** The contents of `root`, read again whenever what it holds changes. */
@@ -138,6 +138,9 @@ export function useActiveSection(entries: readonly ContentsEntry[]): string | nu
 
 /** Scrolls to a section: smoothly unless the reader asks for less motion. */
 export function scrollToSection(e: ContentsEntry): void {
+  if (e.el.dataset.anchor) {
+    history.replaceState({ ...history.state, readerPlace: undefined }, '', '#' + encodeURIComponent(e.id));
+  }
   const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
   e.el.scrollIntoView?.({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
 }
@@ -157,7 +160,13 @@ function ContentsList({
   // Keep the highlighted entry in view inside a long list.
   useEffect(() => {
     const on = listRef.current?.querySelector<HTMLElement>('[aria-current="location"]');
-    on?.scrollIntoView?.({ block: 'nearest' });
+    if (on) {
+      const list = listRef.current!;
+      const bounds = list.getBoundingClientRect(),
+        item = on.getBoundingClientRect();
+      if (item.top < bounds.top) list.scrollTop += item.top - bounds.top;
+      else if (item.bottom > bounds.bottom) list.scrollTop += item.bottom - bounds.bottom;
+    }
   }, [active]);
   return (
     <ol ref={listRef} className="contents-list" aria-label={label}>

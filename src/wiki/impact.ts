@@ -164,6 +164,7 @@ export function impactOf(store: WikiStore, uid: string, o: { depth?: number; lim
 
 export interface EntityImpact extends Impact {
   readonly openQuestions: string[];
+  readonly externalPoints?: string[];
   /**
    * What the answer covered, so that an empty result never reads as "nothing depends on this": the kinds of reference
    * searched, the incarnations and documents included, the depth, and whether the walk stopped at its limit.
@@ -326,6 +327,7 @@ export function entityImpact(
     )
     .all(e.id);
   const ids = [e.id, ...lives.map((l) => l.id)];
+  const externalPoints = store.externalPoints(ids);
   const marks = ids.map(() => '?').join(', ');
   const docs = db
     .prepare<number[], { id: number; uid: string; name: string; entity_id: number }>(
@@ -426,6 +428,7 @@ export function entityImpact(
   return {
     ...base,
     openQuestions: store.openQuestionsNaming(ids).map((q) => q.uid),
+    ...(externalPoints.length ? { externalPoints } : {}),
     covered: {
       statement,
       kinds,

@@ -316,6 +316,8 @@ export function describeChange(
         return b.role?.startsWith('after:')
           ? `${who}: ${now}: put in order, after “${say.factText ? say.factText(b.role.slice('after:'.length)) : b.role}” (${c.uid})`
           : `${who}: ${now}: ${a.role?.startsWith('after:') ? 'no longer in order' : `role ${b.role ?? 'none'}`} (${c.uid})`;
+      if (was === now && a.role !== b.role)
+        return `${who}: ${now} (role: ${a.role ?? 'none'} → ${b.role ?? 'none'}; ${c.uid})`;
       return was === now
         ? `${who}: ${now} (sources or notes changed; ${c.uid})`
         : `${who}: ${was} → ${now} (${c.uid})`;

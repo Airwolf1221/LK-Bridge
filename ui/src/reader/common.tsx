@@ -262,7 +262,7 @@ export function useGo(): (href: string, extra?: Record<string, string>, opts?: G
       const { path, hash } = innerOf(href);
       navigate(`${path}${paramsOf(p, extra)}${hash ? `#${hash}` : ''}`, { replace: opts.replace === true });
       // The router does not report a new hash: a document showing the block hears it from this event.
-      window.dispatchEvent(new Event('wiki-hash'));
+      window.dispatchEvent(new window.Event('wiki-hash'));
       if (!hash && opts.scroll !== 'keep') window.scrollTo?.(0, 0);
     },
     [navigate, p],

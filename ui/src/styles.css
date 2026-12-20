@@ -4236,3 +4236,59 @@ img.ProseMirror-separator {
 .names-list button {
   margin-inline-start: 0.35rem;
 }
+
+/* R3.1 — live reader */
+.reader-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.7rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.reader-live [role='status']::before {
+  content: '';
+  display: inline-block;
+  inline-size: 0.52rem;
+  block-size: 0.52rem;
+  margin-inline-end: 0.4rem;
+  background: var(--warn);
+  border-radius: 50%;
+}
+.reader-live [data-connected='true']::before {
+  background: var(--good, #238456);
+}
+.heading-anchor {
+  margin-inline-start: 0.35em;
+  opacity: 0;
+  font-weight: normal;
+  text-decoration: none;
+}
+.heading-anchor::after {
+  content: '#';
+}
+[data-anchor]:hover .heading-anchor,
+.heading-anchor:focus-visible {
+  opacity: 1;
+}
+[data-testid='wiki-document'] {
+  overflow-anchor: auto;
+}
+.live-conflict {
+  max-height: 12rem;
+  overflow: auto;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .passage-changed {
+    animation: passage-glow 1.6s ease-out;
+  }
+  @keyframes passage-glow {
+    from {
+      background-color: var(--warn-bg);
+      box-shadow: 0 0 0 0.3rem var(--warn-bg);
+    }
+    to {
+      background-color: transparent;
+      box-shadow: none;
+    }
+  }
+}

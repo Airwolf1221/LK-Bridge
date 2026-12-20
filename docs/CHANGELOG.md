@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased — R3.1 Live entity pages
+
+[ADR 0154](adr/0154-live-entity-pages.md) records the decisions.
+
+- An open entity follows changes in other tabs and by agents. Changed passages glow briefly. Pause beside Live to read undisturbed, then show the waiting changes together. An editor keeps your draft and shows the new passage separately.
+- Copy a heading link or pick a section in Contents. Reload and Back return to the passage you were reading. Switching documents remembers each one's place.
+- Dating an existing undated name keeps its evidence. Former names have tighter date bounds. Name checks recognise more possessives and explicit absences. The prose check allows former names and the retirement of an institution.
+- A sweep finding fixed without a revision can be resolved with a reason alone. Review describes a participant's change of role.
+- Deleting an entity withdraws its own unresolved points. The change list names each one, and Revert restores them.
+
 ## Unreleased — E1 Enrichment checklists in the bridge
 
 Your brief ([ADR 0146](adr/0146-e1-enrichment-checklists-in-the-bridge.md)). The checklists in your enrichment prompt

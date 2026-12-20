@@ -20,6 +20,7 @@ const RECORDED: Readonly<Record<string, readonly (readonly [id: string, fingerpr
   CLEANUP_PHRASE_PATTERNS: [
     ['i1.2', '879153b5e5c51f87'],
     ['c1.1', '3c28bd6626529815'],
+    ['r3.1', '4e6bb166c5ca2b59'],
   ],
 };
 
@@ -91,11 +92,11 @@ describe('the layered lists’ default generations (ADR 0100 decision 3)', () =>
     const changed = fingerprint([...def.defaults, String.raw`\bnew phrase\b`]);
     // Changed in place (same generation id).
     expect(verdict(key, [...generations(def).slice(0, -1), [def.current.id, changed]], rec)).toMatch(
-      /earlier generation[\s\S]*still called generation “c1\.1”/,
+      /earlier generation[\s\S]*still called generation “r3\.1”/,
     );
     // A new id, but the old list dropped.
     expect(verdict(key, [...generations(def).slice(0, -1), ['a1', changed]], rec)).toMatch(
-      /“c1\.1” .* is no longer kept/,
+      /“r3\.1” .* is no longer kept/,
     );
     // Done right: the old list kept, the new one under its own id: only the record is left to update.
     expect(verdict(key, [...generations(def), ['a1', changed]], rec)).toMatch(

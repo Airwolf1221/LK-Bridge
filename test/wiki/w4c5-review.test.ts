@@ -133,7 +133,7 @@ describe('the revert preview, and reverts', () => {
 });
 
 describe('the wiki event', () => {
-  it('is said when a revision is applied or reverted, and when a finding is closed', () => {
+  it('is said when a revision is applied or reverted, and when a finding is closed', async () => {
     const { w, r } = world();
     const heard = listen();
     const one = w.edit(WIKI, AGENT, [
@@ -143,8 +143,14 @@ describe('the wiki event', () => {
         content: p(m(r.$t!, 'Tarek'), t(' Menkheti came to court.')),
       },
     ]);
-    expect(heard).toContainEqual({ wiki: WIKI, change: 'applied', revision: one.revision });
+    await Promise.resolve();
+    expect(heard).toContainEqual(
+      expect.objectContaining({ wiki: WIKI, change: 'applied', revision: one.revision }),
+    );
     const back = w.revert(WIKI, one.revision, { author: 'owner' });
-    expect(heard).toContainEqual({ wiki: WIKI, change: 'reverted', revision: back.revision });
+    await Promise.resolve();
+    expect(heard).toContainEqual(
+      expect.objectContaining({ wiki: WIKI, change: 'reverted', revision: back.revision }),
+    );
   });
 });

@@ -42,6 +42,7 @@ import {
 import { openWikiDatabase, type OpenWikiOptions } from './db.js';
 import { entityImpact, impactOf, unlinkedText, type EntityImpact, type Impact } from './impact.js';
 import { viewHref, type WikiView } from './views.js';
+import { RevisionScope } from './scope.js';
 import { wikiChanged } from './events.js';
 import {
   localRefs,
@@ -370,6 +371,7 @@ export interface FindingView {
   readonly raisedBy: string | null;
   /** The revision that resolved it, when one did. */
   readonly resolvedBy?: string;
+  readonly resolvedWithoutRevision?: true;
   /** The owner's reason, when dismissed (and the agent's, for a sweep or same_event finding it resolved). */
   readonly reason?: string;
   /** W5b.2 (ADR 0141): a pair resolved as different events, still remembered: who said so, and when (the owner may reopen). */
@@ -895,10 +897,25 @@ export class WikiService {
     return rows.map((f) => {
       const standing = order.ordered ? order.standing.get(f.id) : undefined;
       const after = order.after.get(f.id);
+      let start = f.start_date ? (JSON.parse(f.start_date) as DateSpec) : null;
+      // FB-079: an imported present-day upper bound cannot be later than the last day this name was held.
+      // Only clamp a stated “by” date. Preserve a bare unknown or an explicit “after” date.
+      if (start?.kind === 'unknown' && start.by && f.end_date && f.end_hi < f.start_hi) {
+        const end = JSON.parse(f.end_date) as DateSpec;
+        const by =
+          end.kind === 'unknown'
+            ? end.by
+            : end.kind === 'bounded'
+              ? end.to
+              : end.kind === 'year' || end.kind === 'month' || end.kind === 'exact'
+                ? end
+                : undefined;
+        start = by ? { kind: 'unknown', by } : { kind: 'unknown' };
+      }
       return {
         fact: f.uid,
         name: f.value_text ?? '',
-        start: f.start_date ? say.date(JSON.parse(f.start_date) as DateSpec) : null,
+        start: start ? say.date(start) : null,
         end: f.end_date ? say.date(JSON.parse(f.end_date) as DateSpec) : null,
         current: standing
           ? standing === 'current'
@@ -2172,7 +2189,9 @@ export class WikiService {
       ...(o.reason !== undefined ? { reason: o.reason } : {}),
       author: o.author ?? 'mcp',
     });
-    wikiChanged({ wiki, change: 'question' });
+    const scope = new RevisionScope(this.store);
+    scope.tryRead(() => scope.question(this.store.question(question).id));
+    wikiChanged({ wiki, change: 'question', scope: scope.result });
     return this.questionView(wiki, question);
   }
 
@@ -2180,7 +2199,9 @@ export class WikiService {
   answerToCarryOut(wiki: string, question: string): QuestionView {
     const w = this.wiki(wiki);
     new Answers(this.store).setBack(w.id, question);
-    wikiChanged({ wiki, change: 'question' });
+    const scope = new RevisionScope(this.store);
+    scope.tryRead(() => scope.question(this.store.question(question).id));
+    wikiChanged({ wiki, change: 'question', scope: scope.result });
     return this.questionView(wiki, question);
   }
 
@@ -2674,7 +2695,14 @@ export class WikiService {
   /** FB-081. Point wording is recorded as reversible side effects. Read both
    * ends of the recorded edit, even if another revision has since changed it. */
   pointEdits(rev: number): string[] {
-    return this.db
+    const withdrawals = this.db
+      .prepare<[number], { uid: string; text: string }>(
+        `SELECT json_extract(do_stmt,'$.withdrawnPoint.uid') uid, json_extract(do_stmt,'$.withdrawnPoint.text') text
+       FROM side_effects WHERE revision_id=? AND json_extract(do_stmt,'$.withdrawnPoint') IS NOT NULL ORDER BY seq`,
+      )
+      .all(rev)
+      .map((p) => `Withdrew point ${p.uid} “${p.text}” because its entity was deleted.`);
+    const edits = this.db
       .prepare<[number], { uid: string; was: string; now: string }>(
         `
       SELECT p.uid,json_extract(s.undo_stmt,'$.params[0]') was,json_extract(s.do_stmt,'$.params[0]') now
@@ -2684,6 +2712,7 @@ export class WikiService {
       )
       .all(rev)
       .map((p) => `Point ${p.uid} changed from “${p.was}” to “${p.now}”.`);
+    return [...edits, ...withdrawals];
   }
 
   /** W4e (ADR 0132): what retiring a document would do (nothing is changed). */
@@ -2928,7 +2957,11 @@ export class WikiService {
             }
           : null,
       raisedBy: revUid(f.revision_id),
-      ...(resolvedBy ? { resolvedBy } : {}),
+      ...(resolvedBy
+        ? { resolvedBy }
+        : f.kind === 'sweep' && f.state === 'resolved'
+          ? { resolvedWithoutRevision: true as const }
+          : {}),
       ...(f.reason && (f.state === 'dismissed' || f.kind === 'sweep' || f.kind === 'same_event')
         ? { reason: f.reason }
         : {}),
@@ -2980,7 +3013,11 @@ export class WikiService {
     const f = new Findings(this.store).finding(finding);
     if (f.wiki_id !== w.id) throw new WikiError('NOT_FOUND', `No finding ${finding} in this wiki.`);
     const out = this.findingView(new Findings(this.store).dismiss(w.id, finding, reason));
-    wikiChanged({ wiki, change: 'finding' });
+    wikiChanged({
+      wiki,
+      change: 'finding',
+      scope: { findings: [finding], entities: out.entity ? [out.entity] : [] },
+    });
     return out;
   }
 
@@ -3007,14 +3044,13 @@ export class WikiService {
             : `Finding ${finding} pairs two events that may be one. If they are, merge them (wiki_merge): the finding closes on its own. If they are not, resolve it with the reason “different events: …”, saying how they differ.`,
         );
       const out = this.findingView(new Findings(this.store).resolveDifferent(w.id, finding, reason, author));
-      wikiChanged({ wiki, change: 'finding' });
+      wikiChanged({
+        wiki,
+        change: 'finding',
+        scope: { findings: [finding], entities: out.entity ? [out.entity] : [] },
+      });
       return out;
     }
-    if (!revisions.length)
-      throw new WikiError(
-        'INVALID',
-        'resolve takes finding (fi_…), reason and revisions (r_…): the applied revisions that put the sweep finding right.',
-      );
     const ids = revisions.map((uid) => {
       const r = this.db
         .prepare<[string], { id: number; wiki_id: number; state: string; reverts: number | null }>(
@@ -3036,7 +3072,11 @@ export class WikiService {
       return r.id;
     });
     const out = this.findingView(new Findings(this.store).resolveSweep(w.id, finding, reason, ids));
-    wikiChanged({ wiki, change: 'finding' });
+    wikiChanged({
+      wiki,
+      change: 'finding',
+      scope: { findings: [finding], entities: out.entity ? [out.entity] : [] },
+    });
     return out;
   }
 
@@ -3056,8 +3096,13 @@ export class WikiService {
       reconcileSameEvents(this.store, w.id, null, events);
       return findings.finding(finding);
     })();
-    wikiChanged({ wiki, change: 'finding' });
-    return this.findingView(f);
+    const out = this.findingView(f);
+    wikiChanged({
+      wiki,
+      change: 'finding',
+      scope: { findings: [finding], entities: out.entity ? [out.entity] : [] },
+    });
+    return out;
   }
 
   /**

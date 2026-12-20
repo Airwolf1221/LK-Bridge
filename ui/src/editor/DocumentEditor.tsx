@@ -165,6 +165,7 @@ export function DocumentEditor({
   keepAt,
   onSection,
   onWhole,
+  onRevision,
   onClose,
 }: {
   uid: string;
@@ -182,6 +183,7 @@ export function DocumentEditor({
   onSection?: (s: SectionInfo | null) => void;
   /** W4c.4: "Edit the whole document" from a section. */
   onWhole?: () => void;
+  onRevision?: (revision: string) => void;
   onClose: (saved: boolean) => void;
 }) {
   const api = useProjectApi();
@@ -602,6 +604,7 @@ export function DocumentEditor({
         message: string;
         result: { findings?: { kind: string; text: string }[] } | null;
       }>(path('save'), payload);
+      if (r.revision) onRevision?.(r.revision);
       // The new base: the versions of the passages the editor holds, and no others (a passage someone added
       // meanwhile is brought in by the next look, never taken for one the owner deleted).
       const heldNow = editorBlocks(e.state.doc);

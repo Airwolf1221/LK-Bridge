@@ -39,7 +39,7 @@ export interface EntityDeletePreview {
     maps: Named[];
     images: Named[];
   };
-  held: { questions: number; rulings: number };
+  held: { questions: number; rulings: number; externalPoints?: string[] };
   referred: boolean;
   lifeReferences: number;
   words: { plain: string; send: string | null; simple: string };
@@ -96,11 +96,12 @@ export function DeleteEntityDialog({
     };
     // The API object is rebuilt each render; the preview depends only on the entity and the target.
   }, [entity, sendTo]);
+  const externalPoints = preview?.held.externalPoints ?? [];
   const held = preview ? preview.held.rulings : 0;
   const ready =
     preview !== null &&
     (!preview.referred || choice === 'plain' || (choice === 'send' && to !== null)) &&
-    !(choice === 'plain' && held > 0);
+    !(choice === 'plain' && (held > 0 || externalPoints.length > 0));
   const words = !preview
     ? ''
     : !preview.referred
@@ -263,6 +264,12 @@ export function DeleteEntityDialog({
                     collection entries and timeline lanes are removed; map features are unlinked; images no
                     longer depict it.
                   </p>
+                  {choice === 'plain' && externalPoints.length > 0 && (
+                    <p className="note note-bad small-text" role="alert">
+                      Check the points linked to other entities before deleting this one (
+                      {externalPoints.join(', ')}).
+                    </p>
+                  )}
                   {choice === 'plain' && held > 0 && (
                     <p className="note note-bad small-text" role="alert">
                       {n(held, 'ruling')} still {held === 1 ? 'refers' : 'refer'} to this entity. Send

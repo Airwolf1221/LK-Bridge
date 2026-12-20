@@ -30,6 +30,7 @@ import type { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
 import * as z from 'zod';
+import { RevisionScope } from '../scope.js';
 import { ArchiveError, listArchive, readArchiveEntry } from '../../images/archive-zip.js';
 import { ImageError } from '../../images/convert.js';
 import { sniffImageType } from '../../mcp/tools/upload-http.js';
@@ -595,6 +596,11 @@ export class ArtImports {
          VALUES (?, ?, ?, 'upload', ?, 'running', ?, ?, ?)`,
       )
       .run(uid, w.id, label, JSON.stringify(choices), `wiki-art:${uid}`, this.now(), agent?.author ?? null);
+    const scope = new RevisionScope(svc.store);
+    scope.add('batches', uid);
+    for (const entity of choices.depicts ?? []) scope.add('entities', entity);
+    scope.add('entities', choices.outfit);
+    wikiChanged({ wiki: slug, change: 'images', scope: { ...scope.result } });
     this.progress.set(uid, { phase: 'reading', done: 0, total: count });
     const done = (async () => {
       const started = this.now();
@@ -612,7 +618,16 @@ export class ArtImports {
       })
       .finally(() => {
         this.progress.delete(uid);
-        wikiChanged({ wiki: slug, change: 'images' });
+        scope.tryRead(() => {
+          const rows = svc.db
+            .prepare<[string], { uid: string }>(
+              `SELECT e.uid FROM image_batch_items i
+            JOIN image_batches b ON i.batch_id=b.id JOIN entities e ON e.id=i.image_id WHERE b.uid=? LIMIT 501`,
+            )
+            .all(uid);
+          for (const row of rows) scope.add('images', row.uid);
+        });
+        wikiChanged({ wiki: slug, change: 'images', scope: scope.result });
       });
     this.o.track?.(`wiki art import ${uid}`, done);
     return { batch: uid, done };

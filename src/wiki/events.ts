@@ -6,6 +6,7 @@
  * says nothing, run inside `quietly`.
  */
 
+import type { WikiScope } from './scope-types.js';
 export interface WikiChange {
   /** The wiki's slug (its project's name). */
   readonly wiki: string;
@@ -15,6 +16,7 @@ export interface WikiChange {
    */
   readonly change: 'applied' | 'reverted' | 'finding' | 'question' | 'feedback' | 'images';
   readonly revision?: string;
+  readonly scope?: WikiScope;
 }
 
 const listeners = new Set<(c: WikiChange) => void>();
@@ -28,15 +30,24 @@ export function onWikiChange(cb: (c: WikiChange) => void): () => void {
   };
 }
 
+export const collecting = () => !quiet && listeners.size > 0;
+
 /** Says that a wiki changed (nothing, inside `quietly`). */
 export function wikiChanged(c: WikiChange): void {
   if (quiet > 0) return;
-  for (const cb of listeners)
-    try {
-      cb(c);
-    } catch {
-      // A listener never breaks a write.
+  if (!listeners.size) return;
+  // Queue after the synchronous transaction, in commit order. A new listener must not hear older edits.
+  const targets = [...listeners];
+  queueMicrotask(() => {
+    for (const cb of targets) {
+      if (!listeners.has(cb)) continue;
+      try {
+        cb(c);
+      } catch {
+        // A listener never breaks a write or prevents another listener hearing it.
+      }
     }
+  });
 }
 
 /** Runs `fn` saying nothing of what it changes (a preview that is rolled back). */

@@ -208,6 +208,7 @@ describe('writing the file', () => {
     };
     // Feedback.note says the log changed; the export listens for it.
     for (let i = 0; i < 5; i++) log.note('FB-001', { text: `Note ${i}.` }, stamp, 'agent');
+    await Promise.resolve();
     expect(x.pending()).toBe(true);
     await new Promise((r) => setTimeout(r, 400));
     await x.stop();
@@ -258,6 +259,7 @@ describe('writing the file', () => {
     wikiChanged({ wiki: SLUG, change: 'applied' });
     expect(x.pending()).toBe(false);
     wikiChanged({ wiki: SLUG, change: 'feedback' });
+    await Promise.resolve();
     expect(x.pending()).toBe(true);
     await x.stop();
   });

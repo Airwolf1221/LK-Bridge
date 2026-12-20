@@ -346,6 +346,7 @@ export function writeType(
   store.db
     .prepare('INSERT INTO type_changes (revision_id, seq, type_key, before, after) VALUES (?, ?, ?, ?, ?)')
     .run(rev, seq, type, before ? JSON.stringify(before) : null, next ? JSON.stringify(next) : null);
+  store.scope?.add('types', type);
   if (next) store.defineType(wikiId, type, next, true);
   else store.removeType(wikiId, type);
 }

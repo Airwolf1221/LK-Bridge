@@ -39,6 +39,13 @@ function names(text: string, o: Partial<NameContext> & { known?: string[] } = {}
 }
 
 describe('fewer false names', () => {
+  it('FB-078: a possessive ends a given name before a place', () => {
+    expect(
+      names("During Mehrana's Binbir residence, she slept.", {
+        knownAs: (t) => new Set(['Mehrana', 'Binbir'].includes(t) ? [1] : []),
+      }),
+    ).toEqual(['Mehrana', 'Binbir']);
+  });
   it('BR-021: adjacent names of different people are two references; one name stays one', () => {
     const people: Record<string, number> = { alvina: 1, su: 2, lin: 2, keating: 1 };
     const knownAs = (raw: string) => {

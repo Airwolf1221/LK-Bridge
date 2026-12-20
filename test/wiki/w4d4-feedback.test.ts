@@ -451,7 +451,7 @@ describe('19. the brief and the event stream', () => {
     expect(md).toMatch(/\(observed → reproduced\): Smaller case\./);
   });
 
-  it('says on the wiki’s event stream when an entry is filed or noted', () => {
+  it('says on the wiki’s event stream when an entry is filed or noted', async () => {
     const { w } = world();
     const seen: WikiChange[] = [];
     const off = onWikiChange((c) => seen.push(c));
@@ -459,12 +459,13 @@ describe('19. the brief and the event stream', () => {
       const log = new Feedback(w, WIKI);
       log.report({ title: 'Edit refused', kind: 'ergonomics', severity: 'friction', report: empty }, AGENT);
       log.note('FB-001', { text: 'Again.' }, AGENT, 'agent');
+      await Promise.resolve();
     } finally {
       off();
     }
     expect(seen).toEqual([
-      { wiki: WIKI, change: 'feedback' },
-      { wiki: WIKI, change: 'feedback' },
+      { wiki: WIKI, change: 'feedback', scope: { feedback: ['FB-001'] } },
+      { wiki: WIKI, change: 'feedback', scope: { feedback: ['FB-001'] } },
     ]);
   });
 });

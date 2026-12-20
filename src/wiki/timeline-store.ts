@@ -121,6 +121,7 @@ export function writeTimeline(
   let before: TimelineState | null = null;
   const st = { ...s, title: s.title.trim() };
   if (id === null) {
+    uid ??= store.uid('tl');
     id = Number(
       db
         .prepare(
@@ -129,7 +130,7 @@ export function writeTimeline(
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, 0)`,
         )
         .run(
-          uid ?? store.uid('tl'),
+          uid,
           wikiId,
           st.slug,
           st.title,
@@ -146,6 +147,7 @@ export function writeTimeline(
     );
   } else {
     const row = db.prepare<[number], TimelineRow>('SELECT * FROM timelines WHERE id = ?').get(id)!;
+    uid = row.uid;
     before = timelineStateOf(row);
     // An earlier address keeps leading here.
     const former = new Set(JSON.parse(row.former_slugs) as string[]);
@@ -168,6 +170,7 @@ export function writeTimeline(
       id,
     );
   }
+  store.scope?.add('timelines', uid);
   const seq =
     (db
       .prepare<[number], { n: number | null }>(

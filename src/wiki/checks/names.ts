@@ -368,7 +368,8 @@ function splitAtPossessives(words: Word[], o: NameContext): Word[][] {
   if (at < 0) return [words];
   if (known(words, o)) return [words];
   const left = words.slice(0, at + 1);
-  if (!known(left, o)) return [words];
+  if (!known(left, o) && !o.knownAs?.(nameText(left)).size && !o.knownAs?.(words[at + 1]!.text).size)
+    return [words];
   return [left, ...splitAtPossessives(words.slice(at + 1), o)];
 }
 

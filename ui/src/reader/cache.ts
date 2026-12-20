@@ -3,9 +3,8 @@
  *
  * - Held per request (the reader's API path: the entity or document, its life and the as-of date, the project): a
  *   document already fetched shows at once, with no request.
- * - Dropped, all of it, for anything the reader learns has changed: an owner's save in the reader (`dropReaderCache`
- *   from the page's `saved`), and every `wiki` event of a revision applied or reverted (a revision the page is told
- *   about, by an agent or another tab). A view on screen keeps what it shows until it is next read.
+ * - ADR 0154: scoped events invalidate matching documents and pages. Owner saves, stream gaps and legacy
+ *   unscoped revisions invalidate everything. Only mounted views request a live refresh.
  * - Prefetch: once the open document has drawn, the page's other documents (and lives) are fetched quietly in the
  *   background, two at a time, as the dashboard's own requests; documents over `PREFETCH_MAX_CHARS` characters of text
  *   are left out (they load when opened). A view opened while its prefetch is on its way waits for that request.
@@ -16,7 +15,9 @@ import { ABORTED, api, ApiError } from '../api';
 import type { Resource } from '../hooks';
 import { useProject } from '../project';
 import { useStream, useStreamEvent } from '../stream';
-import { useReaderParams } from './common';
+import type { WikiChange } from '../../../src/wiki/events';
+import { affectsDocument, affectsPage, includes } from './live';
+import { type EntityPageData, useReaderParams } from './common';
 
 /**
  * Documents longer than this (characters of text) are not prefetched. Arkona's largest is about 150,000; the limit
@@ -57,6 +58,10 @@ export function seedReaderCache(path: string, data: unknown): void {
 /** Drops everything the cache holds (an edit, a revision the reader was told about). */
 export function dropReaderCache(): void {
   entries.clear();
+  forgetPending();
+}
+
+function forgetPending() {
   generation++;
   queue.length = 0;
   queued.clear();
@@ -127,13 +132,25 @@ export function useReadPath(): (path: string, extra?: Record<string, string>) =>
   );
 }
 
-/**
- * Drops the cache whenever a revision is applied or reverted anywhere in the wiki, or the live stream starts afresh (it
- * may have missed one). Mounted once, by the reader.
- */
+/** A stale prefetch must never put an invalidated record back in the cache. */
 export function useReaderCacheEvents(): void {
-  useStreamEvent<{ change?: string } | null>('wiki', (c) => {
-    if (!c || c.change === 'applied' || c.change === 'reverted') dropReaderCache();
+  useStreamEvent<WikiChange | null>('wiki', (c) => {
+    const s = c?.scope;
+    if (!s) {
+      if (!c || c.change === 'applied' || c.change === 'reverted') dropReaderCache();
+      return;
+    }
+    for (const [path, data] of entries) {
+      if (path.startsWith('/wiki/read/document?')) {
+        const d = data as { uid: string; html: string };
+        if (!includes(s.tabs, d.uid) && !affectsDocument(d.uid, d.html, s)) continue;
+      } else if (path.startsWith('/wiki/read/entity?')) {
+        const page = data as EntityPageData;
+        if (page.uid && !affectsPage(page, s)) continue;
+      }
+      entries.delete(path);
+    }
+    forgetPending();
   });
   const { epoch } = useStream();
   const first = useRef(true);
@@ -149,6 +166,7 @@ export function useReaderCacheEvents(): void {
 export interface CachedResource<T> extends Resource<T> {
   /** True while what is shown is the previous path's answer (the new one is on its way). */
   stale: boolean;
+  backgroundReload: () => void;
 }
 
 /**
@@ -164,6 +182,7 @@ export function useCachedRead<T>(path: string | null, extra: Record<string, stri
   }));
   const [tick, setTick] = useState(0);
   const forced = useRef(false);
+  const background = useRef(false);
   // What to show now, without waiting for an effect: a held answer for this path at once.
   const hit = full !== null && state.path !== full ? cached<T>(full) : undefined;
   if (hit !== undefined && state.path !== full) setState({ path: full, data: hit });
@@ -171,6 +190,8 @@ export function useCachedRead<T>(path: string | null, extra: Record<string, stri
   useEffect(() => {
     if (full === null) return;
     const force = forced.current;
+    const own = background.current;
+    background.current = false;
     forced.current = false;
     if (!force && entries.has(full)) {
       const data = cached<T>(full);
@@ -182,7 +203,7 @@ export function useCachedRead<T>(path: string | null, extra: Record<string, stri
     let gone = false;
     // A prefetch of this path already on its way is waited for, not asked again.
     const pending = force ? undefined : (inflight.get(full) as Promise<T> | undefined);
-    (pending ?? api.get<T>(full, { signal: controller.signal })).then(
+    (pending ?? api.get<T>(full, { own, signal: controller.signal })).then(
       (d) => {
         if (gone) return;
         if (gen === generation) keep(full, d);
@@ -218,6 +239,10 @@ export function useCachedRead<T>(path: string | null, extra: Record<string, stri
     loading: !current || (state.data === undefined && !state.error),
     stale: !current && state.data !== undefined,
     reload,
+    backgroundReload: () => {
+      background.current = true;
+      reload();
+    },
     set,
   };
 }

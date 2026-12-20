@@ -124,7 +124,8 @@ import {
 } from './retire.js';
 import { narrativeSchema, supersededSchema } from './narrative.js';
 import { isHousekeeping } from './wording.js';
-import { wikiChanged } from './events.js';
+import { collecting, wikiChanged } from './events.js';
+import { RevisionScope } from './scope.js';
 import { stillCompeting } from './contests.js';
 import { checkMapFeatures, featuresConcerned } from './maps/findings.js';
 import { overlapFindings, overlapsOf, type Overlap } from './checks/overlaps.js';
@@ -908,6 +909,8 @@ export const OWNER_AUTHOR = 'owner';
 
 /** A recorded statement (W3a side effects): its SQL and parameters. */
 interface Stmt {
+  /** Keep the words as withdrawn, even after Revert and a later edit. */
+  readonly withdrawnPoint?: { uid: string; text: string };
   readonly sql: string;
   readonly params: readonly (string | number | null)[];
 }
@@ -1401,6 +1404,16 @@ export class Revisions {
   }
 
   private applyIn(uid: string, preview = false, repair?: Repair): ApplyResult {
+    const previous = this.store.scope;
+    this.store.scope = !preview && collecting() ? new RevisionScope(this.store) : undefined;
+    try {
+      return this.runApply(uid, preview, repair);
+    } finally {
+      this.store.scope = previous;
+    }
+  }
+
+  private runApply(uid: string, preview: boolean, repair?: Repair): ApplyResult {
     const rev = this.revision(uid);
     if (rev.state !== 'draft')
       throw new WikiError('REVISION_STATE', `Revision ${uid} is ${rev.state}, not a draft.`);
@@ -1536,7 +1549,19 @@ export class Revisions {
               .join(', ')}) AND reviewed_at IS NULL`,
           )
           .run(this.store.now(), ...this.targetsOf(rev));
-      wikiChanged({ wiki: this.slugOf(rev.wiki_id), change: revert ? 'reverted' : 'applied', revision: uid });
+      const scope = this.store.scope;
+      if (scope && live)
+        for (const f of [...live.raised, ...live.again, ...live.resolved]) {
+          scope.add('findings', f.uid);
+          if (f.entity_id !== null)
+            scope.tryRead(() => scope.add('entities', this.store.uidOf('entity', f.entity_id!)));
+        }
+      wikiChanged({
+        wiki: this.slugOf(rev.wiki_id),
+        change: revert ? 'reverted' : 'applied',
+        revision: uid,
+        ...(scope ? { scope: scope.result } : {}),
+      });
     }
     return result;
   }
@@ -2732,6 +2757,7 @@ class Applier {
     before: object | null,
     after: object | null,
   ): void {
+    this.store.scope?.tryRead(() => this.store.scope?.image(this.store.uidOf('entity', imageId)));
     if (this.imageSeq === 0)
       this.imageSeq =
         this.db
@@ -3433,6 +3459,21 @@ class Applier {
    */
   side(doStmt: Stmt, undoStmt: Stmt): void {
     this.db.prepare(doStmt.sql).run(...doStmt.params);
+    // These reversible changes have no ItemState. Their last parameter identifies the row on both paths.
+    const scope = this.store.scope;
+    if (scope) {
+      if (/^(?:INSERT INTO|DELETE FROM) links /i.test(doStmt.sql))
+        scope.tryRead(() => {
+          for (const id of [doStmt.params[1], doStmt.params[3]])
+            if (typeof id === 'number') scope.page(this.store.uidOf('entity', id));
+          const doc = doStmt.params[4];
+          if (typeof doc === 'number') scope.add('tabs', this.store.uidOf('document', doc));
+        });
+      if (doStmt.sql.startsWith('UPDATE points ')) scope.point(Number(doStmt.params.at(-1)));
+      if (doStmt.sql.startsWith('UPDATE questions ')) scope.question(Number(doStmt.params.at(-1)));
+      if (doStmt.sql.includes('point_items')) scope.point(Number(doStmt.params[0]));
+      if (doStmt.sql.includes('question_withdrawals')) scope.question(Number(doStmt.params[0]));
+    }
     if (this.sideSeq === 0)
       this.sideSeq =
         this.db
@@ -4522,6 +4563,14 @@ class Applier {
     }
   }
 
+  /** FB-076: date the one existing undated name in place, keeping its sources and incoming references. */
+  private undatedName(entity: string, name: string) {
+    const same = fieldRows(this.db, this.store.entity(entity).id, 'name').filter(
+      (r) => r.value_text === name && !r.end_date && !datedName(r),
+    );
+    return same.length === 1 ? same[0] : undefined;
+  }
+
   private renameEntity(entity: string, name: string, start: DateSpec | undefined, retrospective = false) {
     const e = this.store.entity(this.u(entity));
     if (e.type_key === IMAGE_TYPE) return this.retitleImage(e, name);
@@ -4539,6 +4588,11 @@ class Applier {
         { ...this.newFact(e.uid, 'name', { kind: 'text', text: name }, when), role: RETROSPECTIVE },
         this.touched,
       );
+      return;
+    }
+    const same = this.undatedName(e.uid, name);
+    if (same) {
+      this.setFact({ op: 'set_fact', fact: same.uid, start: when });
       return;
     }
     // The name in use ends where the new one begins; nothing earlier is rewritten (design 1C). W4i (ADR 0150, the
@@ -4859,6 +4913,32 @@ class Applier {
     );
   }
 
+  private checkExternalPoints(id: number) {
+    const other = this.store.externalPoints([id]);
+    if (other.length)
+      throw new WikiError(
+        'IN_USE',
+        `Unresolved points link this entity to another entity (${other.join(', ')}). Check those references before deleting it.`,
+        { references: { 'unresolved points': other.length } },
+      );
+  }
+
+  private withdrawOwnPoints(entity: number) {
+    for (const p of this.db
+      .prepare<[number], { id: number; uid: string; text: string; state: string }>(
+        "SELECT id, uid, text, state FROM points WHERE entity_id = ? AND state <> 'withdrawn' ORDER BY id",
+      )
+      .all(entity))
+      this.side(
+        {
+          sql: "UPDATE points SET state = 'withdrawn' WHERE id = ?",
+          params: [p.id],
+          withdrawnPoint: { uid: p.uid, text: p.text },
+        },
+        { sql: 'UPDATE points SET state = ? WHERE id = ?', params: [p.state, p.id] },
+      );
+  }
+
   /**
    * W3b amendment: deletes an entity with no documents and nothing referring to it (with a redirect, mergeEntities'
    * `redirect` mode re-points what refers to it instead). Its own facts are retracted; its tags and its own links go,
@@ -4867,6 +4947,7 @@ class Applier {
   private deleteEntity(entity: string) {
     const e = this.store.entity(this.u(entity));
     if (e.wiki_id !== this.wiki || e.deleted) throw new WikiError('NOT_FOUND', `No entity ${e.uid}.`);
+    this.checkExternalPoints(e.id);
     // R2.2 (ADR 0152): its description goes with it (retired: Revert brings it back).
     this.retireDescriptionOf(e.id);
     const count = (sql: string, ...p: number[]) => this.db.prepare<number[], { n: number }>(sql).get(...p)!.n;
@@ -4906,10 +4987,6 @@ class Applier {
       ],
       ['questions', questions.length],
       [
-        'unresolved points',
-        count("SELECT COUNT(*) AS n FROM points WHERE entity_id = ? AND state <> 'withdrawn'", e.id),
-      ],
-      [
         'rulings',
         count("SELECT COUNT(*) AS n FROM ruling_scope WHERE item_kind = 'entity' AND item_id = ?", e.id),
       ],
@@ -4934,6 +5011,7 @@ class Applier {
         this.touched,
       );
     }
+    this.withdrawOwnPoints(e.id);
     this.dropRows('tags', 'entity_id', e.id);
     this.dropRows('links', 'from_entity', e.id);
     this.store.writeEntity(this.wiki, this.rev, e.id, { ...this.store.entityState(e), deleted: true });
@@ -4943,6 +5021,7 @@ class Applier {
   private deleteEntityPlain(entity: string): void {
     const e = this.store.entity(this.u(entity));
     if (e.wiki_id !== this.wiki || e.deleted) throw new WikiError('NOT_FOUND', `No entity ${e.uid}.`);
+    this.checkExternalPoints(e.id);
     // R2.2 (ADR 0152): its description goes with it (retired: Revert brings it back).
     this.retireDescriptionOf(e.id);
     const docs = this.db
@@ -5028,15 +5107,7 @@ class Applier {
     this.dropRows('links', 'to_entity', e.id);
     this.dropRows('links', 'from_entity', e.id);
     this.dropRows('tags', 'entity_id', e.id);
-    for (const p of this.db
-      .prepare<[number], { id: number; state: string }>(
-        "SELECT id, state FROM points WHERE entity_id = ? AND state <> 'withdrawn'",
-      )
-      .all(e.id))
-      this.side(
-        { sql: "UPDATE points SET state = 'withdrawn' WHERE id = ?", params: [p.id] },
-        { sql: 'UPDATE points SET state = ? WHERE id = ?', params: [p.state, p.id] },
-      );
+    this.withdrawOwnPoints(e.id);
     // 4. Its collection entries, the timeline lanes following it, map features linked to it and maps showing it.
     for (const c of this.db
       .prepare<[number, string], CollectionRow>(
@@ -5123,7 +5194,7 @@ class Applier {
     );
   }
 
-  private setFact(o: Extract<Op, { op: 'set_fact' }>) {
+  private setFact(o: Extract<Op, { op: 'set_fact' }>): void {
     if (o.fact) {
       const f = this.store.fact(this.u(o.fact));
       if (f.deleted) throw new WikiError('NOT_FOUND', `Fact ${f.uid} has been retracted.`);
@@ -5160,6 +5231,10 @@ class Applier {
     }
     if (!o.subject || !o.property || !o.value)
       throw new WikiError('INVALID', 'A new fact needs its subject, property and value.');
+    if (o.property === 'name' && o.start && o.start.kind !== 'unknown' && !o.role && 'text' in o.value) {
+      const same = this.undatedName(this.u(o.subject), o.value.text);
+      if (same) return this.setFact({ ...o, fact: same.uid });
+    }
     const s: FactState = {
       ...this.newFact(this.u(o.subject), o.property, this.value(o.value), this.date(o.start)),
       role: o.role ?? null,
@@ -5378,6 +5453,7 @@ class Applier {
         .prepare('INSERT OR IGNORE INTO question_items (question_id, item_kind, item_id) VALUES (?, ?, ?)')
         .run(id, k, itemId);
     }
+    this.store.scope?.question(id);
     return uid;
   }
 

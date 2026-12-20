@@ -142,6 +142,16 @@ describe('W7a.4 gap 3: dates the calendar cannot read as written', () => {
 });
 
 describe('W7a.4 gap 4: design history in current canon', () => {
+  it.each([
+    ['FB-077', 'She never again used the former name for her companion.'],
+    ['FB-092', 'The royal institution was retired and its members entered the new court.'],
+  ])('%s: in-world history remains canon', (_, words) => {
+    const { r, check, add } = world();
+    add(r.$n!, p(words));
+    expect(check()).toEqual([]);
+    add(r.$n!, p("The archive's version was superseded by the current canon."));
+    expect(check()).toHaveLength(1);
+  });
   it('raises one finding for the document from its headings and sentences', () => {
     const { r, open, add } = world();
     const b = add(

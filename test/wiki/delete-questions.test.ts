@@ -73,3 +73,71 @@ it('plain text withdraws only the open question in the deletion revision and Rev
   expect(w.questions(WIKI).questions.map((q) => q.question)).toEqual([open.id]);
   expect(w.questions(WIKI).questions[0]).not.toHaveProperty('withdrawn');
 });
+
+it.each([false, true])(
+  'FB-093 (20 December) Sahab’s own points go with the entity, with a line each and Revert (plain %s)',
+  async (plain) => {
+    const w = freshWiki();
+    const r = w.edit(WIKI, OWNER, [
+      { op: 'create_entity', type: 'place', name: 'Sahab', ref: '$e' },
+      { op: 'record_point', entity: '$e', text: 'When was it founded?', ref: '$a' },
+      { op: 'record_point', entity: '$e', text: 'Where was the market?', ref: '$b' },
+      { op: 'settle_point', point: '$b', settlement: 'By the gate.' },
+    ]).refs;
+    const entity = r.$e!;
+    const ids = [r.$a!, r.$b!];
+    const draft = w.openRevision(WIKI, OWNER);
+    w.addOperations(draft, [{ op: 'delete_entity', entity, ...(plain ? { plain: true } : {}) }]);
+    const preview = w.previewInWords(draft);
+    expect(ids.map((id) => w.store.point(id).state)).toEqual(['open', 'settled']);
+    w.abandon(WIKI, draft);
+    const removed = await call(toolsOf(w), 'wiki_delete', {
+      entity,
+      ...(plain ? { plainText: true } : {}),
+      summary: 'Remove Sahab',
+    });
+    expect(removed.isError, removed.text).toBe(false);
+    const rev = String(removed.body.revision);
+    expect(ids.map((id) => w.store.point(id).state)).toEqual(['withdrawn', 'withdrawn']);
+    for (const list of [
+      preview.changes,
+      removed.body.changes as string[],
+      w.revisionInWords(rev).changes,
+      reviewDetail(w, WIKI, rev).other,
+    ]) {
+      for (const uid of ids)
+        expect(list.filter((line) => line.includes('Withdrew point ' + uid))).toHaveLength(1);
+    }
+    w.revert(WIKI, rev, OWNER);
+    expect(ids.map((id) => w.store.point(id).state)).toEqual(['open', 'settled']);
+    w.edit(WIKI, OWNER, [{ op: 'edit_point', point: ids[0], text: 'Updated wording' }]);
+    expect(reviewDetail(w, WIKI, rev).other.join(' ')).toContain('When was it founded?');
+    w.close();
+  },
+);
+
+it('FB-093 an open point of another entity citing a fact blocks deletion, and a withdrawn one does not', () => {
+  const w = freshWiki();
+  const r = w.edit(WIKI, OWNER, [
+    { op: 'create_entity', type: 'place', name: 'Sahab', ref: '$e' },
+    { op: 'create_entity', type: 'place', name: 'Another town', ref: '$other' },
+    { op: 'record_point', entity: '$e', text: 'How old?', ref: '$own' },
+  ]).refs;
+  const entity = r.$e!;
+  const fact = w.entity(WIKI, entity).names[0]!.fact;
+  const other = w.edit(WIKI, OWNER, [
+    { op: 'record_point', entity: r.$other, text: 'Is the spelling shared?', items: [fact], ref: '$foreign' },
+  ]);
+  const point = other.refs.$foreign!;
+  expect(w.entityImpact(entity).externalPoints).toEqual([point]);
+  expect(entityDeletePreview(w, WIKI, entity).held.externalPoints).toEqual([point]);
+  for (const plain of [false, true])
+    expect(() =>
+      w.edit(WIKI, OWNER, [{ op: 'delete_entity', entity, ...(plain ? { plain: true } : {}) }]),
+    ).toThrow(point);
+  expect(w.store.point(r.$own!).state).toBe('open');
+  w.revert(WIKI, other.revision, OWNER);
+  w.edit(WIKI, OWNER, [{ op: 'delete_entity', entity }]);
+  expect(w.store.point(r.$own!).state).toBe('withdrawn');
+  w.close();
+});
