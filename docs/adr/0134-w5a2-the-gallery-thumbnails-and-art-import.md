@@ -174,3 +174,14 @@ Left for the owner, with the reason:
 
 - Moving a single corner of a polygon note (a note is redrawn instead).
 - Thumbnails made ahead for images held before W5a.2: each is made on its first request.
+
+## P-08 amendment — Dress and adornment
+
+Owner approval, 20 December 2026, “the owner has approved it”.
+
+Open **Dress and adornment** on a culture to see approved references across periods, earliest first, with undated
+examples apart. An explicit reader date narrows the dated periods. Group references by outfit and show a group
+portrait once with its wearers. Each caption gives the evidence defined in ADR 0133. Follow the outfit, wearer
+or image link, enlarge a picture to inspect pinned details, or select two approved references for an uncropped
+side-by-side comparison. Alternatives and mood pieces have separate headings in a closed drawer. Unreviewed and
+retired art stay out of this view. The ordinary Gallery is unchanged.

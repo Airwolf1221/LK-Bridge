@@ -90,6 +90,7 @@ import {
 } from './editable';
 
 /** W5a.2 (ADR 0134): the gallery is its own chunk, loaded when a Gallery or Image tab is opened. */
+const DressTab = lazy(() => import('./dress'));
 const GalleryTab = lazy(() => import('./gallery').then((m) => ({ default: m.GalleryTab })));
 /** W5b.1 (ADR 0140): the Timeline tab drawn, and “Add to timeline”, in the timelines' own chunk. */
 const EntityTimeline = lazy(() => import('./timeline').then((m) => ({ default: m.EntityTimeline })));
@@ -1815,6 +1816,10 @@ function EntityArticle({
                   <QuestionsTab uid={page.uid} />
                 ) : current.key === 'mentions' ? (
                   <MentionsTab uid={page.uid} />
+                ) : current.key === 'dress' ? (
+                  <Suspense fallback={<Loading />}>
+                    <DressTab key={page.uid} uid={page.uid} />
+                  </Suspense>
                 ) : current.key === 'gallery' ? (
                   <Suspense fallback={<Loading />}>
                     <GalleryTab uid={page.uid} />

@@ -140,3 +140,17 @@ record already held is carried forward; tested on the imported fixture world tak
 
 - The gallery in the reader, thumbnails and art import: [ADR 0134](0134-w5a2-the-gallery-thumbnails-and-art-import.md).
 - The feedback entries left for the owner, above.
+
+## P-08 amendment — evidence for dress and adornment
+
+Owner approval, 20 December 2026, “the owner has approved it”. On membership the owner confirmed
+“No, use only cultural belonging for membership”.
+
+A culture's wardrobe is a read of image `outfit` and outfit `worn_by` facts. Include an outfit image that depicts
+the culture directly or has a wearer with established `culture` evidence for the depicted period. An entity reference
+must identify that culture. The complete text of a facet must match exactly one culture in this wiki by name or alias,
+allowing differences of case, Unicode normalisation and spacing. A person's name and `naming_culture` supply no evidence.
+Check the named life or require agreement across possible lives when only the person is known. Omit uncertain joins.
+Dated evidence cannot qualify undated art. Count each person once even if several links lead to them.
+
+No facts are written. Approval of a picture establishes no general rule about how the culture dresses.
