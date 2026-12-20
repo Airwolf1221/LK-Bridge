@@ -340,12 +340,7 @@ export function WikiQuestionsPage() {
                   </thead>
                   <tbody>
                     {answered.data.questions.map((q) => (
-                      <AnswerRow
-                        key={q.question + (q.carryOut?.decisionVersion ?? '')}
-                        q={q}
-                        busy={busy}
-                        reset={(reason) => setBack(q, reason)}
-                      />
+                      <AnswerRow key={q.question} q={q} busy={busy} reset={(reason) => setBack(q, reason)} />
                     ))}
                   </tbody>
                 </table>
@@ -435,6 +430,40 @@ function Outcome({ value }: { value: NonNullable<QuestionView['carryOut']> }) {
   );
 }
 
+// A new decision clears only its reset form. Keep the reader’s question expanded.
+function ResetDecision({
+  question,
+  busy,
+  reset,
+}: {
+  question: string;
+  busy: boolean;
+  reset: (reason: string) => Promise<boolean>;
+}) {
+  const [reason, setReason] = useState('');
+  return (
+    <details>
+      <summary>Set back</summary>
+      <label>
+        Reason
+        <textarea maxLength={1000} value={reason} onChange={(e) => setReason(e.target.value)} />
+      </label>
+      <Button
+        busy={busy}
+        disabled={!reason.trim()}
+        aria-label={`Set ${question} back to carry out`}
+        onClick={() =>
+          void reset(reason.trim()).then((saved) => {
+            if (saved) setReason('');
+          })
+        }
+      >
+        To carry out
+      </Button>
+    </details>
+  );
+}
+
 function AnswerRow({
   q,
   busy,
@@ -444,7 +473,6 @@ function AnswerRow({
   busy: boolean;
   reset: (reason: string) => Promise<boolean>;
 }) {
-  const [reason, setReason] = useState('');
   return (
     <tr data-question={q.question} data-live-row={q.question}>
       <td>
@@ -488,25 +516,12 @@ function AnswerRow({
           <>
             <Outcome value={q.carryOut} />
             {q.carryOut.state !== 'to_carry_out' && (
-              <details>
-                <summary>Set back</summary>
-                <label>
-                  Reason
-                  <textarea maxLength={1000} value={reason} onChange={(e) => setReason(e.target.value)} />
-                </label>
-                <Button
-                  busy={busy}
-                  disabled={!reason.trim()}
-                  aria-label={`Set ${q.question} back to carry out`}
-                  onClick={() =>
-                    void reset(reason.trim()).then((saved) => {
-                      if (saved) setReason('');
-                    })
-                  }
-                >
-                  To carry out
-                </Button>
-              </details>
+              <ResetDecision
+                key={q.carryOut.decisionVersion}
+                question={q.question}
+                busy={busy}
+                reset={reset}
+              />
             )}
             {q.history?.length ? (
               <details>

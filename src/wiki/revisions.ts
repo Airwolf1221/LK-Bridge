@@ -5645,7 +5645,6 @@ class Applier {
       );
       questions.push({ question: q, kind: 'entity', uid, why, ...(later.length ? { later } : {}) });
     });
-    const asked = this.withdrawAsked(targetId);
     this.journal.revert(targetId, (kind, uid, why) => {
       const question = this.openQuestion(
         'revert_overlap',
@@ -5655,6 +5654,9 @@ class Applier {
       );
       questions.push({ question, kind, uid, why });
     });
+    // Withdraw last so the guard on a question’s point link sees the state
+    // before this revert. Undoing the revert then reopens it before relinking.
+    const asked = this.withdrawAsked(targetId);
     return {
       reverted: target.uid,
       restored,
