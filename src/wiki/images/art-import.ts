@@ -22,6 +22,7 @@
  * Received files are removed once the batch is done (or discarded). A batch still running when the bridge stopped is
  * marked failed when next looked at: importing again reuses every image already stored.
  */
+import { replaceDashes } from '../dashes.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { createWriteStream, existsSync } from 'node:fs';
 import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
@@ -195,6 +196,11 @@ export class ArtImportError extends Error {
 
 /** A file's name tidied into an image's name: no extension, separators as spaces, a capital first. */
 export function tidyName(file: string): string {
+  return replaceDashes(fileTitle(file)).out;
+}
+
+// Keep the original punctuation until the revision has recorded its replacements.
+function fileTitle(file: string): string {
   const base = file.split(/[\\/]/).pop() ?? file;
   const words = base
     .replace(/\.[A-Za-z0-9]{1,5}$/, '')
@@ -573,7 +579,7 @@ export class ArtImports {
           name,
           close: reader.close,
           read: () => reader.read(want, limits.maxFileBytes),
-          imageName: tidyName(x.path),
+          imageName: fileTitle(x.path),
           host: null,
           credit: src.credit,
           folder: slash > 0 ? x.path.slice(0, slash) : null,
@@ -603,7 +609,7 @@ export class ArtImports {
         {
           name: shown,
           read: () => Promise.resolve(bytes),
-          imageName: src.name ?? tidyName(src.label ?? shown),
+          imageName: src.name ?? fileTitle(src.label ?? shown),
           host: null,
           credit: src.credit,
         },
@@ -947,7 +953,7 @@ export class ArtImports {
       const ref = `$img${k++}`;
       const entity = imageEntityUid(slug, sha);
       const given = entryOf.get(first)?.imageName?.trim();
-      const imageName = given ? given.slice(0, 200) : tidyName(first.split(' › ').pop() ?? first);
+      const imageName = given ? given.slice(0, 200) : fileTitle(first.split(' › ').pop() ?? first);
       ops.push({
         op: 'create_entity',
         ref,
@@ -963,7 +969,13 @@ export class ArtImports {
         ...newImageOps(ref, choices, choices.period ? periodFact(svc, w.id, choices.period) : null, rulings),
       );
       fresh.push({ sha, uid: entity, file: first });
-      created.push({ image: entity, name: imageName, file: first, sha, ...provenance(first) });
+      created.push({
+        image: entity,
+        name: replaceDashes(imageName).out,
+        file: first,
+        sha,
+        ...provenance(first),
+      });
     }
     if (choices.alsoHeld && heldIds.length)
       ops.push(

@@ -10,6 +10,7 @@
  * one revision without touching prose; the context a chapter needs as of its date; and the check of a saved chapter
  * against canon at its date.
  */
+import { Dashes } from './dashes.js';
 import { plainText, type BlockContent } from './content.js';
 import type { DateSpec, Range } from './dates.js';
 import { textDate } from './written-dates.js';
@@ -743,10 +744,17 @@ export class Fiction {
    * The dateline block is set aside.
    */
   readBack(chapter: string, prose: string): { matches: boolean; blocks: number; differences: string[] } {
+    const dashes = new Dashes();
     const want = this.svc
       .planMarkdownNew(this.wiki, '$x', prose.replace(/^<!--[^\n]*-->\s*$/gm, ''))
       .ops.filter((o) => o.op === 'insert_block')
-      .map((o) => words(plainText((o as { content: BlockContent }).content)));
+      .map((o) =>
+        words(
+          plainText(
+            dashes.block((o as { content: BlockContent }).content, { kind: 'narrative', name: chapter }),
+          ),
+        ),
+      );
     const got = this.svc
       .document(chapter)
       .blocks.slice(1)

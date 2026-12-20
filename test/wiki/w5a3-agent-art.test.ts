@@ -188,7 +188,7 @@ describe('wiki_image import', () => {
       images: [
         {
           base64: b64(await png(250, 10, 10, 30, 20)),
-          name: 'Mehrana at court',
+          name: 'Mehrana—at court',
           credit: 'Sketch by Ilse, given by the owner',
         },
       ],
@@ -200,7 +200,7 @@ describe('wiki_image import', () => {
     expect(r.body.images).toEqual([
       expect.objectContaining({
         n: 1,
-        name: 'Mehrana at court',
+        name: 'Mehrana - at court',
         new: true,
         credit: 'Sketch by Ilse, given by the owner',
       }),
@@ -464,7 +464,7 @@ describe('wiki_image import', () => {
     const placed = await call('wiki_edit', {
       document: doc,
       after: last,
-      markdown: `![Mehrana at court](${image})`,
+      markdown: `![Mehrana – at court](${image})`,
     });
     expect(placed.isError, JSON.stringify(placed.body)).toBe(false);
     const block = x.svc.db
@@ -483,7 +483,7 @@ describe('wiki_image import', () => {
       state: 'local',
       image,
       file: sha,
-      alt: 'Mehrana at court',
+      alt: 'Mehrana - at court',
     });
     // The image's page lists the document it is embedded in, and wiki_read shows the image's address.
     expect(JSON.stringify(imagePage(x.svc, WIKI, image, null))).toContain(doc);

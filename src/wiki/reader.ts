@@ -394,7 +394,7 @@ export interface EntityPage {
    */
   readonly descriptions: readonly PageDescription[];
   readonly generated: readonly {
-    key: 'relationships' | 'timeline' | 'questions' | 'mentions' | 'gallery' | 'image';
+    key: 'relationships' | 'timeline' | 'questions' | 'mentions' | 'gallery' | 'dress' | 'image';
     label: string;
   }[];
   readonly sidebar: {
@@ -763,6 +763,7 @@ export function generatedTabs(
   return [
     // W5a.2 (ADR 0134): an image's own page first (its facts, notes and links).
     ...(e.type_key === 'image' ? [{ key: 'image' as const, label: 'Image' }] : []),
+    ...(e.type_key === 'culture' ? [{ key: 'dress' as const, label: 'Dress and adornment' }] : []),
     ...(gallery ? [{ key: 'gallery' as const, label: 'Gallery' }] : []),
     ...(e.type_key !== 'relationship' && hasRelationships
       ? [{ key: 'relationships' as const, label: 'Relationships' }]

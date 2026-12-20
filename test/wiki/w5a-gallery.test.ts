@@ -489,7 +489,7 @@ describe('the art import', () => {
     const before = revisions();
     const s = await importing(
       [
-        ['first_light.png', a],
+        ['first—light.png', a],
         ['set.zip', archive],
         ['readme.md', Buffer.from('# hello')],
       ],
@@ -497,7 +497,7 @@ describe('the art import', () => {
     );
     expect(s.state).toBe('done');
     const r = s.report!;
-    expect(r.created.map((c2) => c2.name).sort()).toEqual(['B one', 'C two', 'First light']);
+    expect(r.created.map((c2) => c2.name).sort()).toEqual(['B one', 'C two', 'First - light']);
     expect(r.duplicates.map((d) => d.file)).toEqual(expect.arrayContaining(['set.zip › set/copy.png']));
     expect(r.skipped.map((k) => k.file)).toEqual(
       expect.arrayContaining(['readme.md', 'set.zip › set/notes.txt']),
