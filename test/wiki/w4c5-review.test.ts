@@ -154,3 +154,62 @@ describe('the wiki event', () => {
     );
   });
 });
+
+it('E-23 executes the same number of statements at 1 and 50 rows on Review and Questions', async () => {
+  const { default: Database } = await import('better-sqlite3');
+  const { WikiService } = await import('../../src/wiki/service.js');
+  const { w, r } = world();
+  for (let i = 0; i < 50; i++) {
+    const q = w.edit(WIKI, AGENT, [
+      { op: 'open_question', text: 'Which shore ' + i + '?', ref: '$q', items: [r.$t!] },
+    ]);
+    w.answerQuestion(WIKI, q.refs.$q!, { answer: 'West', today: '2026-12-20' });
+  }
+  let count = 0;
+  const svc = new WikiService(
+    new Database(w.db.serialize(), {
+      verbose: () => {
+        count++;
+      },
+    }),
+  );
+  try {
+    for (const read of [
+      (limit: number) => reviewList(svc, WIKI, {}, { limit }).items,
+      (limit: number) => svc.questions(WIKI, { state: 'answered', limit }).questions,
+    ]) {
+      count = 0;
+      const first = read(1);
+      const one = count;
+      count = 0;
+      const page = read(50);
+      expect(page).toHaveLength(50);
+      expect(first).toEqual(page.slice(0, 1));
+      expect(count).toBe(one);
+      expect(count).toBeLessThan(15);
+    }
+  } finally {
+    svc.close();
+    w.close();
+  }
+});
+
+it('P-13 reaches fact 401 after collapsing two edits of one passage', () => {
+  const { w, r, d } = world();
+  const e = w.edit(WIKI, AGENT, [
+    { op: 'edit_block', block: r.$b!, content: p(t('Intermediate.')) },
+    { op: 'edit_block', block: r.$b!, content: p(t('Final.')) },
+    ...Array.from({ length: 399 }, (_, i) => ({
+      op: 'insert_block' as const,
+      document: r.$doc!,
+      content: p(t('Passage ' + i)),
+    })),
+    { op: 'set_fact', subject: r.$t1!, property: 'born', value: { date: d('5A 801') } },
+  ]);
+  const first = reviewDetail(w, WIKI, e.revision);
+  expect(first.more).toBe(1);
+  expect(first.prose[0]?.passages[0]).toMatchObject({ before: 'Tarek Voss is a duellist.', after: 'Final.' });
+  const last = reviewDetail(w, WIKI, e.revision, first.nextOffset);
+  expect(last.more).toBe(0);
+  expect(last.facts[0]?.after).toMatch(/born.*5A 801/);
+});

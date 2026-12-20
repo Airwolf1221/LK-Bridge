@@ -18,6 +18,8 @@ const DAY_MS = 86_400_000;
 export type RevokeVia = 'owner' | 'replaced' | 'stale';
 
 export interface ConnectionManager {
+  removeReplacedOnce(): number | null;
+  withHistory(rows: ConnectionView[]): (ConnectionView & { history?: RemovedConnection[] })[];
   /** Every revoked or expired connection (what "Remove all revoked and expired" would remove), newest first. */
   inactive(): ConnectionView[];
   /** Removes one revoked or expired connection. An active one is refused: `CONNECTION_ACTIVE`. */
@@ -115,6 +117,42 @@ export function createConnectionManager(d: {
 
   return {
     inactive,
+    removeReplacedOnce() {
+      return store.tx(() => {
+        const action = 'connection.replacement_cleanup';
+        if (store.db.prepare('SELECT 1 FROM audit_log WHERE action=? LIMIT 1').get(action)) return null;
+        const rows = store.db
+          .prepare<[], { id: string; replacement: string }>(
+            `SELECT family_id id, substr(revoked_reason,13) replacement FROM auth_token_families
+       WHERE revoked_at IS NOT NULL AND revoked_reason GLOB 'replaced by grant_?*'`,
+          )
+          .all();
+        for (const r of rows) {
+          removeOne(r.id, 'system');
+          // Preserve the link even for an installation without the original consent audit.
+          store.audit('system', 'connection.replacement_history', r.id, null, { replacedBy: r.replacement });
+        }
+        store.audit('system', action, null, null, { removed: rows.length });
+        if (rows.length) store.bump();
+        return rows.length;
+      });
+    },
+    withHistory(rows) {
+      // Follow explicit consent links across client registrations. A shared label
+      // or origin alone must never fold an unticked grant into another row.
+      const previous = store.replacementHistory();
+      return rows.map((row) => {
+        const history: RemovedConnection[] = [];
+        const seen = new Set([row.id]);
+        for (const id of seen)
+          for (const old of previous.get(id) ?? []) {
+            if (seen.has(old.id)) continue;
+            seen.add(old.id);
+            history.push(old);
+          }
+        return history.length ? { ...row, history } : row;
+      });
+    },
 
     remove(id, by) {
       const t = removeOne(id, by);
@@ -184,6 +222,7 @@ export function createConnectionManager(d: {
             { active: true },
             { active: false, via: 'replaced', replacedBy: newFamilyId },
           );
+          removeOne(id, 'system');
           revoked.push(id);
         }
       }

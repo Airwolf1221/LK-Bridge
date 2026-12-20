@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { useEffect, useId, createContext, useContext, useState, type ReactNode } from 'react';
 import { qs } from '../api';
 import { Badge, Button, Empty, ErrorNote, Loading, PageHeader, useAction, useConfirm } from '../components';
 import { fmtAgo, fmtTime } from '../format';
@@ -29,6 +29,7 @@ import { MarkdownDiffView } from '../markdown-diff';
 export interface FindingView {
   finding: string;
   kind:
+    | 'map'
     | 'lifespan'
     | 'prose'
     | 'deduction'
@@ -72,6 +73,7 @@ interface FindingsPayload {
 }
 
 const KIND_WORDS: Record<FindingView['kind'], string> = {
+  map: 'map',
   lifespan: 'life span',
   prose: 'prose against facts',
   deduction: 'deduction',
@@ -147,6 +149,7 @@ interface ReviewPayload {
 }
 
 interface ProseChange {
+  passages?: { uid: string; before: string | null; after: string | null }[];
   document: { uid: string; name: string };
   entity: { uid: string; name: string } | null;
   textChanges: TextChange[];
@@ -162,6 +165,8 @@ interface FactChange {
 }
 
 interface DetailPayload {
+  reviewed?: boolean;
+  nextOffset?: number;
   revision: string;
   prose: ProseChange[];
   facts: FactChange[];
@@ -187,6 +192,42 @@ type Show = 'unreviewed' | 'reviewed' | 'all';
 // A local mark refreshes the navigation even when the live stream is paused
 // or reconnecting. Other windows hear the committed review event.
 export const RefreshReviewCount = createContext<() => void>(() => {});
+function useNearestPage(data: FindingsPayload | undefined, offset: number, move: (n: number) => void) {
+  useEffect(() => {
+    if (data && offset > 0 && offset >= data.total)
+      move(Math.max(0, Math.floor((data.total - 1) / PAGE) * PAGE));
+  }, [data]);
+}
+function FindingPager({
+  label,
+  total,
+  offset,
+  move,
+}: {
+  label: string;
+  total: number;
+  offset: number;
+  move: (n: number) => void;
+}) {
+  return (
+    <div className="actions" role="group" aria-label={label + ' pages'}>
+      <span className="muted" role="status">
+        {label} · {total ? Math.min(offset + 1, total) + '–' + Math.min(total, offset + PAGE) + ' of ' : ''}
+        {total}
+      </span>
+      {total > PAGE && (
+        <>
+          <Button disabled={!offset} onClick={() => move(offset - PAGE)}>
+            Previous
+          </Button>
+          <Button disabled={offset + PAGE >= total} onClick={() => move(offset + PAGE)}>
+            Next
+          </Button>
+        </>
+      )}
+    </div>
+  );
+}
 export function WikiReviewPage() {
   const refreshCount = useContext(RefreshReviewCount);
   const { selected } = useProject();
@@ -209,8 +250,11 @@ export function WikiReviewPage() {
     () => !!document.querySelector('.review-item [data-drafting=true]'),
   );
   const overlaps = useLiveApi<{ questions: OverlapQuestion[] }>('/wiki/revisions?limit=1', questionsChanged);
+  const [kind, setKind] = useListFilter<string>(selected + '.findingKind', '');
+  const [findingOffset, setFindingOffset] = useListFilter<number>(selected + '.findingOffset', 0);
+  const [differentOffset, setDifferentOffset] = useListFilter<number>(selected + '.differentOffset', 0);
   const open = useLiveApi<FindingsPayload>(
-    `/wiki/findings?limit=${PAGE}`,
+    `/wiki/findings${qs({ limit: PAGE, offset: findingOffset, kind: kind || undefined })}`,
     (s, d, c) =>
       c.change === 'finding' ||
       !!s.findings ||
@@ -219,9 +263,11 @@ export function WikiReviewPage() {
   );
   // W5b.2 (ADR 0141): the pairs agents resolved as different events, each with Reopen.
   const different = useLiveApi<FindingsPayload>(
-    `/wiki/findings?state=resolved&different=1&limit=${PAGE}`,
+    `/wiki/findings?state=resolved&different=1&limit=${PAGE}&offset=${differentOffset}`,
     (s, _d, c) => c.change === 'finding' || !!s.findings,
   );
+  useNearestPage(open.data, findingOffset, setFindingOffset);
+  useNearestPage(different.data, differentOffset, setDifferentOffset);
   const distinct = different.data?.findings.filter((f) => f.different) ?? [];
   const api = useProjectApi();
   const confirm = useConfirm();
@@ -362,7 +408,12 @@ export function WikiReviewPage() {
       {linked && (
         <section className="card" aria-labelledby="wr-one-h" data-testid="linked-revision">
           <h2 id="wr-one-h">Revision {linked}</h2>
-          <ItemDetail revision={linked} busy={busy} onDismiss={(f, reason) => void dismiss(f, reason)} />
+          <ItemDetail
+            key={linked}
+            revision={linked}
+            busy={busy}
+            onDismiss={(f, reason) => void dismiss(f, reason)}
+          />
         </section>
       )}
 
@@ -527,10 +578,34 @@ export function WikiReviewPage() {
           What the live checks found and left open: a revision that puts it right resolves it on its own.
           Dismiss one that is as you mean it; it is not raised again.
         </p>
-        {open.error ? (
-          <ErrorNote error={open.error} onRetry={open.reload} />
-        ) : !open.data ? (
-          <Loading />
+        <label>
+          Finding kind{' '}
+          <select
+            value={kind}
+            onChange={(e) => {
+              setKind(e.target.value);
+              setFindingOffset(0);
+            }}
+          >
+            <option value="">All kinds</option>
+            {Object.entries(KIND_WORDS).map(([key, label]) => (
+              <option key={key} value={key}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+        {open.data && (
+          <FindingPager
+            label="Open findings"
+            total={open.data.total}
+            offset={findingOffset}
+            move={setFindingOffset}
+          />
+        )}
+        {open.error && <ErrorNote error={open.error} onRetry={open.reload} />}
+        {!open.data ? (
+          !open.error && <Loading />
         ) : open.data.total === 0 ? (
           <Empty>No open findings.</Empty>
         ) : (
@@ -540,13 +615,16 @@ export function WikiReviewPage() {
                 <Finding key={f.finding} f={f} busy={busy} onDismiss={(reason) => void dismiss(f, reason)} />
               ))}
             </ul>
-            {open.data.total > open.data.findings.length && (
-              <p className="muted">
-                Showing {open.data.findings.length} of {open.data.total}; agents list them all with
-                wiki_findings.
-              </p>
-            )}
           </>
+        )}
+        {different.error && <ErrorNote error={different.error} onRetry={different.reload} />}
+        {different.data && (
+          <FindingPager
+            label="Different events"
+            total={different.data.total}
+            offset={differentOffset}
+            move={setDifferentOffset}
+          />
         )}
         {distinct.length > 0 && (
           <>
@@ -583,11 +661,6 @@ export function WikiReviewPage() {
                 </li>
               ))}
             </ul>
-            {different.data && different.data.total > distinct.length && (
-              <p className="muted">
-                Showing {distinct.length} of {different.data.total}.
-              </p>
-            )}
           </>
         )}
       </section>
@@ -874,6 +947,11 @@ function ItemDetail(props: {
   busy: boolean;
   onDismiss: (f: FindingView, reason: string) => void;
 }) {
+  const api = useProjectApi();
+  const factsId = useId();
+  const [pages, setPages] = useState<DetailPayload[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
   const d = useLiveApi<DetailPayload>(
     `/wiki/review/${props.revision}`,
     (s, data, c) =>
@@ -884,10 +962,52 @@ function ItemDetail(props: {
   );
   if (d.error) return <ErrorNote error={d.error} onRetry={d.reload} />;
   if (!d.data) return <Loading />;
-  const x = d.data;
+  const first = d.data;
+  const extra = pages.filter((p) => p.revision === first.revision);
+  const last = extra.at(-1) ?? first;
+  const parts = [first, ...extra];
+  const documents = new Map<string, ProseChange[]>();
+  for (const p of parts.flatMap((page) => page.prose)) {
+    const group = documents.get(p.document.uid);
+    if (group) group.push(p);
+    else documents.set(p.document.uid, [p]);
+  }
+  const x = {
+    ...first,
+    more: last.more,
+    prose: [...documents.values()].map((group) => ({
+      ...group[0]!,
+      textChanges: group.flatMap((p) => p.textChanges),
+      passages: group.flatMap((p) => p.passages ?? []),
+      diffs: group.flatMap((p) => (p.diff ? [p.diff] : [])),
+    })),
+    facts: parts.flatMap((p) => p.facts),
+    other: parts.flatMap((p) => p.other),
+  };
+  const more = async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const page = await api.get<DetailPayload>(
+        `/wiki/review/${props.revision}?offset=${last.nextOffset ?? 400}`,
+      );
+      setPages([...extra, page]);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not load more changes.');
+    } finally {
+      setLoading(false);
+    }
+  };
   const nothing = !x.prose.length && !x.facts.length && !x.other.length;
   return (
     <div className="review-detail" data-testid="review-detail">
+      <div className="review-position">
+        <strong>
+          {x.revision} · {x.reviewed ? 'Reviewed' : 'Unreviewed'}
+        </strong>{' '}
+        · Mark reviewed covers the entire revision.{' '}
+        {x.facts.length > 0 && <a href={'#' + factsId}>Jump to facts</a>}
+      </div>
       {nothing && <p className="muted">No change recorded.</p>}
       {x.prose.map((p) => (
         <div key={p.document.uid} className="change" data-document={p.document.uid}>
@@ -896,20 +1016,42 @@ function ItemDetail(props: {
             {p.document.name}
           </h4>
           {p.textChanges.length > 0 ? (
-            <TextChangesList changes={p.textChanges} label={`Words that changed in ${p.document.name}`} />
-          ) : (
+            <TextChangesList
+              max={p.textChanges.length}
+              changes={p.textChanges}
+              label={`Words that changed in ${p.document.name}`}
+            />
+          ) : p.diffs.length ? null : (
             <p className="muted small-text">No change of words (formatting, links or order only).</p>
           )}
-          {p.diff && (
+          {p.passages.length > 0 && (
+            <details>
+              <summary>Full passages ({p.passages.length})</summary>
+              {p.passages.map((c) => (
+                <div key={c.uid}>
+                  <strong>{c.uid}</strong>
+                  <p>Before · {c.before ?? 'Absent'}</p>
+                  <p>After · {c.after ?? 'Absent'}</p>
+                </div>
+              ))}
+            </details>
+          )}
+          {p.diffs.length > 0 && (
             <details>
               <summary>The whole diff</summary>
-              <MarkdownDiffView diff={p.diff} title={p.document.name} />
+              {p.diffs.map((diff, i) => (
+                <MarkdownDiffView
+                  key={i}
+                  diff={diff}
+                  title={p.diffs.length > 1 ? `Part ${i + 1}` : p.document.name}
+                />
+              ))}
             </details>
           )}
         </div>
       ))}
       {x.facts.length > 0 && (
-        <ul className="changes" data-testid="fact-changes" aria-label="Facts">
+        <ul id={factsId} className="changes" data-testid="fact-changes" aria-label="Facts">
           {x.facts.map((f) => (
             <li key={f.fact}>
               <Badge tone="neutral">{FACT_WORDS[f.what]}</Badge> {f.subject.name}:{' '}
@@ -935,7 +1077,12 @@ function ItemDetail(props: {
           ))}
         </ul>
       )}
-      {x.more > 0 && <p className="muted">…and {x.more} more changes.</p>}
+      {error && <p role="alert">{error}</p>}
+      {x.more > 0 && (
+        <Button busy={loading} onClick={() => void more()}>
+          {x.more > 400 ? 'Show next 400 of ' + x.more : 'Show remaining ' + x.more}
+        </Button>
+      )}
       {x.findings.length > 0 ? (
         <ul className="findings" data-testid="findings" aria-label={`Findings of ${x.revision}`}>
           {x.findings.map((f) => (
@@ -960,7 +1107,7 @@ function ItemDetail(props: {
 function Finding(props: { f: FindingView; busy: boolean; onDismiss: (reason: string) => void }) {
   const { f } = props;
   const [reason, setReason] = useState('');
-  const id = `dismiss-${f.finding}`;
+  const id = useId();
   return (
     <li className="finding" data-drafting={!!reason} data-finding={f.finding} data-live-row={f.finding}>
       <Badge tone={f.state === 'open' ? 'warn' : 'neutral'}>{KIND_WORDS[f.kind] ?? f.kind}</Badge>{' '}

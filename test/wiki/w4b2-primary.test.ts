@@ -32,7 +32,7 @@ describe('the running bridge in primary', () => {
     await stack.close();
   });
 
-  it('lists none of the LegendKeeper-era tools', () => {
+  it('E-27 keeps the historical withdrawal inventory out of the registered tools', () => {
     const names = stack.runtime.tools.map((t) => t.name);
     for (const n of REPOSITORY_CONTENT_TOOLS) expect(names, n).not.toContain(n);
     for (const n of ['bridge_info', 'list_projects', 'calendar_date', 'wiki_sweep', 'wiki_story'])

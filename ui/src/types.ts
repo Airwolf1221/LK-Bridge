@@ -775,6 +775,13 @@ export interface Profile {
 }
 
 export interface Connection {
+  history?: {
+    id: string;
+    label: string;
+    profileLabel: string | null;
+    createdAt: number;
+    removedAt: number;
+  }[];
   id: string;
   type: 'grant' | 'pat';
   label: string;

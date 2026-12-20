@@ -18,7 +18,7 @@ export const registerPolicy: Register = (api, ctx) => {
   api.get('/clients', () => ({
     profiles: cmd.listProfiles('owner'),
     defaultScope: cmd.getDefaultScope('owner'),
-    connections: redactDeep(cmd.listGrantsAndPats('owner')),
+    connections: redactDeep(policy.connections.withHistory(cmd.listGrantsAndPats('owner'))),
     kinds: PROFILE_KINDS,
     scopes: SCOPES,
     // ADR 0081 amendment 6: the profile a new personal access token gets by default; the dialog says it comes back.

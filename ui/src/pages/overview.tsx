@@ -243,11 +243,18 @@ function WikiCard({ wiki }: { wiki: NonNullable<Overview['wiki']> }) {
   );
 }
 
-export function OverviewPage() {
+export function OverviewPage({ primary = false }: { primary?: boolean }) {
+  return primary ? <OverviewContent primary live={null} /> : <LiveOverview />;
+}
+function LiveOverview() {
+  const live = useLiveBudget();
+  return <OverviewContent primary={false} live={live} />;
+}
+function OverviewContent({ primary, live }: { primary: boolean; live: ReturnType<typeof useLiveBudget> }) {
   const { selected } = useProject();
   const o = useScopedApi<Overview>('/overview');
   useProjectReloadOn(['project', 'wiki'], o.reload, 600);
-  const live = useLiveBudget();
+
   const now = useNow();
 
   if (o.error) return <ErrorNote error={o.error} onRetry={o.reload} />;
@@ -313,37 +320,44 @@ export function OverviewPage() {
               <strong>{fmtInt(perMinute)}</strong>
             </div>
             <p className="small-text">
-              <Link to="/budgets">Request budgets</Link> · <Link to="/settings">Settings</Link>
+              {!primary && (
+                <>
+                  <Link to="/budgets">Request budgets</Link> ·{' '}
+                </>
+              )}
+              <Link to="/settings">Settings</Link>
             </p>
           </div>
         </section>
       </div>
 
-      <section className="card mt" aria-labelledby="budget-h">
-        <div className="row row-between">
-          <h2 id="budget-h">Request budget</h2>
-          <Link to="/budgets">All tiers</Link>
-        </div>
-        {budget && queues ? (
-          <>
-            <div className="grid">
-              {gauges.map((g) => (
-                <Gauge key={g.tier} tier={g} now={now} />
-              ))}
-            </div>
-            <p className="muted small-text">
-              Waiting for budget: interactive {queues.P1} · jobs {queues.P2} · maintenance {queues.P3} · bulk{' '}
-              {queues.P4} · dashboard {queues.P0}
+      {!primary && (
+        <section className="card mt" aria-labelledby="budget-h">
+          <div className="row row-between">
+            <h2 id="budget-h">Request budget</h2>
+            <Link to="/budgets">All tiers</Link>
+          </div>
+          {budget && queues ? (
+            <>
+              <div className="grid">
+                {gauges.map((g) => (
+                  <Gauge key={g.tier} tier={g} now={now} />
+                ))}
+              </div>
+              <p className="muted small-text">
+                Waiting for budget: interactive {queues.P1} · legacy queue {queues.P2} · maintenance{' '}
+                {queues.P3} · bulk {queues.P4} · dashboard {queues.P0}
+              </p>
+              <WaitReasons waits={waits} />
+            </>
+          ) : (
+            <p className="muted">
+              No budget to show: this project’s key is not in use now, so nothing is sent to LegendKeeper for
+              it.
             </p>
-            <WaitReasons waits={waits} />
-          </>
-        ) : (
-          <p className="muted">
-            No budget to show: this project’s key is not in use now, so nothing is sent to LegendKeeper for
-            it.
-          </p>
-        )}
-      </section>
+          )}
+        </section>
+      )}
     </>
   );
 }

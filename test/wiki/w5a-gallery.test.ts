@@ -15,12 +15,13 @@
  *   per batch; the same batch again creates nothing; the ZIP's limits; a batch a stopped bridge left is settled.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Readable } from 'node:stream';
+import { PassThrough, Readable } from 'node:stream';
 import sharp from 'sharp';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import yauzl from 'yauzl';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   bulkChange,
   changeImageLink,
@@ -411,6 +412,62 @@ describe('the art import', () => {
         "SELECT COUNT(*) AS n FROM entities WHERE type_key = 'image' AND deleted = 0",
       )
       .get()!.n;
+
+  it('E-12 serialises overlapping receives, cleans up failed writes and reserves just one batch', async () => {
+    const data = await png(5, 5, 5);
+    const id = await send([['initial.png', data]]);
+    const a = new PassThrough(),
+      b = new PassThrough();
+    const first = art.receive(id, 'a.png', a);
+    const second = art.receive(id, 'b.png', b);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    a.end(data);
+    b.end(data);
+    expect((await Promise.all([first, second])).map((r) => r.file.seq)).toEqual([1, 2]);
+    const dir = join(up, id);
+    expect(JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))).toHaveLength(3);
+    const bad = Readable.from(
+      (function* () {
+        yield data;
+        throw new Error('stream failed');
+      })(),
+    );
+    await expect(art.receive(id, 'bad', bad)).rejects.toThrow('stream failed');
+    expect(readdirSync(dir).sort()).toEqual(['0.bin', '1.bin', '2.bin', 'manifest.json']);
+    const starts = await Promise.allSettled([art.start(x.svc, WIKI, id, {}), art.start(x.svc, WIKI, id, {})]);
+    expect(starts.map((s) => s.status)).toEqual(['fulfilled', 'rejected']);
+    expect(x.svc.db.prepare("SELECT count(*) n FROM image_batches WHERE state='running'").get()).toEqual({
+      n: 1,
+    });
+    await Promise.all(jobs);
+  });
+
+  it('E-26 reads a real ZIP concurrently in one bounded directory pass and rejects altered entries', async () => {
+    const { archiveReader, listArchive } = await import('../../src/images/archive-zip.js');
+    const bytes = zip(
+      await Promise.all([1, 2, 3].map(async (i) => ({ name: i + '.png', data: await png(i, i, i) }))),
+    );
+    const path = join(up, await send([['art.zip', bytes]]), '0.bin');
+    const listing = await listArchive(path, bytes.length, {
+      maxEntries: 3,
+      maxUncompressedBytes: 1000000,
+      maxEntryBytes: 100000,
+      maxPixels: 100000,
+      maxFrames: 10,
+    });
+    const opens = vi.spyOn(yauzl, 'open');
+    const reader = archiveReader(path, 3);
+    try {
+      const entries = listing.entries.map((e) => ({ ...e, sha256: e.sha256! }));
+      expect(await Promise.all(entries.map((e) => reader.read(e, 100000)))).toHaveLength(3);
+      expect(opens).toHaveBeenCalledTimes(1);
+      await expect(reader.read({ ...entries[0]!, sha256: 'wrong' }, 100000)).rejects.toThrow(/bytes/);
+      await expect(reader.read({ ...entries[0]!, path: 'other' }, 100000)).rejects.toThrow(/listed/);
+    } finally {
+      reader.close();
+      opens.mockRestore();
+    }
+  });
 
   it('names images from tidied file names', () => {
     expect(tidyName('jade_court-dress.v2.PNG')).toBe('Jade court dress v2');

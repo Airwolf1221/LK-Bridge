@@ -420,3 +420,74 @@ describe('Review, for the wiki (W4c.5)', () => {
     expect(nav.querySelector('a[href="/ui/wiki-review"]')).toBeNull();
   });
 });
+
+it('P-13 adds the remaining changes under the same document with a jump to facts', async () => {
+  const detail = routes()['GET /wiki/review/r_a'];
+  installApi(
+    routes({
+      'GET /wiki/review/r_a': (c: Call) =>
+        new URLSearchParams(c.query).get('offset') === '400'
+          ? detail
+          : { ...detail, more: 2, nextOffset: 400, facts: [] },
+    }),
+  );
+  renderApp('/ui/review');
+  await screen.findByText('Sharpen Tarek');
+  await userEvent.click(within(row('r_a')).getByRole('button', { name: 'Show the changes' }));
+  await userEvent.click(await screen.findByText('Show remaining 2'));
+  const view = within(screen.getByTestId('review-detail'));
+  expect(await view.findByText('Jump to facts')).toHaveAttribute(
+    'href',
+    '#' + view.getByTestId('fact-changes').id,
+  );
+  expect(view.getAllByRole('heading', { name: /Character Core/ })).toHaveLength(1);
+  expect(view.getAllByTestId('text-change')).toHaveLength(2);
+});
+
+it('P-02 pages both findings lists independently, filters by kind and steps back after dismissal', async () => {
+  let total = 51;
+  const api = installApi(
+    routes({
+      'GET /wiki/findings': (c: Call) => {
+        const q = new URLSearchParams(c.query),
+          diff = q.has('different'),
+          offset = Number(q.get('offset'));
+        const n = diff ? 51 : total;
+        return {
+          total: n,
+          findings:
+            offset >= n
+              ? []
+              : [
+                  {
+                    finding: 'fi_' + (diff ? 'd' : 'o') + offset,
+                    kind: 'prose',
+                    state: diff ? 'resolved' : 'open',
+                    text: (diff ? 'Different ' : 'Open ') + (offset + 1),
+                    createdAt: NOW,
+                    ...(diff ? { different: { by: 'Agent', at: NOW } } : {}),
+                  },
+                ],
+        };
+      },
+      'POST /wiki/findings/fi_o50/dismiss': () => {
+        total = 50;
+        return { message: 'Dismissed' };
+      },
+    }),
+  );
+  renderApp('/ui/review');
+  await screen.findByText('Open 1');
+  const next = (label: string) =>
+    userEvent.click(within(screen.getByRole('group', { name: label + ' pages' })).getByText('Next'));
+  await next('Open findings');
+  await screen.findByText('Open 51');
+  await next('Different events');
+  await screen.findByText(/Different 51/);
+  expect(screen.getByText('Open 51')).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: 'Dismiss fi_o50' }));
+  await screen.findByText('Open 1');
+  expect(screen.getByText(/Different 51/)).toBeVisible();
+  await userEvent.selectOptions(screen.getByLabelText('Finding kind'), 'prose');
+  await waitFor(() => expect(api.find('GET', '/wiki/findings').at(-1)?.query).toContain('kind=prose'));
+});

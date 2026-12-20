@@ -120,3 +120,13 @@ of a LegendKeeper job could not), and journal entries. A wiki revert is one revi
 - Tests: the migration on the imported fixture world; Review's server side (who, tool, reviewed, detail, preview,
   events); the routes; the page (jsdom); and in a real browser, an agent's revision arriving live, opened, previewed and
   reverted.
+
+## Amendment of 20 December 2026 — All findings and all changes (P-02, P-13)
+
+Owner approval, 20 December 2026
+
+> the owner approved amending ADR 0126, so all of a large revision's changes can be shown. Keep the fast first view.
+
+Open findings have a kind filter and their own pages of 50. Different events has its own position. Neither moves the revisions. Defer live refreshes while the owner writes a dismissal reason.
+
+The first 400 collapsed changes are the initial view. Further requests use the first journal position of each record for stable ordering and the last edit for its final state. Group passages by document across pages and keep their full before and after text available. Show the revision id and reviewed state beside a jump to facts. Mark reviewed still covers the entire revision. Group marking, confirmation and Revert are unchanged.

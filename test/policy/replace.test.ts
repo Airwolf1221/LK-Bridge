@@ -200,22 +200,35 @@ describe('revoked at token issue, not at approval', () => {
       .listGrantsAndPats('owner')
       .find((c) => c.type === 'grant' && c.clientId === s.clientId)!;
     for (const g of [old1, old2]) {
-      expect(family(g.id).revokedAt).not.toBeNull();
-      expect(family(g.id).revokedReason).toBe(`replaced by ${fresh.id}`);
+      expect(family(g.id)).toBeUndefined();
+      expect(bridge.policy.store.getTombstone(g.id)).toMatchObject({
+        removedBy: 'system',
+        clientId: g.clientId,
+      });
+      expect(bridge.policy.store.describePrincipals([g.id]).get(g.id)?.name).toMatch(/Claude.*removed/i);
+      expect(
+        bridge.policy.commands
+          .listAudit('owner', { action: 'connection.remove' })
+          .some((a) => a.target === g.id),
+      ).toBe(true);
       expect(audits(g.id)[0]).toMatchObject({
         actor: 'owner',
         before: { active: true },
         after: { active: false, via: 'replaced', replacedBy: fresh.id },
       });
     }
+    expect(
+      bridge.policy.connections
+        .withHistory([fresh])[0]
+        ?.history?.map((t) => t.id)
+        .sort(),
+    ).toEqual([old1.id, old2.id].sort());
     expect(family(keep.id).revokedAt).toBeNull(); // unticked: it survives
     expect(audits(keep.id)).toEqual([]);
     expect(family(fresh.id).revokedAt).toBeNull();
     // Refresh tokens of the replaced grants are revoked too.
     expect(
-      bridge.db
-        .prepare('SELECT COUNT(*) AS n FROM auth_refresh_tokens WHERE family_id = ? AND revoked_at IS NULL')
-        .get(old1.id),
+      bridge.db.prepare('SELECT COUNT(*) AS n FROM auth_refresh_tokens WHERE family_id = ?').get(old1.id),
     ).toEqual({ n: 0 });
   });
 
@@ -262,7 +275,7 @@ describe('revoked at token issue, not at approval', () => {
       .run(foreign.clientId, moved.id);
     const t = await exchange(s, codeOf(res));
     expect(t.res.status).toBe(200);
-    expect(family(intact.id).revokedReason).toMatch(/^replaced by grant_/);
+    expect(family(intact.id)).toBeUndefined();
     expect(family(gone.id).revokedReason).toBe('revoked_by_owner'); // untouched, not re-revoked
     expect(family(gone.id).revokedAt).toBe(revokedAt);
     expect(family(moved.id).revokedAt).toBeNull(); // another application now
@@ -299,7 +312,7 @@ describe('revoked at token issue, not at approval', () => {
     });
     expect(done.status).toBe(303);
     await exchange(s, codeOf(done));
-    expect(family(old.id).revokedReason).toMatch(/^replaced by /);
+    expect(family(old.id)).toBeUndefined();
   });
 });
 
@@ -313,4 +326,18 @@ describe('without the policy layer nothing is offered', () => {
     expect(t.res.status).toBe(200);
     expect(family(old.id).revokedAt).toBeNull();
   });
+});
+
+it('cleans up historical replacements once while an ordinary revoke waits for the retention period', async () => {
+  const old = await connect(CLAUDE, 'claude');
+  const fresh = await connect(CLAUDE, 'claude');
+  const ordinary = await connect(CLAUDE, 'claude');
+  bridge.policy.commands.revoke('owner', ordinary.id);
+  bridge.services.store.revokeFamily(old.id, 'replaced by ' + fresh.id, Math.floor(Date.now() / 1000));
+  const manager = bridge.policy.connections;
+  expect(manager.removeReplacedOnce()).toBe(1);
+  expect(manager.removeReplacedOnce()).toBeNull();
+  expect(bridge.policy.store.getTombstone(old.id)?.label).toMatch(/Claude/i);
+  expect(manager.sweepInactive().ids).not.toContain(ordinary.id);
+  expect(family(ordinary.id).revokedReason).toBe('revoked_by_owner');
 });

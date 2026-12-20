@@ -265,3 +265,11 @@ This supersedes the exception for secondary targets in amendment 1. Review, manu
 Migration 0041 records the answering revision. Agents must send the listed `answerVersion` with `mark`. The transaction checks the version, existing decision and evidence before writing. A conflict returns the current answer and version. Evidence must follow the answer in application order, even for two writes in one millisecond. The answering operation cannot carry itself out. Where the original answering revision cannot be established, require a strictly later time and exclude the answering operation.
 
 Existing decisions stay recorded. Compute warnings when reading the current answer, including for previously accepted secondary targets and answers cited as their own evidence. Count each affected citation once, even if several reverts targeted it. Do not rerun the completed citation pass. Only the owner can set a decision back, with a reason and the `decisionVersion` shown for that decision. See ADR 0156 for the history.
+
+## Amendment of 20 December 2026 — Paging remembered occasions (P-02)
+
+Owner approval, 20 December 2026
+
+> Where a finding proposes changing an ADR, the owner has approved it (20 December 2026): write the amendment into that ADR, quoting the approval.
+
+Review pages Different events independently of open findings and revisions. Reopening remains the owner’s action. Removing the last row of a page returns to the nearest populated page and announces the count.

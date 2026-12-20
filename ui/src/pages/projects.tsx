@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { Link } from '../router';
 import { api, formText } from '../api';
 import {
   Badge,
@@ -22,7 +23,7 @@ import type { KeyCheck, ProjectInfo, ProjectSettingKey, ProjectsResponse } from 
  * Projects (v2 A1): every LegendKeeper project the bridge knows, its flags and status, and whether its key is configured
  * and valid. A key is never shown, only the name of the env variable that holds it, or (OPS2) its last four
  * characters. The per-project read-only flag is editable here, and (v2 A2) each project's settings: the AI REPOSITORY
- * root, the names the repository tree reads, and the hourly sweep switch. Every change is audited.
+ * root and project access. Every change is audited.
  *
  * OPS2: projects are added here by pasting a key into a write-only field (checked with LegendKeeper, then confirmed,
  * then stored encrypted), keys are replaced (same LegendKeeper project only), and projects are paused and drained, then
@@ -45,6 +46,9 @@ export function ProjectsPage() {
           Refresh
         </button>
       </PageHeader>
+      <p className="muted small-text">
+        <Link to="/budgets">LegendKeeper request diagnostics</Link>
+      </p>
       <p className="muted">
         The LegendKeeper projects this bridge serves, each with its own key and its own request budget. The
         project chosen in the sidebar is the one the other pages show. The default project is{' '}
@@ -801,6 +805,38 @@ function SettingValue({ value }: { value: unknown }) {
   return <span className="mono">{prettyJson(value)}</span>;
 }
 
+// ADR 0145 W7a.5. The route still edits one key at a time and preserves these.
+const retired = new Set([
+  'factsPropertyName',
+  'agentDefaultStatus',
+  'useEtagVersions',
+  'treePropertiesName',
+  'treeReferenceTypeRow',
+  'treeScopeRow',
+  'treeIndexScopeRow',
+  'treeCanonicalNameRow',
+  'treeSweepEnabled',
+  'lifecycle',
+  'canonicalRules',
+  'assetRefreshEnabled',
+  'imageStagingFolder',
+  'imageStagingMaxDays',
+  'lmrWritePage',
+  'lmrBlockEdits',
+  'lmrChronologyTable',
+  'lmrRestore',
+  'lmrPackTools',
+  'lmrFacts',
+  'lmrHousekeepingKeys',
+  'lmrNamesTagsMoves',
+  'lmrLinkCollections',
+  'lmrTimelineMap',
+  'lmrAuditSplit',
+  'checkNationSubindexNames',
+  'checkTerritoryCategories',
+  'checkCategoryHomes',
+  'checkTemplatedNames',
+]);
 function SettingsList({
   project,
   keys,
@@ -811,12 +847,12 @@ function SettingsList({
   onChanged: () => void;
 }) {
   const known = new Set(keys.map((k) => k.key));
-  const extra = Object.keys(project.settings ?? {}).filter((k) => !known.has(k));
+  const extra = Object.keys(project.settings ?? {}).filter((k) => !known.has(k) && !retired.has(k));
   return (
     <dl className="settings-list">
       {keys
         // "Visible to agents" has its own control, in the Test world section.
-        .filter((k) => k.kind !== 'rules' && k.key !== 'visibleToAgents')
+        .filter((k) => k.kind !== 'rules' && k.key !== 'visibleToAgents' && !retired.has(k.key))
         .map((k) => (
           <div key={k.key} data-setting={k.key}>
             <dt>
@@ -966,8 +1002,7 @@ function SettingsCard({ data, onChanged }: { data: ProjectsResponse; onChanged: 
     <section className="card" aria-labelledby="project-settings-h">
       <h2 id="project-settings-h">Settings</h2>
       <p className="muted small-text">
-        Each project’s settings. Changes are audited, and the repository tree uses them at once. Keys are
-        never shown, only their last four characters.
+        Each project’s settings. Changes are audited. Keys are never shown, only their last four characters.
       </p>
       {data.projects
         .filter((p) => p.status !== 'archived')

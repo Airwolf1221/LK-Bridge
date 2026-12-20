@@ -32,3 +32,11 @@ most recent answers. Count the rest. Include matched records and passage ids, an
 carry-out state. Pass `historyFilter` to `wiki_open_questions` for history, with `state: "open"`
 for the open list. A question matching several records appears once. Keep points separate under
 ADR 0127. A similar answer about another life cannot settle a point.
+
+## Amendment of 20 December 2026 — Evidence before answering (P-01, E-25)
+
+Owner approval, 20 December 2026
+
+> Where a finding proposes changing an ADR, the owner has approved it (20 December 2026): write the amendment into that ADR, quoting the approval.
+
+Open and answered rows share named evidence. Link to available records, label deleted ones in plain text and retain unmatched ids for copying. Settling the entire point remains a separate unticked choice. A failed refresh leaves the editors mounted with a retry message. No draft goes into navigation history.

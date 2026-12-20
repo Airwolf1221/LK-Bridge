@@ -30,7 +30,7 @@ import type {
 const QUEUE_LABELS: Record<PriorityClass, string> = {
   P0: 'P0 · dashboard',
   P1: 'P1 · interactive (agents)',
-  P2: 'P2 · jobs',
+  P2: 'P2 · legacy queue',
   P3: 'P3 · maintenance',
   P4: 'P4 · bulk passes',
 };
@@ -68,7 +68,14 @@ export function BudgetsPage() {
       </button>
     </div>
   );
-  return all ? <AllBudgets toggle={toggle} /> : <ProjectBudgets toggle={toggle} />;
+  return (
+    <>
+      <p className="muted">
+        These limits apply to LegendKeeper requests only. They do not measure your AI allowance.
+      </p>
+      {all ? <AllBudgets toggle={toggle} /> : <ProjectBudgets toggle={toggle} />}
+    </>
+  );
 }
 
 function ProjectBudgets({ toggle }: { toggle: ReactNode }) {
@@ -297,8 +304,8 @@ function AllBudgets({ toggle }: { toggle: ReactNode }) {
                 </div>
                 <p className="muted small-text">
                   {fmtInt(perMinute)} write{perMinute === 1 ? '' : 's'} in the last minute · waiting for
-                  budget: interactive {snap.queues.P1} · jobs {snap.queues.P2} · maintenance {snap.queues.P3}{' '}
-                  · bulk {snap.queues.P4}
+                  budget: interactive {snap.queues.P1} · legacy queue {snap.queues.P2} · maintenance{' '}
+                  {snap.queues.P3} · bulk {snap.queues.P4}
                 </p>
                 <div className="stack">
                   {b.data!.tierOrder.map((t) =>
@@ -411,10 +418,9 @@ function FloorsCard({ data, onSaved }: { data: BudgetsResponse; onSaved: () => v
     <section className="card" aria-labelledby="floors-h">
       <h2 id="floors-h">Reserve floors: minute and hour</h2>
       <p className="muted small-text">
-        The share of each minute and hour tier a class must leave untouched (the daily tier has its own
-        floors, below), so agents stay responsive while a big job runs. Changes apply to the next request.
-        Dashboard actions (P0) always have the whole budget. Bulk passes (the nightly full snapshot, the tree
-        and asset checks, the link sweep) also give way to routine maintenance.
+        Each class leaves this share of the minute and hour limits free. Changes apply to the next
+        LegendKeeper request. Dashboard actions (P0) can use the whole budget. The Jobs (P2) setting is
+        retained for compatibility with the retired job engine.
         {data.reserveFloors.stored ? ' Saved in the dashboard.' : ' Using the environment’s values.'}
         {data.reserveFloors.bulkExplicit
           ? ''

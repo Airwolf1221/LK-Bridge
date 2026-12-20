@@ -227,7 +227,7 @@ export interface ConsentProfiles {
   /**
    * Hotfix (ADR 0033): called once, when an `authorization_code` exchange has succeeded and `newFamilyId` exists.
    * Revokes each listed grant that is still active and still of the same application (`replaced by <newFamilyId>`),
-   * audited as `connection.revoke` with `via: 'replaced'`. Anything else on the list is skipped. Returns the ids revoked.
+   * then removes its credentials and records its tombstone. Both actions are audited. Returns the ids replaced.
    */
   replaceConnections(r: {
     readonly newFamilyId: string;

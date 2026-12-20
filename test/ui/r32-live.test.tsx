@@ -170,3 +170,58 @@ it('holds checklist updates while paused and resumes with one read', async () =>
   await screen.findByText(checklist);
   expect(api.find('GET', '/wiki/read/types')).toHaveLength(2);
 });
+
+it('E-25 keeps answer, ruling, settlement and reset drafts after a failed live GET and retry', async () => {
+  let failed = false;
+  const q = {
+    question: 'q_a',
+    text: 'Where?',
+    kind: 'open',
+    items: ['e_a'],
+    createdAt: Date.now(),
+    askedBy: null,
+  };
+  installApi({
+    ...baseRoutes(),
+    'GET /wiki/questions': (c: Call) =>
+      failed
+        ? { status: 503, body: { error: { message: 'Refresh failed' } } }
+        : {
+            slug: info.slug,
+            writable: true,
+            total: 1,
+            questions: [
+              c.query.includes('answered')
+                ? {
+                    ...q,
+                    question: 'q_b',
+                    state: 'answered',
+                    answer: 'Here',
+                    answeredAt: Date.now(),
+                    carryOut: { state: 'nothing_to_change', decisionVersion: 'v' },
+                  }
+                : { ...q, state: 'open', point: { uid: 'p_a', state: 'open', text: 'Location' } },
+            ],
+          },
+  });
+  renderApp('/ui/wiki-questions');
+  await userEvent.type(await screen.findByLabelText('Your answer'), 'West');
+  await userEvent.click(screen.getByLabelText(/keep my words/));
+  await userEvent.type(screen.getByLabelText(/What the ruling/), 'Shore');
+  await userEvent.click(screen.getByLabelText(/settles all/));
+  await userEvent.click(screen.getByText('Set back'));
+  await userEvent.type(screen.getByLabelText('Reason'), 'Check');
+  const stream = await openStream();
+  failed = true;
+  act(() =>
+    stream.emit('wiki', { wiki: info.slug, change: 'question', scope: { questions: ['q_a', 'q_b'] } }),
+  );
+  await waitFor(() => expect(screen.getAllByText(/Refresh failed/)).toHaveLength(2));
+  failed = false;
+  for (const b of screen.getAllByRole('button', { name: /retry|try again/i })) await userEvent.click(b);
+  await waitFor(() => expect(screen.queryByText(/Refresh failed/)).toBeNull());
+  expect(screen.getByLabelText('Your answer')).toHaveValue('West');
+  expect(screen.getByLabelText(/What the ruling/)).toHaveValue('Shore');
+  expect(screen.getByLabelText(/settles all/)).toBeChecked();
+  expect(screen.getByLabelText('Reason')).toHaveValue('Check');
+});

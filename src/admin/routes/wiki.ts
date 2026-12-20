@@ -394,9 +394,12 @@ export const registerWikiReview: Register = (api, ctx) => {
   api.get('/wiki/review/:revision', (req) => {
     const t = reviewTarget(req.query as { project?: string });
     const uid = (req.params as { revision: string }).revision;
+    const offset = Number((req.query as { offset?: string }).offset ?? 0);
+    if (!Number.isSafeInteger(offset) || offset < 0)
+      throw new AdminHttpError(400, 'INVALID', 'Give a non-negative change offset.');
     try {
       return {
-        ...reviewDetail(t.svc, t.slug, uid),
+        ...reviewDetail(t.svc, t.slug, uid, offset),
         findings: t.svc.findings(t.slug, { revision: uid, state: 'all', limit: 50 }).findings,
       };
     } catch (e) {

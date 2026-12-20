@@ -103,3 +103,15 @@ The owner tested C1 (`write_page`) and the B2 "Show low-level tools" setting on 
 - Tests: `test/policy/connections.test.ts`, `test/policy/replace.test.ts`, `test/policy/mcp.test.ts` (consent),
   `test/tools/discovery.test.ts`, `test/ui/units.test.ts`, `test/policy/proposals.test.ts`, `test/pages/proposals.test.ts`,
   `test/maintenance/jobs.test.ts`.
+
+## Amendment of 20 December 2026 — Remove replaced grants at exchange
+
+Owner approval, 20 December 2026
+
+> A grant revoked _because a reconnect replaced it_ is removed in the same transaction that issues its replacement: its credentials are deleted and the tombstone and audit row written, exactly as ADR 0033's removal does. History still names it.
+
+After the existing application and active-grant checks, record the replacement revocation, then perform the normal system removal before token issue commits. An abandoned or failed exchange still leaves the original credentials alone. All other revocations keep `connections.auto_remove_days`.
+
+Clients & Access follows the explicit `replacedBy` audit links through the tombstones, across new client registrations. Grants left unticked stay separate even if their names match. History still resolves each removed principal from its tombstone.
+
+Once at start-up, remove grants already revoked with the reason `replaced by grant_…`. Record each link and removal and the `connection.replacement_cleanup` count in the same policy database transaction. The count row marks completion. Log the count after commit. This is credential destruction outside the wiki. Restoring credentials through a wiki revert would defeat revocation.

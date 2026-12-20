@@ -134,3 +134,11 @@ start-up pass, tested on the imported fixture world, and `IMPORT_VERSION` stays 
 - No pronouns are recorded by this stage; agents do that from the prose.
 - A type cannot be removed or renamed, nor a field's key renamed; ask for an ADR when one is needed.
 - The shadow sync's remaining code goes with W7.
+
+## Amendment of 20 December 2026 — Primary navigation (P-15)
+
+Owner approval, 20 December 2026
+
+> the owner approved hiding the dead project settings and the LegendKeeper request budgets now. Keep stored values and routes working for bookmarks.
+
+In primary mode omit Limits in the sidebar and the Overview budget card and subscription. Projects links to LegendKeeper diagnostics at `/budgets`. These figures measure LegendKeeper traffic only. Health, security and backup warnings remain.

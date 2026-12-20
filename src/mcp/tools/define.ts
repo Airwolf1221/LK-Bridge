@@ -19,6 +19,7 @@ export const READ_ANNOTATIONS = {
 } as const;
 
 /**
+ * Optional compatibility helper only. No aliases are registered after ADR 0145.
  * A retired tool name (v2 E3b, ADR 0045): kept registered for one release but never listed. A client that still holds
  * an old tool list and calls it gets a short, plain "renamed to …" error naming the tool that took over and how to ask
  * for the same thing there. It accepts any arguments (so the client's old call is never turned into an input-validation
