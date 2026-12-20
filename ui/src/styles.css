@@ -331,6 +331,37 @@ main {
   padding: 1rem;
   margin-bottom: 1rem;
 }
+.sweep-report {
+  border-top: 1px solid var(--line);
+  margin: 1rem 0 0;
+  padding-top: 0.85rem;
+  overflow-wrap: anywhere;
+}
+.sweep-report h3 {
+  margin: 0;
+}
+.sweep-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1.25rem;
+  margin-top: 0.5rem;
+}
+.sweep-groups details[open] {
+  flex-basis: 100%;
+}
+.sweep-groups summary {
+  cursor: pointer;
+  color: var(--accent);
+  padding: 0.3rem 0;
+}
+.sweep-groups ul.plain {
+  padding: 0.25rem 0.85rem;
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+.sweep-groups ul.plain li:first-child {
+  border-top: none;
+}
 .grid {
   display: grid;
   gap: 1rem;

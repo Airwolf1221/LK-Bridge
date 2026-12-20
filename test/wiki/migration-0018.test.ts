@@ -1,8 +1,8 @@
 /**
  * W4d.1 (ADR 0128): migration 0018 on an imported wiki. The fixture world is imported, given a sweep run with a review
  * (as the live wiki has after nightly sweeps), its timeline range stored as the import before W4d.1 stored it (a bounded
- * date), and taken back to schema 0017 exactly (the upgrades table and the run's activity column dropped, 0018
- * unrecorded). Then 0018 runs: every record of every table comes through, each run's last activity is its latest review
+ * date), and the changes from 0042 and 0018 undone. When both migrations run again, every record of every
+ * table comes through, each run's last activity is its latest review
  * (or its start), and the start-up passes turn the timeline range into a span as one import revision. No re-import.
  */
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -53,10 +53,13 @@ it('adds the upgrades record and each sweep run’s last activity, carrying ever
     db.prepare('UPDATE changes SET after = ? WHERE id = ?').run(JSON.stringify(after), c.id);
   }
 
-  // Back to schema 0017, exactly.
+  // Undo 0042 first: its partial index depends on the activity column added by 0018.
+  db.exec('DROP INDEX active_run');
+  db.exec('ALTER TABLE sweep_handed DROP COLUMN handed_seq');
+  db.exec('ALTER TABLE sweep_handed DROP COLUMN unread');
   db.exec('DROP TABLE wiki_upgrades');
   db.exec('ALTER TABLE sweep_runs DROP COLUMN active_at');
-  db.prepare("DELETE FROM schema_migrations WHERE version = '0018'").run();
+  db.prepare("DELETE FROM schema_migrations WHERE version IN ('0018', '0042')").run();
 
   const tables = db
     .prepare<[], { name: string }>(
@@ -81,9 +84,11 @@ it('adds the upgrades record and each sweep run’s last activity, carrying ever
   const was = snapshot();
   expect(was.facts!.length).toBeGreaterThan(5);
 
-  // 0018.
+  // 0018 restores activity. 0042 must not invent a baseline for the old reservation.
   const r = runMigrations(db, wikiMigrationsDir());
-  expect(r.applied).toEqual([expect.stringMatching(/^0018/)]);
+  expect(r.applied).toEqual([expect.stringMatching(/^0018/), expect.stringMatching(/^0042/)]);
+  expect(was.sweep_handed).toHaveLength(1);
+  Object.assign(was.sweep_handed![0]!, { handed_seq: null, unread: '[]' });
   expect(snapshot()).toEqual(was);
   expect(db.pragma('foreign_key_check')).toEqual([]);
   expect(db.pragma('integrity_check', { simple: true })).toBe('ok');

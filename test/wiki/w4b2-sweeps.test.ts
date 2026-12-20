@@ -5,19 +5,22 @@
  * records each review at the revision the entity stood at; turns what was left into a finding of kind `sweep`, never
  * again once the owner dismissed it; and sums the night up as the run report. Fixtures only.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { McpToolProvider } from '../../src/mcp/server.js';
 import type { ToolDeps } from '../../src/mcp/tools/shape.js';
 import { wikiWriteTools } from '../../src/mcp/tools/wiki-write.js';
 import type { BlockContent } from '../../src/wiki/content.js';
 import type { WikiService } from '../../src/wiki/service.js';
+import { Sweeps } from '../../src/wiki/sweep.js';
+import { blocksToMarkdown } from '../../src/wiki/markdown.js';
+import { call, toolsOf } from './w5a-tools.js';
 import { freshWiki, WIKI } from './helpers.js';
 
 const deps = {
   selector: { select: () => ({ ok: true, project: { id: 'p1', name: WIKI, isDefault: true } }) },
   projects: { anyClient: () => undefined, agentDefault: () => ({ id: 'p1', name: WIKI }) },
 } as unknown as ToolDeps;
-const CTX = { principal: { principalId: 'grant_1', profile: 'writer', label: 'Claude desktop' } } as never;
+const CTX = { principal: { principalId: 'grant_1', profile: 'writer', label: 'claude-desktop' } } as never;
 const para = (text: string): BlockContent => ({ type: 'paragraph', content: [{ type: 'text', text }] });
 
 let svc: WikiService;
@@ -183,4 +186,287 @@ describe('wiki_sweep record and summary', () => {
     expect(r.isError).toBe(true);
     expect((r.content[0] as { text: string }).text).toMatch(/WIKI_SHADOW/);
   });
+});
+
+const writer = { author: 'mcp:claude-desktop/writer' };
+const owner = { author: 'owner' };
+
+it('E-07 freezes a finished report and refuses invented questions, foreign references and unapplied fixes', async () => {
+  const s = new Sweeps(svc, WIKI, writer.author);
+  const { run } = s.next({ cap: 1 });
+  const entity = refs.$m!;
+  const asked = { run, entity, outcome: 'asked' as const, questions: ['q_0000000000000000'] };
+  expect(() => s.record(asked)).toThrow(/No question/);
+  svc.createWiki('other', 'Other', svc.calendar(WIKI).definition);
+  const foreign = svc.edit('other', writer, [{ op: 'open_question', ref: '$q', text: 'Whose story?' }]);
+  expect(() => s.record({ ...asked, questions: [foreign.refs.$q!] })).toThrow(/No question/);
+  const draft = svc.openRevision(WIKI, writer);
+  const fix = (revision: string) => s.record({ run, entity, outcome: 'fixed', revisions: [revision] });
+  expect(() => fix(draft)).toThrow(/applied/);
+  svc.abandon(WIKI, draft);
+  expect(() => fix(draft)).toThrow(/applied/);
+  expect(svc.revisionOf(WIKI, draft).sweep).toBe(0);
+  expect(s.latest()?.counts.reviewed).toBe(0);
+  s.record({ run, entity, outcome: 'clean' });
+  const summary = s.summary(run);
+  const retry = await sweep({ action: 'record', ...asked });
+  expect(retry.body.error.message).toMatch(/finished.*summary/);
+  expect(() => s.record({ run, entity, outcome: 'left', left: 'Too late' })).toThrow(/finished/);
+  expect(s.summary(run)).toEqual(summary);
+  expect(svc.findings(WIKI, { kind: 'sweep' }).total).toBe(0);
+});
+
+it('E-07 rolls back the finding, review and attribution together on a late failure', () => {
+  const s = new Sweeps(svc, WIKI, writer.author);
+  const { run } = s.next({ cap: 1 });
+  const fix = svc.edit(WIKI, writer, [
+    { op: 'insert_block', document: refs.$bio, content: para('A fix.') },
+  ]).revision;
+  svc.db.exec(
+    "CREATE TRIGGER fail BEFORE UPDATE OF sweep ON revisions BEGIN SELECT RAISE(ABORT,'test fault'); END",
+  );
+  expect(() => s.record({ run, entity: refs.$m!, outcome: 'left', left: 'A gap', revisions: [fix] })).toThrow(
+    /test fault/,
+  );
+  expect(s.latest()?.counts.reviewed).toBe(0);
+  expect(svc.revisionOf(WIKI, fix).sweep).toBe(0);
+  expect(svc.findings(WIKI, { kind: 'sweep' }).total).toBe(0);
+});
+
+it('E-08 a failed first read leaves both reservations, activity and the cap untouched', () => {
+  const s = new Sweeps(svc, WIKI);
+  const run = s.start(5);
+  const fault = vi.spyOn(svc, 'document').mockImplementationOnce(() => {
+    throw Error('unreadable');
+  });
+  const next = () => s.next({ run: run.uid, cap: 5, limit: 2 });
+  expect(next).toThrow('unreadable');
+  fault.mockRestore();
+  expect(svc.db.prepare('SELECT * FROM sweep_runs WHERE id=?').get(run.id)).toEqual(run);
+  expect(svc.db.prepare('SELECT * FROM sweep_handed').all()).toEqual([]);
+  const retry = next();
+  expect(retry.entities.map((e) => e.entity)).toEqual([refs.$m, refs.$q]);
+  expect(retry).toMatchObject({ handedOut: 2, remaining: 3 });
+});
+
+it('E-09 life-only prose, edits and deletions bring the person back first, just once', () => {
+  const s = new Sweeps(svc, WIKI);
+  const entity = refs.$m!;
+  const review = () => {
+    const night = s.next({ cap: 1 });
+    expect(night.entities[0]!.entity).toBe(entity);
+    s.record({ run: night.run, entity, outcome: 'clean' });
+    s.summary(night.run);
+    return night.entities[0]!;
+  };
+  review();
+  const made = svc.edit(WIKI, owner, [
+    { op: 'create_document', entity: refs.$m1, ref: '$d', name: 'Another' },
+    { op: 'insert_block', document: '$d', ref: '$b', content: para('First life.') },
+  ]);
+  expect(review().documents).toContainEqual(
+    expect.objectContaining({
+      life: refs.$m1,
+      document: made.refs.$d,
+      markdown: expect.stringContaining('First life.'),
+    }),
+  );
+  const block = made.refs.$b!;
+  const edit = svc.edit(WIKI, owner, [{ op: 'edit_block', block, content: para('Changed words.') }]);
+  expect(review()).toMatchObject({ revision: edit.revision, why: expect.stringMatching(/^changed/) });
+  const removed = svc.edit(WIKI, owner, [{ op: 'delete_block', block }]);
+  const after = s.next({ cap: 5 });
+  expect(after.entities[0]).toMatchObject({
+    entity,
+    revision: removed.revision,
+    why: expect.stringMatching(/^changed/),
+  });
+  expect(after.entities.map((e) => e.entity)).toEqual([entity, refs.$q, refs.$y]);
+  expect(JSON.stringify(after)).not.toContain('Changed words.');
+});
+
+it('E-20 / P-12 keeps a clean handout at its version after another writer adds a document', () => {
+  const s = new Sweeps(svc, WIKI);
+  const { run, entities } = s.next({ cap: 1 });
+  const entity = refs.$m!;
+  const x = svc.edit(WIKI, owner, [{ op: 'create_document', entity, name: 'Letters' }]).revision;
+  expect(s.record({ run, entity, outcome: 'clean', note: 'Read the biography.' })).toMatchObject({
+    reviewedAt: entities[0]!.revision,
+    warning: 'Changed during review',
+    changes: [{ revision: x, link: '/ui/review?revision=' + x }],
+  });
+  expect(s.latest()?.reviewed[0]).toMatchObject({ note: 'Read the biography.', unread: [x] });
+  s.summary(run);
+  expect(s.next({ cap: 1 }).entities[0]).toMatchObject({
+    entity,
+    revision: x,
+    why: expect.stringMatching(/^changed/),
+  });
+});
+
+it.each([true, false])(
+  'E-20 / P-12 credits only fully accounted-for fixes in application order (interleaved %s)',
+  (interleaved) => {
+    const s = new Sweeps(svc, WIKI, writer.author);
+    vi.spyOn(svc.store, 'now').mockReturnValue(1900000000000);
+    const draft = svc.openRevision(WIKI, writer);
+    const entity = refs.$m!;
+    const made = svc.edit(WIKI, owner, [
+      { op: 'create_document', entity: refs.$m1, name: 'Another', ref: '$d' },
+      { op: 'create_document', entity: refs.$q, name: 'Notes', ref: '$other' },
+    ]);
+    const { run } = s.next({ cap: 1 });
+    const x = svc.edit(WIKI, owner, [
+      {
+        op: 'insert_block',
+        document: interleaved ? made.refs.$d : made.refs.$other,
+        content: para('Other writer.'),
+      },
+    ]).revision;
+    const fix = svc.edit(WIKI, writer, [
+      { op: 'insert_block', document: refs.$bio, content: para('A correction.') },
+    ]).revision;
+    svc.addOperations(draft, [
+      { op: 'insert_block', document: made.refs.$d, content: para('A further correction.') },
+    ]);
+    svc.apply(draft);
+    expect(() => s.record({ run, entity, outcome: 'fixed', revisions: [x] })).toThrow(/your own/);
+    const result = s.record({ run, entity, outcome: 'fixed', revisions: [draft, fix] });
+    expect(result.reviewedAt).toBe(interleaved ? made.revision : draft);
+    expect(result.changes?.map((c) => c.revision)).toEqual(interleaved ? [x] : undefined);
+    expect(svc.revisionOf(WIKI, fix).sweep).toBe(1);
+    expect(svc.revisionOf(WIKI, x).sweep).toBe(0);
+    s.summary(run);
+    expect(s.next({ cap: 1 }).entities[0]!.entity).toBe(interleaved ? entity : refs.$q);
+  },
+);
+
+it('P-12 leaves a pre-migration handout visibly unverified', () => {
+  const s = new Sweeps(svc, WIKI);
+  const { run } = s.next({ cap: 1 });
+  svc.db.exec('UPDATE sweep_handed SET handed_seq=NULL');
+  const result = s.record({ run, entity: refs.$m!, outcome: 'clean' });
+  expect(result.warning).toMatch(/Unverified/);
+  expect(result.reviewedAt).toBeUndefined();
+  expect(s.latest()?.reviewed[0]?.unverified).toBe(true);
+  expect(s.next({ cap: 1 }).entities[0]!.why).toMatch(/^changed/);
+});
+
+interface Page {
+  markdown: string;
+  nextBlock?: string;
+  nextChar?: number;
+  nextRow?: number;
+}
+async function readOn(document: string, first: Page) {
+  const pages = [first];
+  let page = first;
+  const all = toolsOf(svc);
+  while (page.nextBlock) {
+    const r = await call(all, 'wiki_read', {
+      document,
+      from: page.nextBlock,
+      fromChar: page.nextChar,
+      fromRow: page.nextRow,
+    });
+    expect(r.isError, r.text).toBe(false);
+    page = r.body as Page;
+    pages.push(page);
+    expect(pages.length).toBeLessThan(20);
+  }
+  return pages
+    .map((p) =>
+      p.markdown
+        .replace(/^<!-- b_\w+ continued from character .*? -->\n/, '')
+        .replace(/\n<!-- b_\w+ continues at character .*? -->$/, ''),
+    )
+    .join('');
+}
+
+it('E-13 bounds a 50,000-character first block and many documents together, preserving anchors and descriptions', async () => {
+  const entity = refs.$m!;
+  const made = svc.edit(WIKI, owner, [
+    { op: 'create_document', entity, ref: '$desc', name: 'Description', description: true },
+    { op: 'insert_block', document: '$desc', content: para('A musician.') },
+    { op: 'create_document', entity, ref: '$big', name: 'A ledger' },
+    { op: 'insert_block', document: '$big', ref: '$first', content: para('x[🌙]'.repeat(10000)) },
+    ...Array.from({ length: 20 }, (_, i) => [
+      { op: 'create_document', entity: i % 2 ? refs.$q : refs.$m1, ref: '$d' + i, name: 'Notes ' + i },
+      { op: 'insert_block', document: '$d' + i, content: para('a'.repeat(500)) },
+    ]).flat(),
+    ...Array.from({ length: 83 }, (_, i) => ({
+      op: 'set_fact',
+      subject: refs.$m1,
+      property: 'title',
+      value: { text: 'Title ' + i },
+    })),
+  ]);
+  const { entities } = new Sweeps(svc, WIKI).next({ cap: 2 });
+  expect(entities[0]).toMatchObject({ description: 'A musician.', moreFacts: 6 });
+  expect(entities[0]!.facts).toHaveLength(80);
+  expect(entities[1]!.description).toBeNull();
+  const docs = entities.flatMap((e) => e.documents);
+  expect(docs).toHaveLength(22);
+  expect(docs.reduce((sum, d) => sum + d.markdown.length, 0)).toBeLessThanOrEqual(6000);
+  const first = docs[0]!;
+  expect(first).toMatchObject({ nextBlock: made.refs.$first, nextChar: expect.any(Number) });
+  const whole = blocksToMarkdown(svc.document(first.document).blocks, svc.markdownContext());
+  expect(await readOn(first.document, first)).toBe(whole);
+  for (const d of docs.slice(1)) {
+    expect(d.markdown).toBe('');
+    expect(d.nextBlock).toBe(svc.document(d.document).blocks[0]!.uid);
+  }
+});
+
+it('E-13 pages tables by row and continues even an oversized single row without losing the next one', async () => {
+  const row = (text: string) => [[{ type: 'text', text }]];
+  const long = 'z'.repeat(25000);
+  const made = svc.edit(WIKI, owner, [
+    { op: 'create_document', entity: refs.$m, ref: '$d', name: 'A table' },
+    {
+      op: 'insert_block',
+      document: '$d',
+      ref: '$t',
+      content: { type: 'table', headerRow: true, rows: [row('Name'), row('First'), row(long), row('Last')] },
+    },
+  ]);
+  const first = new Sweeps(svc, WIKI).next({ cap: 1 }).entities[0]!.documents[0]!;
+  expect(first).toMatchObject({ nextBlock: made.refs.$t, nextRow: 1 });
+  const text = await readOn(first.document, first);
+  expect(text).toContain(long);
+  expect(text.match(/First|Last/g)).toEqual(['First', 'Last']);
+});
+
+it('E-14 seeks active holds past 100 completed runs and 10,000 reviews, before and after ANALYZE', () => {
+  svc.edit(
+    WIKI,
+    owner,
+    Array.from({ length: 100 }, (_, i) => ({ op: 'create_entity', type: 'place', name: 'Place ' + i })),
+  );
+  const db = svc.db;
+  db.exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<100)
+    INSERT INTO sweep_runs(uid,wiki_id,cap,handed,started_at,finished_at)
+      SELECT 'past'||i,1,100,100,i,i+1 FROM n;
+    INSERT INTO sweep_handed(run_id,entity_id)
+      SELECT r.id,e.id FROM sweep_runs r CROSS JOIN (SELECT id FROM entities WHERE person_id IS NULL LIMIT 100) e;
+    INSERT INTO sweep_reviews(wiki_id,run_id,entity_id,outcome,reviewed_at)
+      SELECT 1,run_id,entity_id,'clean',run_id FROM sweep_handed;`);
+  const s = new Sweeps(svc, WIKI);
+  const spy = vi.spyOn(db, 'prepare');
+  const held = [...s.next({ cap: 5 }).entities, ...s.next({ cap: 5 }).entities];
+  const sql = spy.mock.calls.find(([q]) => q.startsWith('WITH cand'))![0];
+  spy.mockRestore();
+  const run = s.start(5);
+  const plan = () =>
+    db
+      .prepare<number[], { detail: string }>('EXPLAIN QUERY PLAN ' + sql)
+      .all(run.wiki_id, run.id, run.id, run.started_at - 21600000, 5)
+      .map((x) => x.detail)
+      .join('\n');
+  expect(plan()).toContain('active_run');
+  db.exec('ANALYZE');
+  expect(plan()).toContain('active_run');
+  const picked = s.next({ run: run.uid, cap: 5 }).entities;
+  expect(new Set([...held, ...picked].map((e) => e.entity)).size).toBe(15);
+  expect(db.prepare("SELECT name FROM sqlite_master WHERE name='sweep_runs_wiki'").get()).toBeDefined();
 });

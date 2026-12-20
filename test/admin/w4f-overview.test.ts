@@ -6,6 +6,7 @@
  * own health check is LegendKeeper's; the card reads only the wiki.)
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Sweeps } from '../../src/wiki/sweep.js';
 import { Feedback } from '../../src/wiki/feedback.js';
 import type { WikiService } from '../../src/wiki/service.js';
 import { frozenWiki, worldFor } from '../wiki/frozen/worlds.js';
@@ -79,4 +80,39 @@ describe('the routes that went', () => {
     const r = method === 'GET' ? await stack.get(path) : await stack.post(path, {});
     expect(r.status).toBe(404);
   });
+});
+
+it('P-03 Overview reads the last outcome per page without closing, touching or releasing the run', async () => {
+  const overview = async () =>
+    (await stack.get('/api/admin/overview')).json.wiki.lastSweep as ReturnType<Sweeps['latest']>;
+  const s = new Sweeps(live, name);
+  expect(await overview()).toBeNull();
+  const { run, entities } = s.next({ cap: 20, limit: 4 });
+  const entity = entities[0]!.entity;
+  const q = live.edit(name, { author: 'mcp:night' }, [
+    { op: 'open_question', ref: '$q', text: 'Where was the ford?' },
+  ]).refs.$q!;
+  s.record({ run, entity, outcome: 'clean' });
+  s.record({ run, entity, outcome: 'asked', questions: [q] });
+  const snapshot = () => live.db.prepare('SELECT * FROM sweep_runs WHERE uid=?').get(run);
+  const before = snapshot();
+  expect(await overview()).toMatchObject({
+    run,
+    handedOut: 4,
+    finishedAt: null,
+    counts: { reviewed: 1, asked: 1, clean: 0, handedOutNotReviewed: 3 },
+    reviewed: [{ entity, outcome: 'asked', questions: [q] }],
+    labels: { [q]: 'Where was the ford?' },
+  });
+  expect(snapshot()).toEqual(before);
+  s.record({ run, entity: entities[1]!.entity, outcome: 'left', left: 'The location is missing.' });
+  s.summary(run);
+  expect(await overview()).toMatchObject({
+    finishedAt: expect.any(Number),
+    counts: { reviewed: 2, left: 1, handedOutNotReviewed: 2 },
+  });
+  const another = s.next({ cap: 2 });
+  expect((await overview())?.run).toBe(another.run);
+  const held = another.entities.map((e) => e.entity);
+  expect(s.next({ cap: 20 }).entities.filter((e) => held.includes(e.entity))).toEqual([]);
 });
