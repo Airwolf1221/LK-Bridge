@@ -12,6 +12,7 @@
  * “to carry out” on the Questions page. Only an answer the owner gave counts: a revert's overlap is carried out by its
  * own choice, and a date the calendar can place again is answered by the bridge itself.
  */
+import { replaceDashes } from './dashes.js';
 import { REVERTED_BY_SQL, byParent, pageReverts } from './reverted.js';
 import { NOT_WITHDRAWN } from './question-state.js';
 import type { WikiStore } from './store.js';
@@ -251,7 +252,7 @@ export class Answers {
             'INVALID',
             `The answer to ${uid} is already recorded as ${now.state === 'carried_out' ? 'carried out' : 'nothing to change'}; only the owner sets it back to carry out.`,
           );
-        const reason = o.reason?.trim() ?? '';
+        const reason = replaceDashes(o.reason?.trim() ?? '').out;
         let ids: number[] = [];
         if (o.outcome === 'carried_out') {
           if (!o.revisions.length)
