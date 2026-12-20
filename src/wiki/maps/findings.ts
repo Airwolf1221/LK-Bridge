@@ -32,7 +32,7 @@ const POLITICAL = new Set(['control', 'sovereignty', 'claim']);
 
 export interface MapCheck {
   readonly found: Found[];
-  /** `feature:<id>` for every feature examined (its open map findings not found again resolve). */
+  /** `feature:<id>` or `entity:<id>` for each item examined (its open map findings not found again resolve). */
   readonly examined: string[];
 }
 

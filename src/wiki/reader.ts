@@ -351,8 +351,8 @@ export interface EntityPage {
     readonly chosen: boolean;
     readonly names: EntityPage['names'];
   } | null;
-  /** W5a: `chosen` when the owner chose it as the main portrait (else the first approved reference applying then). */
   readonly missingMap?: true;
+  /** W5a: `chosen` when the owner chose it as the main portrait (else the first approved reference applying then). */
   readonly portrait: {
     readonly uid: string;
     readonly name: string;
@@ -655,10 +655,10 @@ export function entityPage(
           names: first.history,
         }
       : null,
-    // W5a (ADR 0133): the owner's main portrait holding at the date, else the first approved reference applying then.
     ...(e.type_key === 'map' && (mapRow(svc.store, e.id)?.deleted ?? true)
       ? { missingMap: true as const }
       : {}),
+    // W5a (ADR 0133): the owner's main portrait holding at the date, else the first approved reference applying then.
     portrait: portraitOf(svc, [e.id, ...lives.map((l) => svc.store.entity(l.uid).id)], q),
     stub,
     documents: docsOf.map((d) => ({

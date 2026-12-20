@@ -29,7 +29,7 @@ export function wikiMapTool(
 ): McpToolProvider {
   return defineTool({
     name: 'wiki_map',
-    title: 'Maps: read, where, at, held, distance; link, date, rename features',
+    title: 'Maps: start, read, where, at, held, distance; link, date, rename features',
     access: 'write',
     description:
       'Maps as of a date (asOf; default the reader’s). start: give a map entity without a map, its approved image and optional place. read: a map’s summary and features (type, group, offset). where: the maps showing an entity. at: what lies at a point or an entity’s pin. held: a polity’s regions and the places inside them. distance: from/to, or along a path, with travel times. link: a feature’s entity (null unlinks). date: its period (start, end, certainty) and meaning. rename: its name. Never draw: moving, reshaping, restyling, hiding, adding or deleting are the owner’s and are refused. Facts are canon: fix a wrong link, period or meaning; never change facts to match a map (wiki_guide topic maps). Cost: none (the wiki only).',

@@ -709,17 +709,19 @@ export function NewMapForm({
           if (c) setFile(null);
         }}
       />
-      <label>
-        Or upload one{' '}
-        <input
-          type="file"
-          accept="image/*"
-          onChange={(e) => {
-            setFile(e.target.files?.[0] ?? null);
-            if (e.target.files?.[0]) setImage(null);
-          }}
-        />
-      </label>
+      <div>
+        <label>
+          Or upload one{' '}
+          <input
+            type="file"
+            accept="image/*"
+            onChange={(e) => {
+              setFile(e.target.files?.[0] ?? null);
+              if (e.target.files?.[0]) setImage(null);
+            }}
+          />
+        </label>
+      </div>
       <EntityPicker label="The place it shows (optional)" value={place} onChange={setPlace} />
       <p className="muted small-text">
         Its tiles are cut in the background; the map page shows how far it has got. Set its scale there once

@@ -10,9 +10,15 @@ test('Start this map uses the main portrait and opens the same entity in the edi
   await page.getByLabel('Password').fill('e2e-password-not-a-secret');
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByText('No map yet', { exact: true })).toBeVisible();
-  await page.screenshot({ path: 'test-results/screenshots/no-map.png' });
+  await expect(page.getByText('The Salahad, painted', { exact: true }).first()).toBeVisible();
+  await page
+    .getByTestId('portrait-link')
+    .locator('img')
+    .evaluate((img: HTMLImageElement) => img.decode());
+  await page.screenshot({ path: 'test-results/screenshots/no-map.png', fullPage: true });
   await page.getByRole('button', { name: 'Start map' }).click();
   const form = page.getByRole('form', { name: 'Start this map' });
+  await expect(form.getByText('The Salahad, painted', { exact: true })).toBeVisible();
   await expect(form.getByRole('button', { name: 'Start this map' })).toBeEnabled();
   await page.screenshot({ path: 'test-results/screenshots/start-map.png', fullPage: true });
   await form.getByRole('button', { name: 'Start this map' }).click();

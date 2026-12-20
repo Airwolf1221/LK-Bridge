@@ -896,7 +896,7 @@ export function wikiWriteTools(
     access: 'write',
     description:
       'Creates an entity of a type (character, place, polity, event, …) with its name (and when it was first so called), optionally its description (what it is, in one to three sentences), facts and documents (each written as annotated Markdown without anchors). A character gets its first life. Applied at once unless revision is given; created gives the new uids. Cost: none (the wiki only).',
-    inputSchema: z.object({
+    inputSchema: z.strictObject({
       type: z.string().min(1).max(60),
       name: z.string().min(1).max(300),
       image: ref(
