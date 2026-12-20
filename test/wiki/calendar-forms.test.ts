@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-member-access -- tool JSON */
 import { expect, it } from 'vitest';
 import { WIKI_GUIDE } from '../../src/mcp/tools/wiki-write.js';
 import { importTypedWiki, WIKI } from './helpers.js';
@@ -34,6 +33,7 @@ it('calendar_date and wiki_set_facts read every time guide form and FB-037’s p
       { op: 'set_fact', subject: '$e', property: 'date', value: { date: cleanTextDate(cal, date)! } },
     ]);
   }
+  const minute = (year: number) => cal.calendar.parser.parse(`3A ${year}`).start;
   const examples = Array.from(WIKI_GUIDE.time!.matchAll(/“([^”]+)”/g), (m) => m[1]!);
   const pair = `after ${first} - before ${last}`;
   const forms = [
@@ -55,15 +55,27 @@ it('calendar_date and wiki_set_facts read every time guide form and FB-037’s p
     if (date === pair)
       expect(result.body).toMatchObject({
         form: 'relative',
-        start: expect.any(Number),
-        end: expect.any(Number),
+        start: minute(91),
+        end: minute(131) - 1,
         openStart: false,
         openEnd: false,
       });
-    if (date.startsWith('after ') && date !== pair)
-      expect(result.body).toMatchObject({ openEnd: true, start: expect.any(Number) });
-    if (/^(before |by |unknown \(by )/.test(date))
-      expect(result.body).toMatchObject({ openStart: true, end: expect.any(Number) });
+    if (date === `after ${first}` || date === 'after 3A 91' || date === 'unknown after 3A 91') {
+      expect(result.body).toMatchObject({
+        openEnd: true,
+        openStart: false,
+        start: date === `after ${first}` ? minute(91) : minute(92) - 1,
+      });
+      expect(result.body).not.toHaveProperty('end');
+    }
+    if (/^(before |by |unknown \(by )/.test(date)) {
+      expect(result.body).toMatchObject({
+        openStart: true,
+        openEnd: false,
+        end: minute(date === 'before 3A 93' ? 94 : 92) - 1,
+      });
+      expect(result.body).not.toHaveProperty('start');
+    }
     const entity = w.edit(WIKI, OWNER, [
       { op: 'create_entity', type: 'event', name: `Occasion ${i}`, ref: '$e' },
     ]).refs.$e!;

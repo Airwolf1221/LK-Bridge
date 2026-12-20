@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment -- tool JSON */
+/* eslint-disable @typescript-eslint/no-unsafe-member-access -- tool JSON */
 import { expect, it } from 'vitest';
 import { entityDeletePreview } from '../../src/wiki/owner-pages.js';
 import { reviewDetail } from '../../src/wiki/review.js';
