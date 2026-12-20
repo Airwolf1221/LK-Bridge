@@ -168,7 +168,12 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
       void index.rebuild(o.log).catch(failed);
       syncTiles('start');
       unlisten = onWikiChange((c) => {
-        if (c.change === 'applied' || c.change === 'reverted' || c.change === 'enrichment')
+        if (
+          c.change === 'applied' ||
+          c.change === 'reverted' ||
+          c.change === 'enrichment' ||
+          (c.sweep && c.change === 'finding')
+        )
           void index.drain().catch(failed);
         if (current && c.wiki && (c.change === 'applied' || c.change === 'reverted')) syncTiles('change');
       });

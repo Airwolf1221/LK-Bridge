@@ -1,7 +1,7 @@
 /** ADR 0160. The only calculator of due reasons. Called by the background
  * queue, and for the bounded selection just before a handout. */
 import { setImmediate as yieldTurn } from 'node:timers/promises';
-import { changesSince, latestTypeEdit, affectedNeighbours } from './enrichment-changes.js';
+import { changesSince, latestTypeEdit, affectedNeighbours, outsideRun } from './enrichment-changes.js';
 import type { Reason } from './enrichment-types.js';
 import type { WikiService } from './service.js';
 import { wikiChanged } from './events.js';
@@ -26,6 +26,7 @@ interface Candidate extends Version {
   outcome: Outcome | null;
   note: string | null;
   credit: number | null;
+  stream: number | null;
 }
 export const priority = ['owner', 'never', 'partly', 'skipped', 'own', 'checklist', 'connected'] as const;
 interface Page extends Candidate {
@@ -46,7 +47,7 @@ export function computePages(svc: WikiService, wikiId: number, ids: number[]) {
     .prepare<[string, number], Candidate>(
       `SELECT e.id,e.uid entity,e.display_name name,e.type_key type,v.checklist_version checklist,v.fields_version fields,
     c.id credit,c.application_seq seq,c.type_key previousType,c.checklist_version oldChecklist,c.fields_version oldFields,
-    a.id attempt,a.recorded_at last,a.outcome,a.note
+    a.id attempt,a.workstream_id stream,a.recorded_at last,a.outcome,a.note
    FROM entities e JOIN enrichment_types v ON v.wiki_id=e.wiki_id AND v.type_key=e.type_key
    LEFT JOIN enrichments c ON c.id=coalesce(
      (SELECT max(id) FROM enrichments WHERE entity_id=e.id AND outcome='enriched'),
@@ -58,13 +59,13 @@ export function computePages(svc: WikiService, wikiId: number, ids: number[]) {
     .all(JSON.stringify(ids), wikiId);
   const pages = new Map<number, Page>();
   const typeRevisions = new Map<string, ReturnType<typeof latestTypeEdit>>();
-  const retype = svc.db.prepare<[number, number], { uid: string }>(`
+  const retype = svc.db.prepare<{ id: number; seq: number; stream: number | null }, { uid: string }>(`
       SELECT r.uid FROM changes c JOIN revisions r ON r.id=c.revision_id
-      WHERE c.item_kind='entity' AND c.item_id=? AND r.application_seq>?
+      WHERE c.item_kind='entity' AND c.item_id=@id AND r.application_seq>@seq AND ${outsideRun('@stream')}
         AND r.housekeeping=0 AND r.author NOT GLOB 'bridge (*)'
         AND c.before ->> 'type' IS NOT c.after ->> 'type'
       ORDER BY r.application_seq DESC LIMIT 1`);
-  const bases: { id: number; seq: number }[] = [];
+  const bases: { id: number; seq: number; stream: number | null }[] = [];
   for (const row of rows) {
     const reasons: Reason[] = [];
     const previous =
@@ -73,11 +74,14 @@ export function computePages(svc: WikiService, wikiId: number, ids: number[]) {
         : { type: row.previousType!, checklist: row.oldChecklist!, fields: row.oldFields! };
     if (!previous) reasons.push({ kind: 'never' });
     else {
-      bases.push({ id: row.id, seq: row.seq! });
+      bases.push({ id: row.id, seq: row.seq!, stream: row.stream });
       if (row.type !== previous.type || row.checklist > previous.checklist || row.fields > previous.fields) {
-        if (!typeRevisions.has(row.type)) typeRevisions.set(row.type, latestTypeEdit(svc, wikiId, row.type));
-        const change = typeRevisions.get(row.type);
-        const moved = row.type !== previous.type ? retype.get(row.id, row.seq!) : null;
+        const key = JSON.stringify([row.type, row.stream]);
+        if (!typeRevisions.has(key))
+          typeRevisions.set(key, latestTypeEdit(svc, wikiId, row.type, row.stream));
+        const change = typeRevisions.get(key);
+        const moved =
+          row.type !== previous.type ? retype.get({ id: row.id, seq: row.seq!, stream: row.stream }) : null;
         if (moved) reasons.push({ kind: 'checklist', revision: moved.uid });
         else if (change && change.seq > row.seq!) reasons.push({ kind: 'checklist', revision: change.uid });
         else if (change === undefined && row.type === previous.type)
@@ -189,6 +193,7 @@ class DueIndex {
     const db = svc.db;
     const changed = new Set<string>();
     let count = 0;
+    const settled = new Set<number>();
     for (;;) {
       await yieldTurn();
       if (!db.open) {
@@ -217,6 +222,17 @@ class DueIndex {
           WHERE e.id IN (SELECT value FROM json_each(?)) GROUP BY w.id`,
           )
           .all(ids);
+        const previouslyDue =
+          this.rebuildStart === undefined
+            ? undefined
+            : new Set(
+                db
+                  .prepare<[string], { id: number }>(
+                    'SELECT entity_id id FROM enrichment_due WHERE priority IS NOT NULL AND entity_id IN (SELECT value FROM json_each(?))',
+                  )
+                  .all(ids)
+                  .map((r) => r.id),
+              );
         const put =
           db.prepare(`INSERT INTO enrichment_due(entity_id,wiki_id,type_key,state,reasons,mask,priority,last_attempt,name,uid)
           VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(entity_id) DO UPDATE SET
@@ -230,6 +246,8 @@ class DueIndex {
             remaining.delete(p.id);
             const mask = p.reasons.reduce((bits, r) => bits | (1 << priority.indexOf(r.kind)), 0);
             const rank = p.reasons.length ? priority.indexOf(p.reasons[0]!.kind) : null;
+            if (rank !== null) settled.delete(p.id);
+            else if (previouslyDue?.has(p.id)) settled.add(p.id);
             if (
               put.run(
                 p.id,
@@ -262,7 +280,7 @@ class DueIndex {
     }
     if (this.rebuildStart !== undefined) {
       this.log?.info(
-        { pages: count, ms: Math.round(performance.now() - this.rebuildStart) },
+        { pages: count, noLongerDue: settled.size, ms: Math.round(performance.now() - this.rebuildStart) },
         'wiki: enrichment due state rebuilt',
       );
       this.rebuildStart = undefined;

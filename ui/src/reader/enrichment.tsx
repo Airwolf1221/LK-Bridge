@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Badge, Button, ErrorNote, useAction } from '../components';
 import { fmtTime } from '../format';
 import { useProjectApi } from '../project';
@@ -9,7 +9,9 @@ import type { Reason } from '../../../src/wiki/enrichment-types';
 
 interface Page {
   entity: string;
-  state: 'due' | 'never' | 'enriched';
+  state: 'due' | 'never' | 'enriched' | 'inProgress';
+  connection?: string;
+  until?: number;
   last: number | null;
   reasons: Reason[];
 }
@@ -92,7 +94,11 @@ export function Status({ page, compact = true }: { page: Page | undefined; compa
   const never = page.state === 'never' && page.reasons.length === 1;
   return (
     <span className="enrichment-status small-text">
-      {page.state === 'enriched' ? (
+      {page.state === 'inProgress' ? (
+        <>
+          <Badge>In progress</Badge> (handed to {page.connection}, until {fmtTime(page.until)})
+        </>
+      ) : page.state === 'enriched' ? (
         <>
           <Badge tone="ok">Enriched</Badge> {fmtTime(page.last)}
         </>
@@ -171,13 +177,23 @@ export function Flag({
   );
 }
 
+function useExpiry(until: number, reload: () => void) {
+  useEffect(() => {
+    if (!Number.isFinite(until)) return;
+    const timer = window.setTimeout(reload, Math.max(1000, until - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [until, reload]);
+}
+
 // A change outside the visible ids may be the other end of a reference.
 // Refresh only enrichment, leaving the list, reading position and drafts alone.
 export function useEnrichmentList(type: string, ids: string[]) {
-  return useLiveApi<{ pages: Page[]; flagged: boolean }>(
+  const r = useLiveApi<{ pages: Page[]; flagged: boolean }>(
     type ? '/wiki/enrichment?' + new URLSearchParams({ type, ids: ids.join(',') }).toString() : null,
     (s, _d, c) => c.change === 'enrichment' || !!s.entities || includes(s.types, type),
   );
+  useExpiry(Math.min(...(r.data?.pages.map((p) => p.until ?? Infinity) ?? [])), r.reload);
+  return r;
 }
 
 export function EnrichmentHistory({ entity }: { entity: string }) {
@@ -185,6 +201,7 @@ export function EnrichmentHistory({ entity }: { entity: string }) {
     '/wiki/enrichment?entity=' + entity,
     (s, _d, c) => c.change === 'enrichment' || !!s.entities || !!s.types || !!s.workstreams,
   );
+  useExpiry(r.data?.until ?? Infinity, r.reload);
   if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return null;
   const d = r.data;
@@ -193,7 +210,7 @@ export function EnrichmentHistory({ entity }: { entity: string }) {
       <summary>
         Enrichment · <Status page={d} compact={false} />
       </summary>
-      {d.reasons.length > 0 && (
+      {d.state !== 'inProgress' && d.reasons.length > 0 && (
         <ul className="plain stack">
           {d.reasons.map((reason, i) => (
             <li key={i}>

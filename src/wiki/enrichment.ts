@@ -10,6 +10,9 @@ import { SWEEP_HOLD_MS } from './sweep.js';
 
 import { computePages, priority, summary, type Outcome, type Version, dueIndex } from './enrichment-due.js';
 
+// A handout masks the stored reasons only while it is active.
+const activeHold = 'h.entity_id=d.entity_id AND h.expires>?';
+
 interface Scope {
   type?: string | undefined;
   workstream?: string | undefined;
@@ -40,41 +43,59 @@ export class Enrichment {
   }
   status(type: string) {
     this.checkType(type);
+    const now = this.svc.store.now();
     const row = this.db
-      .prepare<[number, number, string], Record<string, number>>(
+      .prepare<
+        [number, number, string],
+        { total: number; holds: string; neverState: number; dueState: number; enriched: number } & Record<
+          (typeof priority)[number],
+          number
+        >
+      >(
         `
-      SELECT count(*) total,count(*) FILTER(WHERE state='never') neverState,
-        count(*) FILTER(WHERE state='due') dueState,count(*) FILTER(WHERE state='enriched') enriched,
-        ${priority.map((key, i) => `count(*) FILTER(WHERE mask & ${1 << i}) AS "${key}"`).join(',')},
-        count(h.entity_id) reserved
-      FROM enrichment_due d LEFT JOIN enrichment_handed h ON h.entity_id=d.entity_id AND h.expires>?
+      SELECT count(*) total,
+        json_group_array(json_object('entity',d.uid,'name',d.name,'connection',h.author,'until',h.expires)
+          ORDER BY h.expires,d.uid) FILTER(WHERE h.entity_id IS NOT NULL) holds,
+        count(*) FILTER(WHERE h.entity_id IS NULL AND d.state='never') neverState,
+        count(*) FILTER(WHERE h.entity_id IS NULL AND d.state='due') dueState,count(*) FILTER(WHERE h.entity_id IS NULL AND d.state='enriched') enriched,
+        ${priority.map((key, i) => `count(*) FILTER(WHERE h.entity_id IS NULL AND mask & ${1 << i}) AS "${key}"`).join(',')}
+      FROM enrichment_due d LEFT JOIN enrichment_handed h ON ${activeHold}
       WHERE d.wiki_id=? AND d.type_key=?`,
       )
-      .get(this.svc.store.now(), this.wikiId, type)!;
-    const states = { never: row.neverState!, due: row.dueState!, enriched: row.enriched! };
+      .get(now, this.wikiId, type)!;
+    const inProgress = JSON.parse(row.holds) as {
+      entity: string;
+      name: string;
+      connection: string;
+      until: number;
+    }[];
+    const states = { never: row.neverState, due: row.dueState, enriched: row.enriched };
     return {
       type,
-      total: row.total!,
+      total: row.total,
       due: states.never + states.due,
-      states,
-      reasons: Object.fromEntries(priority.map((k) => [k, row[k]!])),
-      reserved: row.reserved!,
+      states: { ...states, inProgress: inProgress.length },
+      reasons: Object.fromEntries(priority.map((k) => [k, row[k]])),
+      reserved: inProgress.length,
+      inProgress,
     };
   }
   overview() {
     return this.db
-      .prepare<[number], { type: string; due: number; label: string }>(
+      .prepare<[number, number], { type: string; due: number; label: string }>(
         `
       SELECT type_key type,count(*) due,coalesce((SELECT definition ->> 'label' FROM types
         WHERE wiki_id=d.wiki_id AND key=d.type_key ORDER BY approved DESC,version DESC LIMIT 1),type_key) label
-      FROM enrichment_due d WHERE wiki_id=? AND priority IS NOT NULL GROUP BY type_key ORDER BY type_key`,
+      FROM enrichment_due d WHERE wiki_id=? AND priority IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM enrichment_handed h WHERE ${activeHold})
+      GROUP BY type_key ORDER BY type_key`,
       )
-      .all(this.wikiId);
+      .all(this.wikiId, this.svc.store.now());
   }
   private stored(entities: string[], type?: string) {
     return this.db
       .prepare<
-        [number, string, string | null, string | null],
+        [number, number, string, string | null, string | null],
         {
           id: number;
           entity: string;
@@ -83,14 +104,21 @@ export class Enrichment {
           last: number | null;
           state: 'due' | 'never' | 'enriched';
           reasons: string;
+          connection: string | null;
+          until: number | null;
         }
       >(
-        `SELECT entity_id id,uid entity,name,type_key type,last_attempt last,state,reasons FROM enrichment_due
-      WHERE wiki_id=? AND entity_id IN (SELECT id FROM entities WHERE uid IN (SELECT value FROM json_each(?)))
-      AND (? IS NULL OR type_key=?) ORDER BY name COLLATE NOCASE,uid`,
+        `SELECT d.entity_id id,d.uid entity,d.name,d.type_key type,d.last_attempt last,d.state,d.reasons,h.author connection,h.expires until FROM enrichment_due d
+      LEFT JOIN enrichment_handed h ON ${activeHold}
+      WHERE d.wiki_id=? AND d.entity_id IN (SELECT id FROM entities WHERE uid IN (SELECT value FROM json_each(?)))
+      AND (? IS NULL OR d.type_key=?) ORDER BY name COLLATE NOCASE,uid`,
       )
-      .all(this.wikiId, JSON.stringify(entities), type ?? null, type ?? null)
-      .map((r) => ({ ...r, reasons: JSON.parse(r.reasons) as Reason[] }));
+      .all(this.svc.store.now(), this.wikiId, JSON.stringify(entities), type ?? null, type ?? null)
+      .map(({ connection, until, ...r }) => ({
+        ...r,
+        reasons: JSON.parse(r.reasons) as Reason[],
+        ...(until !== null ? { state: 'inProgress' as const, connection: connection!, until } : {}),
+      }));
   }
   list(type: string, entities: string[]) {
     this.checkType(type);
@@ -170,7 +198,7 @@ export class Enrichment {
 
   next(o: Scope & { limit?: number | undefined }) {
     if (!o.type && !o.workstream) throw new WikiError('INVALID', 'Give a type or workstream.');
-    return this.db
+    const result = this.db
       .transaction(() => {
         const stream = this.stream(o.workstream);
         if (o.type) this.checkType(o.type);
@@ -249,6 +277,13 @@ export class Enrichment {
         };
       })
       .immediate();
+    if (result.entities.length)
+      wikiChanged({
+        wiki: this.wiki,
+        change: 'enrichment',
+        scope: { entities: result.entities.map((p) => p.entity) },
+      });
+    return result;
   }
 
   record(o: {

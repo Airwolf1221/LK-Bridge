@@ -363,10 +363,18 @@ export class Sweeps {
       );
     this.touch(run);
     // W4c.5 (ADR 0126): the revisions a review names as its fixes are the nightly sweep's, an author of its own on Review.
-    if (revs.length)
+    if (revs.length) {
       this.db
         .prepare(`UPDATE revisions SET sweep = 1 WHERE uid IN (${revs.map(() => '?').join(', ')})`)
         .run(...revs);
+      // The due worker may already have discounted these edits as part of the page's own workstream.
+      this.db
+        .prepare(
+          `INSERT OR IGNORE INTO enrichment_pending SELECT id FROM revisions
+        WHERE workstream_id IS NOT NULL AND uid IN (SELECT value FROM json_each(?))`,
+        )
+        .run(JSON.stringify(revs));
+    }
     return {
       run: run.uid,
       entity: e.uid,

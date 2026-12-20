@@ -1,3 +1,4 @@
+import { Sweeps } from '../../src/wiki/sweep.js';
 import { dueIndex, computePages, summary } from '../../src/wiki/enrichment-due.js';
 import { expect, it, vi } from 'vitest';
 import { WIKI_DASHES } from '../../src/wiki/dash-repair.js';
@@ -53,12 +54,17 @@ async function settle(q: Enrichment) {
   const expected = computePages(q.svc, wiki, ids).map(summary);
   for (const type of new Set(expected.map((p) => p.type))) {
     const pages = expected.filter((p) => p.type === type);
-    expect(
-      q.list(
-        type,
-        pages.map((p) => p.entity),
-      ).pages,
-    ).toEqual(pages);
+    const actual = q.list(
+      type,
+      pages.map((p) => p.entity),
+    ).pages;
+    const { inProgress } = q.status(type);
+    expect(actual).toEqual(
+      pages.map((p) => {
+        const hold = inProgress.find((h) => h.entity === p.entity);
+        return hold ? { ...p, ...hold, state: 'inProgress' } : p;
+      }),
+    );
     expect(q.status(type).total).toBe(pages.length);
   }
 }
@@ -67,6 +73,128 @@ async function finish(q: Enrichment, type = 'place') {
   for (const h of q.next({ type, limit: 20 }).entities)
     await q.record({ handout: h.handout, outcome: 'enriched' });
 }
+
+it('credits the latest workstream across a circle in either order, even after close and rebuild', async () => {
+  const { svc, q, a, b, c, bb } = world();
+  await settle(q);
+  const workstream = svc.workstream(WIKI, 'Coast', AGENT.author);
+  const author = { ...AGENT, workstream };
+  const [subject, neighbour, other] = q.next({ type: 'place', workstream }).entities;
+  await q.record({ ...subject!, outcome: 'enriched' });
+  svc.edit(WIKI, author, [write(bb, 'The light shines north.')]);
+  await settle(q);
+  expect(q.detail(a).state).toBe('enriched');
+  await q.record({ ...neighbour!, outcome: 'enriched' });
+  await q.record({ ...other!, outcome: 'enriched' });
+  svc.edit(WIKI, author, prose(a, 'Shore'));
+  svc.edit(WIKI, author, [write(bb, 'The light shines south.')]);
+  svc.changeWorkstream(WIKI, workstream, { action: 'close', summary: 'Done.' }, AGENT.author);
+  await settle(q);
+  expect(q.status('place').states.enriched).toBe(3);
+  q.flag({ entity: c }, true);
+  await settle(q);
+  // Simulate the previous calculator's stored reasons.
+  svc.db
+    .prepare("UPDATE enrichment_due SET state='due',priority=4,mask=16,reasons=? WHERE uid IN (?,?)")
+    .run(JSON.stringify([{ kind: 'own', revisions: ['old'], revision: 'old' }]), a, b);
+  const log = { info: vi.fn(), warn: vi.fn() };
+  await dueIndex(svc).rebuild(log);
+  expect(log.info).toHaveBeenCalledWith(
+    expect.objectContaining({ noLongerDue: 2 }),
+    expect.stringContaining('rebuilt'),
+  );
+  expect(q.status('place').due).toBe(1);
+  expect(q.detail(c).reasons).toMatchObject([{ kind: 'owner' }]);
+  await dueIndex(svc).rebuild(log);
+  expect(log.info).toHaveBeenLastCalledWith(
+    expect.objectContaining({ noLongerDue: 0 }),
+    expect.stringContaining('rebuilt'),
+  );
+});
+
+it('keeps other workstreams, unscoped, owner and later identified sweep edits in application order', async () => {
+  const { svc, q, a, b, bb } = world();
+  const workstream = svc.workstream(WIKI, 'Coast', AGENT.author);
+  const other = svc.workstream(WIKI, 'Ports', AGENT.author);
+  await settle(q);
+  for (const h of q.next({ type: 'place', workstream }).entities)
+    await q.record({ ...h, outcome: 'enriched' });
+  const sweep = new Sweeps(svc, WIKI, AGENT.author);
+  const { run } = sweep.next({ cap: 10 });
+  const edit = (author: { author: string; workstream?: string }, text: string) =>
+    svc.edit(WIKI, author, [write(bb, text)]).revision;
+  const fix = edit({ ...AGENT, workstream }, 'A sweep fix.');
+  await settle(q);
+  expect(q.detail(a).state).toBe('enriched');
+  sweep.record({ run, entity: b, outcome: 'fixed', revisions: [fix] });
+  await settle(q);
+  expect(q.detail(a).reasons).toMatchObject([{ kind: 'connected', revisions: [fix] }]);
+  const revisions = [
+    fix,
+    edit({ ...AGENT, workstream: other }, 'Another run.'),
+    edit(AGENT, 'Between runs.'),
+    edit({ ...OWNER, workstream }, 'An owner edit.'),
+  ];
+  edit({ ...AGENT, workstream }, 'Same run.');
+  await settle(q);
+  expect(q.detail(a).reasons).toMatchObject([{ kind: 'connected', revisions }]);
+  expect(q.detail(b).reasons).toMatchObject([{ kind: 'own', revisions }]);
+});
+
+it('shows the connection and expiry instead of due through intervening edits until record or expiry', async () => {
+  const { svc, q, a, b, bb } = world();
+  await finish(q);
+  q.flag({ entity: a }, true);
+  await settle(q);
+  const { entities, expires } = q.next({ type: 'place' });
+  svc.edit(WIKI, OWNER, [write(bb, 'A new beacon.')]);
+  await dueIndex(svc).drain();
+  const held = { entity: a, connection: AGENT.author, until: expires };
+  expect(q.list('place', [a]).pages[0]).toMatchObject({ ...held, state: 'inProgress' });
+  expect(q.detail(a)).toMatchObject({ ...held, state: 'inProgress' });
+  expect(q.status('place')).toMatchObject({
+    total: 3,
+    due: 2,
+    states: { inProgress: 1 },
+    reasons: { owner: 0, connected: 1 },
+    inProgress: [held],
+  });
+  expect(q.overview()).toMatchObject([{ type: 'place', due: 2 }]);
+  expect(await q.record({ ...entities[0]!, outcome: 'enriched' })).toMatchObject({
+    state: 'due',
+    reasons: [{ kind: 'connected', entity: b }],
+  });
+  const batch = q.next({ type: 'place' });
+  expect(q.status('place').due).toBe(0);
+  vi.spyOn(svc.store, 'now').mockReturnValue(batch.expires);
+  expect(q.status('place')).toMatchObject({ due: 3, inProgress: [] });
+  expect(q.detail(a).state).toBe('due');
+});
+
+it('uses the latest attempt’s stream even when the completed baseline is older', async () => {
+  const { svc, q, a, bb } = world();
+  await finish(q);
+  const workstream = svc.workstream(WIKI, 'Second pass', AGENT.author);
+  q.flag({ entity: a }, true);
+  await settle(q);
+  const h = q.next({ type: 'place', workstream }).entities[0]!;
+  svc.edit(WIKI, { ...AGENT, workstream }, [write(bb, 'Before the partial record.')]);
+  await q.record({ ...h, outcome: 'partly', note: 'Check the shoreline.' });
+  svc.edit(WIKI, { ...AGENT, workstream }, [doc(a, 'After the partial record')]);
+  await settle(q);
+  expect(q.detail(a).reasons.map((r) => r.kind)).toEqual(['owner', 'partly']);
+});
+
+it('does not turn an in-stream retype into a checklist request', async () => {
+  const { svc, q, a } = world();
+  const workstream = svc.workstream(WIKI, 'Coast', AGENT.author);
+  await settle(q);
+  const h = q.next({ type: 'place', workstream, limit: 1 }).entities[0]!;
+  await q.record({ ...h, outcome: 'enriched' });
+  svc.edit(WIKI, { ...AGENT, workstream }, [{ op: 'retype', entity: a, type: 'polity' }]);
+  await settle(q);
+  expect(q.detail(a).state).toBe('enriched');
+});
 
 it('reserves in an immediate transaction and credits only cited edits, even across an older draft applied later', async () => {
   const { svc, q, a, b } = world();
@@ -198,7 +326,11 @@ it('keeps independent owner flags, versions and unseen edits open across handout
   });
   await q.record({ ...page, outcome: 'enriched' });
   expect(q.detail(a).reasons).toEqual([]);
-  expect(q.status('place')).toMatchObject({ due: 2, reasons: { owner: 2, checklist: 2, connected: 1 } });
+  expect(q.status('place')).toMatchObject({
+    due: 0,
+    reserved: 2,
+    reasons: { owner: 0, checklist: 0, connected: 0 },
+  });
   q.flag({ type: 'place' }, false);
   await settle(q);
   expect(q.status('place').reasons.owner).toBe(0);
@@ -560,9 +692,9 @@ it('groups two neighbours separately and drops a connection on Revert', async ()
   svc.edit(WIKI, OWNER, prose(a, 'Tower'));
   svc.edit(WIKI, OWNER, prose(c, 'Castle'));
   await settle(q);
+  expect(q.status('place').reasons.connected).toBe(1);
   const page = q.next({ type: 'place' }).entities.find((p) => p.entity === b)!;
   expect(page.changes?.map((r) => r.entity)).toEqual([a, c]);
-  expect(q.status('place').reasons.connected).toBe(1);
   const link = svc.edit(WIKI, OWNER, [{ op: 'set_link', from: a, rel: 'related', to: c }]);
   await settle(q);
   expect(q.detail(a).reasons).toMatchObject([{ kind: 'own' }, { kind: 'connected', entity: c }]);
