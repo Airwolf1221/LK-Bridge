@@ -38,6 +38,10 @@ function brief(f: MapFeatureView) {
 
 const ORDER: Record<MapFeatureView['type'], number> = { pin: 0, label: 1, path: 2, region: 3 };
 
+function mapBrief(v: MapView) {
+  return { uid: v.uid, name: v.name, places: v.places.map(({ uid, name }) => ({ uid, name })) };
+}
+
 /** A map's summary and a page of its features. */
 export function mapRead(
   svc: WikiService,
@@ -50,15 +54,15 @@ export function mapRead(
   const all = v.features
     .filter((f) => (!o.type || f.type === o.type) && (o.group === undefined || f.group === o.group))
     .sort((a, b) => ORDER[a.type] - ORDER[b.type] || a.name.localeCompare(b.name));
+  const summary = mapBrief(v);
   const offset = o.offset ?? 0;
   const groups = new Map<string, number>();
   for (const f of v.features) if (f.group) groups.set(f.group, (groups.get(f.group) ?? 0) + 1);
   return {
-    uid: v.uid,
+    ...summary,
     version: v.version,
-    name: v.name,
     date: v.date.text,
-    ...(v.place ? { place: { uid: v.place.uid, name: v.place.name } } : {}),
+    ...(summary.places[0] ? { place: summary.places[0] } : {}),
     ...(v.parent ? { within: v.parent } : {}),
     size: { width: v.image.width, height: v.image.height },
     scale: v.scale ? { perPixel: v.scale.perPixel, unit: v.scale.unit } : null,
@@ -129,7 +133,7 @@ export function mapAt(
     .slice(0, 5);
   const per = v.scale;
   return {
-    map: { uid: v.uid, name: v.name },
+    map: mapBrief(v),
     date: v.date.text,
     point: p,
     regions: regions.map(brief),
@@ -155,7 +159,7 @@ export function mapHeld(svc: WikiService, slug: string, ref: string, date: Reade
     (f) => f.type === 'region' && f.entity?.uid === e.uid && f.meaning && f.truth !== 'false',
   );
   return {
-    map: { uid: v.uid, name: v.name },
+    map: mapBrief(v),
     date: v.date.text,
     polity: { uid: e.uid, name: e.display_name },
     regions: regions.map((f) => {
@@ -218,14 +222,14 @@ export function mapDistance(
   }
   if (!v.scale)
     return {
-      map: { uid: v.uid, name: v.name },
+      map: mapBrief(v),
       pixels: Math.round(pixels),
       how,
       note: 'The map has no scale yet: the owner sets one on the map page.',
     };
   const distance = pixels * v.scale.perPixel;
   return {
-    map: { uid: v.uid, name: v.name },
+    map: mapBrief(v),
     distance: `${round(distance)} ${v.scale.unit}`,
     how,
     travel: v.speeds.map((s) => ({

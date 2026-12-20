@@ -910,6 +910,10 @@ export function wikiWriteTools(
         'For a map: its approved_reference base image. This records that the image depicts the new map.',
       ).optional(),
       place: ref('For a map with an image: the place it shows.').optional(),
+      places: z
+        .array(ref('A place the map shows.'))
+        .optional()
+        .describe('For a map with an image, main place first.'),
       nameFrom: date('When it was first so called.').optional(),
       person: ref('For an incarnation: the person (a character) it is a life of.').optional(),
       facts: z.array(factArg).max(100).optional(),
@@ -953,9 +957,10 @@ export function wikiWriteTools(
           },
           ...factOps(c, me, a.facts ?? [], a.revision),
         ];
-        if ((a.image || a.place) && a.type !== 'map')
-          throw new WikiError('INVALID', 'Only a map takes image or place.');
-        if (a.place && !a.image)
+        if (a.place && a.places) throw new WikiError('INVALID', 'Give either place or places.');
+        if ((a.image || a.place || a.places) && a.type !== 'map')
+          throw new WikiError('INVALID', 'Only a map takes image, place or places.');
+        if ((a.place || a.places) && !a.image)
           throw new WikiError('INVALID', 'Give the image with the place when starting a map.');
         if (a.image) {
           const image = entityOf(c, a.image, a.revision);
@@ -966,7 +971,7 @@ export function wikiWriteTools(
               op: 'create_map',
               map: me,
               image,
-              ...(a.place ? { place: entityOf(c, a.place, a.revision) } : {}),
+              places: (a.places ?? (a.place ? [a.place] : [])).map((p) => entityOf(c, p, a.revision)),
             },
           );
         }
@@ -1004,7 +1009,7 @@ export function wikiWriteTools(
           ? {
               ...result,
               mapNote:
-                'This entity has no map yet. Once applied, use wiki_map action start with map, image (an approved reference depicting it) and optional place.',
+                'This entity has no map yet. Once applied, use wiki_map action start with map, image (an approved reference depicting it) and optional places.',
             }
           : result;
       }),
@@ -1648,7 +1653,7 @@ export const WIKI_GUIDE: Record<string, string> = {
   gallery:
     'Images are entities: what each depicts, its outfits and periods are facts; its authority says what it establishes. Authority: approved_reference (the owner’s canon for appearance: describe from it literally), alternative (an approved variant), mood (atmosphere only), unreviewed (no ruling yet: it establishes nothing), retired (no longer canon). Bringing art in and placing it: topic art. Work through wiki_image’s queues, oldest first: queue unidentified (depicting nothing) or unreviewed, optionally one batch. For each image you can see, suggest what it shows as facts (wiki_set_facts: they land at once; the owner can revert them): depicts each person, place or thing shown (couple art depicts both people and their relationship); outfit, an outfit entity worn_by its wearer (a new one made as a stub: names {name, stub: outfit}); period, the time or form shown, with start and end where known (a dated period makes the image apply only then; a form such as vampiric is undated). Never set authority to anything but unreviewed, nor mark a note canon or not canon, without the owner’s ruling in this conversation: record it (wiki_ruling, its scope naming the image or what it depicts) and cite it (rulings); without one it is refused. Set a main portrait (main_portrait on the depicted entity, an approved reference) only when the owner asked in this conversation. Plain notes (add_image_note: a region and words) need no ruling. Link images with link_images: variant, same_outfit or sequence (ordered). The owner’s step: the Gallery page’s Unreviewed queue; point them to it.',
   // W5c.2 (ADR 0143).
-  maps: 'Maps are the owner’s drawings over the world’s facts: facts are canon, a map illustrates them. Read with wiki_map (as of asOf): read (summary, features by type or group), where (the maps showing an entity), at (what lies at a point or pin), held (a polity’s regions and the places inside), distance (straight, or along a path; travel in the world’s days and hours at the owner’s speeds). A region means geography (containment, undated), control, sovereignty or claim; a political region is certain at its moment and possibly until the next (certainty at_start); a polity’s own dated facts take precedence. You may link a feature (link), set its period and meaning (date) and fix its name (rename): never move, reshape, restyle, hide, add or delete one; that is the owner’s drawing. For a “no map yet” finding, use wiki_map action start with map, image (approved_reference depicting it or its main portrait) and optional place. For a new map, wiki_create type map with image and optional place also records depicts. Only the owner sets scale, speeds and painted images. Other map findings flag disagreements with dated facts: a region of a polity that did not exist then; a place’s pin in a polity’s control region when the place’s facts name another; a control region when the polity’s facts put it under another. Fix a plainly wrong link, period or meaning; otherwise ask the owner (wiki_ask). Never change facts to match a map. In a document a map is ::map {"map":"e_…"} on a line of its own, with caption, date, centre, zoom and layers if wanted (topic markdown).',
+  maps: 'Facts are canon. Maps illustrate them. Use wiki_map with optional asOf. Read a summary and features by type or group (read), find maps showing an entity (where), inspect a point or pin (at), or list a polity’s regions and places inside (held). Use distance between points or along a path for travel times at the owner’s speeds. For a “no map yet” finding, use wiki_map action start with map and image (an approved_reference depicting it or its main portrait). For a new map, wiki_create type map with image also records depicts. Both take optional places in order, main place first. Each place lists the map. Use wiki_map action places to replace or reorder the list, or [] to clear it. Legacy place means a list of one. Regions show undated geography (containment), control, sovereignty or claims. Political regions are certain at their moment and possibly until the next (at_start). The polity’s dated facts take precedence. Update a feature’s link (link), period or meaning (date), or name (rename). Only the owner draws, moves, styles, hides or deletes features, replaces images or sets scale, speeds and painted images. Map findings flag anachronistic polities or control that conflicts with dated facts. Fix clear link, period or meaning errors. Otherwise ask the owner (wiki_ask). Never change facts to match a map. Embed ::map {"map":"e_…"} on its own line with optional caption, date, centre, zoom and layers (topic markdown).',
   art: 'Bringing art in: wiki_image import, one batch and one revision, on the owner’s Wiki review page and revertible. Each image as base64 (a data: URI is fine) or a public https url; in ChatGPT, an attached file (wiki_image file); from your sandbox, prepare (sha256, bytes, type, name) gives a link and a script: run it, then import images: [{ upload }]. Never give a local path as url. A file or upload may be a ZIP: each image is named from its file name and its folder listed; a folder matching an outfit of what the images depict is only suggested (suggestedOutfit): set it yourself where it fits. Give the credit whenever you know it (the artist or where it came from: kept with the image, as is the url’s host, never the whole url); for the batch: depicts, outfit, period. A file the wiki already holds makes no new image: the answer names it, and the choices apply to it only with alsoHeld: true. The answer gives each image’s uid and thumbnail: look before you identify it (topic gallery). Authority stays unreviewed: never set it unless the owner ruled in this conversation (wiki_ruling, its scope naming what is depicted) and you cite the ruling (rulings). Limits per call: WIKI_ART_IMPORT_MAX_IMAGES and WIKI_ART_IMPORT_MAX_BYTES. A running import answers with a jobId: bridge_job_status with wait_seconds. Placing art: wiki_edit ![caption words](the image’s e_ uid), a paragraph of its own. Point the owner to the Gallery page’s Unreviewed queue.',
   // W5b.2 (ADR 0141): likely duplicate events, for the sweep.
   'same-event':

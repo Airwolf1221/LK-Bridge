@@ -27,9 +27,22 @@ export interface MapListItem {
   uid: string;
   name: string;
   href: string;
-  place: { uid: string; name: string; href: string } | null;
+  places: { uid: string; name: string; href: string }[];
   features: number;
   maps: MapListItem[];
+}
+
+export function PlaceLinks({ places }: { places: MapListItem['places'] }) {
+  return (
+    <>
+      {places.map((p, i) => (
+        <span key={p.uid}>
+          {i ? ', ' : ''}
+          <WLink href={p.href}>{p.name}</WLink>
+        </span>
+      ))}
+    </>
+  );
 }
 
 function MapList({ items, depth }: { items: MapListItem[]; depth: number }) {
@@ -39,10 +52,10 @@ function MapList({ items, depth }: { items: MapListItem[]; depth: number }) {
         <li key={m.uid}>
           <WLink href={m.href}>{m.name}</WLink>
           <span className="muted small-text">
-            {m.place ? (
+            {m.places.length ? (
               <>
                 {' '}
-                · of <WLink href={m.place.href}>{m.place.name}</WLink>
+                · of <PlaceLinks places={m.places} />
               </>
             ) : null}{' '}
             · {m.features} feature{m.features === 1 ? '' : 's'}
@@ -62,7 +75,7 @@ export function MapsView() {
     function visit(items: MapListItem[]) {
       for (const m of items) {
         ids.add(m.uid);
-        if (m.place) ids.add(m.place.uid);
+        for (const p of m.places) ids.add(p.uid);
         visit(m.maps);
       }
     }

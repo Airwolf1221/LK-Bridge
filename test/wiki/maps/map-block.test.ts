@@ -104,6 +104,13 @@ describe('a map in a document', () => {
 
   it('is placed with wiki_edit, read back the same, and shown read-only with “Open map” at its view', async () => {
     const read = await call('wiki_read', { document: doc });
+    w.svc.edit(WIKI, { author: 'owner' }, [
+      {
+        op: 'change_map',
+        map,
+        places: ['Ranalore', 'Tidegate'].map((name) => w.svc.resolveMention(WIKI, name)),
+      },
+    ]);
     const line = `::map {"map":"${map}","caption":"Tidegate’s harbour in 4A 300","date":"4A 300","centre":[500,250],"zoom":2,"layers":["Political"]}`;
     const placed = await call('wiki_edit', {
       document: doc,
@@ -131,7 +138,7 @@ describe('a map in a document', () => {
         `<a href="/ui/w/map/${map}\\?asOf=4A\\+300&amp;at=500%2C250&amp;zoom=2&amp;layers=Political">Open map</a>`,
       ),
     );
-    expect(html).toContain('Ranalore - Map as of 4A 300');
+    expect(html).toContain('Ranalore - Map as of 4A 300 · Ranalore, Tidegate');
   });
 
   it('refuses a uid that is not a map, a name in its place, and a date the calendar does not read', async () => {

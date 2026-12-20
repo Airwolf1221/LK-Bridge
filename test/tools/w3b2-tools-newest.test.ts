@@ -69,10 +69,15 @@ describe('the stage each tool arrived in', () => {
 
   it('E-24 announces options only for visible tools and keeps earlier stages discoverable', () => {
     expect(newestOfAll(everyTool())).toEqual({
+      stage: 'Map places',
+      words: ['wiki_map places and start with places', 'wiki_create places for maps'],
+    });
+    const beforePlaces = LATER_OPTIONS.filter((o) => o.stage !== 'Map places');
+    expect(newestOfAll(everyTool(), beforePlaces)).toEqual({
       stage: 'FB-107',
       words: ['wiki_map start with image and optional place', 'wiki_create image and place for maps'],
     });
-    const beforeMapStart = LATER_OPTIONS.filter((o) => o.stage !== 'FB-107');
+    const beforeMapStart = beforePlaces.filter((o) => o.stage !== 'FB-107');
     expect(newestOfAll(everyTool(), beforeMapStart)).toEqual({
       stage: 'ADR 0160',
       words: ['wiki_enrichment'],
@@ -114,7 +119,7 @@ describe('the stage each tool arrived in', () => {
      "wiki_chapter_plan act continuity gate markdown number plannedDate pov project questions status story summary title ",
      "wiki_chapter_save act chapter charactersPresent continuity inWorldDate locations markdown number overrideGate place pov project status story summary title ",
      "wiki_collection action add asOf collection delete description entity list offset project query remove summary title {"type":"string","enum":["list","read","make","change"]}",
-     "wiki_create description distinct documents facts image name nameFrom names person place project revision summary type ",
+     "wiki_create description distinct documents facts image name nameFrom names person place places project revision summary type ",
      "wiki_delete document documentName entity factsTo plainText preview project redirect revision summary ",
      "wiki_edit after before block description document documentOrder entity markdown names project revision section summary tags ",
      "wiki_enrichment action handout limit note outcome project revisions type workstream {"type":"string","enum":["next","record","status"]}",
@@ -124,7 +129,7 @@ describe('the stage each tool arrived in', () => {
      "wiki_guide page project topic type ",
      "wiki_image asOf batch cursor entity file import limit prepare project queue retired unreviewed ",
      "wiki_impact depth item limit project ",
-     "wiki_map action asOf at certainty end entity feature from group image map meaning name offset path place project start summary to type version {"type":"string","enum":["start","read","where","at","held","distance","link","date","rename"]}",
+     "wiki_map action asOf at certainty end entity feature from group image map meaning name offset path place places project start summary to type version {"type":"string","enum":["start","places","read","where","at","held","distance","link","date","rename"]}",
      "wiki_merge allowTypeChange as from into project revision summary ",
      "wiki_open_questions action answerVersion answeredBefore answeredFrom carryOut connection direction entity includeLives limit offset outcome project question reason revisions sort state text workstream {"description":"list (the default), or mark an answer.","type":"string","enum":["list","mark"]}",
      "wiki_promote_from_chapter chapter continuity items names number ownerAsked project story ",

@@ -4,10 +4,10 @@
  * owner writes them and are read by the world's calendar here, never worked out in the page.
  *
  * - `saveMap`: the editor's changes, drawn and moved features, their style, group, link, period, meaning, hiding and
- *   deletion, and the map's place: one revision.
+ *   deletion, and the map's places: one revision.
  * - `newMoment`: a political layer copied to a new date. The copies are certain at the new moment and "possibly" until
  *   the next one (decision 1); the layer before the new moment now runs to it.
- * - `newMap`: a map of an image the wiki holds (chosen in the Gallery, or uploaded there first), with its place; its
+ * - `newMap`: a map of an image the wiki holds (chosen in the Gallery, or uploaded there first), with its places; its
  *   tiles are cut in the background (`tilingOf` says how far).
  * - `addPainted`: a painted political image of the same area, with its period (by default until the next moment).
  */
@@ -86,6 +86,13 @@ export const mapSaveSchema = z
               place: uid('e').nullable(),
             })
             .strict(),
+          z
+            .object({
+              op: z.literal('places'),
+              version: z.number().int().positive(),
+              places: z.array(uid('e')),
+            })
+            .strict(),
         ]),
       )
       .min(1)
@@ -108,6 +115,7 @@ const mapBase = z
     /** The image (an image entity of the wiki, e_…). */
     image: uid('e'),
     place: uid('e').nullable().optional(),
+    places: z.array(uid('e')).optional(),
   })
   .strict();
 
@@ -168,8 +176,8 @@ export function saveMap(svc: WikiService, slug: string, input: z.infer<typeof ma
   let changed = 0;
   let deleted = 0;
   for (const c of input.changes) {
-    if (c.op === 'place') {
-      ops.push({ op: 'change_map', map: e.uid, version: c.version, place: c.place });
+    if (c.op === 'place' || c.op === 'places') {
+      ops.push({ ...c, op: 'change_map', map: e.uid });
       continue;
     }
     if (c.op === 'delete') {
@@ -329,7 +337,7 @@ export function newMap(svc: WikiService, slug: string, input: z.infer<typeof new
     const r = applyOwner(
       svc,
       slug,
-      [{ op: 'create_map', map: input.map, image: img.uid, place: input.place ?? null }],
+      [{ op: 'create_map', map: input.map, image: img.uid, place: input.place, places: input.places }],
       {},
       `Started the map “${svc.store.entity(input.map).display_name}”`,
     );
@@ -340,7 +348,7 @@ export function newMap(svc: WikiService, slug: string, input: z.infer<typeof new
     slug,
     [
       { op: 'create_entity', ref: '$map', type: MAP_TYPE, name: input.name, distinct: true },
-      { op: 'create_map', map: '$map', image: img.uid, ...(input.place ? { place: input.place } : {}) },
+      { op: 'create_map', map: '$map', image: img.uid, place: input.place, places: input.places },
     ],
     {},
     `Made the map “${input.name}”`,

@@ -90,6 +90,7 @@ export interface MapView {
   readonly name: string;
   readonly href: string;
   readonly date: ReaderDate;
+  readonly places: MapEntityRef[];
   readonly place: MapEntityRef | null;
   /** The base image. */
   readonly image: MapImageView;
@@ -144,7 +145,8 @@ function mapsDepicting(svc: WikiService, wikiId: number, placeId: number): MapRo
   return svc.db
     .prepare<[number, number], MapRow>(
       `SELECT m.* FROM maps m JOIN entities e ON e.id = m.entity_id
-        WHERE m.wiki_id = ? AND m.place_id = ? AND m.deleted = 0 AND e.deleted = 0
+        JOIN map_places p ON p.map_id = m.entity_id
+        WHERE m.wiki_id = ? AND p.place_id = ? AND m.deleted = 0 AND e.deleted = 0
         ORDER BY e.display_name COLLATE NOCASE, m.entity_id`,
     )
     .all(wikiId, placeId);
@@ -288,6 +290,7 @@ export function mapView(
     if (!refs.has(uid)) refs.set(uid, entityRef(svc, w.id, uid));
     return refs.get(uid)!;
   };
+  const places = st.places.map(refOf).filter((p) => p !== null);
   const words = new Map<string, string>();
   const dateText = (d: DateSpec) => {
     const k = JSON.stringify(d);
@@ -376,7 +379,8 @@ export function mapView(
     name: e.display_name,
     href: `/ui/w/map/${e.uid}`,
     date,
-    place: entityRef(svc, w.id, st.place),
+    places,
+    place: places[0] ?? null,
     image,
     shown: chosen
       ? {
@@ -412,7 +416,7 @@ export function mapView(
       hidden,
       shown: features.filter((f) => f.truth !== 'false' && !f.hidden).length,
     },
-    parent: parentMap(svc, w.id, st.place, q, e.id),
+    parent: parentMap(svc, w.id, places[0]?.uid ?? null, q, e.id),
   };
 }
 
@@ -471,7 +475,8 @@ export interface MapListItem {
   readonly uid: string;
   readonly name: string;
   readonly href: string;
-  readonly place: { readonly uid: string; readonly name: string; readonly href: string } | null;
+  readonly places: Pick<MapEntityRef, 'uid' | 'name' | 'href'>[];
+  readonly place: MapListItem['places'][number] | null;
   readonly features: number;
   readonly maps: MapListItem[];
 }
@@ -493,34 +498,46 @@ export function mapsList(
     )
     .all(w.id);
   const items = new Map<number, MapListItem>();
-  const byPlace = new Map<number, number>();
+  const byPlace = new Map<number, number[]>();
   for (const r of rows) {
-    let place: MapListItem['place'] = null;
-    if (r.place_id !== null) {
-      const p = svc.store.follow(svc.store.entity(r.place_id));
+    const places: MapListItem['places'] = [];
+    for (const uid of mapStateOf(r).places) {
+      const p = svc.store.follow(svc.store.entity(uid));
       if (!p.deleted) {
-        place = { uid: p.uid, name: p.display_name, href: readerHref(p.slug) };
-        if (!byPlace.has(p.id)) byPlace.set(p.id, r.entity_id);
+        places.push({ uid: p.uid, name: p.display_name, href: readerHref(p.slug) });
+        const maps = byPlace.get(p.id) ?? [];
+        maps.push(r.entity_id);
+        byPlace.set(p.id, maps);
       }
     }
     items.set(r.entity_id, {
       uid: r.uid,
       name: r.name,
       href: `/ui/w/map/${r.uid}`,
-      place,
+      places,
+      place: places[0] ?? null,
       features: r.n,
       maps: [],
     });
   }
+  // Two maps can each depict a container of the other's main place.
+  // Never attach a map beneath one of its own descendants.
+  const parents = new Map<number, number>();
+  const wouldCycle = (child: number, parent: number) => {
+    for (let id: number | undefined = parent; id !== undefined; id = parents.get(id))
+      if (id === child) return true;
+    return false;
+  };
   const roots: MapListItem[] = [];
   for (const r of rows) {
     const item = items.get(r.entity_id)!;
     let parent: MapListItem | null = null;
-    if (r.place_id !== null) {
-      const pid = svc.store.follow(svc.store.entity(r.place_id)).id;
+    if (item.places[0]) {
+      const pid = svc.store.entity(item.places[0].uid).id;
       for (const c of containers(svc, w.id, pid, q)) {
-        const m = byPlace.get(c);
-        if (m !== undefined && m !== r.entity_id) {
+        const m = byPlace.get(c)?.find((id) => !wouldCycle(r.entity_id, id));
+        if (m !== undefined) {
+          parents.set(r.entity_id, m);
           parent = items.get(m)!;
           break;
         }

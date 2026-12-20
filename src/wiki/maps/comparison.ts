@@ -55,7 +55,7 @@ export function mapComparison(
   const linked = svc.db
     .prepare<[number, number], { id: number }>(
       `SELECT entity_id id FROM map_features WHERE map_id = ? AND deleted = 0 AND hidden = 0 AND entity_id IS NOT NULL
-     UNION SELECT place_id FROM maps WHERE entity_id = ? AND place_id IS NOT NULL`,
+     UNION SELECT place_id FROM map_places WHERE map_id = ?`,
     )
     .all(map.id, map.id);
   const places = new Map<number, EntityRow>();
