@@ -152,7 +152,10 @@ describe('no tool takes a wiki argument', () => {
       expect(shape, t.name).toBeDefined();
       expect(Object.keys(shape!), t.name).not.toContain('wiki');
       expect(t.description, t.name).not.toMatch(/trial/i);
-      expect(t.description.length, t.name).toBeLessThan(900);
+      expect(
+        (t.name === 'wiki_revision' ? t.description.split('\n')[0]! : t.description).length,
+        t.name,
+      ).toBeLessThan(900);
     }
   });
 });

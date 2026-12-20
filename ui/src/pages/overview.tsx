@@ -1,7 +1,12 @@
+import { useEffect, useRef } from 'react';
+import { api, inBackground } from '../api';
+import { useStream } from '../stream';
+import type { WikiChange } from '../../../src/wiki/events';
+import type { Resource } from '../hooks';
 import { Badge, ErrorNote, Gauge, Loading, PageHeader, ProjectStatusBadge } from '../components';
 import { fmtAgo, fmtInt, fmtTime } from '../format';
 import { useNow } from '../hooks';
-import { useLiveBudget, useProject, useProjectReloadOn, useScopedApi } from '../project';
+import { useLiveBudget, useProject, useScopedApi } from '../project';
 import { Link } from '../router';
 import { WaitReasons } from './budgets';
 import { frozenSince } from '../frozen';
@@ -260,6 +265,86 @@ function WikiCard({ wiki }: { wiki: NonNullable<Overview['wiki']> }) {
   );
 }
 
+type WikiCardData = NonNullable<Overview['wiki']>;
+type Part = Exclude<keyof WikiCardData, 'name' | 'mode' | 'primarySince'>;
+
+function useOverviewUpdates(resource: Resource<Overview>) {
+  const { selected, withProject } = useProject();
+  const { subscribe, epoch } = useStream();
+  const latest = useRef(resource);
+  latest.current = resource;
+  const path = withProject('/overview');
+  useEffect(() => {
+    const parts = new Set<Part>();
+    let full = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let pending: AbortController | undefined;
+    // A fixed window also flushes during continuous writes. Keep the union
+    // of the changes arriving while another request is still in flight.
+    const schedule = () => {
+      if (timer !== undefined || (!full && !parts.size)) return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (pending || latest.current.loading) return schedule();
+        if (full || !latest.current.data?.wiki) {
+          full = false;
+          parts.clear();
+          inBackground(latest.current.reload);
+          return;
+        }
+        const controller = new AbortController();
+        pending = controller;
+        const url = path + (path.includes('?') ? '&' : '?') + 'parts=' + [...parts].join(',');
+        parts.clear();
+        const base = latest.current.data;
+        void api
+          .get<{ wiki: Partial<WikiCardData> | null }>(url, { own: true, signal: controller.signal })
+          .then(
+            (patch) => {
+              if (!controller.signal.aborted)
+                latest.current.set((old) =>
+                  old === base && old.wiki && patch.wiki
+                    ? { ...old, wiki: { ...old.wiki, ...patch.wiki } }
+                    : old,
+                );
+            },
+            () => {
+              if (!controller.signal.aborted) {
+                full = true;
+                schedule();
+              }
+            },
+          )
+          .finally(() => {
+            pending = undefined;
+          });
+      }, 3000);
+    };
+    const project = subscribe('project', () => {
+      full = true;
+      schedule();
+    });
+    const wiki = subscribe<WikiChange>('wiki', ({ wiki, change, scope, sweep }) => {
+      if (selected && wiki && wiki !== selected) return;
+      const applied = change === 'applied' || change === 'reverted';
+      if (applied || scope?.reviews) parts.add('unreviewedRevisions');
+      if (change === 'question' || scope?.questions || (applied && !scope)) parts.add('questionsWaiting');
+      if (change === 'feedback' || scope?.feedback) parts.add('openFeedback');
+      if (scope?.images || (change === 'images' && !scope?.progress) || (applied && !scope))
+        parts.add('unreviewedImages');
+      if (change === 'enrichment' || scope?.types) parts.add('enrichment');
+      if (sweep) parts.add('lastSweep');
+      schedule();
+    });
+    return () => {
+      project();
+      wiki();
+      clearTimeout(timer);
+      pending?.abort();
+    };
+  }, [subscribe, path, selected, epoch]);
+}
+
 export function OverviewPage({ primary = false }: { primary?: boolean }) {
   return primary ? <OverviewContent primary live={null} /> : <LiveOverview />;
 }
@@ -270,7 +355,7 @@ function LiveOverview() {
 function OverviewContent({ primary, live }: { primary: boolean; live: ReturnType<typeof useLiveBudget> }) {
   const { selected } = useProject();
   const o = useScopedApi<Overview>('/overview');
-  useProjectReloadOn(['project', 'wiki'], o.reload, 600);
+  useOverviewUpdates(o);
 
   const now = useNow();
 

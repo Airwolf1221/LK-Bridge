@@ -3160,9 +3160,10 @@ export class WikiService {
       if (!DIFFERENT_EVENTS.test(reason.trim()))
         throw new WikiError(
           'INVALID',
-          occasionOf(fr)
-            ? `Finding ${finding} is an occasion: events of one day with a participant in common. Merge any that are one event (wiki_merge): the occasion follows. Then resolve the rest with the reason “different events: …”, saying in a sentence what the occasion was and why its events differ.`
-            : `Finding ${finding} pairs two events that may be one. If they are, merge them (wiki_merge): the finding closes on its own. If they are not, resolve it with the reason “different events: …”, saying how they differ.`,
+          `The reason must begin “different events:” and explain how the events differ. You gave “${reason}”. ` +
+            (occasionOf(fr)
+              ? `Finding ${finding} is an occasion. Merge any duplicates with wiki_merge, then resolve the remaining events together.`
+              : `Finding ${finding} pairs two events. If they are one, merge them with wiki_merge and the finding closes automatically.`),
         );
       const out = this.findingView(new Findings(this.store).resolveDifferent(w.id, finding, reason, author));
       wikiChanged({

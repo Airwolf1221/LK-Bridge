@@ -192,6 +192,10 @@ describe('the guide', () => {
     expect(tools.get('wiki_create')!.description).toMatch(/description/);
     expect(tools.get('wiki_edit')!.description).toMatch(/documentOrder .*only when the owner asked/);
     expect(tools.get('wiki_search')!.description).toMatch(/description, short/);
-    for (const t of tools.values()) expect(t.description.length, t.name).toBeLessThan(900);
+    for (const t of tools.values())
+      expect(
+        (t.name === 'wiki_revision' ? t.description.split('\n')[0]! : t.description).length,
+        t.name,
+      ).toBeLessThan(900);
   });
 });

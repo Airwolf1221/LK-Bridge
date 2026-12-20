@@ -12,7 +12,7 @@ import * as z from 'zod';
 import type { McpToolContext, McpToolProvider } from '../server.js';
 import { Dashes, replaceDashes } from '../../wiki/dashes.js';
 import { refsIn, type SplitFollowUp, type WikiService } from '../../wiki/service.js';
-import type { ApplyResult } from '../../wiki/revisions.js';
+import { opSchema, type ApplyResult } from '../../wiki/revisions.js';
 import { WikiError } from '../../wiki/store.js';
 import { defineTool } from './define.js';
 import { errorResult, projectArg, render, withProject, type ToolDeps } from './shape.js';
@@ -29,6 +29,16 @@ import { wikiTimelineTool } from './wiki-timeline.js';
 import { wikiMapTool } from './wiki-map.js';
 import { wikiFeedbackTool } from './wiki-feedback.js';
 import { wikiTypeTool } from './wiki-type.js';
+
+const operationGuide = [
+  'For add or replace, give each operation as an object with op and its arguments. ? marks optional arguments. List names and lives from earliest to latest.',
+  ...opSchema.options.map(({ shape }) => {
+    const args = Object.entries<z.ZodType>(shape)
+      .filter(([key]) => key !== 'op')
+      .map(([key, field]) => key + (field.isOptional() ? '?' : ''));
+    return `${shape.op.value} {${args.join(', ')}}`;
+  }),
+].join('\n');
 
 export const SHADOW_REFUSAL =
   'The wiki is a shadow of LegendKeeper: it takes no writes from agents until the owner switches it to primary.';
@@ -566,7 +576,8 @@ export function wikiWriteTools(
     title: 'A revision of the wiki: open, add, preview, apply',
     access: 'write',
     description:
-      'A revision groups changes so they apply together or not at all. action open (summary, workstream) gives a draft; add puts operations or annotated Markdown edits in it (each checked as it is added; the other write tools take revision too, and return the $ref of what they create, which later calls in the draft can name, as can its name); remove takes operation index out, replace puts operations in its place; preview says in words what it would do, what it would change and what depends on it, keeping nothing; apply applies it (refused, naming the one block or fact and showing it now, if another change touched what it read); abandon gives it up; show reads any revision (a draft: its operations, numbered). A single change needs none of this: the write tools apply it at once. Cost: none (the wiki only).',
+      'A revision groups changes so they apply together or not at all. action open (summary, workstream) gives a draft; add puts operations or annotated Markdown edits in it (each checked as it is added; the other write tools take revision too, and return the $ref of what they create, which later calls in the draft can name, as can its name); remove takes operation index out, replace puts operations in its place; preview says in words what it would do, what it would change and what depends on it, keeping nothing; apply applies it (refused, naming the one block or fact and showing it now, if another change touched what it read); abandon gives it up; show reads any revision (a draft: its operations, numbered). A single change needs none of this: the write tools apply it at once. Cost: none (the wiki only).\n' +
+      operationGuide,
     inputSchema: z.object({
       action: z.enum(['open', 'add', 'remove', 'replace', 'preview', 'apply', 'abandon', 'show']),
       revision: ref('The revision (r_…); every action but open.').optional(),
@@ -578,11 +589,7 @@ export function wikiWriteTools(
         .describe('remove, replace: the operation’s number, as show lists them (from 1).'),
       summary: summaryArg,
       workstream: ref('A workstream (w_…) the revision belongs to (open).').optional(),
-      operations: z
-        .array(z.record(z.string(), z.unknown()))
-        .max(500)
-        .optional()
-        .describe('Raw operations (add): see wiki_guide topic operations.'),
+      operations: z.array(z.record(z.string(), z.unknown())).max(500).optional().describe(operationGuide),
       markdown: z.array(markdownEdit).max(50).optional().describe('Annotated Markdown edits (add).'),
       names: namesArg,
       project: projectArg,
@@ -1159,6 +1166,14 @@ export function wikiWriteTools(
       write(a, (c) => {
         const from = entityOf(c, a.from, a.revision);
         const into = entityOf(c, a.into, a.revision);
+        if (from === into && a.from.trim() !== a.into.trim()) {
+          const prior = c.svc.whereabouts(c.slug, a.from.trim());
+          if (prior?.how === 'merged' && prior.into?.uid === into && prior.revision)
+            throw new WikiError(
+              'INVALID',
+              `${prior.name} was already merged into ${prior.into.name} by ${prior.revision}.`,
+            );
+        }
         return run(
           c,
           ctx,

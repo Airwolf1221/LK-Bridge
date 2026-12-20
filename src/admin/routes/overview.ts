@@ -3,7 +3,7 @@ import { ADMIN_CSRF_PURPOSE, sessionTokenOf } from '../guard.js';
 import { budgetPayload } from '../stream.js';
 import { redactDeep } from '../redact.js';
 import type { Health } from '../health.js';
-import { limitSchema, parseInput, projectParam, type Register } from './util.js';
+import { csv, limitSchema, parseInput, projectParam, type Register } from './util.js';
 import { primarySinceOf } from '../../wiki/freeze.js';
 import { Enrichment } from '../../wiki/enrichment.js';
 import { Sweeps } from '../../wiki/sweep.js';
@@ -41,7 +41,24 @@ export const registerOverview: Register = (api, ctx) => {
 
   api.get('/overview', async (req) => {
     const q = parseInput(
-      z.object({ refresh: z.stringbool().default(false), project: projectParam }),
+      z.object({
+        refresh: z.stringbool().default(false),
+        project: projectParam,
+        parts: csv
+          .pipe(
+            z.array(
+              z.enum([
+                'unreviewedRevisions',
+                'questionsWaiting',
+                'openFeedback',
+                'unreviewedImages',
+                'enrichment',
+                'lastSweep',
+              ]),
+            ),
+          )
+          .optional(),
+      }),
       req.query,
     );
     // The Overview must show a project that is not served (a refused key, a mismatched id, LegendKeeper unreachable at
@@ -49,6 +66,34 @@ export const registerOverview: Register = (api, ctx) => {
     const view = q.project ? projects.find(q.project) : projects.defaultProject();
     if (!view) ctx.project(q.project); // throws the 400 UNKNOWN_PROJECT
     const project = { id: view!.id, name: view!.name };
+    // A live refresh reads just the requested wiki counters. In particular,
+    // do not run health checks or materialise the last sweep on each edit.
+    const wiki = (() => {
+      const svc = deps.runtime.wiki?.wiki();
+      if (!svc) return null;
+      let w;
+      try {
+        w = svc.wiki(project.name);
+      } catch {
+        return null;
+      }
+      const readers = {
+        unreviewedRevisions: () => unreviewedCount(svc, w.id),
+        questionsWaiting: () => svc.questions(project.name, { state: 'open', limit: 1 }).total,
+        openFeedback: () => new Feedback(svc, project.name).list({ limit: 1 }).open,
+        enrichment: () => new Enrichment(svc, project.name).overview(),
+        lastSweep: () => new Sweeps(svc, project.name).latest(),
+        unreviewedImages: () => unreviewedImages(svc, w.id),
+      };
+      if (q.parts) return Object.fromEntries([...new Set(q.parts)].map((key) => [key, readers[key]()]));
+      return {
+        name: w.name,
+        mode: deps.runtime.wiki?.mode ?? 'shadow',
+        primarySince: primarySinceOf(svc.db),
+        ...Object.fromEntries(Object.entries(readers).map(([key, read]) => [key, read()])),
+      };
+    })();
+    if (q.parts) return { wiki };
     const served = view!.status === 'active' && project.id !== null;
     const health: Health = served
       ? await ctx.health({ id: project.id!, name: project.name }, q.refresh)
@@ -91,27 +136,7 @@ export const registerOverview: Register = (api, ctx) => {
           }
         : null,
       // W4f (ADR 0135): the Wiki card, first on the page: since when the wiki is primary, and what waits for the owner.
-      wiki: (() => {
-        const svc = deps.runtime.wiki?.wiki() ?? null;
-        if (!svc) return null;
-        let w;
-        try {
-          w = svc.wiki(project.name);
-        } catch {
-          return null;
-        }
-        return {
-          name: w.name,
-          mode: deps.runtime.wiki?.mode ?? 'shadow',
-          primarySince: primarySinceOf(svc.db),
-          unreviewedRevisions: unreviewedCount(svc, w.id),
-          questionsWaiting: svc.questions(project.name, { state: 'open', limit: 1 }).total,
-          openFeedback: new Feedback(svc, project.name).list({ limit: 1 }).open,
-          enrichment: new Enrichment(svc, project.name).overview(),
-          lastSweep: new Sweeps(svc, project.name).latest(),
-          unreviewedImages: unreviewedImages(svc, w.id),
-        };
-      })(),
+      wiki,
       // v2 E1b (ADR 0043): the off-site copy's health, so a broken backup cannot go unnoticed: a broken Google
       // connection, a last good copy older than the setting (2 days), a failed copy, or a verify that found problems.
       offsite: deps.runtime.offsite ? deps.runtime.offsite.health() : null,

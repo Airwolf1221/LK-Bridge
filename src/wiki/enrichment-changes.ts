@@ -2,7 +2,7 @@
  * to a fact reaches its subject. Only a participant edge can cross a shared
  * event or relationship. Neither enrichment records nor flags are revisions. */
 import type { WikiService } from './service.js';
-import type { BlockState, FactState, ItemKind, ItemState } from './store.js';
+import type { BlockState, DocumentState, FactState, ItemKind, ItemState } from './store.js';
 import { textChange } from './text-change.js';
 import { describeChange } from './wording.js';
 import { factSentence } from './review.js';
@@ -162,6 +162,53 @@ function readEdit(row: Row): Edit {
   };
 }
 
+// Keep the seed on the left of each indexed lookup. Otherwise SQLite can
+// scan the whole references index for each batch, even for a single page.
+const neighbourhood = `WITH base AS MATERIALIZED (
+    SELECT value ->> 'id' AS page, value ->> 'seq' AS seq FROM json_each(?)
+  ), members AS MATERIALIZED (
+    SELECT page, page AS id FROM base UNION ALL
+    SELECT page,e.id FROM base JOIN entities e ON e.person_id=page WHERE e.deleted=0
+  ), docs AS MATERIALIZED (
+    SELECT m.page,d.id FROM members m JOIN documents d ON d.entity_id=m.id WHERE d.deleted=0
+  ), properties AS MATERIALIZED (
+    SELECT m.page,f.id FROM members m JOIN facts f ON f.subject_id=m.id WHERE f.deleted=0
+  ), outgoing AS MATERIALIZED (
+    SELECT p.page,r.to_kind,r.to_id FROM properties p CROSS JOIN refs r ON r.from_kind='fact' AND r.from_id=p.id
+    UNION ALL
+    SELECT d.page,r.to_kind,r.to_id FROM docs d CROSS JOIN blocks b ON b.document_id=d.id AND b.deleted=0
+      CROSS JOIN refs r ON r.from_kind='block' AND r.from_id=b.id
+  ), incoming AS MATERIALIZED (
+    SELECT m.page,r.from_kind,r.from_id FROM members m CROSS JOIN refs r ON r.to_kind='entity' AND r.to_id=m.id
+    UNION ALL
+    SELECT p.page,r.from_kind,r.from_id FROM properties p CROSS JOIN refs r ON r.to_kind='fact' AND r.to_id=p.id
+  ), edges(page,id) AS (
+    SELECT page,to_id FROM outgoing WHERE to_kind='entity'
+    UNION ALL SELECT page,f.subject_id FROM outgoing JOIN facts f ON to_kind='fact' AND f.id=to_id
+    UNION ALL SELECT page,f.subject_id FROM incoming CROSS JOIN facts f ON from_kind='fact' AND f.id=from_id WHERE f.deleted=0
+    UNION ALL SELECT page,d.entity_id FROM incoming CROSS JOIN blocks b ON from_kind='block' AND b.id=from_id
+      JOIN documents d ON d.id=b.document_id WHERE b.deleted=0 AND d.deleted=0
+    UNION ALL SELECT m.page,COALESCE(l.to_entity,d.entity_id) FROM members m JOIN links l ON l.from_entity=m.id
+      LEFT JOIN documents d ON d.id=l.to_document
+    UNION ALL SELECT page,l.from_entity FROM members m JOIN links l ON l.to_entity=m.id
+    UNION ALL SELECT page,l.from_entity FROM docs d CROSS JOIN links l ON l.to_document=d.id
+    UNION ALL SELECT m.page,b.value_entity FROM members m
+      JOIN facts a ON a.value_entity=m.id AND a.property='participant' AND a.deleted=0
+      JOIN entities ev ON ev.id=a.subject_id AND ev.type_key IN ('event','relationship') AND ev.deleted=0
+      CROSS JOIN facts b INDEXED BY facts_subject ON b.subject_id=ev.id AND b.property='participant' AND b.deleted=0
+  ), neighbours AS MATERIALIZED (
+    SELECT page,page AS person FROM base
+    UNION SELECT page,COALESCE(e.person_id,e.id) FROM edges JOIN entities e ON e.id=edges.id
+  )
+`;
+
+function neighbours(svc: WikiService, ids: number[]) {
+  if (!ids.length) return [];
+  return svc.db
+    .prepare<[string], { id: number }>(`${neighbourhood} SELECT DISTINCT person id FROM neighbours`)
+    .all(JSON.stringify(ids.map((id) => ({ id }))));
+}
+
 export function changesSince(svc: WikiService, pages: { id: number; seq: number }[]) {
   if (!pages.length) return [];
   const candidates = svc.db
@@ -177,55 +224,26 @@ export function changesSince(svc: WikiService, pages: { id: number; seq: number 
         own: number;
       }
     >(
-      `WITH base AS MATERIALIZED (
-    SELECT value ->> 'id' AS page, value ->> 'seq' AS seq FROM json_each(?)
-  ), members AS MATERIALIZED (
-    SELECT page, page AS id FROM base UNION ALL
-    SELECT page,e.id FROM base JOIN entities e ON e.person_id=page WHERE e.deleted=0
-  ), docs AS MATERIALIZED (
-    SELECT m.page,d.id FROM members m JOIN documents d ON d.entity_id=m.id WHERE d.deleted=0
-  ), properties AS MATERIALIZED (
-    SELECT m.page,f.id FROM members m JOIN facts f ON f.subject_id=m.id WHERE f.deleted=0
-  ), outgoing AS (
-    SELECT p.page,r.to_kind,r.to_id FROM properties p JOIN refs r ON r.from_kind='fact' AND r.from_id=p.id
-    UNION ALL
-    SELECT d.page,r.to_kind,r.to_id FROM docs d JOIN blocks b ON b.document_id=d.id AND b.deleted=0
-      JOIN refs r ON r.from_kind='block' AND r.from_id=b.id
-  ), incoming AS (
-    SELECT m.page,r.from_kind,r.from_id FROM members m JOIN refs r ON r.to_kind='entity' AND r.to_id=m.id
-    UNION ALL
-    SELECT p.page,r.from_kind,r.from_id FROM properties p JOIN refs r ON r.to_kind='fact' AND r.to_id=p.id
-  ), edges(page,id) AS (
-    SELECT page,to_id FROM outgoing WHERE to_kind='entity'
-    UNION ALL SELECT page,f.subject_id FROM outgoing JOIN facts f ON to_kind='fact' AND f.id=to_id
-    UNION ALL SELECT page,f.subject_id FROM incoming JOIN facts f ON from_kind='fact' AND f.id=from_id WHERE f.deleted=0
-    UNION ALL SELECT page,d.entity_id FROM incoming JOIN blocks b ON from_kind='block' AND b.id=from_id
-      JOIN documents d ON d.id=b.document_id WHERE b.deleted=0 AND d.deleted=0
-    UNION ALL SELECT m.page,COALESCE(l.to_entity,d.entity_id) FROM members m JOIN links l ON l.from_entity=m.id
-      LEFT JOIN documents d ON d.id=l.to_document
-    UNION ALL SELECT page,l.from_entity FROM members m JOIN links l ON l.to_entity=m.id
-    UNION ALL SELECT page,l.from_entity FROM docs d JOIN links l ON l.to_document=d.id
-    UNION ALL SELECT m.page,b.value_entity FROM members m
-      JOIN facts a ON a.value_entity=m.id AND a.property='participant' AND a.deleted=0
-      JOIN entities ev ON ev.id=a.subject_id AND ev.type_key IN ('event','relationship') AND ev.deleted=0
-      JOIN facts b ON b.subject_id=ev.id AND b.property='participant' AND b.deleted=0
-  ), neighbours AS MATERIALIZED (
-    SELECT page,page AS person FROM base
-    UNION SELECT page,COALESCE(e.person_id,e.id) FROM edges JOIN entities e ON e.id=edges.id
-  )
+      `${neighbourhood}
   SELECT DISTINCT r.id rev,n.person,n.page,e.uid entity,e.display_name name,r.uid revision,n.page=n.person own,r.application_seq
   FROM neighbours n JOIN base ON base.page=n.page
   JOIN entities e ON e.id=n.person JOIN entities p ON p.id=n.page AND p.wiki_id=e.wiki_id
-  JOIN revision_entities t ON t.person_id=n.person JOIN revisions r ON r.id=t.revision_id
+  JOIN revision_entities t ON t.person_id=n.person
+  CROSS JOIN revisions r INDEXED BY enrichment_since ON r.id=t.revision_id
   WHERE r.application_seq>base.seq AND r.housekeeping=0 AND r.author NOT GLOB 'bridge (*)'
   ORDER BY own DESC,r.application_seq,e.uid`,
     )
     .all(JSON.stringify(pages));
   if (!candidates.length) return [];
+  const { own, connected } = meaningful(svc, [...new Set(candidates.map((c) => c.rev))]);
+  return candidates.filter((c) => (c.own ? own : connected).has(c.rev + ':' + c.person));
+}
+
+function meaningful(svc: WikiService, revisions: number[]) {
   const own = new Set<string>();
   const connected = new Set<string>();
   const categories = new Map<number, Set<number>>();
-  for (const row of journal(svc, [...new Set(candidates.map((c) => c.rev))])) {
+  for (const row of journal(svc, revisions)) {
     const key = row.revision + ':' + row.person;
     const scope = relevance(readEdit(row), row.subjectType);
     if (scope === 'category') {
@@ -242,7 +260,26 @@ export function changesSince(svc: WikiService, pages: { id: number; seq: number 
     if (events.size > 1) continue;
     for (const event of events) own.add(rev + ':' + event);
   }
-  return candidates.filter((c) => (c.own ? own : connected).has(c.rev + ':' + c.person));
+  return { own, connected };
+}
+
+// Reuse the journal's exact eligibility rule for reverse invalidation. Edits
+// to a document's owner or the membership of a life change the graph even
+// when the author is a mechanical pass.
+export function affectedNeighbours(svc: WikiService, revision: number) {
+  const eligible = svc.db
+    .prepare("SELECT 1 FROM revisions WHERE id=? AND housekeeping=0 AND author NOT GLOB 'bridge (*)'")
+    .get(revision);
+  const people = new Set<number>();
+  for (const row of journal(svc, [revision])) {
+    const edit = readEdit(row);
+    const moved =
+      row.kind === 'document' &&
+      (edit.before as DocumentState | null)?.entity !== (edit.after as DocumentState).entity;
+    if (row.kind === 'entity' || moved || (eligible && relevance(edit, row.subjectType) === 'both'))
+      people.add(row.person);
+  }
+  return neighbours(svc, [...people]);
 }
 
 /** Limit the diff to the changed neighbour and its lives, even for a batch revision. */
@@ -251,24 +288,44 @@ export function connectedChange(
   wiki: string,
   page: number,
   entity: string,
-  revision: string,
+  revisions: string[],
+  baseline: number,
 ) {
+  const revision = revisions.at(-1)!;
   const rev = svc.revisionOf(wiki, revision);
   const person = svc.store.entity(entity).id;
   const say = svc.sayer(rev.wiki_id);
   const passages = svc.db
     .prepare<[number, number, number, number], { document: string; block: string; text: string }>(
       `SELECT DISTINCT d.uid document,b.uid block,b.text FROM entities target
- JOIN refs r ON r.to_kind='entity' AND r.to_id=target.id AND r.from_kind='block' AND r.rel='mention'
+ CROSS JOIN refs r ON r.to_kind='entity' AND r.to_id=target.id AND r.from_kind='block' AND r.rel='mention'
  JOIN blocks b ON b.id=r.from_id AND b.deleted=0 JOIN documents d ON d.id=b.document_id AND d.deleted=0
  JOIN entities x ON x.id=d.entity_id AND x.deleted=0
  WHERE (target.id=? OR target.person_id=?) AND (x.id=? OR x.person_id=?) ORDER BY d.id,b.position`,
     )
     .all(person, person, page, page);
   const rows: Edit[] = [];
-  for (const item of journal(svc, [rev.id])) {
+  // Pick items from the uncited meaningful edits, then compare the actual
+  // endpoints, including intervening repairs, reversions and later moves.
+  const ids = svc.db
+    .prepare<[string], { id: number }>(
+      'SELECT id FROM revisions WHERE uid IN (SELECT value FROM json_each(?))',
+    )
+    .all(JSON.stringify(revisions))
+    .map((x) => x.id);
+  const endpoints = svc.db.prepare<[ItemKind, number, number], { before: string | null; after: string }>(`
+    SELECT c.before,c.after FROM changes c JOIN revisions r ON r.id=c.revision_id
+    WHERE c.item_kind=? AND c.item_id=? AND r.application_seq>?
+    ORDER BY r.application_seq,c.id`);
+  const seen = new Set<string>();
+  for (const item of journal(svc, ids)) {
     if (item.person !== person) continue;
-    const edit = readEdit(item);
+    const key = item.kind + ':' + item.id;
+    if (seen.has(key) || relevance(readEdit(item), item.subjectType) !== 'both') continue;
+    seen.add(key);
+    const images = endpoints.all(item.kind, item.id, baseline);
+    const edit = readEdit({ ...item, before: images[0]!.before, after: images.at(-1)!.after });
+    if (!edit.before && edit.after.deleted) continue;
     if (relevance(edit, item.subjectType) === 'both') rows.push(edit);
     if (rows.length > 12) break;
   }
@@ -288,7 +345,7 @@ export function connectedChange(
     }
     return { uid, change: describeChange(change, say).slice(0, 600) };
   });
-  return { entity, revision, summary: rev.summary, diff, more: rows.length > 12, passages };
+  return { entity, revision, revisions, summary: rev.summary, diff, more: rows.length > 12, passages };
 }
 
 export function checklistChanges(

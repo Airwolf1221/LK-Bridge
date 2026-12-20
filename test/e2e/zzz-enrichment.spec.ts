@@ -19,7 +19,7 @@ test('Browse, history, live owner flags and inferred workstreams', async ({ page
   await button('Flag whole type for re-enrichment').click();
   await page.getByLabel('Note (optional)').fill('Check the new charter.');
   await button('Flag whole type').click();
-  await expect(row('Coastal Patrol')).toContainText('Check the new charter.');
+  await expect(row('Coastal Patrol').getByTitle('Check the new charter.')).toHaveText('Flagged');
   await button('Unflag whole type').click();
   await expect(row('Coastal Patrol')).not.toContainText('Flagged');
   const other = await page.context().newPage();
@@ -34,7 +34,13 @@ test('Browse, history, live owner flags and inferred workstreams', async ({ page
   await page.getByLabel('Note (optional)').fill('Check the keepers’ rota.');
   await button('Flag page').click();
   await expect(history).toContainText('Check the keepers’ rota.');
-  await expect(other.getByTestId('browse-list')).toContainText('Check the keepers’ rota.');
+  await expect(other.getByTestId('browse-list').getByTitle('Check the keepers’ rota.')).toHaveText('Flagged');
+  await other.getByRole('link', { name: 'Harbour Survey', exact: true }).click();
+  const survey = other.getByTestId('enrichment-history');
+  await survey.locator(':scope > summary').click();
+  const changes = survey.locator('details').filter({ hasText: /Content changed \(1 revision, latest r_/ });
+  await changes.locator('summary').click();
+  await expect(changes.getByRole('link')).toHaveCount(1);
   await other.close();
   await page.screenshot({ path: 'test-results/screenshots/enrichment-history.png', fullPage: true });
   await button('Unflag page').click();

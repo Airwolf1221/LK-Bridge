@@ -30,7 +30,7 @@ interface Detail extends Page {
   }[];
 }
 const revisionLink = (uid: string) => <Link to={'/review?revision=' + uid}>{uid}</Link>;
-function reason(r: Reason, links: boolean) {
+function ReasonDetail({ reason: r }: { reason: Reason }) {
   switch (r.kind) {
     case 'owner':
       return (
@@ -45,33 +45,49 @@ function reason(r: Reason, links: boolean) {
       return 'Partly enriched · ' + r.note;
     case 'skipped':
       return 'Skipped · ' + r.note;
-    case 'own':
-      return <>Content changed{links && <> in {revisionLink(r.revision)}</>}</>;
     case 'checklist':
       return (
         <>
-          Checklist or fields changed
-          {links &&
-            (r.revision ? (
-              <> in {revisionLink(r.revision)}</>
-            ) : (
-              <>
-                {' '}
-                · <Link to="/w/types">View type</Link>
-              </>
-            ))}
+          Checklist or fields changed{' '}
+          {r.revision ? <>in {revisionLink(r.revision)}</> : <Link to="/w/types">View type</Link>}
         </>
       );
-    case 'connected':
+    case 'own':
+    case 'connected': {
+      const label = r.kind === 'own' ? 'Content' : r.name;
       return (
-        <>
-          {r.name} changed in {links ? revisionLink(r.revision) : r.revision}
-        </>
+        <details>
+          <summary>
+            {label} changed ({r.revisions.length} {r.revisions.length === 1 ? 'revision' : 'revisions'},
+            latest {r.revision})
+          </summary>
+          <ol>
+            {r.revisions.map((uid) => (
+              <li key={uid}>{revisionLink(uid)}</li>
+            ))}
+          </ol>
+        </details>
       );
+    }
   }
 }
 
-export function Status({ page, links = false }: { page: Page | undefined; links?: boolean }) {
+function chip(r: Reason) {
+  switch (r.kind) {
+    case 'connected':
+      return r.name;
+    case 'own':
+      return 'Content changed';
+    case 'owner':
+      return 'Flagged';
+    case 'never':
+      return 'Never enriched';
+    default:
+      return r.kind;
+  }
+}
+
+export function Status({ page, compact = true }: { page: Page | undefined; compact?: boolean }) {
   if (!page) return null;
   const never = page.state === 'never' && page.reasons.length === 1;
   return (
@@ -85,17 +101,19 @@ export function Status({ page, links = false }: { page: Page | undefined; links?
       ) : (
         <>
           <Badge tone="warn">Due</Badge>{' '}
-          {page.reasons.map((r, i) => (
-            <span key={i}>
-              {i > 0 ? ' · ' : ''}
-              {reason(r, links)}
-            </span>
-          ))}
+          {compact &&
+            page.reasons.slice(0, 3).map((r, i) => (
+              <span key={i} title={'note' in r ? (r.note ?? undefined) : undefined}>
+                <Badge>{chip(r)}</Badge>{' '}
+              </span>
+            ))}
+          {compact && page.reasons.length > 3 && <>+{page.reasons.length - 3} more</>}
         </>
       )}
     </span>
   );
 }
+
 export function Flag({
   entity,
   type,
@@ -173,8 +191,17 @@ export function EnrichmentHistory({ entity }: { entity: string }) {
   return (
     <details className="enrichment-history" data-testid="enrichment-history">
       <summary>
-        Enrichment · <Status page={d} links />
+        Enrichment · <Status page={d} compact={false} />
       </summary>
+      {d.reasons.length > 0 && (
+        <ul className="plain stack">
+          {d.reasons.map((reason, i) => (
+            <li key={i}>
+              <ReasonDetail reason={reason} />
+            </li>
+          ))}
+        </ul>
+      )}
       <Flag entity={entity} on={d.reasons.some((x) => x.kind === 'owner')} reload={r.reload} />
       <h3>Enrichment history</h3>
       {!d.history.length ? (

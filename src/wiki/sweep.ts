@@ -152,7 +152,7 @@ export class Sweeps {
    */
   next(o: { run?: string; limit?: number; cap: number }) {
     const result = this.db.transaction(() => this.handout(o)).immediate();
-    wikiChanged({ wiki: this.wiki, change: 'review' });
+    wikiChanged({ wiki: this.wiki, change: 'review', sweep: true });
     return result;
   }
 
@@ -274,6 +274,7 @@ export class Sweeps {
     const result = this.db.transaction(() => this.save(o)).immediate();
     wikiChanged({
       wiki: this.wiki,
+      sweep: true,
       change: result.finding ? 'finding' : o.revisions?.length ? 'applied' : 'review',
       scope: { entities: [result.entity], ...(result.finding ? { findings: [result.finding] } : {}) },
     });
@@ -474,7 +475,7 @@ export class Sweeps {
         const finished = run.finished_at ?? this.svc.store.now();
         if (run.finished_at === null) {
           this.db.prepare('UPDATE sweep_runs SET finished_at = ? WHERE id = ?').run(finished, run.id);
-          wikiChanged({ wiki: this.wiki, change: 'review' });
+          wikiChanged({ wiki: this.wiki, change: 'review', sweep: true });
         }
         const of = (k: SweepOutcome) => reviewed.filter((r) => r.outcome === k);
         const unreviewed = counts.handedOutNotReviewed ?? 0;

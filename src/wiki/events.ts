@@ -24,6 +24,8 @@ export interface WikiChange {
     | 'review'
     | 'workstream'
     | 'enrichment';
+  /** A sweep handout, outcome or finish also changes Overview's last sweep. */
+  readonly sweep?: true;
   readonly revision?: string;
   readonly scope?: WikiScope;
 }

@@ -295,7 +295,7 @@ const AUTHORITY_SQL = `COALESCE((SELECT a.value_text FROM facts a WHERE a.subjec
 export function unreviewedImages(svc: WikiService, wikiId: number): number {
   return svc.db
     .prepare<[number], { n: number }>(
-      `SELECT COUNT(*) AS n FROM entities e JOIN images i ON i.entity_id = e.id
+      `SELECT COUNT(*) AS n FROM images i CROSS JOIN entities e ON i.entity_id = e.id
         WHERE e.deleted = 0 AND e.wiki_id = ? AND ${AUTHORITY_SQL} = 'unreviewed'`,
     )
     .get(wikiId)!.n;
