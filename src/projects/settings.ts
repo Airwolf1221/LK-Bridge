@@ -122,7 +122,7 @@ export const PROJECT_SETTING_KEYS: readonly {
     label: 'AI REPOSITORY root',
     kind: 'resource id',
     editable: true,
-    help: 'The resource id of the AI REPOSITORY page. Until it is set, the repository tree is not configured. Changing it discards the stored tree.',
+    help: 'The LegendKeeper resource id of the AI REPOSITORY page.',
   },
   { key: 'charactersRootId', label: 'Characters root', kind: 'resource id', editable: true },
   { key: 'chronologyResourceId', label: 'Chronology resource', kind: 'resource id', editable: true },

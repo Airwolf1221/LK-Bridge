@@ -138,18 +138,19 @@ const inflight = new Map<string, Shared>();
 /** How many GETs are in flight now, by path (tests). */
 export const inflightPaths = (): string[] => [...inflight.keys()];
 
-function sharedGet<T>(path: string, own: boolean, signal?: AbortSignal): Promise<T> {
+function sharedGet<T>(path: string, own: boolean, signal?: AbortSignal, generation?: number): Promise<T> {
+  const key = generation === undefined ? path : generation + ' ' + path;
   if (signal?.aborted) return Promise.reject(aborted());
-  let entry = inflight.get(path);
+  let entry = inflight.get(key);
   if (!entry) {
     const controller = new AbortController();
     const promise = request<T>('GET', path, undefined, undefined, own, controller.signal).finally(() => {
-      if (inflight.get(path) === entry) inflight.delete(path);
+      if (inflight.get(key) === entry) inflight.delete(key);
     });
     // Nobody may be left listening when it settles: never an unhandled rejection.
     promise.catch(() => undefined);
     entry = { promise, controller, callers: 0 };
-    inflight.set(path, entry);
+    inflight.set(key, entry);
   }
   const e = entry;
   e.callers++;
@@ -160,7 +161,7 @@ function sharedGet<T>(path: string, own: boolean, signal?: AbortSignal): Promise
       done = true;
       reject(aborted());
       if (--e.callers === 0) {
-        if (inflight.get(path) === e) inflight.delete(path);
+        if (inflight.get(key) === e) inflight.delete(key);
         e.controller.abort();
       }
     };
@@ -220,6 +221,15 @@ async function send<T>(
   try {
     json = await res.json();
   } catch {
+    if (signal?.aborted) throw aborted();
+    if (res.ok && res.status !== 204 && res.status !== 205)
+      throw new ApiError(
+        res.status,
+        'INVALID_RESPONSE',
+        method === 'GET'
+          ? 'The bridge returned an invalid response. Try again.'
+          : 'The bridge returned an invalid response. Your change may have been saved. Check the current state before trying again.',
+      );
     json = undefined;
   }
   // A 401 means the session has ended, except a check the signed-in owner failed (a wrong code or password in the
@@ -245,8 +255,10 @@ export const api = {
    * `own`: the dashboard's own request (`BACKGROUND_HEADER`), whatever runs now (`useApi`'s refreshes say so).
    * `signal`: the caller's interest ends (ADR 0061 amendment 2). A GET of a path already in flight joins it.
    */
-  get: <T>(path: string, o: { readonly own?: boolean; readonly signal?: AbortSignal } = {}) =>
-    sharedGet<T>(path, o.own === true, o.signal),
+  get: <T>(
+    path: string,
+    o: { readonly own?: boolean; readonly signal?: AbortSignal; readonly generation?: number } = {},
+  ) => sharedGet<T>(path, o.own === true, o.signal, o.generation),
   post: <T>(path: string, body?: unknown) => request<T>('POST', path, body),
   put: <T>(path: string, body?: unknown) => request<T>('PUT', path, body),
   /** ADR 0081 amendment 6: deleting a profile. */

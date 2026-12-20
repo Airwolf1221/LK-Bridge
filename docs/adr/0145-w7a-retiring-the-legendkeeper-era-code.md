@@ -752,3 +752,13 @@ area, in minutes of test time after: `unit` 2.0, `offsite` 1.6, `wiki` 1.3 (140 
 `snapshots-scale`, `sandbox` and `sandbox-mock`, and the stage folders `f6b` to `f15`). The shard timings
 (`test/ci-timings.json`) are refreshed from run 50335363068, so the nine shards plan at about 64 to 93 seconds each.
 The deploy was not timed from here; it builds the same code, whose build on CI went from 27 to 7 seconds.
+
+## Amendment of 20 December 2026 — Retire obsolete controls before W7b (P-14, P-15)
+
+Owner approval, 20 December 2026
+
+> the owner approved hiding the dead project settings and the LegendKeeper request budgets now. Keep stored values and routes working for bookmarks.
+
+Hide the settings named in W7a.5 amendment 6, plus the unused facts property, default page status and ETag version controls. Keep project identifiers, access, the file source and backup controls. Existing project settings and single-key edits survive. ADR 0135 narrows the primary dashboard. The governor, key checks, sampler and diagnostics route remain available pending W6.
+
+For E-27 the old tool and job lists are historical withdrawal checks. The providers supplied to `registerTools` in `src/mcp/server.ts` determine what runs. The temporary alias helper from ADR 0045 has no registered aliases. The nightly LegendKeeper snapshot has stopped.

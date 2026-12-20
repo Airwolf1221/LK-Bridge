@@ -11,7 +11,7 @@ import type { Db } from '../db/open.js';
 /**
  * The maintenance jobs that stopped in primary (W4b.2, OPS4, W5a.3): the ones that wrote to LegendKeeper, the nightly
  * audit, the chronology check, the link sweep, the nightly full snapshot and the scheduled LegendKeeper reads. W7a.2
- * (ADR 0145) removed them; their ids stay here for the switch-over check, which reads their past runs.
+ * (ADR 0145) removed them; their ids identify historical runs and pin the withdrawal tests.
  */
 const LK_SWEEP_JOB_IDS = [
   'tree-sweep',
@@ -33,11 +33,11 @@ export const FROZEN_JOBS: ReadonlySet<string> = new Set([
 
 /**
  * The frozen jobs that went on running in primary until a later stage stopped them (OPS4's full snapshot, W5a.3's
- * sweeps): their runs since the switch-over were expected, so the switch-over check does not count them.
+ * sweeps): their runs since the switch-over were expected, as recorded by the historical switch-over check.
  */
 export const STOPPED_AFTER_SWITCH_OVER: ReadonlySet<string> = new Set(['snapshot-full', ...LK_SWEEP_JOB_IDS]);
 
-/** What stops in primary, for the switch-over check, the runbook and the report. */
+/** Historical switch-over inventory for the runbook and withdrawal tests. */
 export const LK_STOPS: readonly string[] = [
   'every write to LegendKeeper: the job engine was read-only in primary (W7a.5: it went)',
   'the nightly LegendKeeper audit (after the full snapshot and on its schedule) and the appraisal rebuilt after it',

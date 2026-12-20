@@ -175,3 +175,15 @@ describe('P1 (ADR 0095): a sandbox project is kept in the background', () => {
     after.close();
   });
 });
+
+it('P-14 preserves retired values across an unrelated project edit', () => {
+  const db = openDatabase(join(dir, 'retired.db'));
+  runMigrations(db);
+  const store = new ProjectStore(db);
+  store.insert({ id: 'lkp_test', name: 'test', displayName: 'Test', verifiedAt: 1000 });
+  const retired = { treeSweepEnabled: true, assetRefreshEnabled: false, imageStagingMaxDays: 12 };
+  for (const [k, v] of Object.entries(retired)) store.setSetting('lkp_test', k, v);
+  store.setSetting('lkp_test', 'visibleToAgents', false);
+  expect(store.byName('test')!.settings).toEqual({ ...retired, visibleToAgents: false });
+  db.close();
+});

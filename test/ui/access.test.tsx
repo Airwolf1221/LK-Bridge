@@ -431,3 +431,21 @@ describe('CR-2026-11-R2 (R2-50), ADR 0081: a scope change asks for the password 
     });
   });
 });
+
+it('discloses replaced grants under the current connection', async () => {
+  const routes = baseRoutes();
+  installApi({
+    ...routes,
+    'GET /clients': {
+      ...(routes['GET /clients'] as object),
+      connections: [
+        { ...connections[0], history: [{ label: 'Claude', id: 'grant_old', createdAt: 1, removedAt: 2 }] },
+      ],
+    },
+  });
+  renderApp('/ui/clients');
+  const summary = await screen.findByText('Reconnected 1 time · show history');
+  expect(screen.getByText('grant_old')).not.toBeVisible();
+  await userEvent.click(summary);
+  expect(screen.getByText('grant_old')).toBeVisible();
+});

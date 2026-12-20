@@ -24,14 +24,14 @@
  */
 import { createHash, randomBytes } from 'node:crypto';
 import { createWriteStream, existsSync } from 'node:fs';
-import { mkdir, open, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
 import * as z from 'zod';
 import { RevisionScope } from '../scope.js';
-import { ArchiveError, listArchive, readArchiveEntry } from '../../images/archive-zip.js';
+import { ArchiveError, listArchive, archiveReader } from '../../images/archive-zip.js';
 import { ImageError } from '../../images/convert.js';
 import { sniffImageType } from '../../mcp/tools/upload-http.js';
 import { wikiChanged } from '../events.js';
@@ -209,6 +209,7 @@ export function tidyName(file: string): string {
 const ZIP_MAGIC = [0x50, 0x4b, 0x03, 0x04];
 
 interface Entry {
+  readonly close?: () => void;
   readonly name: string;
   readonly read: () => Promise<Buffer>;
   /** W5a.3: an agent's image: its name for a new image, where it came from and its credit. */
@@ -245,6 +246,25 @@ export class ArtImports {
     this.now = o.now ?? Date.now;
   }
 
+  private readonly pending = new Map<string, Promise<void>>();
+  private readonly importing = new Set<string>();
+  private async serial<T>(id: string, work: () => Promise<T>): Promise<T> {
+    const previous = this.pending.get(id);
+    let unlock!: () => void;
+    const next = new Promise<void>((resolve) => {
+      unlock = resolve;
+    });
+    this.pending.set(id, next);
+    try {
+      await previous;
+      if (this.importing.has(id)) throw new ArtImportError('BUSY', 'This upload is being imported.', 409);
+      return await work();
+    } finally {
+      unlock();
+      if (this.pending.get(id) === next) this.pending.delete(id);
+    }
+  }
+
   private dirOf(upload: string): string {
     if (!UPLOAD_ID.test(upload)) throw new ArtImportError('INVALID', 'Not an upload.');
     return join(this.o.uploadDir, upload);
@@ -274,58 +294,69 @@ export class ArtImports {
       await mkdir(dir, { recursive: true, mode: 0o700 });
       await writeFile(join(dir, 'manifest.json'), '[]', { mode: 0o600 });
     }
-    const files = await this.manifest(id);
-    const total = files.reduce((n, f) => n + f.bytes, 0);
-    if (files.length >= limits.maxEntries)
-      throw new ArtImportError(
-        'TOO_MANY_FILES',
-        `A batch takes at most ${limits.maxEntries} files (IMAGE_ARCHIVE_MAX_ENTRIES): import the rest as another batch.`,
-        413,
-      );
-    const room = Math.min(limits.maxTotalBytes - total, limits.maxTotalBytes);
-    if (declared !== undefined && declared > room)
-      throw new ArtImportError('TOO_LARGE', tooLarge(limits), 413);
-    const seq = files.length;
-    const path = join(dir, `${seq}.bin`);
-    let got = 0;
-    const head: number[] = [];
-    const counter = new Transform({
-      transform(chunk: Buffer, _enc, done) {
-        got += chunk.length;
-        for (let i = 0; i < chunk.length && head.length < 16; i++) head.push(chunk[i]!);
-        if (got > room) done(new ArtImportError('TOO_LARGE', tooLarge(limits), 413));
-        else done(null, chunk);
-      },
+    return this.serial(id, async () => {
+      const files = await this.manifest(id);
+      const total = files.reduce((n, f) => n + f.bytes, 0);
+      if (files.length >= limits.maxEntries)
+        throw new ArtImportError(
+          'TOO_MANY_FILES',
+          `A batch takes at most ${limits.maxEntries} files (IMAGE_ARCHIVE_MAX_ENTRIES): import the rest as another batch.`,
+          413,
+        );
+      const room = Math.min(limits.maxTotalBytes - total, limits.maxTotalBytes);
+      if (declared !== undefined && declared > room)
+        throw new ArtImportError('TOO_LARGE', tooLarge(limits), 413);
+      const seq = files.length;
+      const path = join(dir, `${seq}.bin`);
+      const temp = join(dir, randomId() + '.tmp');
+      let got = 0;
+      const head: number[] = [];
+      const counter = new Transform({
+        transform(chunk: Buffer, _enc, done) {
+          got += chunk.length;
+          for (let i = 0; i < chunk.length && head.length < 16; i++) head.push(chunk[i]!);
+          if (got > room) done(new ArtImportError('TOO_LARGE', tooLarge(limits), 413));
+          else done(null, chunk);
+        },
+      });
+      try {
+        await pipeline(body, counter, createWriteStream(temp, { mode: 0o600, flags: 'wx' }));
+      } catch (e) {
+        await rm(temp, { force: true });
+        throw e;
+      }
+      const isZip = ZIP_MAGIC.every((b, i) => head[i] === b);
+      const kind: ReceivedFile['kind'] = isZip
+        ? 'zip'
+        : sniffImageType(Uint8Array.from(head)) !== null
+          ? 'image'
+          : 'other';
+      if (kind !== 'zip' && got > limits.maxFileBytes) {
+        await rm(temp, { force: true });
+        throw new ArtImportError(
+          'TOO_LARGE',
+          `${name} is ${got} bytes, more than one image may be (UPLOAD_MAX_BYTES, ${limits.maxFileBytes}).`,
+          413,
+        );
+      }
+      const file: ReceivedFile = { seq, name: name.slice(0, 300), bytes: got, kind };
+      const next = [...files, file];
+      const manifest = temp + '.json';
+      try {
+        await writeFile(manifest, JSON.stringify(next), { mode: 0o600, flag: 'wx' });
+        await rename(temp, path);
+        await rename(manifest, join(dir, 'manifest.json'));
+      } catch (e) {
+        await Promise.all([manifest, temp, path].map((p) => rm(p, { force: true })));
+        throw e;
+      }
+      return { upload: id, file, files: next.length, bytes: total + got };
     });
-    try {
-      await pipeline(body, counter, createWriteStream(path, { mode: 0o600 }));
-    } catch (e) {
-      await rm(path, { force: true });
-      throw e;
-    }
-    const isZip = ZIP_MAGIC.every((b, i) => head[i] === b);
-    const kind: ReceivedFile['kind'] = isZip
-      ? 'zip'
-      : sniffImageType(Uint8Array.from(head)) !== null
-        ? 'image'
-        : 'other';
-    if (kind !== 'zip' && got > limits.maxFileBytes) {
-      await rm(path, { force: true });
-      throw new ArtImportError(
-        'TOO_LARGE',
-        `${name} is ${got} bytes, more than one image may be (UPLOAD_MAX_BYTES, ${limits.maxFileBytes}).`,
-        413,
-      );
-    }
-    const file: ReceivedFile = { seq, name: name.slice(0, 300), bytes: got, kind };
-    const next = [...files, file];
-    await writeFile(join(dir, 'manifest.json'), JSON.stringify(next), { mode: 0o600 });
-    return { upload: id, file, files: next.length, bytes: total + got };
   }
 
   /** Removes an upload's received files (before or instead of importing them). */
   async discard(upload: string): Promise<void> {
-    await rm(this.dirOf(upload), { recursive: true, force: true });
+    await this.serial(upload, () => rm(this.dirOf(upload), { recursive: true, force: true }));
   }
 
   /** Uploads left behind (a closed page) for more than a day are removed when a new one starts. */
@@ -336,7 +367,8 @@ export class ArtImports {
       if (!UPLOAD_ID.test(d) && !AGENT_FILE.test(d)) continue;
       const p = join(this.o.uploadDir, d);
       try {
-        if ((await stat(p)).mtimeMs < cutoff) await rm(p, { recursive: true, force: true });
+        if ((await stat(p)).mtimeMs < cutoff && !this.pending.has(d) && !this.importing.has(d))
+          await rm(p, { recursive: true, force: true });
       } catch {
         // Gone already.
       }
@@ -360,18 +392,29 @@ export class ArtImports {
     name?: string,
   ): Promise<{ batch: string }> {
     if (this.busy) throw new ArtImportError('BUSY', 'An import is running: wait for it to finish.', 409);
-    const files = await this.manifest(upload);
-    if (!files.length) throw new ArtImportError('INVALID', 'Choose some files to import first.');
-    const label =
-      name?.trim().slice(0, 200) ||
-      (files.length === 1 ? files[0]!.name : `${files.length} files`) +
-        `, ${new Date(this.now()).toISOString().slice(0, 10)}`;
-    const r = this.begin(svc, slug, label, choices, null, files.length, async () => {
-      const skipped: ArtReport['skipped'] = [];
-      return { ...(await this.entriesOf(upload, files, skipped)), skipped };
+    return this.serial(upload, async () => {
+      const files = await this.manifest(upload);
+      if (!files.length) throw new ArtImportError('INVALID', 'Choose some files to import first.');
+      const label =
+        name?.trim().slice(0, 200) ||
+        (files.length === 1 ? files[0]!.name : `${files.length} files`) +
+          `, ${new Date(this.now()).toISOString().slice(0, 10)}`;
+      const r = this.begin(svc, slug, label, choices, null, files.length, async () => {
+        const skipped: ArtReport['skipped'] = [];
+        return { ...(await this.entriesOf(upload, files, skipped)), skipped };
+      });
+      this.importing.add(upload);
+      void r.done
+        .finally(async () => {
+          try {
+            await rm(this.dirOf(upload), { recursive: true, force: true });
+          } finally {
+            this.importing.delete(upload);
+          }
+        })
+        .catch(() => undefined);
+      return { batch: r.batch };
     });
-    void r.done.finally(() => void this.discard(upload).catch(() => undefined));
-    return { batch: r.batch };
   }
 
   /**
@@ -513,6 +556,7 @@ export class ArtImports {
         return { entries: [], loose: 0, unpacked: 0 };
       }
       const entries: Entry[] = [];
+      const reader = archiveReader(f.path, limits.maxEntries);
       for (const x of listing.entries) {
         const name = `${shown} › ${x.path}`;
         if (x.refused || !x.sha256) {
@@ -527,7 +571,8 @@ export class ArtImports {
         const slash = x.path.lastIndexOf('/');
         entries.push({
           name,
-          read: () => readArchiveEntry(f.path, want, limits.maxFileBytes),
+          close: reader.close,
+          read: () => reader.read(want, limits.maxFileBytes),
           imageName: tidyName(x.path),
           host: null,
           credit: src.credit,
@@ -591,11 +636,32 @@ export class ArtImports {
       throw new WikiError('INVALID', `${svc.store.entity(choices.outfit).display_name} is not an outfit.`);
     const uid = `ib_${randomBytes(8).toString('hex')}`;
     svc.db
-      .prepare(
-        `INSERT INTO image_batches (uid, wiki_id, name, source, choices, state, job_id, created_at, author)
+      .transaction(() => {
+        if (
+          this.busy ||
+          svc.db
+            .prepare(
+              "SELECT 1 FROM image_batches WHERE wiki_id=? AND source='upload' AND state='running' LIMIT 1",
+            )
+            .get(w.id)
+        )
+          throw new ArtImportError('BUSY', 'An import is running: wait for it to finish.', 409);
+        svc.db
+          .prepare(
+            `INSERT INTO image_batches (uid, wiki_id, name, source, choices, state, job_id, created_at, author)
          VALUES (?, ?, ?, 'upload', ?, 'running', ?, ?, ?)`,
-      )
-      .run(uid, w.id, label, JSON.stringify(choices), `wiki-art:${uid}`, this.now(), agent?.author ?? null);
+          )
+          .run(
+            uid,
+            w.id,
+            label,
+            JSON.stringify(choices),
+            `wiki-art:${uid}`,
+            this.now(),
+            agent?.author ?? null,
+          );
+      })
+      .immediate();
     const scope = new RevisionScope(svc.store);
     scope.add('batches', uid);
     for (const entity of choices.depicts ?? []) scope.add('entities', entity);
@@ -743,6 +809,7 @@ export class ArtImports {
         continue;
       }
       unpacked += listing.uncompressedBytes;
+      const reader = archiveReader(path, limits.maxEntries);
       for (const x of listing.entries) {
         const shown = `${f.name} › ${x.path}`;
         if (x.refused || !x.sha256) {
@@ -750,7 +817,11 @@ export class ArtImports {
           continue;
         }
         const want = { seq: x.seq, path: x.path, sha256: x.sha256 };
-        entries.push({ name: shown, read: () => readArchiveEntry(path, want, limits.maxFileBytes) });
+        entries.push({
+          name: shown,
+          close: reader.close,
+          read: () => reader.read(want, limits.maxFileBytes),
+        });
       }
     }
     return { entries, unpacked };
@@ -810,6 +881,8 @@ export class ArtImports {
       } finally {
         prog.done++;
       }
+    }).finally(() => {
+      for (const e of entries) e.close?.();
     });
     // 3. One revision for the batch: the owner's, or (W5a.3) the agent's.
     prog.phase = 'recording';

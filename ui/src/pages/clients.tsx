@@ -160,6 +160,22 @@ function ConnectionRow({
         {/* The name a client reports about itself is untrusted: shown as plain text only. */}
         {conn.label}
         <div className="muted small-text mono">{conn.id}</div>
+        {!!conn.history?.length && (
+          <details>
+            <summary>
+              Reconnected {conn.history.length} {conn.history.length === 1 ? 'time' : 'times'} · show history
+            </summary>
+            <ol>
+              {conn.history.map((t) => (
+                <li key={t.id}>
+                  {t.label} · {t.profileLabel} · <code>{t.id}</code>
+                  <br />
+                  Connected {fmtTime(t.createdAt)} · removed {fmtTime(t.removedAt)}
+                </li>
+              ))}
+            </ol>
+          </details>
+        )}
       </td>
       <td>{conn.type === 'pat' ? 'Personal access token' : 'OAuth grant'}</td>
       <td>{fmtTime(conn.createdAt)}</td>
@@ -432,10 +448,10 @@ function ConnectionSettingsCard({
         </Button>
       </div>
       <p className="muted small-text">
-        The day count starts when a connection was revoked, or when it expired if it was never revoked.
-        Removing deletes its credentials; its name stays in the history as “removed”. Only revoked or expired
-        connections can be removed: revoke an active one first. The sweep runs daily (maintenance job
-        “Connection removal”).
+        Reconnecting removes the grants you chose to replace immediately. For other connections, the day count
+        starts when a connection was revoked, or when it expired if it was never revoked. Removing deletes its
+        credentials; its name stays in the history as “removed”. Only revoked or expired connections can be
+        removed: revoke an active one first. The sweep runs daily (maintenance job “Connection removal”).
       </p>
     </section>
   );

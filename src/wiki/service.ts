@@ -60,6 +60,7 @@ import { operationWords, type OpNamer } from './op-words.js';
 import { Findings, type FindingKind, type FindingRow } from './checks/findings.js';
 import type { QuestionOptions } from './question-filter.js';
 import { whoOf } from './review.js';
+import { byParent } from './reverted.js';
 import { Answers, CARRIES_OUT, TO_CARRY_OUT, type AnswerOutcome, type AnswerReset } from './answers.js';
 import { DIFFERENT_EVENTS, reconcileSameEvents } from './checks/same-event.js';
 import {
@@ -2265,6 +2266,7 @@ export class WikiService {
           state: 'open' | 'answered';
           answer: string | null;
           answered_at: number | null;
+          answered_rev: number | null;
           version: string;
           created_at: number;
           ruling: string | null;
@@ -2278,7 +2280,7 @@ export class WikiService {
           withdrawn_at: number | null;
         }
       >(
-        `SELECT q.id, q.uid, q.kind, q.text, q.details, q.state, q.answer, q.answered_at, q.created_at,
+        `SELECT q.id, q.uid, q.kind, q.text, q.details, q.state, q.answer, q.answered_at, q.answered_rev, q.created_at,
                 COALESCE((SELECT uid FROM revisions WHERE id=q.answered_rev),'legacy:'||q.id||':'||q.answered_at) AS version,
                 r.uid AS ruling, v.author, p.uid AS point, p.text AS point_text, p.state AS point_state,
                 wr.uid AS withdrawn_by, qw.withdrawn_at, ws.uid AS stream, ws.title
@@ -2289,36 +2291,47 @@ export class WikiService {
           ORDER BY ${first}${date} ${direction}, q.id ${direction} LIMIT ? OFFSET ?`,
       )
       .all(...params, Math.min(Math.max(1, o.limit ?? 50), 200), Math.max(0, o.offset ?? 0));
-    const items = this.db.prepare<
-      [number, number],
-      { item_kind: 'entity' | 'fact' | 'block'; item_id: number }
-    >(
-      `SELECT item_kind, item_id FROM question_items WHERE question_id = ?
-       UNION SELECT 'fact', f.id FROM facts f JOIN questions q2 ON q2.point_id = f.point_id WHERE q2.id = ? AND f.deleted = 0`,
+    const ids = JSON.stringify(rows.map((q) => q.id));
+    const items = byParent(
+      this.db
+        .prepare<[string], { parent: number; uid: string; deleted: number | null }>(
+          `
+ WITH page AS (SELECT value id FROM json_each(?)), refs AS (
+ SELECT question_id,item_kind,item_id FROM question_items WHERE question_id IN (SELECT id FROM page)
+ UNION SELECT q.id,'fact',f.id FROM questions q JOIN facts f ON f.point_id=q.point_id WHERE q.id IN (SELECT id FROM page) AND f.deleted=0)
+ SELECT question_id parent,COALESCE(e.uid,f.uid,b.uid,d.uid) uid,e.deleted FROM refs
+ LEFT JOIN entities e ON item_kind='entity' AND e.id=item_id
+ LEFT JOIN facts f ON item_kind='fact' AND f.id=item_id
+ LEFT JOIN blocks b ON item_kind='block' AND b.id=item_id
+ LEFT JOIN documents d ON item_kind='document' AND d.id=item_id
+ ORDER BY question_id,item_kind,item_id`,
+        )
+        .all(ids),
     );
-    const records = this.db.prepare<
-      [number, number],
-      { document: number; uid: string; name: string; deleted: number }
-    >(
-      `SELECT 0 AS document,e.uid,e.display_name AS name,e.deleted FROM question_entities i
-        JOIN entities e ON e.id=i.entity_id WHERE i.question_id=?
-       UNION SELECT 1,d.uid,d.name,d.deleted FROM question_items i
-        LEFT JOIN blocks b ON i.item_kind='block' AND b.id=i.item_id
-        JOIN documents d ON d.id=CASE WHEN i.item_kind='document' THEN i.item_id ELSE b.document_id END
-        WHERE i.question_id=? AND d.entity_id IS NULL ORDER BY name`,
+    const records = byParent(
+      this.db
+        .prepare<[string], { parent: number; document: number; uid: string; name: string; deleted: number }>(
+          `
+ WITH page AS (SELECT value id FROM json_each(?))
+ SELECT i.question_id parent,0 document,e.uid,e.display_name name,e.deleted FROM question_entities i
+ JOIN entities e ON e.id=i.entity_id WHERE i.question_id IN (SELECT id FROM page)
+ UNION SELECT i.question_id,1,d.uid,d.name,d.deleted FROM question_items i
+ LEFT JOIN blocks b ON i.item_kind='block' AND b.id=i.item_id
+ JOIN documents d ON d.id=CASE WHEN i.item_kind='document' THEN i.item_id ELSE b.document_id END
+ WHERE i.question_id IN (SELECT id FROM page) AND d.entity_id IS NULL ORDER BY name`,
+        )
+        .all(ids),
     );
-    const answers = new Answers(this.store);
+    const answers = new Answers(this.store).forPage(rows);
     return {
       total,
       questions: rows.map((q) => {
         const d = JSON.parse(q.details) as { sides?: string[]; context?: string; withdrawalReason?: string };
-        const refs = items.all(q.id, q.id);
-        const deletedItems = refs
-          .filter((i) => i.item_kind === 'entity' && this.store.entity(i.item_id).deleted)
-          .map((i) => this.store.uidOf(i.item_kind, i.item_id));
-        const carryOut = q.state === 'answered' ? answers.outcomeOfId(q.id) : undefined;
-        const history = carryOut ? answers.history(q.id, q.answered_at!) : [];
-        const named = q.state === 'answered' || o.includeLives ? records.all(q.id, q.id) : [];
+        const refs = items.get(q.id) ?? [];
+        const deletedItems = refs.filter((i) => i.deleted).map((i) => i.uid);
+        const carryOut = answers.outcome(q);
+        const history = answers.history(q.id);
+        const named = records.get(q.id) ?? [];
         return {
           question: q.uid,
           kind: q.kind,
@@ -2326,7 +2339,7 @@ export class WikiService {
           ...(d.sides?.length ? { sides: d.sides } : {}),
           ...(d.context ? { context: d.context } : {}),
           ...(deletedItems.length ? { deletedItems } : {}),
-          items: refs.map((i) => this.store.uidOf(i.item_kind, i.item_id)),
+          items: refs.map((i) => i.uid),
           state: q.state,
           askedBy: q.author,
           createdAt: q.created_at,

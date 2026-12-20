@@ -92,7 +92,7 @@ export const ROUTES: {
   bare?: boolean;
   render: (session: SessionInfo) => ReactNode;
 }[] = [
-  { path: '/', render: () => <OverviewPage /> },
+  { path: '/', render: (session) => <OverviewPage primary={session.wikiMode === 'primary'} /> },
   { path: '/audit', render: () => <AuditLogPage /> },
   { path: '/budgets', render: () => <BudgetsPage /> },
   { path: '/review', render: () => <WikiReviewPage /> },
@@ -293,7 +293,7 @@ function Shell({ session, control }: { session: SessionInfo; control: ReactNode 
         <ProjectSwitcher />
         <Sidebar
           top={TOP_NAV}
-          items={NAV}
+          items={session.wikiMode === 'primary' ? NAV.filter((item) => item.to !== '/budgets') : NAV}
           path={path}
           badges={{
             '/review': wikiUnreviewed,

@@ -13,7 +13,7 @@ import { SET_WITHDRAWAL_REASON } from './question-state.js';
 import { createHash } from 'node:crypto';
 import { textChange, type TextChange } from './text-change.js';
 import { markdownDiff, type MarkdownDiff } from './markdown-diff.js';
-import { REVERTED_BY_SQL } from './reverted.js';
+import { byParent, pageReverts } from './reverted.js';
 import type { ApplyResult, RevisionRow } from './revisions.js';
 import type { WikiService } from './service.js';
 import {
@@ -24,7 +24,7 @@ import {
   type ItemKind,
   type ItemState,
 } from './store.js';
-import { collapseChanges, describeChange, type Sayer } from './wording.js';
+import { describeChange, type Sayer } from './wording.js';
 import { collectionChangeWords } from './collection-store.js';
 import { mapChangeWords } from './maps/model.js';
 import { timelineChangeWords } from './timeline-store.js';
@@ -156,7 +156,23 @@ function filterSql(
   return { where: { sql: parts.join(' AND '), args }, entity };
 }
 
-type Row = RevisionRow & { ws_uid: string | null; ws_title: string | null };
+type Row = Pick<
+  RevisionRow,
+  | 'id'
+  | 'uid'
+  | 'summary'
+  | 'state'
+  | 'housekeeping'
+  | 'author'
+  | 'sweep'
+  | 'tool'
+  | 'reverts'
+  | 'reviewed_at'
+  | 'reviewed_via'
+  | 'applied_at'
+  | 'order_uncertain'
+  | 'created_at'
+> & { target: string | null; open_count: number; ws_uid: string | null; ws_title: string | null };
 
 /** The fingerprint of a set of revisions (their uids, in order). */
 export function fingerprintOf(uids: readonly string[]): string {
@@ -211,7 +227,11 @@ export function reviewList(
   const unreviewedOnly = !f.state || f.state === 'unreviewed';
   const rows = db
     .prepare<(string | number)[], Row>(
-      `SELECT r.*, ws.uid AS ws_uid, ws.title AS ws_title FROM revisions r
+      `SELECT r.id,r.uid,r.summary,r.state,r.housekeeping,r.author,r.sweep,r.tool,r.reverts,
+ r.reviewed_at,r.reviewed_via,r.applied_at,r.order_uncertain,r.created_at,
+ (SELECT uid FROM revisions WHERE id=r.reverts) AS target,
+ (SELECT count(*) FROM findings WHERE revision_id=r.id AND state='open') AS open_count,
+ ws.uid AS ws_uid, ws.title AS ws_title FROM revisions r
          LEFT JOIN workstreams ws ON ws.id = r.workstream_id
        WHERE ${full.where.sql} ORDER BY r.application_seq DESC LIMIT ? OFFSET ?`,
     )
@@ -246,14 +266,32 @@ export function reviewList(
           : a.author;
       return { ...whoOf(sweepAuthor, a.sweep === 1), count: a.n };
     });
-  const revertedBy = db.prepare<[number, number], { uid: string }>(REVERTED_BY_SQL);
-  const openFindings = db.prepare<[number], { n: number }>(
-    "SELECT COUNT(*) AS n FROM findings WHERE revision_id = ? AND state = 'open'",
+  const ids = rows.map((r) => r.id);
+  const page = JSON.stringify(ids);
+  const revertedBy = pageReverts(db, ids);
+  const subjects = byParent(
+    db
+      .prepare<[string], { parent: number; uid: string; name: string; inferred: number }>(
+        `
+ SELECT t.revision_id parent,e.uid,e.display_name name,MAX(t.inferred) inferred
+ FROM revision_entities t JOIN entities e ON e.id=t.person_id
+ WHERE t.revision_id IN (SELECT value FROM json_each(?))
+ GROUP BY t.revision_id,e.id ORDER BY e.display_name`,
+      )
+      .all(page),
   );
-  const uidOf = db.prepare<[number], { uid: string }>('SELECT uid FROM revisions WHERE id = ?');
+  const targets = byParent(
+    db
+      .prepare<[string], { parent: number; uid: string }>(
+        `
+ SELECT t.revision_id parent,r.uid FROM revert_targets t JOIN revisions r ON r.id=t.target_id
+ WHERE t.revision_id IN (SELECT value FROM json_each(?)) ORDER BY t.seq`,
+      )
+      .all(page),
+  );
   const items = rows.map((r): ReviewItem => {
-    const touched = touchedEntities(svc, r.id);
-    const together = r.reverts !== null ? svc.revisions.targetsOf(r) : [];
+    const touched = subjects.get(r.id) ?? [];
+    const together = targets.get(r.id) ?? [];
     return {
       revision: r.uid,
       summary: r.summary,
@@ -263,19 +301,19 @@ export function reviewList(
       who: whoOf(r.author, r.sweep === 1),
       tool: r.tool,
       workstream: r.ws_uid ? { uid: r.ws_uid, title: r.ws_title ?? r.ws_uid } : null,
-      entities: touched.entities,
-      moreEntities: touched.more,
-      reverts: r.reverts !== null ? (uidOf.get(r.reverts)?.uid ?? null) : null,
-      ...(together.length > 1
-        ? { revertsTogether: together.map((id) => uidOf.get(id)?.uid ?? String(id)) }
-        : {}),
-      revertedBy: revertedBy.all(r.id, r.id).map((x) => x.uid),
+      entities: touched
+        .slice(0, 8)
+        .map(({ uid, name, inferred }) => ({ uid, name, ...(inferred ? { inferred: true } : {}) })),
+      moreEntities: Math.max(0, Math.min(201, touched.length) - 8),
+      reverts: r.target,
+      ...(together.length > 1 ? { revertsTogether: together.map((x) => x.uid) } : {}),
+      revertedBy: (revertedBy.get(r.id) ?? []).map((x) => x.uid),
       reviewed: r.reviewed_at !== null ? { at: r.reviewed_at, via: r.reviewed_via ?? 'marked' } : null,
       appliedAt: r.applied_at,
       ...(r.order_uncertain ? { orderUncertain: true } : {}),
       createdAt: r.created_at,
       canRevert: r.state === 'applied' || r.state === 'verified',
-      openFindings: openFindings.get(r.id)!.n,
+      openFindings: r.open_count,
     };
   });
   return {
@@ -345,6 +383,7 @@ export function markAllReviewed(
 
 /** A document's passages a revision changed: each edited passage's words, and the passages added or taken out. */
 export interface ProseChange {
+  readonly passages: { uid: string; before: string | null; after: string | null }[];
   readonly document: { readonly uid: string; readonly name: string };
   readonly entity: { readonly uid: string; readonly name: string } | null;
   /** Each edited passage: the sentence before and after, the replaced words marked. */
@@ -363,12 +402,14 @@ export interface FactChange {
 }
 
 export interface ReviewDetail {
+  readonly reviewed: boolean;
+  readonly nextOffset: number;
   readonly revision: string;
   readonly prose: readonly ProseChange[];
   readonly facts: readonly FactChange[];
   /** Everything else in words: entities made, renamed or merged, documents, collections. */
   readonly other: readonly string[];
-  /** Records left unsaid (a large revision, an import, is shown by its first changes). */
+  /** Collapsed changes left after this page. */
   readonly more: number;
 }
 
@@ -420,43 +461,56 @@ export function factSentence(f: FactState, say: Sayer, past = false): string {
 }
 
 /** A revision's changes, for Review: prose as word-level diffs by document, facts as sentences, the rest in words. */
-export function reviewDetail(svc: WikiService, slug: string, revision: string): ReviewDetail {
+export function reviewDetail(svc: WikiService, slug: string, revision: string, offset = 0): ReviewDetail {
   const w = svc.wiki(slug);
   const rev = svc.revisionOf(slug, revision);
   const say = svc.sayer(w.id);
-  const all = collapseChanges(
-    svc.db
-      .prepare<[number], { item_kind: ItemKind; item_id: number; before: string | null; after: string }>(
-        'SELECT item_kind, item_id, before, after FROM changes WHERE revision_id = ? ORDER BY id',
-      )
-      .all(rev.id)
-      .map((c) => ({
-        kind: c.item_kind,
-        uid: svc.store.uidOf(c.item_kind, c.item_id),
-        before: c.before ? (JSON.parse(c.before) as ItemState) : null,
-        after: JSON.parse(c.after) as ItemState,
-      })),
-  );
-  const shown = all.slice(0, DETAIL_MAX);
+  // Collapse before paging: the first journal position fixes the order and
+  // the last edit supplies the final state. Fetch large bodies only for this page.
+  const page = svc.db
+    .prepare<
+      [number, number, number],
+      { item_kind: ItemKind; item_id: number; before: string | null; after: string; total: number }
+    >(
+      `
+ WITH grouped AS (
+ SELECT min(id) first_id,max(id) last_id,count(*) OVER () total FROM changes
+ WHERE revision_id=? GROUP BY item_kind,item_id ORDER BY first_id LIMIT ? OFFSET ?)
+ SELECT a.item_kind,a.item_id,a.before,b.after,g.total FROM grouped g
+ JOIN changes a ON a.id=g.first_id JOIN changes b ON b.id=g.last_id ORDER BY g.first_id`,
+    )
+    .all(rev.id, DETAIL_MAX, offset);
+  const shown = page.map((c) => ({
+    kind: c.item_kind,
+    uid: svc.store.uidOf(c.item_kind, c.item_id),
+    before: c.before ? (JSON.parse(c.before) as ItemState) : null,
+    after: JSON.parse(c.after) as ItemState,
+  }));
   const docs = new Map<
     string,
-    { before: { pos: string; text: string }[]; after: { pos: string; text: string }[]; edits: TextChange[] }
+    {
+      before: { pos: string; text: string }[];
+      after: { pos: string; text: string }[];
+      edits: TextChange[];
+      passages: ProseChange['passages'];
+    }
   >();
   const docOf = (uid: string) => {
     let d = docs.get(uid);
-    if (!d) docs.set(uid, (d = { before: [], after: [], edits: [] }));
+    if (!d) docs.set(uid, (d = { before: [], after: [], edits: [], passages: [] }));
     return d;
   };
   const facts: FactChange[] = [];
-  const other: string[] = [...svc.pointEdits(rev.id), ...svc.tagEdits(rev.id)];
-  for (const q of svc.db
-    .prepare<[number, string], { uid: string; text: string; reason: string }>(
-      `SELECT q.uid, q.text, json_extract(s.do_stmt,'$.params[0]') AS reason
+  const other: string[] = offset ? [] : [...svc.pointEdits(rev.id), ...svc.tagEdits(rev.id)];
+  if (!offset)
+    for (const q of svc.db
+      .prepare<[number, string], { uid: string; text: string; reason: string }>(
+        `SELECT q.uid, q.text, json_extract(s.do_stmt,'$.params[0]') AS reason
        FROM side_effects s JOIN questions q ON q.id=json_extract(s.do_stmt,'$.params[1]')
        WHERE s.revision_id=? AND json_extract(s.do_stmt,'$.sql')=? ORDER BY s.seq`,
-    )
-    .all(rev.id, SET_WITHDRAWAL_REASON))
-    other.push(`Withdrew ${q.uid} “${q.text}” because ${q.reason}.`);
+      )
+      .all(rev.id, SET_WITHDRAWAL_REASON))
+      other.push(`Withdrew ${q.uid} “${q.text}” because ${q.reason}.`);
   for (const c of shown) {
     if (c.kind === 'block') {
       const a = c.before as BlockState | null;
@@ -464,6 +518,7 @@ export function reviewDetail(svc: WikiService, slug: string, revision: string): 
       const was = a && !a.deleted ? say.blockText(a.content) : null;
       const now = !b.deleted ? say.blockText(b.content) : null;
       const d = docOf(b.document);
+      d.passages.push({ uid: c.uid, before: was, after: now });
       if (was !== null) d.before.push({ pos: a!.position, text: was });
       if (now !== null) d.after.push({ pos: b.position, text: now });
       if (was !== null && now !== null) {
@@ -502,27 +557,28 @@ export function reviewDetail(svc: WikiService, slug: string, revision: string): 
     }
     other.push(describeChange(c, say));
   }
-  other.push(
-    ...collectionChangeWords(svc.store, rev.id, (uid) => {
-      try {
-        return svc.store.follow(svc.store.entity(uid)).display_name;
-      } catch {
-        return uid;
-      }
-    }),
-    // W4f (ADR 0135): type changes keep their own records too.
-    ...typeChangeWords(svc.store, rev.id),
-    // W5c.1 (ADR 0142): maps and features keep their own records.
-    ...mapChangeWords(svc.store, rev.id, (uid) => {
-      try {
-        return svc.store.follow(svc.store.entity(uid)).display_name;
-      } catch {
-        return uid;
-      }
-    }),
-    // W5b.1 (ADR 0140): and saved timelines.
-    ...timelineChangeWords(svc.store, rev.id),
-  );
+  if (!offset)
+    other.push(
+      ...collectionChangeWords(svc.store, rev.id, (uid) => {
+        try {
+          return svc.store.follow(svc.store.entity(uid)).display_name;
+        } catch {
+          return uid;
+        }
+      }),
+      // W4f (ADR 0135): type changes keep their own records too.
+      ...typeChangeWords(svc.store, rev.id),
+      // W5c.1 (ADR 0142): maps and features keep their own records.
+      ...mapChangeWords(svc.store, rev.id, (uid) => {
+        try {
+          return svc.store.follow(svc.store.entity(uid)).display_name;
+        } catch {
+          return uid;
+        }
+      }),
+      // W5b.1 (ADR 0140): and saved timelines.
+      ...timelineChangeWords(svc.store, rev.id),
+    );
   const byPos = (x: { pos: string }, y: { pos: string }) => (x.pos < y.pos ? -1 : x.pos > y.pos ? 1 : 0);
   const prose: ProseChange[] = [...docs].map(([uid, d]) => {
     let doc: DocumentState | null;
@@ -545,9 +601,24 @@ export function reviewDetail(svc: WikiService, slug: string, revision: string): 
       .map((x) => x.text)
       .join('\n\n');
     const diff = before === after ? null : markdownDiff(before, after, 1);
-    return { document: { uid, name: say.documentName(uid) }, entity, textChanges: d.edits, diff };
+    return {
+      document: { uid, name: say.documentName(uid) },
+      entity,
+      passages: d.passages,
+      textChanges: d.edits,
+      diff,
+    };
   });
-  return { revision, prose, facts, other, more: Math.max(0, all.length - shown.length) };
+  const nextOffset = offset + shown.length;
+  return {
+    revision,
+    reviewed: rev.reviewed_at !== null,
+    nextOffset,
+    prose,
+    facts,
+    other,
+    more: Math.max(0, (page[0]?.total ?? 0) - nextOffset),
+  };
 }
 
 // ------------------------------------------------------------------------------------------ the revert's preview

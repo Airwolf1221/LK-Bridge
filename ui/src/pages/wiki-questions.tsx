@@ -191,10 +191,9 @@ export function WikiQuestionsPage() {
 
       <section className="card" aria-labelledby="wqo-h">
         <h2 id="wqo-h">Open questions</h2>
-        {open.error ? (
-          <ErrorNote error={open.error} onRetry={open.reload} />
-        ) : !open.data ? (
-          <Loading />
+        {open.error && <ErrorNote error={open.error} onRetry={open.reload} />}
+        {!open.data ? (
+          !open.error && <Loading />
         ) : (
           <>
             <Pager label="open questions" total={open.data.total} offset={openOffset} move={setOpenOffset} />
@@ -311,10 +310,9 @@ export function WikiQuestionsPage() {
             </label>
           </div>
         )}
-        {answered.error ? (
-          <ErrorNote error={answered.error} onRetry={answered.reload} />
-        ) : !answered.data ? (
-          <Loading />
+        {answered.error && <ErrorNote error={answered.error} onRetry={answered.reload} />}
+        {!answered.data ? (
+          !answered.error && <Loading />
         ) : (
           <>
             <Pager label="answered questions" total={answered.data.total} offset={offset} move={setOffset} />
@@ -464,6 +462,30 @@ function ResetDecision({
   );
 }
 
+function Records({ q }: { q: QuestionView }) {
+  const records = q.records ?? [];
+  const ids = q.items.filter((id) => !records.some((r) => r.uid === id));
+  return (
+    <>
+      {records.map((r) => (
+        <span key={r.uid}>
+          {' '}
+          ·{' '}
+          {r.deleted ? (
+            (r.name || r.uid) + ' (deleted)'
+          ) : (
+            <Link to={(r.document ? '/w/doc/' : '/w/') + r.uid}>{r.name}</Link>
+          )}
+        </span>
+      ))}
+      {ids.map((id) => (
+        <span key={id}> · {id}</span>
+      ))}
+      {!records.length && !ids.length && '–'}
+    </>
+  );
+}
+
 function AnswerRow({
   q,
   busy,
@@ -499,17 +521,7 @@ function AnswerRow({
         )}
       </td>
       <td>
-        {q.records?.length
-          ? q.records.map((r) => (
-              <div key={r.uid}>
-                {r.deleted ? (
-                  '(deleted)'
-                ) : (
-                  <Link to={(r.document ? '/w/doc/' : '/w/') + r.uid}>{r.name}</Link>
-                )}
-              </div>
-            ))
-          : q.items.join(', ') || '–'}
+        <Records q={q} />
       </td>
       <td>
         {q.carryOut ? (
@@ -594,7 +606,13 @@ function Question(props: {
       <p className="muted">
         {q.question}
         {q.askedBy && <> · asked by {authorText(q.askedBy)}</>} · {fmtAgo(q.createdAt, props.now)}
-        {q.items.length > 0 && <> · about {q.items.join(', ')}</>}
+        {(q.items.length > 0 || !!q.records?.length) && (
+          <>
+            <br />
+            About
+            <Records q={q} />
+          </>
+        )}
       </p>
       {q.point && (
         <p className="small-text" data-testid="about-point">

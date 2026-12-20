@@ -401,20 +401,43 @@ export async function readArchiveEntry(
   want: { readonly seq: number; readonly path: string; readonly sha256: string },
   maxBytes: number,
 ): Promise<Buffer> {
-  const zip = await open(file);
+  const reader = archiveReader(file, Number.MAX_SAFE_INTEGER, want.seq);
   try {
-    const raw = await centralDirectory(zip, want.seq);
-    const r = raw[want.seq];
-    if (!r || r.name !== want.path)
-      throw new ArchiveError('ARCHIVE_ENTRY_CHANGED', `Entry ${want.path} is not where it was listed.`);
-    const bytes = await readBytes(zip, r.entry, maxBytes);
-    if (createHash('sha256').update(bytes).digest('hex') !== want.sha256)
-      throw new ArchiveError(
-        'ARCHIVE_ENTRY_CHANGED',
-        `Entry ${want.path} no longer has the bytes it was listed with.`,
-      );
-    return bytes;
+    return await reader.read(want, maxBytes);
   } finally {
-    zip.close();
+    reader.close();
   }
+}
+
+/** One lazy, bounded second pass for a batch. Workers share only directory
+ * metadata and the read-only handle, never decompressed images. */
+export function archiveReader(file: string, maxEntries: number, stopAt?: number) {
+  let handle: Promise<{ zip: yauzl.ZipFile; raw: RawEntry[] }> | undefined;
+  let active: yauzl.ZipFile | undefined;
+  async function directory() {
+    const zip = await open(file);
+    active = zip;
+    if (zip.entryCount > maxEntries)
+      throw new ArchiveError('ARCHIVE_ENTRY_CHANGED', 'The archive directory grew after listing.');
+    return { zip, raw: await centralDirectory(zip, stopAt) };
+  }
+  return {
+    close: () => {
+      active?.close();
+      active = undefined;
+    },
+    async read(want: { seq: number; path: string; sha256: string }, maxBytes: number) {
+      const { zip, raw } = await (handle ??= directory());
+      const r = raw[want.seq];
+      if (!r || r.nameProblem || r.name !== want.path)
+        throw new ArchiveError('ARCHIVE_ENTRY_CHANGED', `Entry ${want.path} is not where it was listed.`);
+      const bytes = await readBytes(zip, r.entry, maxBytes);
+      if (createHash('sha256').update(bytes).digest('hex') !== want.sha256)
+        throw new ArchiveError(
+          'ARCHIVE_ENTRY_CHANGED',
+          `Entry ${want.path} no longer has the bytes it was listed with.`,
+        );
+      return bytes;
+    },
+  };
 }

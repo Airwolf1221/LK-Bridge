@@ -288,6 +288,8 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   const policySettings = o.policySettings ?? defaultPolicySettings();
   const now = () => (o.clock ?? systemClock).now();
   const policy = createPolicy({ db: o.db, settings: policySettings, ...(o.clock ? { clock: o.clock } : {}) });
+  const removed = policy.connections.removeReplacedOnce();
+  if (removed !== null) log.info({ removed }, 'Removed grants replaced by reconnects');
   // v3 F8 (ADR 0073 decision 7): "Restart the bridge". createBridge attaches the stop-and-exit; this start records a
   // restart the owner asked for before the last exit.
   const restart = createRestartControl({

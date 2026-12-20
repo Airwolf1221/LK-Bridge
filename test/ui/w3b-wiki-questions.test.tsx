@@ -20,7 +20,11 @@ const asked = {
   text: 'Was Soraya born Rangawan or Khayali?',
   sides: ['Rangawan', 'Khayali'],
   context: 'Her biography says Rangawan; the relationship page says Khayali.',
-  items: ['e_1'],
+  items: ['e_1', 'e_deleted', 'b_unknown'],
+  records: [
+    { uid: 'e_1', name: 'Soraya', deleted: 0 },
+    { uid: 'e_deleted', name: 'Old court', deleted: 1 },
+  ],
   state: 'open',
   askedBy: 'mcp:Claude desktop/writer',
   createdAt: NOW - 60_000,
@@ -73,13 +77,16 @@ const routes = (writable = true) => ({
 const card = (uid: string) => within(document.querySelector<HTMLElement>(`article[data-question="${uid}"]`)!);
 
 describe('the Wiki Questions page', () => {
-  it('shows each open question with its kind, sides, context and who asked; and the answers with their rulings', async () => {
+  it('P-01 shows named evidence on each open question with its kind, sides, context and who asked; and the answers with their rulings', async () => {
     installApi(routes());
     renderApp('/ui/wiki-questions');
     expect(await screen.findByRole('heading', { level: 1, name: 'Wiki Questions' })).toBeInTheDocument();
     expect(screen.queryByRole('group', { name: 'Which wiki' })).toBeNull();
     await screen.findByText('Was Soraya born Rangawan or Khayali?');
     const q1 = card('q_1');
+    expect(q1.getByRole('link', { name: 'Soraya' })).toHaveAttribute('href', '/ui/w/e_1');
+    expect(q1.getByText(/Old court .deleted./).closest('a')).toBeNull();
+    expect(q1.getByText(/b_unknown/)).toBeVisible();
     expect(q1.getByText('asked')).toBeInTheDocument();
     expect(q1.getByTestId('context')).toHaveTextContent('Her biography says Rangawan');
     expect(q1.getByRole('button', { name: 'This side is right: Khayali' })).toBeInTheDocument();

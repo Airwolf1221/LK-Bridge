@@ -86,7 +86,7 @@ function pump(): void {
     if (entries.has(path) || inflight.has(path)) continue;
     running++;
     const gen = generation;
-    const request = api.get<unknown>(path, { own: true });
+    const request = api.get<unknown>(path, { own: true, generation: gen });
     inflight.set(path, request);
     request
       .then(
@@ -203,10 +203,16 @@ export function useCachedRead<T>(path: string | null, extra: Record<string, stri
     let gone = false;
     // A prefetch of this path already on its way is waited for, not asked again.
     const pending = force ? undefined : (inflight.get(full) as Promise<T> | undefined);
-    (pending ?? api.get<T>(full, { own, signal: controller.signal })).then(
+    (pending ?? api.get<T>(full, { own, generation: gen, signal: controller.signal })).then(
       (d) => {
         if (gone) return;
-        if (gen === generation) keep(full, d);
+        if (gen !== generation) {
+          // A still-mounted consumer joins the current generation, even if
+          // the earlier prefetch finishes after its replacement.
+          setTick((n) => n + 1);
+          return;
+        }
+        keep(full, d);
         setState({ path: full, data: d });
       },
       (e: unknown) => {

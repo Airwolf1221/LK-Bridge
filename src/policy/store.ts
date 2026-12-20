@@ -545,6 +545,25 @@ export class PolicyStore {
     return r ? toTombstone(r) : undefined;
   }
 
+  replacementHistory() {
+    const links = this.db
+      .prepare<[], Row>(
+        `SELECT t.*,json_extract(a.after,'$.replacedBy') AS replacement
+      FROM audit_log a JOIN removed_connections t ON t.id=a.target
+      WHERE a.action IN ('connection.revoke','connection.replacement_history')
+        AND json_extract(a.after,'$.replacedBy') IS NOT NULL ORDER BY t.removed_at DESC`,
+      )
+      .all();
+    const previous = new Map<string, RemovedConnection[]>();
+    for (const link of links) {
+      const key = String(link.replacement);
+      const list = previous.get(key);
+      if (list) list.push(toTombstone(link));
+      else previous.set(key, [toTombstone(link)]);
+    }
+    return previous;
+  }
+
   listTombstones(limit = 500): RemovedConnection[] {
     return (
       this.db

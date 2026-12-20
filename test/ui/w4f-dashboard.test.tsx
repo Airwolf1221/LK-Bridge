@@ -48,10 +48,12 @@ const WIKI = {
 };
 
 describe('the Overview’s Wiki card', () => {
-  it('comes first, with since when the wiki is primary, the way in to the reader, and what waits', async () => {
+  it('P-15 hides primary budget navigation and gauges. The wiki comes first, with since when the wiki is primary, the way in to the reader, and what waits', async () => {
     installApi({ ...baseRoutes(), 'GET /overview': overview(WIKI) });
     renderApp('/ui', PRIMARY);
     const card = within(await screen.findByTestId('wiki-card'));
+    expect(screen.queryByText('Limits')).toBeNull();
+    expect(screen.queryByText(/Request budget/i)).toBeNull();
     expect(card.getByRole('heading', { level: 2, name: 'Wiki' })).toBeInTheDocument();
     expect(card.getByTestId('wiki-primary-since')).toHaveTextContent(
       'Arkona is primary since 20 December 2026: it holds the canon, and LegendKeeper is frozen.',

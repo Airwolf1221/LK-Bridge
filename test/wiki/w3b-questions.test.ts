@@ -24,7 +24,7 @@ function world() {
 }
 
 describe('questions answered by the owner', () => {
-  it('lists every open question with its sides, context, items and who asked', () => {
+  it('P-01 lists every open question with its sides, context, items and who asked', () => {
     const { w, s, q } = world();
     expect(w.questions(WIKI)).toEqual({
       total: 1,
@@ -35,6 +35,7 @@ describe('questions answered by the owner', () => {
           sides: ['Rangawan', 'Khayali'],
           context: 'Her biography says Rangawan; the relationship page says Khayali.',
           items: [s],
+          records: [{ uid: s, name: 'Soraya bint al-Noor', document: 0, deleted: 0 }],
           state: 'open',
           askedBy: 'mcp:Claude desktop/writer',
         }),
@@ -91,4 +92,21 @@ describe('questions answered by the owner', () => {
     expect(() => w.answerQuestion(WIKI, q, { answer: '  ' })).toThrow(/needs words/);
     expect(() => w.answerQuestion(WIKI, 'q_0000000000000000', { answer: 'x' })).toThrow(/No question/);
   });
+});
+
+it('E-23 matches a single question and its page with a point and a deleted record', () => {
+  const { w, s, q } = world();
+  const { refs } = w.edit(WIKI, AGENT, [
+    { op: 'record_point', ref: '$p', entity: s, text: 'Who was present?' },
+    { op: 'open_question', ref: '$q', point: '$p', text: 'Was she present?' },
+  ]);
+  w.db.prepare('UPDATE entities SET deleted=1 WHERE uid=?').run(s);
+  const page = w.questions(WIKI).questions;
+  expect(page).toHaveLength(2);
+  for (const uid of [q, refs.$q!]) {
+    const one = w.questions(WIKI, { uid }).questions[0]!;
+    expect(page.find((x) => x.question === uid)).toEqual(one);
+    expect(one.records).toMatchObject([{ uid: s, deleted: 1 }]);
+  }
+  expect(page.find((x) => x.question === refs.$q)?.point?.uid).toBe(refs.$p);
 });

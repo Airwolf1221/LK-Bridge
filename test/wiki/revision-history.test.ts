@@ -138,7 +138,7 @@ it('E-19 a secondary target is rejected for marks, the citation pass and sweep r
   expect(() => mark()).toThrow(/reverted/);
 });
 
-it('P-11 grouped evidence shows the revert and its overlap until reset, never on a replacement answer', async () => {
+it('E-23 / P-11 grouped evidence shows the revert and its overlap until reset, never on a replacement answer', async () => {
   const { svc, q, edit, current } = world();
   vi.spyOn(svc.store, 'now').mockReturnValue(1900000000000);
   const answer = svc.answerQuestion(WIKI, q, { answer: 'red' });
@@ -172,6 +172,9 @@ it('P-11 grouped evidence shows the revert and its overlap until reset, never on
   svc.answerToCarryOut(WIKI, q, 'Check the overlap', decision);
   expect(current().carryOut).toEqual({ state: 'to_carry_out' });
   expect(current().history?.[0]?.previous).toMatchObject(expected);
+  expect(
+    svc.questions(WIKI, { state: 'answered', limit: 50 }).questions.find((x) => x.question === q),
+  ).toEqual(current());
   svc.markAnswer(WIKI, q, { answerVersion: answer.revision, outcome: 'carried_out', revisions: [v] });
   svc.revert(WIKI, v, OWNER);
   expect(current().carryOut?.warning).toBeDefined();

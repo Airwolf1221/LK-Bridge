@@ -1,13 +1,9 @@
 /**
  * W3b (ADR 0114; W3 part 10): the wiki's mode, `WIKI_MODE`.
  *
- * - `shadow` (the default): LegendKeeper holds the canon. The shadow sync keeps the live wiki in step with it, and the
- *   live wiki refuses writes from agents and from the owner's Review actions.
- * - `primary`: the wiki holds the canon. The shadow sync stops; the import refuses to write into the wiki unless told
- *   `--rebuild` with the owner's confirmation; the wiki's write tools work on the live wiki; and the server's MCP
- *   instructions point to the wiki guide. W4b.2 (ADR 0121): LegendKeeper's AI REPOSITORY is frozen. Only the tools
- *   src/wiki/primary-tools.ts keeps stay on the MCP tool list (the rest stay in the code until W7), and the bridge's
- *   LegendKeeper automation stops (src/wiki/freeze.ts) but for the nightly full snapshot.
+ * Primary holds canon. ADR 0145 retired the shadow sync, import, nightly snapshot and
+ * withdrawn providers. See registerTools in src/mcp/server.ts for registration and
+ * docs/tools.md for the current inventory. Shadow remains a legacy mode value.
  *
  * The mode is read at start (a change needs a restart). The first start in primary records `primary_since` on each wiki
  * of the live file. W4f (ADR 0135): from then on a start in shadow is refused (`shadowRefusal`): the way back to shadow
@@ -18,10 +14,7 @@ import type { Db } from '../db/open.js';
 export type WikiMode = 'shadow' | 'primary';
 
 /**
- * W3b's list: LegendKeeper's content tools for the AI REPOSITORY, the ones that read or write its pages, their documents
- * and facts, the tree they hang in, and the raw API fallback that reaches the same content. W4b.2 (ADR 0121) widened the
- * withdrawal to every tool src/wiki/primary-tools.ts does not keep; these stay named as the core of it (a test checks
- * that none of them is kept).
+ * Historical withdrawal assertions only (ADR 0145). These names do not register providers.
  */
 export const REPOSITORY_CONTENT_TOOLS: ReadonlySet<string> = new Set([
   'search',

@@ -12,7 +12,7 @@
  * “to carry out” on the Questions page. Only an answer the owner gave counts: a revert's overlap is carried out by its
  * own choice, and a date the calendar can place again is answered by the bridge itself.
  */
-import { REVERTED_BY_SQL } from './reverted.js';
+import { REVERTED_BY_SQL, byParent, pageReverts } from './reverted.js';
 import { NOT_WITHDRAWN } from './question-state.js';
 import type { WikiStore } from './store.js';
 import { WikiError } from './store.js';
@@ -64,6 +64,7 @@ interface QuestionRow {
   answer_seq: number | null;
 }
 
+type AnswerFields = Pick<QuestionRow, 'id' | 'state' | 'answered_at' | 'kind' | 'answer' | 'answered_rev'>;
 const QUESTION = `SELECT q.*,COALESCE(r.uid,'legacy:'||q.id||':'||q.answered_at) AS version,
    r.application_seq AS answer_seq FROM questions q LEFT JOIN revisions r ON r.id=q.answered_rev`;
 
@@ -94,7 +95,7 @@ export class Answers {
   }
 
   /** Whether a question's answer is one to carry out (answered by the owner, not a revert's overlap or the bridge). */
-  private carries(q: QuestionRow): boolean {
+  private carries(q: AnswerFields): boolean {
     return (
       q.state === 'answered' &&
       q.answered_at !== null &&
@@ -104,64 +105,101 @@ export class Answers {
   }
 
   /** What is recorded about a question's present answer (undefined: not an answer to carry out). */
-  outcome(q: QuestionRow): AnswerOutcome | undefined {
-    if (!this.carries(q)) return undefined;
-    const o = this.db
-      .prepare<
-        [number, number, number | null],
-        {
-          outcome: 'carried_out' | 'nothing_to_change';
-          reason: string | null;
-          author: string;
-          decided_at: number;
-          decision_version: string;
-        }
-      >(
-        `SELECT outcome, reason, author, decided_at, decision_version FROM answer_outcomes
-          WHERE question_id=? AND answered_at=? AND answered_rev IS ?`,
-      )
-      .get(q.id, q.answered_at!, q.answered_rev);
-    if (!o) return { state: 'to_carry_out' };
-    const evidence = this.db
-      .prepare<[number], { id: number; uid: string }>(
-        `SELECT r.id,r.uid FROM answer_outcome_revisions a JOIN revisions r ON r.id=a.revision_id
-          WHERE a.question_id=? ORDER BY r.application_seq`,
-      )
-      .all(q.id);
-    const undone = this.db.prepare<[number, number], { id: number; uid: string }>(REVERTED_BY_SQL);
-    const overlaps = this.db.prepare<
-      [number, string],
-      { uid: string }
-    >(`SELECT uid FROM questions WHERE created_rev=?
-      AND kind='revert_overlap' AND json_extract(details,'$.reverting')=? ORDER BY id`);
-    const reverted = evidence.flatMap((e) => {
-      const reverts = undone
-        .all(e.id, e.id)
-        .map((r) => ({ revision: r.uid, questions: overlaps.all(r.id, e.uid).map((x) => x.uid) }));
-      return reverts.length ? [{ revision: e.uid, reverts }] : [];
-    });
-    const warnings = [];
-    if (reverted.length)
-      warnings.push(
-        `${reverted.length} of ${evidence.length} cited revision${evidence.length === 1 ? '' : 's'} later reverted`,
-      );
-    if (evidence.some((e) => e.id === q.answered_rev))
-      warnings.push('The answer itself was cited as evidence');
-    return {
-      state: o.outcome,
-      decisionVersion: o.decision_version,
-      ...(o.outcome === 'carried_out' ? { revisions: evidence.map((e) => e.uid) } : {}),
-      ...(warnings.length ? { warning: warnings.join(' · '), reverted } : {}),
-      ...(o.reason ? { reason: o.reason } : {}),
-      by: o.author,
-      at: o.decided_at,
-    };
+  outcome(q: AnswerFields): AnswerOutcome | undefined {
+    return this.forPage([q]).outcome(q);
   }
 
-  /** The outcome of a question by its row id (the views). */
-  outcomeOfId(id: number): AnswerOutcome | undefined {
-    const q = this.db.prepare<[number], QuestionRow>(`${QUESTION} WHERE q.id=?`).get(id);
-    return q ? this.outcome(q) : undefined;
+  forPage(rows: readonly AnswerFields[]) {
+    const eligible = rows.filter((q) => this.carries(q));
+    if (!eligible.length) return { history: (): AnswerReset[] => [], outcome: () => undefined };
+    const ids = JSON.stringify(eligible.map((q) => q.id));
+    const decisions = byParent(
+      this.db
+        .prepare<
+          [string],
+          {
+            parent: number;
+            outcome: 'carried_out' | 'nothing_to_change';
+            reason: string | null;
+            author: string;
+            decided_at: number;
+            decision_version: string;
+          }
+        >(
+          `
+ SELECT a.question_id parent,a.outcome,a.reason,a.author,a.decided_at,a.decision_version FROM answer_outcomes a
+ JOIN questions q ON q.id=a.question_id AND a.answered_at=q.answered_at AND a.answered_rev IS q.answered_rev
+ WHERE a.question_id IN (SELECT value FROM json_each(?))`,
+        )
+        .all(ids),
+    );
+    const citations = this.db
+      .prepare<[string], { parent: number; id: number; uid: string }>(
+        `
+ SELECT a.question_id parent,r.id,r.uid FROM answer_outcome_revisions a JOIN revisions r ON r.id=a.revision_id
+ WHERE a.question_id IN (SELECT value FROM json_each(?)) ORDER BY r.application_seq`,
+      )
+      .all(ids);
+    const evidenceBy = byParent(citations);
+    const undone = pageReverts(
+      this.db,
+      citations.map((x) => x.id),
+    );
+    const overlaps = byParent(
+      this.db
+        .prepare<[string], { parent: number; uid: string; target: string }>(
+          `
+ SELECT created_rev parent,uid,json_extract(details,'$.reverting') target FROM questions
+ WHERE kind='revert_overlap' AND created_rev IN (SELECT value FROM json_each(?)) ORDER BY id`,
+        )
+        .all(JSON.stringify([...undone.values()].flat().map((x) => x.id))),
+    );
+    const resets = byParent(
+      this.db
+        .prepare<[string], { parent: number; at: number; reason: string; previous: string }>(
+          `
+ SELECT a.question_id parent,a.reset_at at,a.reason,a.previous FROM answer_resets a
+ JOIN questions q ON q.id=a.question_id AND a.answered_at=q.answered_at AND a.answered_rev IS q.answered_rev
+ WHERE a.question_id IN (SELECT value FROM json_each(?)) ORDER BY a.id DESC`,
+        )
+        .all(ids),
+    );
+    return {
+      history: (id: number): AnswerReset[] =>
+        (resets.get(id) ?? []).map((row) => ({
+          ...row,
+          previous: JSON.parse(row.previous) as AnswerOutcome,
+        })),
+      outcome: (q: AnswerFields): AnswerOutcome | undefined => {
+        if (!this.carries(q)) return undefined;
+        const o = decisions.get(q.id)?.[0];
+        if (!o) return { state: 'to_carry_out' };
+        const evidence = evidenceBy.get(q.id) ?? [];
+        const reverted = evidence.flatMap((e) => {
+          const reverts = (undone.get(e.id) ?? []).map((r) => ({
+            revision: r.uid,
+            questions: (overlaps.get(r.id) ?? []).filter((x) => x.target === e.uid).map((x) => x.uid),
+          }));
+          return reverts.length ? [{ revision: e.uid, reverts }] : [];
+        });
+        const warnings = [];
+        if (reverted.length)
+          warnings.push(
+            `${reverted.length} of ${evidence.length} cited revision${evidence.length === 1 ? '' : 's'} later reverted`,
+          );
+        if (evidence.some((e) => e.id === q.answered_rev))
+          warnings.push('The answer itself was cited as evidence');
+        return {
+          state: o.outcome,
+          decisionVersion: o.decision_version,
+          ...(o.outcome === 'carried_out' ? { revisions: evidence.map((e) => e.uid) } : {}),
+          ...(warnings.length ? { warning: warnings.join(' · '), reverted } : {}),
+          ...(o.reason ? { reason: o.reason } : {}),
+          by: o.author,
+          at: o.decided_at,
+        };
+      },
+    };
   }
 
   /**
@@ -285,15 +323,6 @@ export class Answers {
         `Revision ${uid} ${own ? 'is the answer itself' : 'was applied before the answer could be established'}. Cite the subsequent edit or give a reason for nothing_to_change if canon already agrees.`,
       );
     return r.id;
-  }
-
-  history(id: number, answeredAt: number): AnswerReset[] {
-    return this.db
-      .prepare<[number, number], { at: number; reason: string; previous: string }>(
-        'SELECT reset_at AS at, reason, previous FROM answer_resets WHERE question_id=? AND answered_at=? AND answered_rev IS (SELECT answered_rev FROM questions WHERE id=answer_resets.question_id) ORDER BY id DESC',
-      )
-      .all(id, answeredAt)
-      .map((row) => ({ ...row, previous: JSON.parse(row.previous) as AnswerOutcome }));
   }
 
   setBack(wikiId: number, uid: string, reason: string, decisionVersion: string): AnswerOutcome {

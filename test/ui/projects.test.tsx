@@ -9,6 +9,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import {
+  SESSION,
   OTHER_PROJECT_ID,
   PROJECT_ID,
   baseRoutes,
@@ -322,7 +323,7 @@ describe('Request Budgets, every project side by side', () => {
     expect(screen.getByRole('region', { name: 'baisheng' })).toHaveTextContent('12 / 120');
   });
 
-  it('switches between the selected project and every project', async () => {
+  it('P-15 keeps primary budget bookmarks and switches between the selected project and every project', async () => {
     installApi({
       ...baseRoutes(),
       'GET /budgets': {
@@ -341,7 +342,7 @@ describe('Request Budgets, every project side by side', () => {
       'GET /budgets/all': { tierOrder, projects: [card('baisheng', 12), card('test', 33)] },
     });
     const user = userEvent.setup();
-    renderApp('/ui/budgets');
+    renderApp('/ui/budgets', { ...SESSION, wikiMode: 'primary' });
     await screen.findByRole('region', { name: 'Writes per minute' });
     expect(screen.getByTestId('page-project')).toHaveTextContent('Project: baisheng');
     await user.click(screen.getByRole('button', { name: 'All projects' }));
