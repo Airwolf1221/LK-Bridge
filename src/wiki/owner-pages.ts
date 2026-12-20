@@ -262,7 +262,7 @@ export interface EntityDeletePreview {
     readonly maps: readonly Named[];
     readonly images: readonly Named[];
   };
-  /** Open questions and rulings naming it: they refuse plain text (send them elsewhere, or settle them). */
+  /** Open questions and rulings naming it: plain text withdraws questions and refuses rulings. */
   readonly held: { readonly questions: number; readonly rulings: number };
   /** Something refers to it: the owner chooses send-to or plain text. */
   readonly referred: boolean;
@@ -435,12 +435,7 @@ export function entityDeletePreview(
     .all(...family)
     .map((m) => name(m.id));
   const held = {
-    questions: db
-      .prepare<number[], { n: number }>(
-        `SELECT COUNT(*) AS n FROM question_items qi JOIN questions q ON q.id = qi.question_id
-          WHERE qi.item_kind = 'entity' AND qi.item_id IN (${marks}) AND q.state = 'open'`,
-      )
-      .get(...family)!.n,
+    questions: svc.store.openQuestionsNaming(family).length,
     rulings: db
       .prepare<number[], { n: number }>(
         `SELECT COUNT(*) AS n FROM ruling_scope WHERE item_kind = 'entity' AND item_id IN (${marks})`,
@@ -459,6 +454,8 @@ export function entityDeletePreview(
   };
   const mentionCount = mentions.reduce((n, m) => n + m.count, 0);
   const parts = [
+    held.questions ? plural(held.questions, 'open question') : '',
+    held.rulings ? plural(held.rulings, 'ruling') : '',
     mentionCount ? `${plural(mentionCount, 'mention')} in ${plural(mentions.length, 'document')}` : '',
     refers.facts.length
       ? plural(
@@ -481,6 +478,7 @@ export function entityDeletePreview(
   ].filter(Boolean);
   const head = `Deletes ${e.display_name}${goesWords.length ? ` with its ${list(goesWords)}` : ''}`;
   const plainDetail = [
+    held.questions ? `${plural(held.questions, 'open question')} withdrawn` : '',
     mentionCount
       ? `${plural(mentionCount, 'mention')} in ${plural(mentions.length, 'document')} become plain text`
       : '',

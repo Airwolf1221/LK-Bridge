@@ -238,3 +238,13 @@ R2.2:
 - R2.2: migration 0035 rebuilds `documents` (every row kept; no once-only pass). Pages lose their empty generated tabs
   and the stub notice; stubs show the Stub badge until described. Topic 4 D gains the description, the small page and
   the preview; topic 4 E the description line.
+
+## Amendment (20 December 2026) — Questions on deletion
+
+This replaces the question guard in part 4. Ordinary deletion lists the ids of open questions naming the entity.
+Plain-text deletion withdraws those questions in the same revision because the entity was deleted. Review records
+each withdrawal and Revert reopens those questions. Rulings still prevent plain-text deletion.
+
+The withdrawal record from migration 0029 determines whether a question is closed even when its stored state is
+open. Answered and withdrawn questions retain their words and item ids. The dashboard labels a deleted entity
+“(deleted)”. Existing withdrawals need no repair pass.

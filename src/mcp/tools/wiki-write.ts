@@ -1113,7 +1113,7 @@ export function wikiWriteTools(
         .literal(true)
         .optional()
         .describe(
-          'For an entity, instead of redirect: delete it although things refer to it, keeping their words as plain text (mentions unlinked; facts naming it withdrawn; links, collection entries and lanes removed). Only when the owner said so in this conversation.',
+          'For an entity, instead of redirect: delete it although things refer to it, keeping their words as plain text (mentions unlinked; facts and open questions naming it withdrawn; links, collection entries and lanes removed). Only when the owner said so in this conversation.',
         ),
       preview: z
         .boolean()

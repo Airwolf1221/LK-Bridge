@@ -11,58 +11,16 @@ import {
   DEFAULT_DATE_STYLE,
   DEFAULT_KCY_STYLE,
   formatKcy,
-  type Calendar,
   type ParsedDate,
 } from '../../calendar/index.js';
+import { DateProblem, POS_MIN, POS_MAX, describeDate } from '../../wiki/dates.js';
+import { readRecurring, recurringWords } from '../../wiki/recurring.js';
+import { dateOf, DateArgError } from './wiki.js';
 import type { WikiService } from '../../wiki/service.js';
 import { WikiError } from '../../wiki/store.js';
 import type { McpToolProvider } from '../server.js';
 import { defineTool, READ_ANNOTATIONS } from './define.js';
 import { errorResult, projectArg, render, withProject, type ToolDeps } from './shape.js';
-
-/** W4g.2 (ADR 0138): a time of day written after one day, “Azah 16th, 4A 640, 14:30” or “…, 14:30:15”. */
-export interface TimeOfDay {
-  readonly day: string;
-  readonly hour: number;
-  readonly minute: number;
-  readonly second?: number;
-  readonly words: string;
-}
-
-export function timeOfDay(text: string): TimeOfDay | null {
-  const m = /^(.+?),?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*$/u.exec(text);
-  if (!m || /\s-\s|–|\bbetween\b/iu.test(m[1]!)) return null;
-  const two = (n: number) => String(n).padStart(2, '0');
-  const hour = Number(m[2]);
-  const minute = Number(m[3]);
-  const second = m[4] !== undefined ? Number(m[4]) : undefined;
-  return {
-    day: m[1]!.trim(),
-    hour,
-    minute,
-    ...(second !== undefined ? { second } : {}),
-    words: `${two(hour)}:${two(minute)}${second !== undefined ? `:${two(second)}` : ''}`,
-  };
-}
-
-/** Why a time is not one of the calendar's (its day's hours, its hour's minutes, 60 seconds), or null. */
-export function timeProblem(cal: Calendar, t: TimeOfDay, world: string): string | null {
-  const hours = cal.engine.hoursInDay;
-  const minutes = cal.engine.minutesInHour;
-  if (t.hour >= hours)
-    return `${world}’s day has ${hours} hours (0–${hours - 1}); ${t.hour} is not one of them.`;
-  if (t.minute >= minutes)
-    return `${world}’s hour has ${minutes} minutes (0–${minutes - 1}); ${t.minute} is not one of them.`;
-  if (t.second !== undefined && t.second >= 60)
-    return `${world}’s minute has 60 seconds (0–59); ${t.second} is not one of them.`;
-  return null;
-}
-
-/** “between A and B” as the range “A - B”; null for any other text. */
-export function betweenAsRange(text: string): string | null {
-  const m = /^\s*between\s+(.+?)\s+and\s+(.+?)\s*$/iu.exec(text);
-  return m ? `${m[1]} - ${m[2]}` : null;
-}
 
 class CalendarDateError extends Error {
   constructor(
@@ -129,26 +87,56 @@ export function calendarDateAnswer(
     };
   }
   let p: ParsedDate;
-  let time: TimeOfDay | null = null;
+  let time: { words: string; hour: number; minute: number; second?: number } | undefined;
+  let bounded = false;
   if (args.minutes !== undefined) {
     const detail = args.detail ?? 3;
     const form = cal.parser.formFor(args.minutes, args.endMinutes ?? null, detail);
     p = cal.parser.result(form, args.minutes, args.endMinutes ?? null, '', style);
     p = { ...p, input: p.text };
   } else {
-    // W4g.2 (ADR 0138): a time after a day, to the minute or the second, checked against the calendar's day.
-    const t = args.date !== undefined ? timeOfDay(args.date) : null;
-    if (t) {
-      const why = timeProblem(cal, t, wiki.name);
-      if (why) throw new CalendarDateError('DATE_INVALID', why);
-      time = t;
+    const input = args.date!;
+    if (/^\s*(?:every|weekly|monthly|yearly|annually)\b/iu.test(input)) {
+      const recurring = readRecurring(wc, input, wiki.name);
+      return { ...base, input, form: 'recurring', recurring, text: recurringWords(wc, recurring) };
     }
-    const text = t ? t.day : args.date!;
-    p = cal.parser.parse(betweenAsRange(text) ?? text, style);
+    const d = dateOf(svc, slug, input);
+    const range = svc.asOfRange(slug, d);
+    if (d.kind === 'relative' || d.kind === 'event' || d.kind === 'unknown' || d.kind === 'approximate') {
+      // The wiki uses half-open positions in seconds. Show the first and last
+      // possible minutes, never a sentinel or an invented date for an open side.
+      const openStart = range.lo === POS_MIN;
+      const openEnd = range.hi === POS_MAX;
+      const text = describeDate(wc, d, (uid) => svc.store.entity(uid).display_name);
+      return {
+        ...base,
+        input,
+        text,
+        form: d.kind,
+        spec: d,
+        openStart,
+        openEnd,
+        ...(!openStart ? { start: wc.toEngine(range.lo), formattedStart: wc.format(range.lo, 4) } : {}),
+        ...(!openEnd ? { end: wc.toEngine(range.hi - 1), formattedEnd: wc.format(range.hi - 1, 4) } : {}),
+      };
+    }
+    bounded = d.kind === 'bounded';
+    const from = 'from' in d ? d.from : d;
+    const detail = from.kind === 'year' ? 1 : from.kind === 'month' ? 2 : 3;
+    const start = wc.toEngine(range.lo);
+    const end = 'to' in d ? wc.toEngine(svc.asOfRange(slug, d.to).lo) : null;
+    let dayStart = start;
+    if (d.kind === 'exact' && d.hour !== undefined) {
+      const hour = d.hour,
+        minute = d.minute ?? 0;
+      const words = [hour, minute, ...(d.second !== undefined ? [d.second] : [])]
+        .map((n) => String(n).padStart(2, '0'))
+        .join(':');
+      time = { words, hour, minute, ...(d.second !== undefined ? { second: d.second } : {}) };
+      dayStart = wc.toEngine(wc.dayRange(d.year, d.month, d.day).lo);
+    }
+    p = cal.parser.result(cal.parser.formFor(dayStart, end, detail), dayStart, end, input, style);
   }
-  // W5a (FB-006): the wiki's “between A and B” (a moment known only to fall between them) is read as the range A - B
-  // and said to be bounded, so a date the wiki guide teaches is never refused here.
-  const bounded = args.date !== undefined && betweenAsRange(args.date) !== null;
   return {
     ...base,
     input: args.date ?? null,
@@ -190,7 +178,7 @@ export function calendarDateTool(deps: ToolDeps, wiki: () => WikiService | null)
     title: 'Read or check a date in the world’s calendar',
     access: 'read',
     description:
-      'Reads, converts or orders a date with the world’s calendar (the wiki’s): give `date` (any accepted form), `minutes` (positions in the calendar’s minutes; `detail` 1 year, 2 month, 3 day; `endMinutes` for a range) or `kcy`. Answers the Age, minutes, KCY and the text, or exactly why a date is refused. Never work out a date’s order yourself: compare their minutes. Forms: "Kumikas 1st, 1A 159" or "17th of Kumikas, 1A 159", "4A 881", "Zahras 4A 367" or "Zahras, 4A 367", "Kumikas 19th, 4A 100 - Meshaph 10th, 4A 102", "Jehet 11th - 18th, 4A 424", "4A 881 - 4A 900", "between 4A 100 and 5A 931" (bounded), and a time after a day, "Azah 16th, 4A 640, 14:30" or "…, 14:30:15": Arkona’s day has 30 hours (0–29) of 60 minutes, a minute 60 seconds. Cost: none.',
+      'Reads, converts or orders a date with the world’s calendar (the wiki’s): give `date` (any accepted form), `minutes` (positions in the calendar’s minutes; `detail` 1 year, 2 month, 3 day; `endMinutes` for a range) or `kcy`. Answers the Age, minutes, KCY and the text, or exactly why a date is refused. Never work out a date’s order yourself: compare their minutes. Forms: "Kumikas 1st, 1A 159" or "17th of Kumikas, 1A 159", "4A 881", "Zahras 4A 367" or "Zahras, 4A 367", "Kumikas 19th, 4A 100 - Meshaph 10th, 4A 102", "Jehet 11th - 18th, 4A 424", "4A 881 - 4A 900", "between 4A 100 and 5A 931" (bounded), and a time after a day, "Azah 16th, 4A 640, 14:30" or "…, 14:30:15": Arkona’s day has 30 hours (0–29) of 60 minutes, a minute 60 seconds. Also accepts wiki_guide time forms, including “after A - before B”. Open bounds report openStart or openEnd and only the known minutes. Cost: none.',
     inputSchema: z.object({
       date: z.string().min(1).max(300).optional().describe('A date in any accepted form.'),
       minutes: z.number().int().optional().describe('A position in the calendar’s minutes (a start).'),
@@ -217,6 +205,8 @@ export function calendarDateTool(deps: ToolDeps, wiki: () => WikiService | null)
         try {
           return render(calendarDateAnswer(svc, pd.project.name, args), pd);
         } catch (e) {
+          if (e instanceof DateArgError) return errorResult({ code: 'DATE_INVALID', message: e.message }, pd);
+          if (e instanceof DateProblem) return errorResult({ code: e.code, message: e.message }, pd);
           if (e instanceof CalendarDateError) return errorResult({ code: e.code, message: e.message }, pd);
           if (e instanceof CalendarError)
             return errorResult({ code: e.code, message: e.message, ...e.details }, pd);

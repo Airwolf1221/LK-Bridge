@@ -163,6 +163,7 @@ export function impactOf(store: WikiStore, uid: string, o: { depth?: number; lim
 // ------------------------------------------------------------------------------------------------ W2b (amendment C)
 
 export interface EntityImpact extends Impact {
+  readonly openQuestions: string[];
   /**
    * What the answer covered, so that an empty result never reads as "nothing depends on this": the kinds of reference
    * searched, the incarnations and documents included, the depth, and whether the walk stopped at its limit.
@@ -424,6 +425,7 @@ export function entityImpact(
     'Not covered: prose that refers to it by a pronoun or a description rather than a name.';
   return {
     ...base,
+    openQuestions: store.openQuestionsNaming(ids).map((q) => q.uid),
     covered: {
       statement,
       kinds,

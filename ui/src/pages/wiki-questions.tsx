@@ -21,6 +21,7 @@ export interface QuestionView {
   sides?: string[];
   context?: string;
   items: string[];
+  deletedItems?: string[];
   state: 'open' | 'answered';
   askedBy: string | null;
   createdAt: number;
@@ -159,6 +160,13 @@ export function WikiQuestionsPage() {
             {answered.data.questions.map((q) => (
               <li key={q.question} data-question={q.question}>
                 <strong>{q.text}</strong>
+                {q.items.length > 0 && (
+                  <span className="muted">
+                    {' '}
+                    · about{' '}
+                    {q.items.map((id) => (q.deletedItems?.includes(id) ? '(deleted)' : id)).join(', ')}
+                  </span>
+                )}
                 <br />
                 <span>“{q.answer}”</span>
                 {q.ruling && (

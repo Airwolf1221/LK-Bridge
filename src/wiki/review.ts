@@ -7,6 +7,7 @@
  *
  * Only applied (and verified) revisions are listed: a draft or an abandoned revision changed nothing.
  */
+import { SET_WITHDRAWAL_REASON } from './question-state.js';
 import { createHash } from 'node:crypto';
 import { textChange, type TextChange } from './text-change.js';
 import { markdownDiff, type MarkdownDiff } from './markdown-diff.js';
@@ -469,6 +470,14 @@ export function reviewDetail(svc: WikiService, slug: string, revision: string): 
   };
   const facts: FactChange[] = [];
   const other: string[] = svc.pointEdits(rev.id);
+  for (const q of svc.db
+    .prepare<[number, string], { uid: string; text: string; reason: string }>(
+      `SELECT q.uid, q.text, json_extract(s.do_stmt,'$.params[0]') AS reason
+       FROM side_effects s JOIN questions q ON q.id=json_extract(s.do_stmt,'$.params[1]')
+       WHERE s.revision_id=? AND json_extract(s.do_stmt,'$.sql')=? ORDER BY s.seq`,
+    )
+    .all(rev.id, SET_WITHDRAWAL_REASON))
+    other.push(`Withdrew ${q.uid} “${q.text}” because ${q.reason}.`);
   for (const c of shown) {
     if (c.kind === 'block') {
       const a = c.before as BlockState | null;

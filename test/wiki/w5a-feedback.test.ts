@@ -13,8 +13,7 @@
  * - FB-014: a mention may name an entity the draft creates by its `$ref`.
  */
 import { describe, expect, it } from 'vitest';
-import { betweenAsRange } from '../../src/mcp/tools/calendar-date.js';
-import { CAL } from '../chronology/world.js';
+import { calendarDateAnswer } from '../../src/mcp/tools/calendar-date.js';
 import { checkProse } from '../../src/wiki/checks/live.js';
 import type { BlockContent, Inline } from '../../src/wiki/content.js';
 import { cleanTextDate } from '../../src/wiki/written-dates.js';
@@ -214,17 +213,12 @@ describe('FB-004: wiki_impact of an entity mentioned in a wiki-level document', 
 });
 
 describe('FB-006: calendar_date reads “between A and B”', () => {
-  it('as the range A - B', () => {
-    expect(betweenAsRange('between Isar 10th, 3A 100 and 5A 931')).toBe('Isar 10th, 3A 100 - 5A 931');
-    expect(betweenAsRange('Isar 10th, 3A 100')).toBeNull();
-  });
-
-  it('FB-037: a bounded moment with days at both ends, across years, as wiki_set_facts takes it', () => {
-    const range = betweenAsRange('between Zahras 3rd, 4A 431 and Jehet 18th, 4A 433')!;
-    expect(range).toBe('Zahras 3rd, 4A 431 - Jehet 18th, 4A 433');
-    const p = CAL.parser.parse(range);
-    expect(p.shape).toBe('date-range');
-    expect(p.end).toBeGreaterThan(p.start);
+  it('FB-037: a bounded moment with days at both ends, across years', () => {
+    const p = calendarDateAnswer(freshWiki(), WIKI, {
+      date: 'between Zahras 3rd, 4A 431 and Jehet 18th, 4A 433',
+    });
+    expect(p).toMatchObject({ bounded: true, shape: 'date-range' });
+    expect(p.end).toBeGreaterThan(Number(p.start));
   });
 });
 
