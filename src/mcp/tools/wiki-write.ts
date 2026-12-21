@@ -183,8 +183,13 @@ export function authorOf(ctx: McpToolContext | undefined): string {
 }
 
 /** W4c.5 (ADR 0126): who made a revision and with which tool, for Review. */
-export function authorshipOf(ctx: McpToolContext | undefined): { author: string; tool?: string } {
-  return { author: authorOf(ctx), ...(ctx?.tool ? { tool: ctx.tool } : {}) };
+export function authorshipOf(ctx: McpToolContext | undefined) {
+  const principalId = ctx?.principal?.principalId ?? ctx?.caller?.principalId;
+  return {
+    author: authorOf(ctx),
+    ...(principalId ? { principalId } : {}),
+    ...(ctx?.tool ? { tool: ctx.tool } : {}),
+  };
 }
 
 const CHANGES_SHOWN = 12;
@@ -221,7 +226,7 @@ export function wikiWriteTools(
     if (o.revision) {
       c.svc.revisionOf(c.slug, o.revision);
       const had = new Set(c.svc.draftRefs(o.revision).map((r) => r.ref));
-      const n = c.svc.addOperations(o.revision, ops);
+      const n = c.svc.addOperations(o.revision, ops, { principalId: authorshipOf(ctx).principalId });
       // W3b amendment: what this call created, by the local ref later calls in the draft can name it by.
       const made = Object.fromEntries(Object.entries(n.refs).filter(([r]) => !had.has(r)));
       return {
@@ -619,7 +624,7 @@ export function wikiWriteTools(
             ];
             if (!ops.length) throw new WikiError('INVALID', 'Nothing to add: give operations or markdown.');
             const had = new Set(c.svc.draftRefs(a.revision).map((r) => r.ref));
-            const n = c.svc.addOperations(a.revision, ops);
+            const n = c.svc.addOperations(a.revision, ops, { principalId: authorshipOf(ctx).principalId });
             const made = Object.fromEntries(Object.entries(n.refs).filter(([r]) => !had.has(r)));
             return {
               revision: a.revision,
@@ -643,6 +648,7 @@ export function wikiWriteTools(
               a.revision,
               a.index,
               a.action === 'remove' ? null : rawOps(c, a.operations!),
+              authorshipOf(ctx).principalId,
             );
             return {
               revision: a.revision,
@@ -685,7 +691,7 @@ export function wikiWriteTools(
             };
           }
           case 'apply':
-            return applied(c, c.svc.apply(a.revision));
+            return applied(c, c.svc.apply(a.revision, authorshipOf(ctx).principalId));
           case 'abandon':
             c.svc.abandon(c.slug, a.revision);
             return { revision: a.revision, state: 'abandoned' };

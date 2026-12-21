@@ -17,6 +17,7 @@ import {
 import { EVENT_CATEGORIES, runUpgrades } from '../../src/wiki/upgrades.js';
 import { ARKONA_CALENDAR, day, freshWiki, importTypedWiki, WIKI } from './helpers.js';
 import { AGENT, OWNER, toolsOf, call } from './w5a-tools.js';
+const verifiedAgent = { ...AGENT, principalId: 'grant_1' };
 const make = (ref: string, name: string, type = 'place') => ({ op: 'create_entity', type, name, ref });
 const paragraph = (text: string) => ({ type: 'paragraph', content: [{ type: 'text', text }] });
 const doc = (entity: string, name = 'Notes') => ({ op: 'create_document', entity, name });
@@ -212,25 +213,32 @@ it('does not turn an in-stream retype into a checklist request', async () => {
 
 it('reserves in an immediate transaction and credits only cited edits, even across an older draft applied later', async () => {
   const { svc, q, a, b } = world();
-  const draft = svc.openRevision(WIKI, OWNER);
-  svc.addOperations(draft, [doc(a, 'From an earlier draft')]);
+  const early = svc.edit(WIKI, verifiedAgent, [doc(a, 'Before handout')]);
+  const draft = svc.openRevision(WIKI, { ...OWNER, principalId: 'other-grant' });
+  svc.addOperations(draft, [doc(a, 'From an earlier draft')], { principalId: 'other-grant' });
   await settle(q);
   const h = q.next({ type: 'place', limit: 1 }).entities[0]!;
   expect(h.entity).toBe(a);
   const other = new Enrichment(svc, WIKI, 'someone');
   expect(other.next({ type: 'place' }).entities.map((p) => p.entity)).not.toContain(a);
   expect(() => other.record({ ...h, outcome: 'enriched' })).toThrow(/handout/);
-  const edit = svc.edit(WIKI, AGENT, [doc(a, 'Notes from the agent')]);
+  const edit = svc.edit(WIKI, verifiedAgent, [doc(a, 'Notes from the agent')]);
   svc.apply(draft);
-  const elsewhere = svc.edit(WIKI, AGENT, prose(b, 'Other'));
-  for (const revision of [draft, elsewhere.revision])
-    expect(() => q.record({ ...h, outcome: 'enriched', revisions: [revision] })).toThrow(/own applied/);
+  const elsewhere = svc.edit(WIKI, verifiedAgent, prose(b, 'Other'));
+  const pending = svc.openRevision(WIKI, verifiedAgent);
+  for (const [revision, reason] of [
+    [draft, /another connection/],
+    [elsewhere.revision, /did not touch/],
+    [pending, /has not been applied/],
+    [early.revision, /before or at handout/],
+  ] as const)
+    expect(() => q.record({ ...h, outcome: 'enriched', revisions: [revision] })).toThrow(reason);
   const result = await q.record({ ...h, outcome: 'enriched', revisions: [edit.revision] });
   expect(result.reasons).toEqual([{ kind: 'own', revision: draft, revisions: [draft] }]);
   expect(q.detail(a).checks).toMatchObject([{ entity: b, revision: elsewhere.revision }]);
   expect(() => q.record({ ...h, outcome: 'enriched' })).toThrow(/handout/);
   const next = q.next({ type: 'place' }).entities[0]!;
-  const fix = svc.edit(WIKI, AGENT, [doc(a, 'Second pass')]);
+  const fix = svc.edit(WIKI, verifiedAgent, [doc(a, 'Second pass')]);
   expect((await q.record({ ...next, outcome: 'enriched', revisions: [fix.revision] })).state).toBe(
     'enriched',
   );
@@ -1279,7 +1287,7 @@ it('reserves checks by connection and resolves only what the handout saw, by ent
   expect((await ask({ action: 'resolve', handout: first!.handout, outcome: 'consistent' })).isError).toBe(
     true,
   );
-  const fix = svc.edit(WIKI, AGENT, prose(second!.entity, 'Correction'));
+  const fix = svc.edit(WIKI, verifiedAgent, prose(second!.entity, 'Correction'));
   expect(
     (await ask({ action: 'resolve', handout: second!.handout, revisions: [fix.revision] })).isError,
   ).toBe(false);
@@ -1918,3 +1926,36 @@ it('keeps checks through a first live completion, in order across expiry and rei
   expect(second).toMatchObject([{ entity: b, neighbour: c }]);
   expect(second[0]!.handout).not.toBe(checks[0]!.handout);
 });
+
+it.each(['record', 'resolve'] as const)(
+  'requires the creator’s verified grant for %s with a valid handout',
+  async (action) => {
+    const { svc, q } = await checkWorld();
+    const h =
+      action === 'record'
+        ? q.next({ type: 'place', limit: 1 }).entities[0]!
+        : q.checks({ limit: 1 }).checks[0]!;
+    const mine = new Enrichment(svc, WIKI, 'Renamed connection', 'grant_1');
+    const cite = (revision: string) =>
+      action === 'record'
+        ? mine.record({ handout: h.handout, outcome: 'enriched', revisions: [revision] })
+        : mine.resolve({ handout: h.handout, revisions: [revision] });
+    const edit = (name: string, principalId?: string) =>
+      svc.edit(WIKI, { author: AGENT.author, principalId }, [doc(h.entity, name)]).revision;
+    const foreign = edit('Foreign', 'grant_2');
+    const legacy = edit('Unidentified');
+    const own = edit('Own', 'grant_1');
+    const shared = svc.openRevision(WIKI, verifiedAgent);
+    svc.addOperations(shared, [doc(h.entity, 'Shared')], { principalId: 'grant_2' });
+    svc.apply(shared, verifiedAgent.principalId);
+    const before = q.detail(h.entity);
+    const held = q.recover();
+    expect(() => cite(foreign)).toThrow(/another connection/);
+    expect(() => cite(legacy)).toThrow(/without verified connection provenance/);
+    expect(() => cite(shared)).toThrow(/changes to its draft/);
+    expect(q.recover()).toEqual(held);
+    expect(q.detail(h.entity)).toEqual(before);
+    await cite(own);
+    expect(q.recover().handouts).toHaveLength(0);
+  },
+);

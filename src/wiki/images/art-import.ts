@@ -120,6 +120,7 @@ export interface AgentSource {
 
 /** What the agent's batch records beside the images: who brought it in, and with which tool. */
 export interface AgentBatch {
+  readonly principalId?: string;
   readonly author: string;
   readonly tool?: string;
   /** The most bytes the batch may bring in, all its images together (WIKI_ART_IMPORT_MAX_BYTES). */
@@ -1004,6 +1005,7 @@ export class ArtImports {
           slug,
           {
             author: agent?.author ?? OWNER_AUTHOR,
+            ...(agent?.principalId ? { principalId: agent.principalId } : {}),
             ...(agent?.tool ? { tool: agent.tool } : {}),
             summary: `Art import “${label}”: ${parts.join('; ') || 'no change'}`,
           },
