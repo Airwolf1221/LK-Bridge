@@ -20,7 +20,7 @@ import { pronounForms, type PronounForms } from './pronouns.js';
 import { describer, distinctNames, judge } from './asof.js';
 import type { BlockContent } from './content.js';
 import { runsOf } from './content.js';
-import { IMPORTED_WITHOUT_DATES, type DateSpec } from './dates.js';
+import { isSpan, IMPORTED_WITHOUT_DATES, type DateSpec } from './dates.js';
 import { portraitAt, type Moment } from './gallery.js';
 import { slugify } from './ids.js';
 import { imageUrlOf } from './images/store.js';
@@ -1055,6 +1055,7 @@ const PRECISION: Record<DateSpec['kind'], string> = {
   year: 'year',
   approximate: 'approximate',
   bounded: 'between two dates',
+  ongoing: 'ongoing duration',
   span: 'lasting from one date to another',
   event: 'at an event',
   relative: 'relative to an event',
@@ -1202,7 +1203,7 @@ export function timelineTab(svc: WikiService, slug: string, ref: string) {
         role: r.role,
         date: spec ? say.date(spec) : null,
         precision: spec ? PRECISION[spec.kind] : 'undated',
-        ...(spec?.kind === 'span' ? { lasts: true as const } : {}),
+        ...(isSpan(spec) ? { lasts: true as const } : {}),
         ...(r.date_fact ? { dateFact: r.date_fact } : {}),
         ...(r.via !== e.id ? { life: svc.store.entity(r.via).display_name } : {}),
       };

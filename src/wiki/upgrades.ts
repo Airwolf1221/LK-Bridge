@@ -28,7 +28,7 @@ import { NAME_FIELDS, namesOneAtATime } from './names-one-at-a-time.js';
 import { yearDate } from './written-dates.js';
 import { anchorTextIn, withoutAnchorText } from './content.js';
 import { timelineView, type LaneSpec } from './timeline.js';
-import { AFTER_FIELD, MAP, VESSEL } from './types.js';
+import { AFTER_FIELD, MAP, PRE_FOUNDING_ROLES, VESSEL } from './types.js';
 import { PRONOUNS_FIELD } from './pronouns.js';
 import { convertTextOutfits } from './outfits.js';
 import { SEED_CHECKLISTS } from './checklists.js';
@@ -1667,6 +1667,30 @@ export const DESIGN_HISTORY_FINDINGS = recheckPass(
   },
 );
 
+// Untouched participant facts would otherwise keep findings raised by the former rule.
+export const PRE_FOUNDING_FINDINGS: Upgrade = {
+  name: 'fb-123-124-pre-founding-findings',
+  words: 'rechecked open before-founding findings for prospective participation',
+  run(svc) {
+    const rows = svc.db
+      .prepare<string[], FindingRow>(
+        `SELECT fi.* FROM findings fi
+         JOIN facts p ON fi.item_kind = 'fact' AND p.id = fi.item_id
+         JOIN entities e ON e.id = p.value_entity
+        WHERE fi.kind = 'lifespan' AND fi.state = 'open' AND fi.key = 'lifespan:' || p.uid || ':before'
+          AND p.deleted = 0 AND p.property = 'participant' AND p.role IN (${PRE_FOUNDING_ROLES.map(() => '?').join(', ')})
+          AND e.type_key IN ('institution', 'polity')`,
+      )
+      .all(...PRE_FOUNDING_ROLES);
+    const { checked, resolved } = recheckFindings(
+      svc.store,
+      rows,
+      'Explicit conception and planning stages may precede founding (FB-123 and FB-124).',
+    );
+    return { checked, resolved: resolved.length, stillOpen: checked - resolved.length };
+  },
+};
+
 export const UPGRADES: Upgrade[] = [
   SPANS_FROM_TIMELINE_RANGES,
   CONTESTS_RECALCULATED,
@@ -1717,6 +1741,7 @@ export const UPGRADES: Upgrade[] = [
   ENRICHMENT_CHECKS_REDERIVED,
   ENRICHMENT_CHECKS_REAL_CHANGES,
   SIDE_EFFECTS_SLIMMED,
+  PRE_FOUNDING_FINDINGS,
 ];
 
 /** Runs each upgrade the file has not had yet, in order, each in its own transaction; returns those run now. */

@@ -19,6 +19,7 @@
  * The import's identity copies (e) were compared by the import and recorded through the same findings; the importer went
  * in W7a.3 (ADR 0145), and the findings it raised stay as they are.
  */
+import { hasPreFoundingStages, PRE_FOUNDING_ROLES } from '../types.js';
 import { judgeInterval } from '../asof.js';
 import { describeDate, POS_MAX, POS_MIN, type DateSpec, type Range } from '../dates.js';
 import { cleanTextDate } from '../written-dates.js';
@@ -240,6 +241,8 @@ interface Existence {
   readonly end: Bound | null;
   /** W4d.3: deaths with an end (the resuscitation): dead from the one to the other. */
   readonly episodes?: readonly { readonly death: Bound; readonly back: Range; readonly backDate: string }[];
+  /** An explicit conception or planning event may precede this founding. */
+  readonly allowsPreFounding?: boolean;
   /** What begins and ends it, in words (“birth”, “death”; “founding”, “dissolution”). */
   readonly words: { begin: string; end: string };
 }
@@ -331,7 +334,13 @@ export class LifeSpans {
           if (BEGIN_ROLES.has(s.role) && (!begin || r.lo < begin.range.lo)) begin = this.bound(d, r);
           if (END_ROLES.has(s.role) && (!end || r.hi > end.range.hi)) end = this.bound(d, r);
         }
-        if (begin || end) out = { begin, end, words: { begin: 'founding', end: 'dissolution' } };
+        if (begin || end)
+          out = {
+            begin,
+            end,
+            allowsPreFounding: hasPreFoundingStages(e.type_key),
+            words: { begin: 'founding', end: 'dissolution' },
+          };
       }
     }
     this.cache.set(entityId, out);
@@ -475,6 +484,13 @@ export function checkLifeSpans(
       const own = participation(f, { lo: date.value_lo!, hi: date.value_hi! });
       const j = LifeSpans.judge(own.range, ex);
       if (!j) continue;
+      if (
+        j.side === 'before' &&
+        ex.allowsPreFounding &&
+        f.role !== null &&
+        PRE_FOUNDING_ROLES.includes(f.role)
+      )
+        continue;
       const word = j.side === 'before' ? ex.words.begin : ex.words.end;
       const when =
         j.side === 'during'
