@@ -1,3 +1,4 @@
+import { TypeStatus } from '../reader/enrichment';
 import { useEffect, useRef } from 'react';
 import { api, inBackground } from '../api';
 import { useStream } from '../stream';
@@ -251,11 +252,7 @@ function WikiCard({ wiki }: { wiki: NonNullable<Overview['wiki']> }) {
           </div>
           <div className="sweep-groups">
             {wiki.enrichment.length
-              ? wiki.enrichment.map((t) => (
-                  <Link key={t.type} to={'/w/browse?type=' + encodeURIComponent(t.type)}>
-                    {t.label} · {t.due} due
-                  </Link>
-                ))
+              ? wiki.enrichment.map((t) => <TypeStatus key={t.type} counts={t} />)
               : 'All up to date'}
           </div>
         </section>

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { render } from '@testing-library/react';
 import { expect, it } from 'vitest';
-import { Status } from '../../ui/src/reader/enrichment';
+import { Router } from '../../ui/src/router';
+import { TypeStatus, Status } from '../../ui/src/reader/enrichment';
 import { fmtTime } from '../../ui/src/format';
 
 it.each([true, false])('shows the handout instead of due reasons (compact %s)', (compact) => {
@@ -20,5 +21,18 @@ it.each([true, false])('shows the handout instead of due reasons (compact %s)', 
     />,
   );
   expect(container.textContent).toBe(`In progress (handed to Coast writer, until ${fmtTime(until)})`);
+  unmount();
+});
+
+it('shows Enriched with a separate link to outstanding checks', () => {
+  const { getByText, getByRole, unmount } = render(
+    <Router>
+      <TypeStatus
+        counts={{ type: 'polity', label: 'Polity', enriched: 3, never: 0, due: 0, inProgress: 0, checks: 2 }}
+      />
+    </Router>,
+  );
+  expect(getByText('Enriched')).toBeTruthy();
+  expect(getByRole('link', { name: 'checks: 2' }).getAttribute('href')).toBe('/ui/enrichment?checks=polity');
   unmount();
 });

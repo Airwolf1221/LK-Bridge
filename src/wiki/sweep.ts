@@ -367,11 +367,11 @@ export class Sweeps {
       this.db
         .prepare(`UPDATE revisions SET sweep = 1 WHERE uid IN (${revs.map(() => '?').join(', ')})`)
         .run(...revs);
-      // The due worker may already have discounted these edits as part of the page's own workstream.
+      // Reclassify even unscoped edits already seen by the due worker.
       this.db
         .prepare(
           `INSERT OR IGNORE INTO enrichment_pending SELECT id FROM revisions
-        WHERE workstream_id IS NOT NULL AND uid IN (SELECT value FROM json_each(?))`,
+        WHERE uid IN (SELECT value FROM json_each(?))`,
         )
         .run(JSON.stringify(revs));
     }

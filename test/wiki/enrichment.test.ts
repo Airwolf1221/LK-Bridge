@@ -1,3 +1,7 @@
+import { loadMigrations } from '../../src/db/migrate.js';
+import { openDatabase } from '../../src/db/open.js';
+import { wikiMigrationsDir } from '../../src/wiki/db.js';
+import { WikiService } from '../../src/wiki/service.js';
 import { processActivities } from '../../src/observability/watchdog.js';
 import { Sweeps } from '../../src/wiki/sweep.js';
 import { dueIndex, computePages, summary } from '../../src/wiki/enrichment-due.js';
@@ -7,9 +11,8 @@ import { Dashes } from '../../src/wiki/dashes.js';
 import { Enrichment } from '../../src/wiki/enrichment.js';
 import { clearInferences, ENRICHMENT_INFERRED, inferences } from '../../src/wiki/enrichment-inference.js';
 import { EVENT_CATEGORIES, runUpgrades } from '../../src/wiki/upgrades.js';
-import { day, freshWiki, importTypedWiki, WIKI } from './helpers.js';
+import { ARKONA_CALENDAR, day, freshWiki, importTypedWiki, WIKI } from './helpers.js';
 import { AGENT, OWNER, toolsOf, call } from './w5a-tools.js';
-
 const make = (ref: string, name: string, type = 'place') => ({ op: 'create_entity', type, name, ref });
 const paragraph = (text: string) => ({ type: 'paragraph', content: [{ type: 'text', text }] });
 const doc = (entity: string, name = 'Notes') => ({ op: 'create_document', entity, name });
@@ -113,7 +116,7 @@ it('credits the latest workstream across a circle in either order, even after cl
   );
 });
 
-it('keeps other workstreams, unscoped, owner and later identified sweep edits in application order', async () => {
+it('excludes sweep fixes and limits enrichment runs to prose checks', async () => {
   const { svc, q, a, b, bb } = world();
   const workstream = svc.workstream(WIKI, 'Coast', AGENT.author);
   const other = svc.workstream(WIKI, 'Ports', AGENT.author);
@@ -129,21 +132,20 @@ it('keeps other workstreams, unscoped, owner and later identified sweep edits in
   expect(q.detail(a).state).toBe('enriched');
   sweep.record({ run, entity: b, outcome: 'fixed', revisions: [fix] });
   await settle(q);
-  expect(q.detail(a).reasons).toMatchObject([{ kind: 'connected', revisions: [fix] }]);
+  expect(q.detail(a).checks).toEqual([]);
   const revisions = [
-    fix,
     edit({ ...AGENT, workstream: other }, 'Another run.'),
     edit(AGENT, 'Between runs.'),
     edit({ ...OWNER, workstream }, 'An owner edit.'),
   ];
-  edit({ ...AGENT, workstream }, 'Same run.');
+  const last = edit({ ...AGENT, workstream }, 'Same run.');
   await settle(q);
-  expect(q.detail(a).reasons).toMatchObject([{ kind: 'connected', revisions }]);
-  expect(q.detail(b).reasons).toMatchObject([{ kind: 'own', revisions }]);
+  expect(q.detail(a).checks).toMatchObject([{ revisions: [...revisions, last] }]);
+  expect(q.detail(b).reasons).toMatchObject([{ kind: 'own', revisions: revisions.slice(0, 2) }]);
 });
 
 it('shows the connection and expiry instead of due through intervening edits until record or expiry', async () => {
-  const { svc, q, a, b, bb } = world();
+  const { svc, q, a, bb } = world();
   await finish(q);
   q.flag({ entity: a }, true);
   await settle(q);
@@ -155,21 +157,22 @@ it('shows the connection and expiry instead of due through intervening edits unt
   expect(q.detail(a)).toMatchObject({ ...held, state: 'inProgress' });
   expect(q.status('place')).toMatchObject({
     total: 3,
-    due: 2,
+    due: 1,
     states: { inProgress: 1 },
-    reasons: { owner: 0, connected: 1 },
+    reasons: { owner: 0 },
+    checks: 2,
     inProgress: [held],
   });
-  expect(q.overview()).toMatchObject([{ type: 'place', due: 2 }]);
+  expect(q.overview()).toMatchObject([{ type: 'place', due: 1, checks: 2 }]);
   expect(await q.record({ ...entities[0]!, outcome: 'enriched' })).toMatchObject({
-    state: 'due',
-    reasons: [{ kind: 'connected', entity: b }],
+    state: 'enriched',
+    reasons: [],
   });
   const batch = q.next({ type: 'place' });
   expect(q.status('place').due).toBe(0);
   vi.spyOn(svc.store, 'now').mockReturnValue(batch.expires);
-  expect(q.status('place')).toMatchObject({ due: 3, inProgress: [] });
-  expect(q.detail(a).state).toBe('due');
+  expect(q.status('place')).toMatchObject({ due: 1, inProgress: [] });
+  expect(q.detail(a).state).toBe('enriched');
 });
 
 it('uses the latest attempt’s stream even when the completed baseline is older', async () => {
@@ -183,7 +186,7 @@ it('uses the latest attempt’s stream even when the completed baseline is older
   await q.record({ ...h, outcome: 'partly', note: 'Check the shoreline.' });
   svc.edit(WIKI, { ...AGENT, workstream }, [doc(a, 'After the partial record')]);
   await settle(q);
-  expect(q.detail(a).reasons.map((r) => r.kind)).toEqual(['owner', 'partly']);
+  expect(q.detail(a).reasons.map((r) => r.kind)).toEqual(['owner']);
 });
 
 it('does not turn an in-stream retype into a checklist request', async () => {
@@ -213,16 +216,8 @@ it('reserves in an immediate transaction and credits only cited edits, even acro
   for (const revision of [draft, elsewhere.revision])
     expect(() => q.record({ ...h, outcome: 'enriched', revisions: [revision] })).toThrow(/own applied/);
   const result = await q.record({ ...h, outcome: 'enriched', revisions: [edit.revision] });
-  expect(result.reasons).toEqual([
-    { kind: 'own', revision: draft, revisions: [draft] },
-    {
-      kind: 'connected',
-      name: 'Bay',
-      entity: b,
-      revision: elsewhere.revision,
-      revisions: [elsewhere.revision],
-    },
-  ]);
+  expect(result.reasons).toEqual([{ kind: 'own', revision: draft, revisions: [draft] }]);
+  expect(q.detail(a).checks).toMatchObject([{ entity: b, revision: elsewhere.revision }]);
   expect(() => q.record({ ...h, outcome: 'enriched' })).toThrow(/handout/);
   const next = q.next({ type: 'place' }).entities[0]!;
   const fix = svc.edit(WIKI, AGENT, [doc(a, 'Second pass')]);
@@ -240,9 +235,8 @@ it('hands out a compact passage diff, the mentioning passage and no unrelated ba
   await finish(q);
   const r = svc.edit(WIKI, OWNER, [write(bb, 'It has two lighthouses.'), doc(c, 'Unrelated')]);
   await settle(q);
-  const h = q.next({ type: 'place' }).entities.find((e) => e.entity === a)!;
-  expect(h.checkOnly).toBe(true);
-  expect(h.changes).toMatchObject([
+  const h = q.checks().checks.find((e) => e.entity === a)!;
+  expect([h.change]).toMatchObject([
     {
       entity: b,
       revision: r.revision,
@@ -250,7 +244,8 @@ it('hands out a compact passage diff, the mentioning passage and no unrelated ba
       passages: [{ text: 'Overlooks Bay' }],
     },
   ]);
-  expect((await q.record({ ...h, outcome: 'enriched' })).reasons).toEqual([]);
+  await q.resolve({ ...h, outcome: 'consistent' });
+  expect(q.detail(a).checks).toEqual([]);
 });
 
 it('walks references in both directions but never cascades', async () => {
@@ -258,11 +253,11 @@ it('walks references in both directions but never cascades', async () => {
   await finish(q);
   svc.edit(WIKI, OWNER, prose(a, 'A change'));
   await settle(q);
-  expect(q.detail(b).reasons).toMatchObject([{ kind: 'connected', entity: a }]);
+  expect(q.detail(b).checks).toMatchObject([{ entity: a }]);
   expect(q.detail(c).reasons).toEqual([]);
   svc.edit(WIKI, OWNER, prose(c));
   await settle(q);
-  expect(q.detail(b).reasons).toMatchObject([{ entity: a }, { entity: c }]);
+  expect(q.detail(b).checks).toMatchObject([{ entity: a }, { entity: c }]);
   expect(q.detail(a).reasons).toMatchObject([{ kind: 'own' }]);
 });
 
@@ -282,13 +277,15 @@ it.each(['event', 'relationship'])(
       { op: 'set_fact', subject: refs.$life, property: 'title', value: { text: 'Sultana' } },
     ]);
     await settle(q);
-    expect(q.detail(a).reasons).toMatchObject([{ kind: 'connected', entity: refs.$m }]);
+    expect(q.detail(a).checks).toContainEqual(expect.objectContaining({ entity: refs.$m }));
     expect(q.detail(refs.$m!).reasons).toMatchObject([{ kind: 'own' }]);
     expect(q.detail(b).reasons).toEqual([]);
     expect(q.detail(c).reasons).toEqual([]);
-    svc.edit(WIKI, OWNER, prose(refs.$ev!));
+    const later = svc.edit(WIKI, OWNER, prose(refs.$ev!));
     await settle(q);
-    expect(q.detail(a).reasons.at(-1)).toMatchObject({ kind: 'connected', entity: refs.$ev });
+    expect(q.detail(a).checks).toContainEqual(
+      expect.objectContaining({ entity: refs.$ev, revision: later.revision }),
+    );
   },
 );
 
@@ -315,7 +312,6 @@ it('keeps independent owner flags, versions and unseen edits open across handout
     { kind: 'owner', note: 'Later' },
     { kind: 'own' },
     { kind: 'checklist', revision: r.revision },
-    { kind: 'connected', entity: b },
   ]);
   await settle(q);
   const next = q.next({ type: 'place' }).entities;
@@ -330,15 +326,15 @@ it('keeps independent owner flags, versions and unseen edits open across handout
   expect(q.status('place')).toMatchObject({
     due: 0,
     reserved: 2,
-    reasons: { owner: 0, checklist: 0, connected: 0 },
+    reasons: { owner: 0, checklist: 0 },
   });
   q.flag({ type: 'place' }, false);
   await settle(q);
   expect(q.status('place').reasons.owner).toBe(0);
 });
 
-it('orders flags, never, own, checklist and connected, scopes by workstream, and validates outcomes through MCP', async () => {
-  const { svc, q, a, b, c } = world();
+it('orders flags, never, own, checklist, scopes by workstream, and validates outcomes through MCP', async () => {
+  const { svc, q, b, c } = world();
   const workstream = svc.workstream(WIKI, 'Coast', AGENT.author);
   await finish(q);
   const d = svc.edit(WIKI, { ...AGENT, workstream }, [make('$d', 'Delta')]).refs.$d!;
@@ -348,11 +344,11 @@ it('orders flags, never, own, checklist and connected, scopes by workstream, and
   const tools = toolsOf(svc);
   const ask = (args: Record<string, unknown>) => call(tools, 'wiki_enrichment', args);
   expect((await ask({ action: 'status', type: 'place' })).body).toMatchObject({
-    due: 4,
-    states: { never: 1, due: 3 },
+    due: 3,
+    states: { never: 1, due: 2 },
   });
   const batch = q.next({ type: 'place' }).entities;
-  expect(batch.map((p) => p.entity)).toEqual([c, d, b, a]);
+  expect(batch.map((p) => p.entity)).toEqual([c, d, b]);
   const token = batch[1]!.handout;
   expect((await ask({ action: 'record', handout: token, outcome: 'partly' })).isError).toBe(true);
   expect(
@@ -362,14 +358,15 @@ it('orders flags, never, own, checklist and connected, scopes by workstream, and
     entities: [
       {
         entity: d,
-        reasons: expect.arrayContaining([expect.objectContaining({ kind: 'partly' })]) as unknown,
+        reasons: expect.arrayContaining([expect.objectContaining({ kind: 'never' })]) as unknown,
       },
     ],
   });
   const page = batch[0]!;
   expect(() => q.record({ ...page, outcome: 'skipped' })).toThrow(/why/);
   await q.record({ ...page, outcome: 'skipped', note: 'Awaiting a ruling.' });
-  expect(q.detail(c).reasons).toMatchObject([{ kind: 'owner' }, { kind: 'skipped' }, { kind: 'connected' }]);
+  expect(q.detail(c).reasons).toMatchObject([{ kind: 'owner' }]);
+  expect(q.detail(c).checks).toMatchObject([{ entity: b }]);
 });
 
 it('infers only workstream subjects, honours ranges, close times and unfinished hand-offs, clears by page or stream once', async () => {
@@ -446,7 +443,7 @@ it('infers only workstream subjects, honours ranges, close times and unfinished 
   ]);
   expect(q.detail(ids.$a!).reasons).toEqual([{ kind: 'own', revision, revisions: [revision] }]);
   expect(q.detail(ids.$b!).history[0]!.note).toContain('no changes');
-  expect(q.detail(ids.$b!).reasons).toMatchObject([{ kind: 'connected', entity: ids.$g }]);
+  expect(q.detail(ids.$b!).checks).toMatchObject([{ entity: ids.$g }]);
   expect(q.detail(ids.$g!).history[0]!.workstream).toBe(one);
   expect(q.detail(ids.$e!).history).toMatchObject([{ outcome: 'partly', workstream: open }]);
   for (const id of [stub, late, ids.$h!, ids.$d!, ids.$f!]) expect(q.detail(id).state).toBe('never');
@@ -474,7 +471,7 @@ it('keeps the priority order when some pages have already used the new checklist
   q.flag({ entity: refs.$e! }, true);
   await settle(q);
   expect(q.next({ type: 'place' }).entities.map((p) => p.entity)).toEqual([refs.$e, fresh, b, c, refs.$d]);
-  expect(q.next({ type: 'place' }).entities.map((p) => p.entity)).toEqual([a]);
+  expect(q.next({ type: 'place' }).entities.map((p) => p.entity)).toEqual([]);
 });
 
 it('distinguishes a description, a subsequent name change, a reverted checklist and an unrelated label', async () => {
@@ -515,7 +512,7 @@ it('resumes the open workstream with its evidence and keeps direct records when 
   expect(h).toMatchObject({
     entity: a,
     resume: { outcome: 'partly', workstream, revisions: [r.revision] },
-    reasons: [{ kind: 'partly' }],
+    reasons: [{ kind: 'never' }],
   });
   await q.record({ ...h, outcome: 'enriched' });
   expect(q.detail(a).history).toHaveLength(2);
@@ -582,7 +579,7 @@ it('keeps a category batch, its revert and tags quiet but hands out a changed ne
   await finish(q, 'event');
   runUpgrades(svc, [EVENT_CATEGORIES]);
   await settle(q);
-  expect(q.overview()).toEqual([]);
+  expect(q.overview().filter((t) => t.due)).toEqual([]);
   const batch = svc.edit(
     WIKI,
     OWNER,
@@ -594,11 +591,11 @@ it('keeps a category batch, its revert and tags quiet but hands out a changed ne
     })),
   );
   await settle(q);
-  expect(q.overview()).toEqual([]);
+  expect(q.overview().filter((t) => t.due)).toEqual([]);
   svc.revert(WIKI, batch.revision, OWNER);
   svc.edit(WIKI, OWNER, [{ op: 'add_tag', entity: refs.$e, tag: 'harbour' }]);
   await settle(q);
-  expect(q.overview()).toEqual([]);
+  expect(q.overview().filter((t) => t.due)).toEqual([]);
   const date = svc.edit(WIKI, OWNER, [
     { op: 'set_fact', fact: refs.$when, value: { date: day(5901, 'feb', 3) } },
     { op: 'set_fact', subject: refs.$f, property: 'category', value: { enum: 'Historical' } },
@@ -609,18 +606,20 @@ it('keeps a category batch, its revert and tags quiet but hands out a changed ne
   expect(q.detail(refs.$e!).reasons).toEqual([
     { kind: 'own', revision: date.revision, revisions: [date.revision] },
   ]);
-  const handout = q.next({ type: 'place' }).entities;
+  const handout = q.checks({ type: 'place' }).checks;
   expect(handout).toMatchObject([
     {
       entity: a,
-      checkOnly: true,
-      reasons: [{ kind: 'connected', entity: refs.$e, revision: date.revision }],
-      changes: [{ diff: [{ uid: refs.$when }] }],
+      change: {
+        entity: refs.$e,
+        revision: date.revision,
+        diff: expect.arrayContaining([expect.objectContaining({ uid: refs.$when })]) as unknown,
+      },
     },
   ]);
 });
 
-it('keeps name classification, evidence, notes and document metadata local, including reversions', async () => {
+it('ignores name classification and keeps evidence, notes and document metadata local, including reversions', async () => {
   const { svc, q, a, b } = world();
   await finish(q);
   const name = svc.entity(WIKI, b).names[0]!.fact;
@@ -631,7 +630,8 @@ it('keeps name classification, evidence, notes and document metadata local, incl
   ]) {
     const r = svc.edit(WIKI, OWNER, [{ op: 'set_fact', fact: name, ...edit }]);
     await settle(q);
-    expect(q.detail(b).reasons.at(-1)).toMatchObject({ kind: 'own', revision: r.revision });
+    if ('nameKind' in edit) expect(q.detail(b).reasons).toEqual([]);
+    else expect(q.detail(b).reasons.at(-1)).toMatchObject({ kind: 'own', revision: r.revision });
     expect(q.detail(a).reasons).toEqual([]);
     svc.revert(WIKI, r.revision, OWNER);
     await settle(q);
@@ -642,7 +642,7 @@ it('keeps name classification, evidence, notes and document metadata local, incl
   expect(q.detail(a).reasons).toEqual([]);
   const change = svc.edit(WIKI, OWNER, [{ op: 'set_fact', fact: name, value: { text: 'East Bay' } }]);
   await settle(q);
-  expect(q.detail(a).reasons).toMatchObject([{ kind: 'connected', revision: change.revision }]);
+  expect(q.detail(a).checks).toMatchObject([{ revision: change.revision }]);
 });
 
 it('does not turn a bridge retype into a checklist request, but honours later schema edits', async () => {
@@ -650,7 +650,7 @@ it('does not turn a bridge retype into a checklist request, but honours later sc
   await finish(q);
   svc.edit(WIKI, { author: 'bridge (repair)' }, [{ op: 'retype', entity: a, type: 'polity' }]);
   await settle(q);
-  expect(q.overview()).toEqual([]);
+  expect(q.overview().filter((t) => t.due)).toEqual([]);
   const revision = svc.edit(WIKI, OWNER, [
     { op: 'change_type', type: 'polity', checklist: 'Check the capital.' },
   ]).revision;
@@ -668,12 +668,12 @@ it('groups twelve edits per neighbour, with one baseline-to-now diff even across
       svc.edit(WIKI, OWNER, [write(bb, `The harbour now has ${i + 2} towers and a beacon.`)]).revision,
   );
   await settle(q);
-  expect(q.detail(a).reasons).toEqual([
-    { kind: 'connected', entity: b, name: 'Bay', revision: revisions.at(-1), revisions },
+  expect(q.detail(a).checks).toMatchObject([
+    { entity: b, name: 'Bay', revision: revisions.at(-1), revisions },
   ]);
   expect(q.detail(b).reasons).toEqual([{ kind: 'own', revision: revisions.at(-1), revisions }]);
-  const h = q.next({ type: 'place' }).entities.find((x) => x.entity === a)!;
-  expect(h.changes).toMatchObject([
+  const h = q.checks({ type: 'place' }).checks.find((x) => x.entity === a)!;
+  expect([h.change]).toMatchObject([
     {
       entity: b,
       revisions,
@@ -682,9 +682,9 @@ it('groups twelve edits per neighbour, with one baseline-to-now diff even across
       ],
     },
   ]);
-  await q.record({ ...h, outcome: 'enriched' });
-  expect(q.detail(a).reasons).toEqual([]);
-  expect(q.detail(c).reasons).toHaveLength(1);
+  await q.resolve({ entity: a, outcome: 'consistent' });
+  expect(q.detail(a).checks).toEqual([]);
+  expect(q.detail(c).checks).toHaveLength(1);
 });
 
 it('groups two neighbours separately and drops a connection on Revert', async () => {
@@ -693,15 +693,19 @@ it('groups two neighbours separately and drops a connection on Revert', async ()
   svc.edit(WIKI, OWNER, prose(a, 'Tower'));
   svc.edit(WIKI, OWNER, prose(c, 'Castle'));
   await settle(q);
-  expect(q.status('place').reasons.connected).toBe(1);
-  const page = q.next({ type: 'place' }).entities.find((p) => p.entity === b)!;
-  expect(page.changes?.map((r) => r.entity)).toEqual([a, c]);
+  expect(q.status('place').checks).toBe(2);
+  expect(
+    q
+      .checks()
+      .checks.filter((p) => p.entity === b)
+      .map((c) => c.neighbour),
+  ).toEqual([a, c]);
   const link = svc.edit(WIKI, OWNER, [{ op: 'set_link', from: a, rel: 'related', to: c }]);
   await settle(q);
-  expect(q.detail(a).reasons).toMatchObject([{ kind: 'own' }, { kind: 'connected', entity: c }]);
+  expect(q.detail(a).checks).toMatchObject([{ entity: c }]);
   svc.revert(WIKI, link.revision, OWNER);
   await settle(q);
-  expect(q.detail(a).reasons).toMatchObject([{ kind: 'own' }]);
+  expect(q.detail(a).checks).toEqual([]);
 });
 
 it('rebuilds a missing or damaged index in turns and keeps an interleaved change', async () => {
@@ -724,7 +728,7 @@ it('rebuilds a missing or damaged index in turns and keeps an interleaved change
     expect.stringContaining('rebuilt'),
   );
   expect(q.status('place').total).toBe(73);
-  expect(q.detail(a).reasons).toMatchObject([{ kind: 'connected', entity: b }]);
+  expect(q.detail(a).checks).toMatchObject([{ entity: b }]);
   await settle(q);
 });
 
@@ -743,11 +747,9 @@ it('leaves no preview work, rechecks a pending handout and removes deleted pages
   // Still queued on the old snapshot. The selected page must see the intervening edit.
   expect(q.detail(a).reasons).toMatchObject([{ kind: 'owner' }]);
   const handout = q.next({ type: 'place', limit: 1 }).entities[0]!;
-  expect(handout.reasons).toMatchObject([
-    { kind: 'owner' },
-    { kind: 'connected', entity: b, revision: draft },
-  ]);
+  expect(handout.reasons).toMatchObject([{ kind: 'owner' }]);
   await settle(q);
+  expect(q.detail(a).checks).toMatchObject([{ entity: b, revision: draft }]);
   const extra = svc.edit(WIKI, OWNER, [make('$d', 'Delta')]).refs.$d!;
   await settle(q);
   const deletion = svc.edit(WIKI, OWNER, [{ op: 'delete_entity', entity: extra }]);
@@ -923,4 +925,130 @@ it('serves a new page before the first background pass without inventing a missi
   await index.ensurePage(wiki, 'unknown');
   expect(() => q.detail('unknown')).toThrow('Unknown page');
   await settle(q);
+});
+
+it('finishes Polities and Characters across runs, then reopens only Mehrana for an owner edit', async () => {
+  const svc = freshWiki();
+  const q = new Enrichment(svc, WIKI, AGENT.author);
+  const { refs } = svc.edit(WIKI, OWNER, [
+    { ...make('$m', 'Mehrana', 'character'), firstLife: '$life' },
+    make('$p', 'Empire', 'polity'),
+    { op: 'set_link', from: '$p', rel: 'related', to: '$m' },
+  ]);
+  await finish(q, 'character');
+  const polity = svc.workstream(WIKI, 'Polities', AGENT.author);
+  const h = q.next({ type: 'polity', workstream: polity }).entities[0]!;
+  await q.record({ ...h, outcome: 'enriched' });
+  svc.edit(WIKI, { ...AGENT, workstream: polity }, [
+    { op: 'set_fact', subject: refs.$life, property: 'title', value: { text: 'Sultana' } },
+  ]);
+  await settle(q);
+  expect(q.status('polity').checks).toBe(0);
+  const characters = svc.workstream(WIKI, 'Enrichment: Characters', AGENT.author);
+  svc.edit(WIKI, { ...AGENT, workstream: characters }, prose(refs.$p!));
+  await settle(q);
+  expect(q.next({ type: 'polity' }).entities).toEqual([]);
+  expect(q.next({ type: 'character' }).entities).toEqual([]);
+  expect(q.list('character', []).counts).toMatchObject({ enriched: 1, due: 0, checks: 1 });
+  expect(q.overview()).toMatchObject([
+    { type: 'character', due: 0, checks: 1 },
+    { type: 'polity', due: 0, checks: 0 },
+  ]);
+  svc.edit(WIKI, OWNER, prose(refs.$m!));
+  await settle(q);
+  expect(q.detail(refs.$m!).state).toBe('due');
+  expect(q.detail(refs.$p!)).toMatchObject({ state: 'enriched', checks: [{ entity: refs.$m }] });
+});
+
+it('reserves checks by connection and resolves only what the handout saw, by entity or token', async () => {
+  const { svc, q, bb, b } = world();
+  await finish(q);
+  svc.edit(WIKI, OWNER, [write(bb, 'First change.')]);
+  await settle(q);
+  const tools = toolsOf(svc);
+  const ask = (args: Record<string, unknown>) => call(tools, 'wiki_enrichment', args);
+  const { checks } = (await ask({ action: 'checks', type: 'place' })).body as {
+    checks: { entity: string; handout: string }[];
+  };
+  expect(checks).toHaveLength(2);
+  expect(q.checks().checks).toEqual([]);
+  const [first, second] = checks;
+  expect(() => q.resolve({ handout: first!.handout, outcome: 'consistent' })).toThrow(/connection/);
+  const later = svc.edit(WIKI, OWNER, [write(bb, 'Second change.')]);
+  expect((await ask({ action: 'resolve', entity: first!.entity, outcome: 'consistent' })).isError).toBe(
+    false,
+  );
+  expect(q.detail(first!.entity).checks).toMatchObject([{ revisions: [later.revision] }]);
+  expect((await ask({ action: 'resolve', handout: first!.handout, outcome: 'consistent' })).isError).toBe(
+    true,
+  );
+  const fix = svc.edit(WIKI, AGENT, prose(second!.entity, 'Correction'));
+  expect(
+    (await ask({ action: 'resolve', handout: second!.handout, revisions: [fix.revision] })).isError,
+  ).toBe(false);
+  await settle(q);
+  expect(q.detail(second!.entity).state).toBe('enriched');
+  expect(q.detail(b).checks).toMatchObject([{ revision: fix.revision }]);
+});
+
+it('converts 0046 connected reasons once, retaining a mixed own edit and logging the counts', async () => {
+  const db = openDatabase(':memory:');
+  const migrations = loadMigrations(wikiMigrationsDir());
+  for (const m of migrations) if (m.version < '0047') db.exec(m.sql);
+  const svc = new WikiService(db);
+  svc.createWiki(WIKI, 'Arkona', ARKONA_CALENDAR);
+  const initial = svc.edit(WIKI, OWNER, [
+    make('$a', 'Arch'),
+    make('$b', 'Bay'),
+    make('$c', 'Cape'),
+    { op: 'set_link', from: '$a', rel: 'related', to: '$b' },
+  ]);
+  const { $a: a, $b: b, $c: c } = initial.refs;
+  db.exec(`INSERT INTO enrichments(entity_id,application_seq,type_key,checklist_version,fields_version,author,recorded_at,outcome,revisions)
+ SELECT id,(SELECT max(application_seq) FROM revisions),type_key,1,1,'agent',1,'enriched','[]' FROM entities;
+ INSERT INTO enrichment_due(entity_id,wiki_id,type_key,state,reasons,mask,priority,name,uid)
+ SELECT id,wiki_id,type_key,'due','[]',16,4,display_name,uid FROM entities;`);
+  const workstream = svc.workstream(WIKI, 'Enrichment: Places', AGENT.author);
+  const run = svc.edit(WIKI, { ...AGENT, workstream }, [...prose(b!), doc(c!)]).revision;
+  const owner = svc.edit(WIKI, OWNER, [doc(c!, 'Another')]).revision;
+  const set = db.prepare('UPDATE enrichment_due SET reasons=? WHERE uid=?');
+  set.run(
+    JSON.stringify([{ kind: 'connected', entity: b, name: 'Bay', revision: run, revisions: [run] }]),
+    a,
+  );
+  set.run(JSON.stringify([{ kind: 'own', revision: run, revisions: [run] }]), b);
+  set.run(JSON.stringify([{ kind: 'own', revision: owner, revisions: [run, owner] }]), c);
+  db.exec(migrations.find((m) => m.version === '0047')!.sql);
+  const q = new Enrichment(svc, WIKI);
+  const log = { info: vi.fn(), warn: vi.fn() };
+  await dueIndex(svc).rebuild(log);
+  expect(log.info).toHaveBeenCalledWith(
+    expect.objectContaining({ checksCreated: 1, noLongerDue: 2 }),
+    expect.stringContaining('rebuilt'),
+  );
+  expect(q.detail(c!).reasons).toEqual([{ kind: 'own', revision: owner, revisions: [owner] }]);
+  expect(q.detail(b!).state).toBe('enriched');
+  expect(q.openChecks('place')).toMatchObject([{ entity: a, neighbour: b, revision: run }]);
+  const [h] = q.checks().checks;
+  await q.resolve({ ...h!, outcome: 'consistent' });
+  await dueIndex(svc).rebuild(log);
+  expect(q.status('place')).toMatchObject({ due: 1, checks: 0 });
+  svc.close();
+});
+
+it('keeps checks through a first live completion, in order across expiry and reissue', async () => {
+  const { svc, q, a, b, c } = world();
+  svc.edit(WIKI, OWNER, prose(c, 'Earlier'));
+  svc.edit(WIKI, OWNER, prose(a, 'Later'));
+  await finish(q);
+  const { checks, expires } = q.checks({ limit: 1 });
+  expect(checks).toMatchObject([{ entity: b, neighbour: c }]);
+  expect(q.checks().checks).toMatchObject([{ entity: b, neighbour: a }]);
+  expect(() => q.resolve({ entity: b, outcome: 'consistent' })).toThrow(/Several/);
+  await q.resolve({ entity: b, neighbour: a, outcome: 'consistent' });
+  vi.spyOn(svc.store, 'now').mockReturnValue(expires);
+  expect(() => q.resolve({ handout: checks[0]!.handout, outcome: 'consistent' })).toThrow(/live check/);
+  const second = q.checks().checks;
+  expect(second).toMatchObject([{ entity: b, neighbour: c }]);
+  expect(second[0]!.handout).not.toBe(checks[0]!.handout);
 });

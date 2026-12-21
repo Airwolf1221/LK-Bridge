@@ -5,7 +5,7 @@ import { useProjectApi } from '../project';
 import { Link } from '../router';
 import { useReaderInfo } from './common';
 import { useLiveApi, includes } from './live';
-import type { Reason } from '../../../src/wiki/enrichment-types';
+import type { Reason, Check, EnrichmentCounts } from '../../../src/wiki/enrichment-types';
 
 interface Page {
   entity: string;
@@ -16,6 +16,7 @@ interface Page {
   reasons: Reason[];
 }
 interface Detail extends Page {
+  checks: Check[];
   history: {
     outcome: string;
     author: string;
@@ -43,10 +44,6 @@ function ReasonDetail({ reason: r }: { reason: Reason }) {
       );
     case 'never':
       return 'Never enriched';
-    case 'partly':
-      return 'Partly enriched · ' + r.note;
-    case 'skipped':
-      return 'Skipped · ' + r.note;
     case 'checklist':
       return (
         <>
@@ -54,9 +51,8 @@ function ReasonDetail({ reason: r }: { reason: Reason }) {
           {r.revision ? <>in {revisionLink(r.revision)}</> : <Link to="/w/types">View type</Link>}
         </>
       );
-    case 'own':
-    case 'connected': {
-      const label = r.kind === 'own' ? 'Content' : r.name;
+    case 'own': {
+      const label = 'Content';
       return (
         <details>
           <summary>
@@ -76,17 +72,35 @@ function ReasonDetail({ reason: r }: { reason: Reason }) {
 
 function chip(r: Reason) {
   switch (r.kind) {
-    case 'connected':
-      return r.name;
     case 'own':
       return 'Content changed';
     case 'owner':
       return 'Flagged';
     case 'never':
       return 'Never enriched';
-    default:
-      return r.kind;
+    case 'checklist':
+      return 'Checklist or fields changed';
   }
+}
+
+export function TypeStatus({ counts: t }: { counts: EnrichmentCounts }) {
+  return (
+    <span>
+      {!t.due && !t.inProgress && (
+        <>
+          <Badge tone="ok">Enriched</Badge>{' '}
+        </>
+      )}
+      <Link to={'/w/browse?type=' + encodeURIComponent(t.type)}>
+        {t.label} · {t.due} due
+      </Link>
+      {' · '}
+      {t.enriched} enriched · {t.never} never
+      {!!t.inProgress && <> · {t.inProgress} in progress</>}
+      {' · '}
+      <Link to={'/enrichment?checks=' + encodeURIComponent(t.type)}>checks: {t.checks}</Link>
+    </span>
+  );
 }
 
 export function Status({ page, compact = true }: { page: Page | undefined; compact?: boolean }) {
@@ -188,7 +202,7 @@ function useExpiry(until: number, reload: () => void) {
 // A change outside the visible ids may be the other end of a reference.
 // Refresh only enrichment, leaving the list, reading position and drafts alone.
 export function useEnrichmentList(type: string, ids: string[]) {
-  const r = useLiveApi<{ pages: Page[]; flagged: boolean }>(
+  const r = useLiveApi<{ pages: Page[]; flagged: boolean; counts?: EnrichmentCounts }>(
     type ? '/wiki/enrichment?' + new URLSearchParams({ type, ids: ids.join(',') }).toString() : null,
     (s, _d, c) => c.change === 'enrichment' || !!s.entities || includes(s.types, type),
   );
@@ -209,6 +223,7 @@ export function EnrichmentHistory({ entity }: { entity: string }) {
     <details className="enrichment-history" data-testid="enrichment-history">
       <summary>
         Enrichment · <Status page={d} compact={false} />
+        {d.checks?.length > 0 && <> · checks: {d.checks.length}</>}
       </summary>
       {d.state !== 'inProgress' && d.reasons.length > 0 && (
         <ul className="plain stack">
@@ -218,6 +233,21 @@ export function EnrichmentHistory({ entity }: { entity: string }) {
             </li>
           ))}
         </ul>
+      )}
+      {d.checks?.length > 0 && (
+        <>
+          <h3>Open checks</h3>
+          <ul className="plain stack">
+            {d.checks.map((c) => (
+              <li key={c.entity}>
+                <Link to={'/w/' + c.entity}>{c.name}</Link> changed ·{' '}
+                {c.revisions.map((uid) => (
+                  <span key={uid}>{revisionLink(uid)} </span>
+                ))}
+              </li>
+            ))}
+          </ul>
+        </>
       )}
       <Flag entity={entity} on={d.reasons.some((x) => x.kind === 'owner')} reload={r.reload} />
       <h3>Enrichment history</h3>

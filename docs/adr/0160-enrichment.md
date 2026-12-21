@@ -57,3 +57,23 @@ The watchdog names the due task, the revision or page batch and its elapsed time
 Use the bridge’s 20 ms slice for seeding the rebuild, expanding a revision, walking neighbours and saving results. Keep the revision pending until the last slice commits. Size the next page query from the time the previous one took. A single page with thousands of connections can take seconds, so run the graph and journal queries on a worker with its own read-only connection. In-memory fixtures share their sole connection.
 
 Only the main thread writes. Take pages off the dirty queue before dispatch so another change can queue them again. Skip a result if its page has reappeared, and restore the batch on failure. A restart still rebuilds every page. The synchronous recheck at handout stays in its reservation transaction.
+
+## Amendment of 21 December 2026 · Finishing a type and checking its circle
+
+The owner reported that Polities and Characters could reopen each other indefinitely. FB-114 covered work within one workstream. The owner's decision replaces that test across all workstreams.
+
+Work `wiki_enrichment next` until empty. A page is due only if it has never been enriched, has an outstanding owner flag, needs a changed checklist or fields, or has a meaningful edit of its own from the owner, an ordinary chat or an answer carried out. Partial and skipped attempts keep their notes and leave the previous credit in force. They add no reason of their own. Ignore classification alone, including a single event category or name kind, sweeps, housekeeping and start-up passes.
+
+A workstream that uses `next` or `record`, or has a title beginning “Enrichment:”, counts as enrichment throughout. Reconsider earlier revisions when a run is identified. Every revision in it is exempt from own-content reasons, including edits to the subject's circle. A change to the type's checklist or fields still applies independently.
+
+### Checks
+
+Keep a separate check for each page and changed neighbour. Ordinary edits use the meaningful neighbour changes above. For enrichment and cited check fixes, only a change to the words of prose or a description qualifies. Adding a fact, link or participant from canon leaves the circle alone. Merge revisions in application order and use the same combined diff and mentioning passages as before.
+
+Use `wiki_enrichment checks`, optionally with a type. Reserve the oldest pairs first for six hours on the same connection and wiki. Compare the supplied change with the passages. Use `resolve` with the handout or the entity. If holding several checks for that entity, add the neighbour or use the token. Give outcome `consistent` or cite your own applied fixing revisions to the page or its lives since handout. Only the selected pair advances to the handout sequence. Later edits survive, including during a reservation. Enrichment credit and check resolution advance independently.
+
+Overview and the type list show enriched, due (including never), never and a separate link to the checks. A completed type shows **Enriched** even with open checks. The page lists its checks beside its enrichment history.
+
+### Conversion
+
+Migration 0047 saves the existing connected groups and their baselines once, with the application sequence at conversion. Start new checks after that sequence or the page's creation, whichever is later. If a page enters the index with an imported history, respect its initial completed coverage too. Store the handout token on new records so no interactive completion can move that starting point. The sliced start-up rebuild recomputes own reasons from the journal, retaining ordinary edits in mixed groups. Log the number of converted checks as `checksCreated` alongside `noLongerDue`. Retain resolved handout sequences across rebuilds so the conversion cannot reopen a check.

@@ -305,7 +305,6 @@ it('coalesces continuous writes per tab, requests only changed counters and keep
 });
 
 it('shows three short reason chips and a count for the rest', () => {
-  const base = { kind: 'connected' as const, revision: 'r_last', revisions: ['r_first', 'r_last'] };
   render(
     <Status
       page={{
@@ -313,16 +312,15 @@ it('shows three short reason chips and a count for the rest', () => {
         state: 'due',
         last: 1,
         reasons: [
-          { ...base, name: 'Shuelat liman Menkhet', entity: 'one' },
-          { ...base, name: "Shaealat Menkhet Al'arbae", entity: 'two' },
+          { kind: 'owner', origin: '', at: 1, note: 'Check this' },
+          { kind: 'never' },
           { kind: 'checklist', revision: 'r_check' },
           { kind: 'own', revision: 'r_last', revisions: ['r_last'] },
-          { ...base, name: 'Elsewhere', entity: 'three' },
         ],
       }}
     />,
   );
-  for (const label of ['Shuelat liman Menkhet', "Shaealat Menkhet Al'arbae", 'checklist', '+2 more'])
+  for (const label of ['Flagged', 'Never enriched', 'Checklist or fields changed', '+1 more'])
     expect(screen.getByText(label)).toBeInTheDocument();
   expect(screen.queryByText(/Elsewhere|Content changed|r_last/)).toBeNull();
 });

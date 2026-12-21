@@ -10,9 +10,9 @@ import {
   changesSince,
   latestTypeEdit,
   affectedNeighbours,
-  outsideRun,
+  ordinary,
 } from './enrichment-changes.js';
-import type { Reason } from './enrichment-types.js';
+import type { Reason, Check } from './enrichment-types.js';
 import type { WikiService } from './service.js';
 import { wikiChanged } from './events.js';
 import type { StartupLog } from './startup.js';
@@ -36,28 +36,42 @@ interface Candidate extends Version {
   outcome: Outcome | null;
   note: string | null;
   credit: number | null;
-  stream: number | null;
+  completed: number;
+  start: number;
 }
-export const priority = ['owner', 'never', 'partly', 'skipped', 'own', 'checklist', 'connected'] as const;
+export const priority = ['owner', 'never', 'own', 'checklist'] as const;
 interface Page extends Candidate {
   reasons: Reason[];
+  checks: Check[];
   previous: Version | null;
 }
 export function summary(p: Page) {
   const state: 'enriched' | 'never' | 'due' = !p.reasons.length
     ? 'enriched'
-    : p.outcome === null
+    : p.reasons.some((r) => r.kind === 'never')
       ? 'never'
       : 'due';
   return { entity: p.entity, name: p.name, type: p.type, state, last: p.last, reasons: p.reasons };
 }
 
-export function computePages(svc: WikiService, wikiId: number, ids: number[], cache?: JournalCache) {
+export function computePages(
+  svc: WikiService,
+  wikiId: number,
+  ids: number[],
+  options: { cache?: JournalCache; ownOnly?: boolean } = {},
+) {
   const rows = svc.db
     .prepare<[string, number], Candidate>(
       `SELECT e.id,e.uid entity,e.display_name name,e.type_key type,v.checklist_version checklist,v.fields_version fields,
-    c.id credit,c.application_seq seq,c.type_key previousType,c.checklist_version oldChecklist,c.fields_version oldFields,
-    a.id attempt,a.workstream_id stream,a.recorded_at last,a.outcome,a.note
+    c.id credit,c.outcome='enriched' completed,c.application_seq seq,c.type_key previousType,c.checklist_version oldChecklist,c.fields_version oldFields,
+    a.id attempt,a.recorded_at last,a.outcome,a.note,
+    -- An imported history can already have credit when a page first enters
+    -- the index. A record from a live handout never advances check coverage.
+    max((SELECT seq FROM enrichment_check_start),
+        coalesce((SELECT application_seq FROM revisions WHERE id=e.created_rev),0),
+        coalesce((SELECT initial.application_seq FROM enrichments initial
+          WHERE initial.id=(SELECT min(id) FROM enrichments WHERE entity_id=e.id)
+            AND initial.outcome='enriched' AND initial.handout_token IS NULL),0)) start
    FROM entities e JOIN enrichment_types v ON v.wiki_id=e.wiki_id AND v.type_key=e.type_key
    LEFT JOIN enrichments c ON c.id=coalesce(
      (SELECT max(id) FROM enrichments WHERE entity_id=e.id AND outcome='enriched'),
@@ -69,37 +83,33 @@ export function computePages(svc: WikiService, wikiId: number, ids: number[], ca
     .all(JSON.stringify(ids), wikiId);
   const pages = new Map<number, Page>();
   const typeRevisions = new Map<string, ReturnType<typeof latestTypeEdit>>();
-  const retype = svc.db.prepare<{ id: number; seq: number; stream: number | null }, { uid: string }>(`
+  const retype = svc.db.prepare<{ id: number; seq: number }, { uid: string }>(`
       SELECT r.uid FROM changes c JOIN revisions r ON r.id=c.revision_id
-      WHERE c.item_kind='entity' AND c.item_id=@id AND r.application_seq>@seq AND ${outsideRun('@stream')}
+      WHERE c.item_kind='entity' AND c.item_id=@id AND r.application_seq>@seq AND ${ordinary}
         AND r.housekeeping=0 AND r.author NOT GLOB 'bridge (*)'
         AND c.before ->> 'type' IS NOT c.after ->> 'type'
       ORDER BY r.application_seq DESC LIMIT 1`);
-  const bases: { id: number; seq: number; stream: number | null }[] = [];
+
   for (const row of rows) {
     const reasons: Reason[] = [];
     const previous =
       row.seq === null
         ? null
         : { type: row.previousType!, checklist: row.oldChecklist!, fields: row.oldFields! };
-    if (!previous) reasons.push({ kind: 'never' });
-    else {
-      bases.push({ id: row.id, seq: row.seq!, stream: row.stream });
+    if (!row.completed) reasons.push({ kind: 'never' });
+    if (previous) {
       if (row.type !== previous.type || row.checklist > previous.checklist || row.fields > previous.fields) {
-        const key = JSON.stringify([row.type, row.stream]);
-        if (!typeRevisions.has(key))
-          typeRevisions.set(key, latestTypeEdit(svc, wikiId, row.type, row.stream));
+        const key = row.type;
+        if (!typeRevisions.has(key)) typeRevisions.set(key, latestTypeEdit(svc, wikiId, row.type));
         const change = typeRevisions.get(key);
-        const moved =
-          row.type !== previous.type ? retype.get({ id: row.id, seq: row.seq!, stream: row.stream }) : null;
+        const moved = row.type !== previous.type ? retype.get({ id: row.id, seq: row.seq! }) : null;
         if (moved) reasons.push({ kind: 'checklist', revision: moved.uid });
         else if (change && change.seq > row.seq!) reasons.push({ kind: 'checklist', revision: change.uid });
         else if (change === undefined && row.type === previous.type)
           reasons.push({ kind: 'checklist', revision: null });
       }
     }
-    if (row.outcome && row.outcome !== 'enriched') reasons.push({ kind: row.outcome, note: row.note! });
-    pages.set(row.id, { ...row, previous, reasons });
+    pages.set(row.id, { ...row, previous, reasons, checks: [] });
   }
   for (const f of svc.db
     .prepare<[string], { id: number; origin: string; note: string | null; at: number }>(
@@ -107,7 +117,7 @@ export function computePages(svc: WikiService, wikiId: number, ids: number[], ca
     )
     .all(JSON.stringify(ids)))
     pages.get(f.id)?.reasons.push({ kind: 'owner', origin: f.origin, note: f.note, at: f.at });
-  const changes = changesSince(svc, bases, cache);
+  const changes = changesSince(svc, rows, options.cache, options.ownOnly);
   if (changes.length) {
     const cited = new Set(
       svc.db
@@ -120,9 +130,18 @@ export function computePages(svc: WikiService, wikiId: number, ids: number[], ca
         .map((x) => x.key),
     );
     // changesSince is in application order, even for a draft opened earlier.
-    const groups = new Map<string, Extract<Reason, { kind: 'connected' | 'own' }>>();
-    for (const { page, entity, name, revision, own } of changes) {
-      if (cited.has(page + ':' + revision)) continue;
+    const groups = new Map<string, Check>();
+    for (const { page, entity, name, revision, own, person, seq, baseline } of changes) {
+      const p = pages.get(page)!;
+      if (own) {
+        if (cited.has(page + ':' + revision)) continue;
+        const reason = p.reasons.find((r) => r.kind === 'own');
+        if (reason) {
+          reason.revision = revision;
+          reason.revisions.push(revision);
+        } else p.reasons.push({ kind: 'own', revision, revisions: [revision] });
+        continue;
+      }
       const key = page + ':' + entity;
       const existing = groups.get(key);
       if (existing) {
@@ -130,11 +149,17 @@ export function computePages(svc: WikiService, wikiId: number, ids: number[], ca
         existing.revisions.push(revision);
         continue;
       }
-      const group: Extract<Reason, { kind: 'connected' | 'own' }> = own
-        ? { kind: 'own', revision, revisions: [revision] }
-        : { kind: 'connected', entity, name, revision, revisions: [revision] };
-      groups.set(key, group);
-      pages.get(page)!.reasons.push(group);
+      const check = {
+        entity,
+        name,
+        revision,
+        revisions: [revision],
+        oldest: seq,
+        baseline,
+        neighbour: person,
+      };
+      groups.set(key, check);
+      p.checks.push(check);
     }
   }
   for (const p of pages.values())
@@ -179,11 +204,13 @@ export function dueReader(svc: WikiService) {
       return { ids, done: false };
     }
     const pages = svc.db.transaction(() =>
-      computePages(svc, request.wiki, request.ids, cache).map((p) => ({
+      computePages(svc, request.wiki, request.ids, { cache }).map((p) => ({
         id: p.id,
         type: p.type,
         state: summary(p).state,
         reasons: JSON.stringify(p.reasons),
+        checks: JSON.stringify(p.checks),
+        count: p.checks.length,
         mask: p.reasons.reduce((bits, r) => bits | (1 << priority.indexOf(r.kind)), 0),
         rank: p.reasons.length ? priority.indexOf(p.reasons[0]!.kind) : null,
         last: p.last,
@@ -331,12 +358,12 @@ class DueIndex {
       const due = db.prepare('SELECT 1 FROM enrichment_due WHERE entity_id=? AND priority IS NOT NULL');
       const remove = db.prepare('DELETE FROM enrichment_due WHERE entity_id=?');
       const put =
-        db.prepare(`INSERT INTO enrichment_due(entity_id,wiki_id,type_key,state,reasons,mask,priority,last_attempt,name,uid)
-          VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(entity_id) DO UPDATE SET
+        db.prepare(`INSERT INTO enrichment_due(entity_id,wiki_id,type_key,state,reasons,mask,priority,last_attempt,name,uid,checks,check_count)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(entity_id) DO UPDATE SET
           type_key=excluded.type_key,state=excluded.state,reasons=excluded.reasons,mask=excluded.mask,
-          priority=excluded.priority,last_attempt=excluded.last_attempt,name=excluded.name
-          WHERE (type_key,state,reasons,last_attempt,name) IS NOT
-            (excluded.type_key,excluded.state,excluded.reasons,excluded.last_attempt,excluded.name)`);
+          priority=excluded.priority,last_attempt=excluded.last_attempt,name=excluded.name,checks=excluded.checks,check_count=excluded.check_count
+          WHERE (type_key,state,reasons,last_attempt,name,checks) IS NOT
+            (excluded.type_key,excluded.state,excluded.reasons,excluded.last_attempt,excluded.name,excluded.checks)`);
       let cursor = 0;
       const save = db.transaction(() => {
         const slice = new Slicer();
@@ -350,7 +377,20 @@ class DueIndex {
             else if (due.get(id)) progress.settled.add(id);
           }
           const write = p
-            ? put.run(id, wiki, p.type, p.state, p.reasons, p.mask, p.rank, p.last, p.name, p.uid)
+            ? put.run(
+                id,
+                wiki,
+                p.type,
+                p.state,
+                p.reasons,
+                p.mask,
+                p.rank,
+                p.last,
+                p.name,
+                p.uid,
+                p.checks,
+                p.count,
+              )
             : remove.run(id);
           if (write.changes) progress.changed.add(slug);
           saved.push(id);
@@ -449,9 +489,16 @@ class DueIndex {
       reader.close();
     }
     if (this.rebuildStart !== undefined) {
+      const conversion = db
+        .prepare<[], { converted: number }>(
+          'SELECT converted FROM enrichment_check_start WHERE converted IS NOT NULL',
+        )
+        .get();
+      if (conversion) db.exec('UPDATE enrichment_check_start SET converted=NULL');
       this.log?.info(
         {
           pages: progress.count,
+          ...(conversion ? { checksCreated: conversion.converted } : {}),
           noLongerDue: progress.settled.size,
           ms: Math.round(performance.now() - this.rebuildStart),
         },
