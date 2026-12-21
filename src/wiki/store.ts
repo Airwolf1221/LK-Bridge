@@ -15,6 +15,7 @@ import type { Db } from '../db/open.js';
 import type { RecurringSpec } from './recurring.js';
 import { blockContentSchema, plainText, referencesOf, type BlockContent } from './content.js';
 import {
+  isSpan,
   anchorsOf,
   dateSpecSchema,
   DateProblem,
@@ -1002,16 +1003,12 @@ export class WikiStore {
         [s.start, 'start'],
         [s.end, 'end'],
       ] as const)
-        if (d?.kind === 'span')
+        if (isSpan(d))
           throw new WikiError(
             'INVALID',
             `A fact's ${which} is one moment, not a span: give when it began as start and when it ended as end, or “between A and B” where the ${which} is only known to fall between them.`,
           );
-      if (
-        s.value.kind === 'date' &&
-        s.value.date.kind === 'span' &&
-        (s.property === 'born' || s.property === 'died')
-      )
+      if (s.value.kind === 'date' && isSpan(s.value.date) && (s.property === 'born' || s.property === 'died'))
         throw new WikiError(
           'INVALID',
           `${s.property === 'born' ? 'A birth' : 'A death'} is a moment, not a span: give its date, or “between A and B” where it is only known to fall between them${s.property === 'died' ? '; a resuscitation is the death’s end (end)' : ''}.`,
@@ -1525,11 +1522,12 @@ export class WikiStore {
     let end: Range;
     let value: Range | null;
     let problem: number | null = null;
+    const date = f.value_date ? (JSON.parse(f.value_date) as DateSpec) : null;
     try {
       const p = this.positionsOf(wikiId, {
         start: f.start_date ? (JSON.parse(f.start_date) as DateSpec) : null,
         end: f.end_date ? (JSON.parse(f.end_date) as DateSpec) : null,
-        value: f.value_date ? (JSON.parse(f.value_date) as DateSpec) : null,
+        value: date,
       });
       ({ start, end, value } = p);
     } catch (e) {
@@ -1538,7 +1536,8 @@ export class WikiStore {
       // Never moved: the stored date stands; its position is unknown until the owner answers.
       start = f.start_date ? { lo: POS_MIN, hi: POS_MAX } : { lo: POS_MIN, hi: POS_MIN };
       end = f.end_date ? { lo: POS_MIN, hi: POS_MAX } : { lo: POS_MAX, hi: POS_MAX };
-      value = f.value_date ? { lo: POS_MIN, hi: POS_MAX } : null;
+      // An ongoing duration has no dated occurrence until both evidence bounds can be placed again.
+      value = date && date.kind !== 'ongoing' ? { lo: POS_MIN, hi: POS_MAX } : null;
     }
     const same =
       f.start_lo === start.lo &&
