@@ -1255,9 +1255,25 @@ it('re-derives converted checks under the #231 rules, closing enrichment fact ad
 });
 
 it('creates no check for a link-only, dash-only or design-history edit (21 December rules)', async () => {
-  const { svc, q, a, b, c, bb } = world();
+  const { svc, q, a, c, bb } = world();
   await finish(q);
-  svc.edit(WIKI, AGENT, [{ op: 'set_link', from: b, rel: 'related', to: c }]);
+  // A link-only edit: the same words, with one of them now linked by
+  // mention markup. (A graph link itself is a fact-like change and keeps
+  // the old rule; it is the prose link that changes no words.)
+  svc.edit(WIKI, AGENT, [
+    {
+      op: 'edit_block',
+      block: bb,
+      content: {
+        type: 'paragraph',
+        content: [
+          { type: 'text', text: 'It has a ' },
+          { type: 'mention', entity: a, words: 'lighthouse' },
+          { type: 'text', text: '.' },
+        ],
+      },
+    },
+  ]);
   await settle(q);
   expect(q.detail(a).checks).toEqual([]);
   expect(q.detail(c).checks).toEqual([]);

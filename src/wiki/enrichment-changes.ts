@@ -233,6 +233,7 @@ export class JournalCache {
   private readonly prose = new Set<string>();
   private readonly connected = new Set<string>();
   private readonly words = new Set<string>();
+  private readonly ordinaryChecks = new Set<string>();
   private readonly mentions = new Map<string, BlockWords>();
 
   read(svc: WikiService, revisions: number[]) {
@@ -247,6 +248,7 @@ export class JournalCache {
       this.connected.clear();
       this.prose.clear();
       this.words.clear();
+      this.ordinaryChecks.clear();
       this.mentions.clear();
     }
     const missing = revisions.filter((id) => !this.seen.has(id));
@@ -257,6 +259,7 @@ export class JournalCache {
       for (const key of fresh.own) this.own.add(key);
       for (const key of fresh.connected) this.connected.add(key);
       for (const key of fresh.words) this.words.add(key);
+      for (const key of fresh.ordinaryChecks) this.ordinaryChecks.add(key);
       for (const [key, w] of fresh.mentions) this.mentions.set(key, w);
     }
     return {
@@ -264,6 +267,7 @@ export class JournalCache {
       own: this.own,
       connected: this.connected,
       words: this.words,
+      ordinaryChecks: this.ordinaryChecks,
       mentions: this.mentions,
     };
   }
@@ -326,25 +330,29 @@ export function changesSince(
     .all(JSON.stringify(pages));
   if (!candidates.length) return [];
   const revisions = [...new Set(candidates.map((c) => c.rev))];
-  const { own, connected, words, mentions } = cache ? cache.read(svc, revisions) : meaningful(svc, revisions);
+  const { own, connected, words, ordinaryChecks, mentions } = cache
+    ? cache.read(svc, revisions)
+    : meaningful(svc, revisions);
   // ADR 0160, amendment of 21 December 2026 (real changes): a check is for a
   // real change to a passage about the checked page. The owner's own edits
   // keep the rule above (any meaningful neighbour change, one hop). An
-  // ordinary chat or an answer carried out needs only a change to a block's
-  // words. An enrichment run needs that, and the changed block, before or
-  // after, must mention the checked page or one of its names.
+  // ordinary chat or an answer carried out keeps that rule for facts, links
+  // and participations, but a prose change of theirs counts only when the
+  // block's words changed. An enrichment run needs a word change, and the
+  // changed block, before or after, must mention the checked page or one of
+  // its names.
   const checker = new MentionChecker(svc);
   return candidates.filter((c) => {
     if (c.legacy) return true;
     const key = c.rev + ':' + c.person;
     if (c.own) return own.has(key);
-    if (c.answer) return words.has(key);
+    if (c.answer) return ordinaryChecks.has(key);
     if (c.author === 'owner') return connected.has(key);
     if (c.enrichment) {
       const w = mentions.get(key);
       return words.has(key) && !!w && checker.mentions(w, c.page);
     }
-    return words.has(key);
+    return ordinaryChecks.has(key);
   });
 }
 
@@ -451,6 +459,7 @@ export function meaningful(svc: WikiService, revisions: number[]) {
   const connected = new Set<string>();
   const prose = new Set<string>();
   const words = new Set<string>();
+  const ordinaryChecks = new Set<string>();
   const mentions = new Map<string, BlockWords>();
   const summaries = new Map(
     revisions.length
@@ -471,6 +480,11 @@ export function meaningful(svc: WikiService, revisions: number[]) {
       connected.add(key);
       if (proseChanged(edit)) prose.add(key);
       const w = blockWords(edit, isDesignHistory(summaries.get(row.revision)));
+      // The 21 December rules, for an ordinary chat or an answer carried
+      // out: a prose change counts only when its words changed, while any
+      // other meaningful change (a fact, a link, a participation) counts
+      // as it did before.
+      if (edit.kind !== 'block' || w.changed) ordinaryChecks.add(key);
       if (w.changed) {
         words.add(key);
         const held = mentions.get(key);
@@ -481,7 +495,7 @@ export function meaningful(svc: WikiService, revisions: number[]) {
       }
     }
   }
-  return { own, connected, prose, words, mentions };
+  return { own, connected, prose, words, ordinaryChecks, mentions };
 }
 
 // Reuse the journal's exact eligibility rule for reverse invalidation. Edits

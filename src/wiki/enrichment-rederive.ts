@@ -164,10 +164,11 @@ export const ENRICHMENT_CHECKS_REDERIVED: Upgrade = {
  * checks again after #232: a check survives only for a real change to a
  * passage about the checked page. The owner's own edits keep the #231 rule
  * (any meaningful neighbour change); an ordinary chat or an answer carried
- * out needs a change to a block's words (link-only, dash-only and
- * design-history revisions change no words); an enrichment run needs that
- * and the changed block, before or after, mentioning the checked page or one
- * of its names. This once-only pass, after {@link ENRICHMENT_CHECKS_REDERIVED},
+ * out keeps that rule for facts, links and participations, but a prose
+ * change of theirs counts only when the block's words changed (link-only,
+ * dash-only and design-history revisions change no words); an enrichment
+ * run needs a word change and the changed block, before or after,
+ * mentioning the checked page or one of its names. This once-only pass, after {@link ENRICHMENT_CHECKS_REDERIVED},
  * re-derives each open, unreserved check under those rules and closes the
  * rest as superseded by the 21 December rules, in one revertible revision
  * per wiki, exactly as the #231 pass did. It also carries the #232 review's
@@ -234,7 +235,7 @@ export const ENRICHMENT_CHECKS_REAL_CHANGES: Upgrade = {
           .all(JSON.stringify(uids))
           .map((r) => [r.uid, r]),
       );
-      const { connected, words, mentions } = meaningful(
+      const { connected, words, ordinaryChecks, mentions } = meaningful(
         svc,
         [...byUid.values()].map((r) => r.id),
       );
@@ -257,13 +258,13 @@ export const ENRICHMENT_CHECKS_REAL_CHANGES: Upgrade = {
         }
         const key = (r: Contributing) => r.id + ':' + check.neighbour;
         const qualifies = (r: Contributing) => {
-          if (r.answer) return words.has(key(r));
+          if (r.answer) return ordinaryChecks.has(key(r));
           if (r.author === 'owner') return connected.has(key(r));
           if (r.enrichment) {
             const heldWords = mentions.get(key(r));
             return words.has(key(r)) && !!heldWords && checker.mentions(heldWords, entity);
           }
-          return words.has(key(r));
+          return ordinaryChecks.has(key(r));
         };
         const source = (r: Contributing): Source =>
           r.answer
