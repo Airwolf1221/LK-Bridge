@@ -29,7 +29,7 @@ import { CALLBACK_PATH, OffsiteError } from '../offsite/service.js';
 import type { RouteContext } from './routes/util.js';
 import { StreamHub } from './stream.js';
 import { registerPublicPages } from '../public/pages.js';
-import { registerUi } from './ui.js';
+import { dashboardShell, registerUi } from './ui.js';
 import type { AdminDeps } from './types.js';
 
 export async function adminPlugin(app: FastifyInstance, deps: AdminDeps): Promise<void> {
@@ -37,7 +37,8 @@ export async function adminPlugin(app: FastifyInstance, deps: AdminDeps): Promis
   const now = deps.now ?? Date.now;
   if (!app.hasDecorator('parseCookie')) await app.register(fastifyCookie);
 
-  const hub = new StreamHub(deps.runtime.policy.store, projects, deps.settings, now);
+  const shell = await dashboardShell(deps.uiDir, deps.version);
+  const hub = new StreamHub(deps.runtime.policy.store, projects, deps.settings, now, shell.build);
   const actions = createAdminActions(deps);
   const health = createHealthCheck((id) => projects.anyClient(id), now);
   const ctx: RouteContext = {
@@ -83,7 +84,7 @@ export async function adminPlugin(app: FastifyInstance, deps: AdminDeps): Promis
 
   await app.register(
     (api, _opts, done) => {
-      api.addHook('onRequest', adminGuard(deps.services));
+      api.addHook('onRequest', adminGuard(deps.services, shell.build));
       // (W4b.2's refusal of the LegendKeeper-era actions in primary went in W7a.5, ADR 0145: none is left.)
       api.setErrorHandler((err, _req, reply) => {
         const { status, body } = describeError(err);
@@ -209,6 +210,6 @@ export async function adminPlugin(app: FastifyInstance, deps: AdminDeps): Promis
     thumbs: () => (deps.runtime.wiki?.wiki() ? deps.runtime.wiki.thumbs : null),
   });
 
-  registerUi(app, deps.services, deps.uiDir);
+  registerUi(app, deps.services, deps.uiDir, shell.html);
   registerPublicPages(app, deps.runtime.policy.store.db);
 }

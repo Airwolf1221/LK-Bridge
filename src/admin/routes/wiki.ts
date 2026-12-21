@@ -81,13 +81,18 @@ export const registerWikiReview: Register = (api, ctx) => {
         return { checks: rows.slice(0, 100), more: rows.length > 100 };
       }
       if (q.type) return queue.list(q.type, q.ids?.split(',').slice(0, 100) ?? []);
-      return { rows: inferences(svc, slug), writable: isWritable() };
+      return { rows: inferences(svc, slug), writable: isWritable(), holds: queue.ownerHolds() };
     } catch (e) {
       return wikiFail(e);
     }
   });
   const ref = z.string().trim().min(1).max(200);
   const instruction = z.discriminatedUnion('action', [
+    z.strictObject({
+      action: z.literal('release'),
+      entity: ref,
+      reservation: z.string().regex(/^[a-f0-9]{64}$/),
+    }),
     z.strictObject({
       action: z.literal('flag'),
       entity: ref.optional(),
@@ -104,6 +109,7 @@ export const registerWikiReview: Register = (api, ctx) => {
     if (!input.success) throw new AdminHttpError(400, 'INVALID', 'Check the target and note.');
     const b = input.data;
     try {
+      if (b.action === 'release') return new Enrichment(svc, slug).releaseByOwner(b.entity, b.reservation);
       return b.action === 'flag'
         ? new Enrichment(svc, slug).flag(b, b.on, b.note)
         : clearInferences(svc, slug, b);

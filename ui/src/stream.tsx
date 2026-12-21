@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { BACKGROUND_HEADER, apiConfig, inBackground } from './api';
+import { BACKGROUND_HEADER, apiConfig, checkBuild, inBackground } from './api';
 
 /**
  * The live stream (`/api/admin/stream`, Server-Sent Events). One connection for the whole dashboard; pages subscribe to
@@ -16,7 +16,7 @@ import { BACKGROUND_HEADER, apiConfig, inBackground } from './api';
  * makes for an event or for the stream starting afresh (`epoch`; see `useApi`).
  */
 
-export type StreamStatus = 'connecting' | 'live' | 'reconnecting' | 'ended';
+export type StreamStatus = 'connecting' | 'live' | 'reconnecting' | 'ended' | 'outdated';
 
 export interface SourceLike {
   addEventListener(type: string, listener: (e: MessageEvent<string>) => void): void;
@@ -74,6 +74,7 @@ export const defaultCheckSession = async (): Promise<boolean> => {
       cache: 'no-store',
       headers: { accept: 'application/json', [BACKGROUND_HEADER]: '1' },
     });
+    if (res.ok) checkBuild(res.headers?.get('x-lkb-build'));
     return res.status !== 401;
   } catch {
     return true; // the bridge cannot be reached: try the stream again later
@@ -162,14 +163,14 @@ export function StreamProvider({
       };
       for (const type of EVENTS) {
         s.addEventListener(type, (e) => {
-          if (type === 'hello') {
-            const d = (JSON.parse(e.data) as { data?: { heartbeatMs?: number; resumed?: boolean } }).data;
+          if (type === 'hello' || type === 'resync') {
+            const d = (
+              JSON.parse(e.data) as { data?: { build?: string; heartbeatMs?: number; resumed?: boolean } }
+            ).data;
+            if (!checkBuild(d?.build)) return;
             if (d?.heartbeatMs) heartbeatMs = d.heartbeatMs;
             setStatus('live');
             if (!d?.resumed) setEpoch((n) => n + 1);
-          } else if (type === 'resync') {
-            setStatus('live');
-            setEpoch((n) => n + 1);
           } else if (type === 'unauthenticated') {
             setStatus('ended');
             s.close();
@@ -181,12 +182,22 @@ export function StreamProvider({
         });
       }
     };
-    open();
-    return () => {
+    const close = () => {
       closed = true;
       clearTimeout(reopen);
       clearTimeout(watchdog);
       source?.close();
+    };
+    const outdated = () => {
+      close();
+      setStatus('outdated');
+    };
+    window.addEventListener('dashboard-outdated', outdated);
+    if (apiConfig.outdated) outdated();
+    else open();
+    return () => {
+      window.removeEventListener('dashboard-outdated', outdated);
+      close();
     };
   }, [url, createSource]);
 
