@@ -1,0 +1,161 @@
+/** ADR 0160, amendment of 21 December 2026 (#231). The 0047 conversion froze
+ * every old connected reason as a check, untested: a legacy candidate passes
+ * the derivation on its frozen citation alone (enrichment-changes.ts), so a
+ * check survives even when every contributing revision is an enrichment
+ * run's fact, link or participation addition, which the #231 rules say
+ * creates no check. This once-only pass re-derives each open, unreserved
+ * check from its contributing revisions under the current rules, using the
+ * derivation's own journal classification (meaningful): a check is kept
+ * only if at least one contributing revision would create it now. The rest
+ * are closed as superseded by the #231 rules - never as consistent - in one
+ * revertible revision per wiki: each closing is a resolved check hold whose
+ * baseline covers exactly the revisions examined, recorded by the revision
+ * journal, so a Revert restores the checks and a later genuine resolution
+ * of the pair is untouched. Reserved checks (a live, unexpired hold) and
+ * already resolved checks are left alone. */
+import { meaningful } from './enrichment-changes.js';
+import type { Check } from './enrichment-types.js';
+import type { SupersededCheck } from './revisions.js';
+import type { Upgrade } from './upgrades.js';
+
+/** Where a check's deciding revision came from. The first four are the
+ * sources that can keep a check under the current rules; enrichmentFacts
+ * never can, and carries the closed population so the split sums. */
+type Source = 'owner' | 'ordinary' | 'answers' | 'enrichmentProse' | 'enrichmentFacts';
+const SOURCES: readonly Source[] = ['owner', 'ordinary', 'answers', 'enrichmentProse', 'enrichmentFacts'];
+const SOURCE_KEY: Record<Source, string> = {
+  owner: 'Owner',
+  ordinary: 'Ordinary',
+  answers: 'Answers',
+  enrichmentProse: 'EnrichmentProse',
+  enrichmentFacts: 'EnrichmentFacts',
+};
+
+interface Contributing {
+  id: number;
+  uid: string;
+  author: string;
+  seq: number;
+  enrichment: number;
+  answer: number;
+}
+
+export const ENRICHMENT_CHECKS_REDERIVED: Upgrade = {
+  name: 'enrichment-checks-231',
+  words:
+    're-derived the converted enrichment checks under the #231 rules and closed those no revision would now create, as superseded',
+  run(svc) {
+    const counts: Record<string, number | string[]> = {
+      checked: 0,
+      kept: 0,
+      closed: 0,
+      reserved: 0,
+      unexamined: 0,
+    };
+    for (const s of SOURCES)
+      for (const fate of ['checked', 'kept', 'closed'] as const) counts[fate + SOURCE_KEY[s]] = 0;
+    const bump = (key: string) => (counts[key] = (counts[key] as number) + 1);
+    const revisions: string[] = [];
+    const now = svc.store.now();
+    for (const w of svc.db
+      .prepare<[], { id: number; slug: string }>('SELECT id,slug FROM wikis ORDER BY id')
+      .all()) {
+      const stored = svc.db
+        .prepare<[number], { entity_id: number; checks: string }>(
+          'SELECT entity_id,checks FROM enrichment_due WHERE wiki_id=? AND check_count>0 ORDER BY entity_id',
+        )
+        .all(w.id);
+      if (!stored.length) continue;
+      const held = svc.db.prepare<[number, number, number], { one: number }>(
+        `SELECT 1 one FROM enrichment_check_holds
+         WHERE entity_id=? AND neighbour=? AND resolved_at IS NULL AND expires>?`,
+      );
+      const open: { entity: number; check: Check }[] = [];
+      for (const row of stored)
+        for (const check of JSON.parse(row.checks) as Check[]) {
+          if (held.get(row.entity_id, check.neighbour, now)) {
+            bump('reserved');
+            continue;
+          }
+          open.push({ entity: row.entity_id, check });
+        }
+      if (!open.length) continue;
+      // One journal reading for every contributing revision in this wiki.
+      const uids = [...new Set(open.flatMap((o) => o.check.revisions))];
+      const byUid = new Map(
+        svc.db
+          .prepare<[string], Contributing>(
+            `SELECT r.id,r.uid,r.author,r.application_seq seq,
+               (EXISTS (SELECT 1 FROM enrichment_runs WHERE id=r.workstream_id)
+                 OR EXISTS (SELECT 1 FROM enrichment_fixes WHERE id=r.id)) enrichment,
+               EXISTS (SELECT 1 FROM answer_outcome_revisions WHERE revision_id=r.id) answer
+             FROM revisions r WHERE r.uid IN (SELECT value FROM json_each(?))`,
+          )
+          .all(JSON.stringify(uids))
+          .map((r) => [r.uid, r]),
+      );
+      const { connected, prose } = meaningful(
+        svc,
+        [...byUid.values()].map((r) => r.id),
+      );
+      const closings: SupersededCheck[] = [];
+      for (const { entity, check } of open) {
+        const contributing = check.revisions
+          .map((uid) => byUid.get(uid))
+          .filter((r): r is Contributing => r !== undefined)
+          .sort((a, b) => a.seq - b.seq);
+        if (!contributing.length) {
+          // Nothing left to examine (its revisions are gone): leave it alone
+          // rather than close a check this pass cannot account for.
+          bump('unexamined');
+          continue;
+        }
+        const key = (r: Contributing) => r.id + ':' + check.neighbour;
+        const qualifies = (r: Contributing) => (r.enrichment ? prose.has(key(r)) : connected.has(key(r)));
+        const source = (r: Contributing): Source =>
+          r.answer
+            ? 'answers'
+            : r.enrichment
+              ? prose.has(key(r))
+                ? 'enrichmentProse'
+                : 'enrichmentFacts'
+              : r.author === 'owner'
+                ? 'owner'
+                : 'ordinary';
+        // A kept check is attributed to the source of its latest qualifying
+        // revision (the change a checker would compare last); a closed one
+        // to the source of its latest contributing revision.
+        const keeping = contributing.filter(qualifies).at(-1);
+        const decider = keeping ?? contributing.at(-1)!;
+        const from = SOURCE_KEY[source(decider)];
+        bump('checked');
+        bump('checked' + from);
+        if (keeping) {
+          bump('kept');
+          bump('kept' + from);
+          continue;
+        }
+        bump('closed');
+        bump('closed' + from);
+        closings.push({
+          token: svc.store.uid('en'),
+          entity,
+          neighbour: check.neighbour,
+          seq: contributing.at(-1)!.seq,
+        });
+      }
+      if (closings.length)
+        revisions.push(
+          svc.revisions.repair(
+            w.id,
+            ENRICHMENT_CHECKS_REDERIVED.name,
+            `Re-derived the converted enrichment checks under the #231 rules and closed ${closings.length} ` +
+              `that no contributing revision would now create, as superseded by the #231 rules.`,
+            { supersededChecks: closings },
+          ),
+        );
+    }
+    counts.revisions = revisions;
+    return counts;
+  },
+};

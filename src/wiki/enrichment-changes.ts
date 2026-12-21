@@ -322,7 +322,13 @@ function proseChanged(edit: Edit) {
   return comparable(text(edit.before as BlockState | null)) !== comparable(text(edit.after as BlockState));
 }
 
-function meaningful(svc: WikiService, revisions: number[]) {
+/** The journal classification the check derivation filters on: for each
+ * revision and subject, whether the change counts for the page itself (own),
+ * for a neighbour (connected), and whether an enrichment revision changed
+ * prose or a description (prose). Exported for the #231 re-derivation pass
+ * (enrichment-rederive.ts), which re-tests converted checks by this same
+ * classification rather than a second reading of the rules. */
+export function meaningful(svc: WikiService, revisions: number[]) {
   const own = new Set<string>();
   const connected = new Set<string>();
   const prose = new Set<string>();
