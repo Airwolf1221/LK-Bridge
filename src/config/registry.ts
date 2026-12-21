@@ -641,6 +641,16 @@ const SPECS: readonly Spec[] = [
     applies: 'now',
   },
   {
+    key: 'WIKI_RENDER_CACHE_CHARS',
+    schema: 'tools',
+    group: 'wiki',
+    label: 'Rendered page cache size (wiki reader)',
+    description:
+      'Performance review, finding 8: the most rendered HTML the wiki reader’s cache holds, in characters. The world’s whole prose is about 12 million characters, so the default holds about two copies of it as HTML; the built-in bound it replaces held four. Read each time the cache trims itself.',
+    unit: UNITS.characters,
+    applies: 'now',
+  },
+  {
     key: 'WIKI_ART_IMPORT_MAX_IMAGES',
     schema: 'tools',
     group: 'wiki',

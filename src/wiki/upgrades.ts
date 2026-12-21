@@ -8,6 +8,7 @@ import { WIKI_DASHES } from './dash-repair.js';
 import { SideEffects } from './side-effects.js';
 import { ENRICHMENT_INFERRED } from './enrichment-inference.js';
 import { ENRICHMENT_CHECKS_REDERIVED, ENRICHMENT_CHECKS_REAL_CHANGES } from './enrichment-rederive.js';
+import { SIDE_EFFECTS_SLIMMED } from './side-effects-slim.js';
 import { checkNameParts } from './checks/name-parts.js';
 import { eventFolds } from './event-facts.js';
 import type { FactRow } from './store.js';
@@ -1715,6 +1716,7 @@ export const UPGRADES: Upgrade[] = [
   ENRICHMENT_INFERRED,
   ENRICHMENT_CHECKS_REDERIVED,
   ENRICHMENT_CHECKS_REAL_CHANGES,
+  SIDE_EFFECTS_SLIMMED,
 ];
 
 /** Runs each upgrade the file has not had yet, in order, each in its own transaction; returns those run now. */

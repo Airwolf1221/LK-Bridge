@@ -204,6 +204,8 @@ describe('the registry agrees with the schemas', () => {
       // W5a.3 (ADR 0139): agents' art import, per call.
       WIKI_ART_IMPORT_MAX_IMAGES: [20, 1, 100],
       WIKI_ART_IMPORT_MAX_BYTES: [67108864, 1048576, 1073741824],
+      // Performance review, finding 8: the reader's render cache bound, in characters.
+      WIKI_RENDER_CACHE_CHARS: [24000000, 1000000, 480000000],
     });
   });
 });
