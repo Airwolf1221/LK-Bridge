@@ -28,6 +28,7 @@ import { MarkdownDiffView } from '../markdown-diff';
 /** W3b (ADR 0114): what a live check found (or the import, for identity copies). */
 export interface FindingView {
   finding: string;
+  designHistory?: true;
   kind:
     | 'map'
     | 'lifespan'
@@ -612,11 +613,21 @@ export function WikiReviewPage() {
           <>
             <ul className="findings" data-testid="open-findings">
               {open.data.findings.map((f) => (
-                <Finding key={f.finding} f={f} busy={busy} onDismiss={(reason) => void dismiss(f, reason)} />
+                <Finding
+                  key={`${selected}/${f.finding}`}
+                  f={f}
+                  busy={busy}
+                  onDismiss={(reason) => void dismiss(f, reason)}
+                  sourceReview={
+                    writable &&
+                    f.designHistory && <SourceBoundaryReview finding={f.finding} onChange={reloadAll} />
+                  }
+                />
               ))}
             </ul>
           </>
         )}
+        {writable && <SourceBoundaryApprovals key={selected} onChange={reloadAll} />}
         {different.error && <ErrorNote error={different.error} onRetry={different.reload} />}
         {different.data && (
           <FindingPager
@@ -1104,13 +1115,20 @@ function ItemDetail(props: {
 }
 
 /** A finding: its kind, its words, and, while it is open, Dismiss with a reason. */
-function Finding(props: { f: FindingView; busy: boolean; onDismiss: (reason: string) => void }) {
+function Finding(props: {
+  f: FindingView;
+  busy: boolean;
+  onDismiss: (reason: string) => void;
+  sourceReview?: ReactNode;
+}) {
   const { f } = props;
   const [reason, setReason] = useState('');
   const id = useId();
   return (
     <li className="finding" data-drafting={!!reason} data-finding={f.finding} data-live-row={f.finding}>
-      <Badge tone={f.state === 'open' ? 'warn' : 'neutral'}>{KIND_WORDS[f.kind] ?? f.kind}</Badge>{' '}
+      <Badge tone={f.state === 'open' ? 'warn' : 'neutral'}>
+        {f.designHistory ? 'design history' : (KIND_WORDS[f.kind] ?? f.kind)}
+      </Badge>{' '}
       {f.state !== 'open' && <Badge tone="neutral">{f.state}</Badge>} {f.text}
       {f.entityName && <span className="muted"> · {f.entityName}</span>}
       {f.state === 'resolved' && f.resolvedBy && <span className="muted"> · resolved by {f.resolvedBy}</span>}
@@ -1136,7 +1154,157 @@ function Finding(props: { f: FindingView; busy: boolean; onDismiss: (reason: str
           </Button>
         </span>
       )}
+      {props.sourceReview}
     </li>
+  );
+}
+
+interface SourcePassage {
+  document: string;
+  block: string;
+  sentence: string;
+  phrase: string;
+}
+
+function SourceBoundaryReview({ finding, onChange }: { finding: string; onChange: () => void }) {
+  const api = useProjectApi();
+  const { run, busy } = useAction();
+  const [passages, setPassages] = useState<(SourcePassage & { version: string })[] | null>(null);
+  const [reason, setReason] = useState('');
+  const path = `/wiki/findings/${finding}/source-boundaries`;
+  const inspect = async () => {
+    const result = await run(() => api.get<{ passages: NonNullable<typeof passages> }>(path));
+    if (result) setPassages(result.passages);
+  };
+  const approve = async (version: string) => {
+    const result = await run(
+      () => api.post<{ message: string }>(path, { version, reason }),
+      'Source reference approved.',
+    );
+    if (result) {
+      setPassages(null);
+      setReason('');
+      onChange();
+    }
+  };
+  return (
+    <div data-drafting={!!reason}>
+      <Button busy={busy} onClick={() => void inspect()}>
+        Inspect source references
+      </Button>
+      {passages?.length === 0 && <p>No exact source-boundary reference is eligible for approval.</p>}
+      {!!passages?.length && (
+        <>
+          <label>
+            Approval reason{' '}
+            <input value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
+          </label>
+          <ul>
+            {passages.map((passage) => (
+              <li key={passage.version}>
+                <p>{passage.sentence}</p>
+                <p>
+                  Matched “{passage.phrase}” · {passage.document} / {passage.block}
+                </p>
+                <Button
+                  variant="primary"
+                  busy={busy}
+                  disabled={!reason.trim()}
+                  onClick={() => void approve(passage.version)}
+                >
+                  Approve this source reference
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
+
+type SourceApproval = SourcePassage & {
+  id: number;
+  active: boolean;
+  approvedBy: string;
+  approvedAt: number;
+  reason: string;
+};
+
+function SourceBoundaryApprovals({ onChange }: { onChange: () => void }) {
+  const api = useProjectApi();
+  const { run, busy } = useAction();
+  const [rows, setRows] = useState<SourceApproval[] | null>(null);
+  const [selected, setSelected] = useState<number | null>(null);
+  const [reason, setReason] = useState('');
+  const path = '/wiki/source-boundary-approvals';
+  const load = async () => {
+    const result = await run(() => api.get<{ approvals: SourceApproval[] }>(path));
+    if (result) setRows(result.approvals);
+  };
+  const revoke = async (id: number) => {
+    const result = await run(
+      () => api.post<{ message: string }>(`${path}/${id}/revoke`, { reason }),
+      'Source-boundary approval revoked.',
+    );
+    if (result) {
+      setSelected(null);
+      setReason('');
+      onChange();
+      await load();
+    }
+  };
+  return (
+    <div>
+      <Button busy={busy} onClick={() => void load()}>
+        View source-boundary approvals
+      </Button>
+      {rows?.length === 0 && <p>No source-boundary approvals.</p>}
+      {!!rows?.length && (
+        <ul>
+          {rows.map((approval) => (
+            <li key={approval.id}>
+              <p>{approval.sentence}</p>
+              <p>
+                Matched “{approval.phrase}” · {approval.document} / {approval.block}
+              </p>
+              <p>
+                {approval.active ? 'Active' : 'Expired'} · {approval.approvedBy} ·{' '}
+                {fmtTime(approval.approvedAt)} · {approval.reason}
+              </p>
+              {selected === approval.id ? (
+                <>
+                  <label>
+                    Revocation reason{' '}
+                    <input value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
+                  </label>
+                  <Button busy={busy} disabled={!reason.trim()} onClick={() => void revoke(approval.id)}>
+                    Revoke approval
+                  </Button>
+                  <Button
+                    onClick={() => {
+                      setSelected(null);
+                      setReason('');
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  onClick={() => {
+                    setSelected(approval.id);
+                    setReason('');
+                  }}
+                >
+                  Review revocation
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 

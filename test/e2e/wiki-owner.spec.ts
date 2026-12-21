@@ -51,6 +51,57 @@ async function shoot(page: Page, name: string) {
   await page.emulateMedia({ colorScheme: 'light' });
 }
 
+test('Review shows the exact source-boundary passage before owner approval', async ({ page }) => {
+  const sentence =
+    'This source does not define universal logistics doctrine, new military institutions, ranks, units or System mechanics.';
+  await page.route(/\/api\/admin\/wiki\/findings(?:\?|$)/u, async (route) => {
+    const resolved = new URL(route.request().url()).searchParams.get('state') === 'resolved';
+    await route.fulfill({
+      json: resolved
+        ? { total: 0, findings: [] }
+        : {
+            total: 1,
+            findings: [
+              {
+                finding: 'fi_source_fixture',
+                designHistory: true,
+                kind: 'prose',
+                state: 'open',
+                text: 'Reference contains possible design history.',
+                entity: null,
+                entityName: null,
+                item: null,
+                raisedBy: null,
+              },
+            ],
+          },
+    });
+  });
+  await page.route(/\/api\/admin\/wiki\/findings\/fi_source_fixture\/source-boundaries(?:\?|$)/u, (route) =>
+    route.fulfill({
+      json: {
+        passages: [
+          {
+            sentence,
+            phrase: 'System mechanics',
+            document: 'd_reference',
+            block: 'b_boundary',
+            version: 'fixture',
+          },
+        ],
+      },
+    }),
+  );
+  await signIn(page, '/ui/review');
+  await page.getByRole('button', { name: 'Inspect source references' }).click();
+  await expect(page.getByText(sentence, { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Approve this source reference' })).toBeDisabled();
+  await page.getByLabel('Approval reason').fill('This sentence limits what the source defines.');
+  await expect(page.getByRole('button', { name: 'Approve this source reference' })).toBeEnabled();
+  mkdirSync(SHOTS, { recursive: true });
+  await page.getByTestId('open-findings').screenshot({ path: `${SHOTS}/fb102-source-boundary-approval.png` });
+});
+
 test('the full size opens from the portrait and the viewer, inline at its uploaded resolution', async ({
   page,
   context,

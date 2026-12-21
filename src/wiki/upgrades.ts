@@ -21,7 +21,7 @@ import { Answers, TO_CARRY_OUT } from './answers.js';
 import { recheckFindings, resolveDuplicateFindings } from './checks/recheck.js';
 import { checkBirthsAndDeaths, checkProse, mentionSyntaxFound } from './checks/live.js';
 import { declarationsOf } from './checks/retired.js';
-import { checkCanonDocuments } from './checks/canon.js';
+import { checkCanonDocuments, wasSourceExclusion } from './checks/canon.js';
 import { mentionMarksRepair } from './mention-marks.js';
 import { overlapFindings, singleFieldFacts, undatedOverlapText } from './checks/overlaps.js';
 import { NAME_FIELDS, namesOneAtATime } from './names-one-at-a-time.js';
@@ -1667,6 +1667,35 @@ export const DESIGN_HISTORY_FINDINGS = recheckPass(
   },
 );
 
+export const SOURCE_BOUNDARY_FINDINGS = recheckPass(
+  'fb-102-source-boundaries',
+  'rechecked open design-history findings whose evidence only names excluded source topics',
+  (svc, wiki) => {
+    const rows = svc.db
+      .prepare<[number], FindingRow>(
+        `SELECT * FROM findings WHERE wiki_id=? AND state='open' AND kind='prose'
+         AND entity_id IS NOT NULL AND item_kind IS NULL AND key LIKE 'prose:%:design-history'
+         AND json_extract(details,'$.check')='design-history'`,
+      )
+      .all(wiki)
+      .filter((row) => {
+        const { found, total } = JSON.parse(row.details) as {
+          found?: Parameters<typeof wasSourceExclusion>[0][];
+          total?: number;
+        };
+        return (
+          Array.isArray(found) &&
+          found.length > 0 &&
+          found.length === total &&
+          found.every(wasSourceExclusion)
+        );
+      });
+    const entities = new Set(rows.map((row) => row.entity_id!));
+    const found = new Set(checkCanonDocuments(svc.store, wiki, entities).found.map((f) => f.key));
+    return { checked: rows.length, ids: rows.filter((r) => !found.has(r.key)).map((r) => r.id) };
+  },
+);
+
 // Untouched participant facts would otherwise keep findings raised by the former rule.
 export const PRE_FOUNDING_FINDINGS: Upgrade = {
   name: 'fb-123-124-pre-founding-findings',
@@ -1742,6 +1771,7 @@ export const UPGRADES: Upgrade[] = [
   ENRICHMENT_CHECKS_REAL_CHANGES,
   SIDE_EFFECTS_SLIMMED,
   PRE_FOUNDING_FINDINGS,
+  SOURCE_BOUNDARY_FINDINGS,
 ];
 
 /** Runs each upgrade the file has not had yet, in order, each in its own transaction; returns those run now. */

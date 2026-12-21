@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Findings } from '../../src/wiki/checks/findings.js';
+import { checkCanonDocuments, DEFAULT_CANON } from '../../src/wiki/checks/canon.js';
 import type { WikiService } from '../../src/wiki/service.js';
 import { frozenWiki, worldFor } from '../wiki/frozen/worlds.js';
 import { inMode, startAdminStack, type AdminStack } from './helpers.js';
@@ -33,6 +34,70 @@ afterAll(async () => {
   live.close();
   await stack.close();
   rmSync(dir, { recursive: true, force: true });
+});
+
+it('only the dashboard owner can inspect, approve and revoke an exact source-boundary reference', async () => {
+  const beforeSettings = live.store.canon;
+  live.store.canon = { ...DEFAULT_CANON, phrases: () => ['System mechanics'] };
+  try {
+    const sentence =
+      'This source does not define universal logistics doctrine, new military institutions, ranks, units or System mechanics.';
+    const refs = live.edit(name, { author: 'importer' }, [
+      { op: 'create_entity', ref: '$e', type: 'polity', name: 'Approval fixture' },
+      { op: 'create_document', ref: '$d', entity: '$e', name: 'Reference' },
+      {
+        op: 'insert_block',
+        ref: '$b',
+        document: '$d',
+        content: { type: 'paragraph', content: [{ type: 'text', text: sentence }] },
+      },
+    ]).refs;
+    const wiki = live.wiki(name).id;
+    const findings = new Findings(live.store);
+    const [row] = findings.reconcile(
+      wiki,
+      null,
+      { kinds: [], items: new Set() },
+      checkCanonDocuments(live.store, wiki, [live.store.entity(refs.$e!).id]).found,
+    ).raised;
+    const path = `/api/admin/wiki/findings/${row!.uid}/source-boundaries`;
+    const preview = await stack.get(path);
+    expect(preview.status, preview.text).toBe(200);
+    expect(preview.json.passages).toMatchObject([
+      { document: refs.$d, block: refs.$b, sentence, phrase: 'System mechanics' },
+    ]);
+    const body = { version: preview.json.passages[0].version, reason: 'Checked the source boundary' };
+    const profile = stack.policy.commands.createProfile('owner', {
+      label: 'Approval test agent',
+      kind: 'other',
+    });
+    const pat = stack.services.pats.create({ name: 'agent fixture', profileId: profile.id }).token;
+    const agent = { cookie: null, authorization: `Bearer ${pat}` };
+    expect((await stack.get(path, agent)).status).toBe(401);
+    expect((await stack.post(path, body, agent)).status).toBe(401);
+    expect((await stack.post(path, body, { csrf: null })).status).toBe(403);
+    expect((await stack.post(path, body, { origin: 'https://other.test' })).status).toBe(403);
+    expect((await stack.post(path, { ...body, version: '0'.repeat(64) })).status).toBe(409);
+    expect((await stack.post(path, { ...body, reason: '' })).status).toBe(400);
+    expect(findings.finding(row!.uid).state).toBe('open');
+    const approved = await stack.post(path, body);
+    expect(approved.status, approved.text).toBe(200);
+    expect(findings.finding(row!.uid).state).toBe('resolved');
+    const list = '/api/admin/wiki/source-boundary-approvals';
+    const result = await stack.get(list);
+    expect(result.json.approvals).toMatchObject([
+      { active: true, approvedBy: stack.services.config.owner.username, reason: body.reason },
+    ]);
+    const revoke = `${list}/${result.json.approvals[0].id}/revoke`;
+    expect((await stack.post(revoke, { reason: 'Redo review' }, agent)).status).toBe(401);
+    expect((await stack.post(revoke, { reason: 'Redo review' }, { csrf: null })).status).toBe(403);
+    expect((await stack.post(revoke, { reason: 'Redo review' })).status).toBe(200);
+    expect((await stack.get(list)).json.approvals).toEqual([]);
+    expect(findings.list(wiki, { entity: row!.entity_id! }).findings[0]!.key).toBe(row!.key);
+    expect(live.store.block(refs.$b!).text).toBe(sentence);
+  } finally {
+    live.store.canon = beforeSettings;
+  }
 });
 
 describe('the Wiki review routes', () => {

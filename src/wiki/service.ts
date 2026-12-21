@@ -375,6 +375,7 @@ export interface ReviewRevision extends RevisionInWords {
 /** W3b (ADR 0114): a finding as agents and the Review page see it. */
 export interface FindingView {
   readonly finding: string;
+  readonly designHistory?: true;
   readonly kind: FindingKind;
   readonly state: 'open' | 'resolved' | 'dismissed';
   readonly text: string;
@@ -3078,6 +3079,9 @@ export class WikiService {
     const occasion = occasionOf(f);
     return {
       finding: f.uid,
+      ...(f.kind === 'prose' && /^prose:d_[^:]+:design-history$/u.test(f.key)
+        ? { designHistory: true as const }
+        : {}),
       kind: f.kind,
       state: f.state,
       text: f.text,

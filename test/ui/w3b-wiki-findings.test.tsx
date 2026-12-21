@@ -113,6 +113,47 @@ const routes = () => ({
 });
 
 describe('the Wiki review page’s findings (W3b)', () => {
+  it('inspects and approves one versioned source reference, then revokes it with a reason', async () => {
+    const passage = {
+      document: 'd_1',
+      block: 'b_1',
+      phrase: 'System mechanics',
+      sentence:
+        'This source does not define universal logistics doctrine, new military institutions, ranks, units or System mechanics.',
+    };
+    const inspect = '/wiki/findings/fi_1/source-boundaries';
+    const approvals = '/wiki/source-boundary-approvals';
+    const revoke = `${approvals}/1/revoke`;
+    const api = installApi({
+      ...routes(),
+      'GET /wiki/findings': { total: 1, findings: [finding({ designHistory: true })] },
+      [`GET ${inspect}`]: { passages: [{ ...passage, version: 'inspected' }] },
+      [`POST ${inspect}`]: { message: 'Approved the exact reference.' },
+      [`GET ${approvals}`]: {
+        approvals: [
+          { ...passage, id: 1, active: true, approvedBy: 'owner', approvedAt: NOW, reason: 'Explicit scope' },
+        ],
+      },
+      [`POST ${revoke}`]: { message: 'Revoked the approval.' },
+    });
+    const user = userEvent.setup();
+    renderApp('/ui/review');
+    await user.click(await screen.findByRole('button', { name: 'Inspect source references' }));
+    expect(await screen.findByText(passage.sentence)).toBeInTheDocument();
+    const approve = screen.getByRole('button', { name: 'Approve this source reference' });
+    expect(approve).toBeDisabled();
+    await user.type(screen.getByLabelText('Approval reason'), 'Explicit scope');
+    await user.click(approve);
+    await waitFor(() =>
+      expect(api.find('POST', inspect)[0]?.body).toEqual({ version: 'inspected', reason: 'Explicit scope' }),
+    );
+    await user.click(screen.getByRole('button', { name: 'View source-boundary approvals' }));
+    await user.click(await screen.findByRole('button', { name: 'Review revocation' }));
+    await user.type(screen.getByLabelText('Revocation reason'), 'Reconsidered');
+    await user.click(screen.getByRole('button', { name: 'Revoke approval' }));
+    await waitFor(() => expect(api.find('POST', revoke)[0]?.body).toEqual({ reason: 'Reconsidered' }));
+  });
+
   it('lists the open findings, the import’s included, and each revision’s under its changes', async () => {
     installApi(routes());
     const user = userEvent.setup();

@@ -22,11 +22,12 @@ import {
   DEFAULT_LEGACY_ERA_MAP,
   parseEraMapSafe,
 } from '../../config/canon-defaults.js';
+import { createHash } from 'node:crypto';
 import { CalendarError } from '../../calendar/errors.js';
 import { DEFAULT_DATE_STYLE, DateParser } from '../../calendar/parse.js';
 import { convertLegacy, findLegacyDates } from '../legacy-dates.js';
 import type { BlockContent } from '../content.js';
-import type { WikiStore } from '../store.js';
+import { hasWikiTable, type WikiStore } from '../store.js';
 import { cleanTextDate } from '../written-dates.js';
 import type { Found } from './findings.js';
 
@@ -93,7 +94,8 @@ export function checkCanonDocuments(
   const cal = store.calendar(wikiId);
   const map = parseEraMapSafe(settings.eraMap()) ?? [];
   const headings = compile(settings.headings());
-  const phrases = compile(settings.phrases());
+  const phrasePatterns = settings.phrases();
+  const phrases = compile(phrasePatterns);
   const dateRe = proseDates(cal);
   const days = monthDays(cal);
   const docs = store.db.prepare<[number, number], { id: number; uid: string; name: string }>(
@@ -102,6 +104,23 @@ export function checkCanonDocuments(
   const blocksOf = store.db.prepare<[number], { uid: string; content: string; text: string }>(
     'SELECT uid, content, text FROM blocks WHERE document_id = ? AND deleted = 0 ORDER BY position',
   );
+  const hasApprovals =
+    hasWikiTable(store.db, 'source_boundary_approvals') &&
+    store.db
+      .prepare('SELECT 1 FROM source_boundary_approvals WHERE wiki_id=? AND revoked_at IS NULL LIMIT 1')
+      .get(wikiId);
+  const approvalsOf = hasApprovals
+    ? store.db.prepare<
+        [number, number, string],
+        { block: string; sentence: string; phrase: string; phrase_start: number }
+      >(
+        `SELECT b.uid AS block, a.sentence, a.phrase, a.phrase_start FROM source_boundary_approvals a
+     JOIN documents d ON d.id=a.document_id AND d.version=a.document_version
+     JOIN blocks b ON b.id=a.block_id AND b.version=a.block_version AND b.document_id=d.id AND b.deleted=0
+     WHERE a.wiki_id=? AND a.document_id=? AND a.patterns=? AND a.revoked_at IS NULL`,
+      )
+    : undefined;
+  const patternVersion = hasApprovals ? canonPatternVersion(phrasePatterns) : '';
   for (const entity of list) {
     examined.add(`entity:${entity}`);
     let label: string;
@@ -113,6 +132,12 @@ export function checkCanonDocuments(
     for (const doc of docs.all(wikiId, entity)) {
       const dates: Hit[] = [];
       const history: Hit[] = [];
+      const approved = new Map<string, Map<string, Topic>>();
+      for (const a of approvalsOf?.all(wikiId, doc.id, patternVersion) ?? []) {
+        const inBlock = approved.get(a.block) ?? new Map<string, Topic>();
+        inBlock.set(a.sentence, { index: a.phrase_start, text: a.phrase });
+        approved.set(a.block, inBlock);
+      }
       for (const b of blocksOf.all(doc.id)) {
         const content = JSON.parse(b.content) as BlockContent;
         if (
@@ -130,7 +155,7 @@ export function checkCanonDocuments(
           if (re) history.push({ block: b.uid, text: clip(text), note: 'heading' });
         } else
           for (const s of sentences(text)) {
-            const m = firstMatch(phrases, s);
+            const m = firstMatch(phrases, s, sourceExclusionTopic(s), approved.get(b.uid)?.get(s));
             if (m) history.push({ block: b.uid, text: clip(s), note: m });
           }
         // Gap 3: dates the calendar refuses, and dates in the archive's eras.
@@ -269,7 +294,7 @@ function compile(patterns: readonly string[]): RegExp[] {
   const out: RegExp[] = [];
   for (const p of patterns)
     try {
-      out.push(new RegExp(p, 'iu'));
+      out.push(new RegExp(p, 'giu'));
     } catch {
       // a pattern the owner saved that does not compile is refused on the Settings page; never here
     }
@@ -281,12 +306,101 @@ function compile(patterns: readonly string[]): RegExp[] {
 const designTerms =
   /\b(?:archives?|archived|approved|superseded|revisions?|development pass(?:es)?|retired mechanics)\b/iu;
 
-function firstMatch(res: readonly RegExp[], s: string): string | null {
+function firstMatch(res: readonly RegExp[], s: string, excluded?: Topic, approved?: Topic): string | null {
   for (const re of res) {
-    const m = re.exec(s);
-    if (m && (!/\bformer\b/iu.test(m[0]) || designTerms.test(s))) return m[0];
+    for (const m of s.matchAll(re)) {
+      if (excluded && excluded.index === m.index && excluded.text === m[0]) continue;
+      if (approved && approved.index === m.index && approved.text === m[0]) continue;
+      if (!/\bformer\b/iu.test(m[0]) || designTerms.test(s)) return m[0];
+      break;
+    }
   }
   return null;
+}
+
+interface Topic {
+  readonly index: number;
+  readonly text: string;
+}
+
+const bareTopic = /^[\p{L}\p{N}]+(?:(?:\s+|-)[\p{L}\p{N}]+)*$/u;
+const singleWord = /^[\p{L}\p{N}]+$/u;
+const clauseWords = /\b(?:and|nor|so|unless|except|if|when|because|although|which|that|whether)\b/iu;
+const reviewClauseWords =
+  /\b(?:but|yet|however|while|whereas|though|albeit|despite|notwithstanding|for|since|as|instead|rather|otherwise|nevertheless|nonetheless|conversely|also|still|then|thus|moreover|furthermore|plus)\b/iu;
+
+/** FB-102: recognise a whole direct object or the final topic of an explicit source-exclusion list. */
+function sourceExclusionTopic(sentence: string): Topic | undefined {
+  if (sentence.endsWith('?')) return;
+  const opening =
+    /^This (?:source|document|reference) (?:does not (?:define|cover|include|describe|address)|excludes)\s+/iu.exec(
+      sentence,
+    );
+  if (!opening) return;
+  const index = opening[0].length;
+  const objects = sentence
+    .slice(index)
+    .split(/;|(?:,\s*|\s+)(?:but|yet|whereas|while|although)\s+/iu, 1)[0]!
+    .trimEnd()
+    .replace(/[.!]$/u, '');
+  if (clauseWords.test(objects)) return;
+  const alternatives = objects.split(/,?\s+or\s+/iu);
+  if (alternatives.length === 1 && bareTopic.test(objects)) return { index, text: objects };
+  if (alternatives.length !== 2) return;
+  const [preceding, last] = alternatives as [string, string];
+  if (!bareTopic.test(last)) return;
+  // Require single-word peers throughout. A multi-word entry anywhere before “or” could be a separate clause.
+  if (!preceding.split(/,\s+/u).every((peer) => singleWord.test(peer))) return;
+  return { index: index + objects.length - last.length, text: last };
+}
+
+export function canonPatternVersion(patterns: readonly string[]): string {
+  return createHash('sha256').update(JSON.stringify(patterns)).digest('hex');
+}
+
+/** Offer review only for an exact, single match at the end of an explicit scope list. */
+export function reviewableSourceTopic(
+  block: string,
+  sentence: string,
+  phrase: string,
+  patterns: readonly string[],
+): Topic | undefined {
+  if (!phrase || sentence.endsWith('…') || sentences(block).filter((s) => s === sentence).length !== 1)
+    return;
+  const objects = /^This source does not define (.+)\.$/iu.exec(sentence)?.[1];
+  // Approval inspects the whole list. A conjunction or transition can put its final topic in a positive clause.
+  if (!objects || clauseWords.test(objects) || reviewClauseWords.test(objects)) return;
+  const alternatives = objects.split(/,?\s+or\s+/iu);
+  if (alternatives.length !== 2 || alternatives[1] !== phrase || !bareTopic.test(phrase)) return;
+  // Earlier multi-word topics may qualify only before any single-word entries. A second such topic
+  // needs an explicit modifier rather than an unmarked clause. This only offers review, never suppression.
+  const peers = alternatives[0]!.split(/,\s+/u);
+  const firstSingle = peers.findIndex((peer) => singleWord.test(peer));
+  if (
+    firstSingle < 1 ||
+    peers.length - firstSingle < 2 ||
+    !peers.slice(firstSingle).every((peer) => singleWord.test(peer))
+  )
+    return;
+  if (
+    !bareTopic.test(peers[0]!) ||
+    !peers.slice(1, firstSingle).every((peer) => /^new \p{L}+ \p{L}+s$/iu.test(peer))
+  )
+    return;
+  const index = sentence.length - phrase.length - 1;
+  const matches = compile(patterns);
+  if (firstMatch(matches, sentence) !== phrase) return;
+  for (const re of matches) {
+    for (const m of sentence.matchAll(re)) if (m.index !== index || m[0] !== phrase) return;
+  }
+  return { index, text: phrase };
+}
+
+/** A stored, complete passage can prove the old hit was an excluded topic if its matching words occur only once. */
+export function wasSourceExclusion({ text, note }: Hit): boolean {
+  if (!note || note === 'heading' || text.endsWith('…')) return false;
+  const topic = sourceExclusionTopic(text);
+  return topic?.text === note && text.indexOf(note) === topic.index && text.lastIndexOf(note) === topic.index;
 }
 
 function sentences(text: string): string[] {
