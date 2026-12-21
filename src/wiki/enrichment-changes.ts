@@ -232,6 +232,8 @@ export class JournalCache {
   private readonly own = new Set<string>();
   private readonly prose = new Set<string>();
   private readonly connected = new Set<string>();
+  private readonly words = new Set<string>();
+  private readonly mentions = new Map<string, BlockWords>();
 
   read(svc: WikiService, revisions: number[]) {
     // A hub can share tens of thousands of old revisions with the next page.
@@ -244,6 +246,8 @@ export class JournalCache {
       this.own.clear();
       this.connected.clear();
       this.prose.clear();
+      this.words.clear();
+      this.mentions.clear();
     }
     const missing = revisions.filter((id) => !this.seen.has(id));
     if (missing.length) {
@@ -252,8 +256,16 @@ export class JournalCache {
       for (const key of fresh.prose) this.prose.add(key);
       for (const key of fresh.own) this.own.add(key);
       for (const key of fresh.connected) this.connected.add(key);
+      for (const key of fresh.words) this.words.add(key);
+      for (const [key, w] of fresh.mentions) this.mentions.set(key, w);
     }
-    return { prose: this.prose, own: this.own, connected: this.connected };
+    return {
+      prose: this.prose,
+      own: this.own,
+      connected: this.connected,
+      words: this.words,
+      mentions: this.mentions,
+    };
   }
 }
 
@@ -282,6 +294,8 @@ export function changesSince(
         revision: string;
         own: number;
         enrichment: number;
+        author: string;
+        answer: number;
         seq: number;
         baseline: number;
         legacy: number;
@@ -289,7 +303,9 @@ export function changesSince(
     >(
       `${graph}
   SELECT DISTINCT r.id rev,n.person,n.page,e.uid entity,e.display_name name,r.uid revision,n.page=n.person own,
-    r.application_seq seq, ${run} enrichment, prev.entity_id IS NOT NULL AND r.application_seq<=cut.seq legacy,
+    r.application_seq seq, ${run} enrichment, r.author author,
+    EXISTS (SELECT 1 FROM answer_outcome_revisions WHERE revision_id=r.id) answer,
+    prev.entity_id IS NOT NULL AND r.application_seq<=cut.seq legacy,
     coalesce(h.application_seq,prev.baseline,base.start) baseline
   FROM neighbours n JOIN base ON base.page=n.page
   JOIN entities e ON e.id=n.person JOIN entities p ON p.id=n.page AND p.wiki_id=e.wiki_id
@@ -310,16 +326,118 @@ export function changesSince(
     .all(JSON.stringify(pages));
   if (!candidates.length) return [];
   const revisions = [...new Set(candidates.map((c) => c.rev))];
-  const { own, connected, prose } = cache ? cache.read(svc, revisions) : meaningful(svc, revisions);
-  return candidates.filter(
-    (c) => c.legacy || (c.own ? own : c.enrichment ? prose : connected).has(c.rev + ':' + c.person),
-  );
+  const { own, connected, words, mentions } = cache ? cache.read(svc, revisions) : meaningful(svc, revisions);
+  // ADR 0160, amendment of 21 December 2026 (real changes): a check is for a
+  // real change to a passage about the checked page. The owner's own edits
+  // keep the rule above (any meaningful neighbour change, one hop). An
+  // ordinary chat or an answer carried out needs only a change to a block's
+  // words. An enrichment run needs that, and the changed block, before or
+  // after, must mention the checked page or one of its names.
+  const checker = new MentionChecker(svc);
+  return candidates.filter((c) => {
+    if (c.legacy) return true;
+    const key = c.rev + ':' + c.person;
+    if (c.own) return own.has(key);
+    if (c.answer) return words.has(key);
+    if (c.author === 'owner') return connected.has(key);
+    if (c.enrichment) {
+      const w = mentions.get(key);
+      return words.has(key) && !!w && checker.mentions(w, c.page);
+    }
+    return words.has(key);
+  });
 }
 
 function proseChanged(edit: Edit) {
   if (edit.kind !== 'block') return false;
   const text = (s: BlockState | null) => (s && !s.deleted ? plainText(s.content) : '');
   return comparable(text(edit.before as BlockState | null)) !== comparable(text(edit.after as BlockState));
+}
+
+/** ADR 0160, amendment of 21 December 2026 (real changes): what a block edit
+ * changed in words, and what it mentions. The words are the block's plain
+ * text: plainText already drops mention markup, link targets and formatting
+ * (a mention contributes its written words, a text run only its text), and
+ * `comparable` drops dashes and spacing, so a link-only, formatting-only or
+ * dash-only edit changes no words. A revision whose summary begins "Design
+ * history removed (owner's rule" is design history, not canon, and counts
+ * as changing no words at all. */
+export interface BlockWords {
+  changed: boolean;
+  /** The entity uids the block mentions, before or after, by mention markup. */
+  uids: string[];
+  /** The block's plain text, before and after. */
+  texts: string[];
+}
+export const DESIGN_HISTORY_PREFIX = "Design history removed (owner's rule";
+export function isDesignHistory(summary: string | null | undefined) {
+  return (summary ?? '').replace(/’/g, "'").startsWith(DESIGN_HISTORY_PREFIX);
+}
+export function blockWords(edit: Edit, designHistory = false): BlockWords {
+  if (edit.kind !== 'block' || designHistory) return { changed: false, uids: [], texts: [] };
+  const state = (s: BlockState | null) => (s && !s.deleted ? s : null);
+  const before = state(edit.before as BlockState | null);
+  const after = state(edit.after as BlockState);
+  const texts = [before, after].map((s) => (s ? plainText(s.content) : ''));
+  const changed = comparable(texts[0]) !== comparable(texts[1]);
+  if (!changed) return { changed: false, uids: [], texts: [] };
+  const uids = new Set<string>();
+  for (const s of [before, after]) if (s) for (const uid of referencesOf(s.content).entities) uids.add(uid);
+  return { changed: true, uids: [...uids], texts };
+}
+
+/** Whether a word-changed block mentions a page: by mention markup pointing
+ * at the page or one of its lives, or by one of the page's names (its display
+ * name, or a name or alias of it or a life) appearing in the block's words.
+ * Names are read once per page and cached for the checker's lifetime. */
+export class MentionChecker {
+  private readonly names = new Map<number, string[]>();
+  constructor(private readonly svc: WikiService) {}
+  private namesOf(person: number) {
+    let names = this.names.get(person);
+    if (!names) {
+      const ids = this.svc.db
+        .prepare<[number, number], { id: number; name: string }>(
+          'SELECT id,display_name name FROM entities WHERE id=? OR person_id=?',
+        )
+        .all(person, person);
+      names = ids.map((r) => r.name);
+      if (ids.length)
+        names.push(
+          ...this.svc.db
+            .prepare<[string], { value: string }>(
+              `SELECT value_text value FROM facts WHERE deleted=0 AND property IN ('name','alias')
+               AND value_text IS NOT NULL AND subject_id IN (SELECT value FROM json_each(?))`,
+            )
+            .all(JSON.stringify(ids.map((r) => r.id)))
+            .map((r) => r.value),
+        );
+      names = [...new Set(names.filter(Boolean))];
+      this.names.set(person, names);
+    }
+    return names;
+  }
+  mentions(words: BlockWords, person: number) {
+    if (!words.changed) return false;
+    for (const uid of words.uids) {
+      try {
+        const e = this.svc.store.entity(uid);
+        if ((e.person_id ?? e.id) === person) return true;
+      } catch {
+        // A mention of something since deleted names nobody here.
+      }
+    }
+    const names = this.namesOf(person);
+    return words.texts.some((text) =>
+      names.some((name) => {
+        const pattern = name
+          .trim()
+          .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+          .replace(/\s+/g, '\\s+');
+        return pattern && new RegExp(`(^|[^\\p{L}\\p{N}])${pattern}([^\\p{L}\\p{N}]|$)`, 'iu').test(text);
+      }),
+    );
+  }
 }
 
 /** The journal classification the check derivation filters on: for each
@@ -332,6 +450,18 @@ export function meaningful(svc: WikiService, revisions: number[]) {
   const own = new Set<string>();
   const connected = new Set<string>();
   const prose = new Set<string>();
+  const words = new Set<string>();
+  const mentions = new Map<string, BlockWords>();
+  const summaries = new Map(
+    revisions.length
+      ? svc.db
+          .prepare<[string], { id: number; summary: string }>(
+            'SELECT id,summary FROM revisions WHERE id IN (SELECT value FROM json_each(?))',
+          )
+          .all(JSON.stringify(revisions))
+          .map((r) => [r.id, r.summary] as const)
+      : [],
+  );
   for (const row of journal(svc, revisions)) {
     const key = row.revision + ':' + row.person;
     const edit = readEdit(row);
@@ -340,9 +470,18 @@ export function meaningful(svc: WikiService, revisions: number[]) {
     if (scope === 'both') {
       connected.add(key);
       if (proseChanged(edit)) prose.add(key);
+      const w = blockWords(edit, isDesignHistory(summaries.get(row.revision)));
+      if (w.changed) {
+        words.add(key);
+        const held = mentions.get(key);
+        if (held) {
+          held.uids = [...new Set([...held.uids, ...w.uids])];
+          held.texts = [...new Set([...held.texts, ...w.texts])];
+        } else mentions.set(key, { ...w });
+      }
     }
   }
-  return { own, connected, prose };
+  return { own, connected, prose, words, mentions };
 }
 
 // Reuse the journal's exact eligibility rule for reverse invalidation. Edits
@@ -403,7 +542,24 @@ export function connectedChange(
       `SELECT r.id,${run} enrichment FROM revisions r WHERE uid IN (SELECT value FROM json_each(?))`,
     )
     .all(JSON.stringify(revisions));
-  const runs = new Set(ids.filter((r) => r.enrichment).map((r) => r.id));
+  const answers = new Set(
+    svc.db
+      .prepare<[string], { revision_id: number }>(
+        'SELECT revision_id FROM answer_outcome_revisions WHERE revision_id IN (SELECT value FROM json_each(?))',
+      )
+      .all(JSON.stringify(ids.map((r) => r.id)))
+      .map((r) => r.revision_id),
+  );
+  const runs = new Set(ids.filter((r) => r.enrichment && !answers.has(r.id)).map((r) => r.id));
+  const summaries = new Map(
+    ids.map((r) => {
+      const row = svc.db
+        .prepare<[number], { summary: string }>('SELECT summary FROM revisions WHERE id=?')
+        .get(r.id);
+      return [r.id, row?.summary] as const;
+    }),
+  );
+  const checker = new MentionChecker(svc);
   const endpoints = svc.db.prepare<[ItemKind, number, number], { before: string | null; after: string }>(`
     SELECT c.before,c.after FROM changes c JOIN revisions r ON r.id=c.revision_id
     WHERE c.item_kind=? AND c.item_id=? AND r.application_seq>?
@@ -413,7 +569,12 @@ export function connectedChange(
     svc,
     ids.map((r) => r.id),
   )) {
-    if (runs.has(item.revision) && !proseChanged(readEdit(item))) continue;
+    if (runs.has(item.revision)) {
+      // Real changes only: the diff of an enrichment check shows the blocks
+      // whose words changed and which mention the checked page.
+      const w = blockWords(readEdit(item), isDesignHistory(summaries.get(item.revision)));
+      if (!w.changed || !checker.mentions(w, page)) continue;
+    }
     if (item.person !== person) continue;
     const key = item.kind + ':' + item.id;
     if (seen.has(key) || relevance(readEdit(item), item.subjectType) !== 'both') continue;
