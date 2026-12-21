@@ -27,7 +27,7 @@ import { CalendarError } from '../../calendar/errors.js';
 import { DEFAULT_DATE_STYLE, DateParser } from '../../calendar/parse.js';
 import { convertLegacy, findLegacyDates } from '../legacy-dates.js';
 import type { BlockContent } from '../content.js';
-import type { WikiStore } from '../store.js';
+import { hasWikiTable, type WikiStore } from '../store.js';
 import { cleanTextDate } from '../written-dates.js';
 import type { Found } from './findings.js';
 
@@ -104,9 +104,11 @@ export function checkCanonDocuments(
   const blocksOf = store.db.prepare<[number], { uid: string; content: string; text: string }>(
     'SELECT uid, content, text FROM blocks WHERE document_id = ? AND deleted = 0 ORDER BY position',
   );
-  const hasApprovals = store.db
-    .prepare('SELECT 1 FROM source_boundary_approvals WHERE wiki_id=? AND revoked_at IS NULL LIMIT 1')
-    .get(wikiId);
+  const hasApprovals =
+    hasWikiTable(store.db, 'source_boundary_approvals') &&
+    store.db
+      .prepare('SELECT 1 FROM source_boundary_approvals WHERE wiki_id=? AND revoked_at IS NULL LIMIT 1')
+      .get(wikiId);
   const approvalsOf = hasApprovals
     ? store.db.prepare<
         [number, number, string],

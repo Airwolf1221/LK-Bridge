@@ -73,9 +73,9 @@ it.each(patterns)(
       positive,
     );
     const before = w.document(document);
-    expect(inspect()).toEqual([
-      { block, document, sentence: original, phrase: 'System mechanics', version: expect.any(String) },
-    ]);
+    const inspected = inspect();
+    expect(inspected).toMatchObject([{ block, document, sentence: original, phrase: 'System mechanics' }]);
+    expect(inspected[0]!.version).toMatch(/^[a-f0-9]{64}$/u);
     approve();
     expect(check()[0]!.details).toMatchObject({
       found: [{ text: positive, note: 'System mechanics' }],
