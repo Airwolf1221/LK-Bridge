@@ -89,6 +89,7 @@ export const TOOLS_ENV_SCHEMA = z.object({
   CLEANUP_HEADING_PATTERNS: layeredListField('CLEANUP_HEADING_PATTERNS'),
   /** The clean-up's design-history phrase patterns, layered over the defaults (C1.2). */
   CLEANUP_PHRASE_PATTERNS: layeredListField('CLEANUP_PHRASE_PATTERNS'),
+  WIKI_ENRICHMENT_CAP: intFrom(100, 1, 1000),
   /**
    * W2b (ADR 0108): image conversions the wiki runs at once (each holds one decoded image in memory): thumbnails and art
    * imports (W5a.2). W7a.3 (ADR 0145): the import whose image pass it first set has gone.
@@ -96,6 +97,8 @@ export const TOOLS_ENV_SCHEMA = z.object({
   WIKI_IMAGE_CONCURRENCY: intFrom(2, 1, 4),
   /** W4b.2 (ADR 0121): the most entities one night's sweep hands out for review. */
   WIKI_SWEEP_NIGHTLY_CAP: intFrom(50, 1, 1000),
+  /** Performance review, finding 8: the most rendered HTML the wiki reader's cache holds, in characters. */
+  WIKI_RENDER_CACHE_CHARS: intFrom(24_000_000, 1_000_000, 480_000_000),
   /** W5a.3 (ADR 0139): the most images one call of wiki_image's import brings in. */
   WIKI_ART_IMPORT_MAX_IMAGES: intFrom(20, 1, 100),
   /** W5a.3 (ADR 0139): the most bytes (decoded) one call of wiki_image's import brings in, all its images together. */
@@ -171,8 +174,10 @@ export interface ToolsSettings {
   readonly legacyEraMap?: string;
   readonly cleanupHeadingPatterns?: string;
   readonly cleanupPhrasePatterns?: string;
+  readonly wikiEnrichmentCap?: number;
   readonly wikiImageConcurrency?: number;
   readonly wikiSweepNightlyCap?: number;
+  readonly wikiRenderCacheChars?: number;
   /** W5a.3 (ADR 0139): WIKI_ART_IMPORT_MAX_IMAGES and WIKI_ART_IMPORT_MAX_BYTES. Optional: the defaults apply. */
   readonly wikiArtImportMaxImages?: number;
   /** OPS5 (ADR 0148): FEEDBACK_DRIVE_EXPORT and FEEDBACK_DRIVE_FOLDER. Optional: the defaults (on, "LK-Bridge feedback") apply. */
@@ -237,8 +242,10 @@ export const DEFAULT_TOOLS_SETTINGS: ToolsSettings = {
   legacyEraMap: DEFAULT_LEGACY_ERA_MAP,
   cleanupHeadingPatterns: EMPTY_LAYERED_TEXT,
   cleanupPhrasePatterns: EMPTY_LAYERED_TEXT,
+  wikiEnrichmentCap: 100,
   wikiImageConcurrency: 2,
   wikiSweepNightlyCap: 50,
+  wikiRenderCacheChars: 24_000_000,
   wikiArtImportMaxImages: 20,
   wikiArtImportMaxBytes: 64 * 1024 * 1024,
   feedbackDriveExport: true,
@@ -290,8 +297,10 @@ export function loadToolsConfig(env: NodeJS.ProcessEnv = process.env): ToolsSett
     legacyEraMap: e.LEGACY_ERA_MAP,
     cleanupHeadingPatterns: e.CLEANUP_HEADING_PATTERNS,
     cleanupPhrasePatterns: e.CLEANUP_PHRASE_PATTERNS,
+    wikiEnrichmentCap: e.WIKI_ENRICHMENT_CAP,
     wikiImageConcurrency: e.WIKI_IMAGE_CONCURRENCY,
     wikiSweepNightlyCap: e.WIKI_SWEEP_NIGHTLY_CAP,
+    wikiRenderCacheChars: e.WIKI_RENDER_CACHE_CHARS,
     wikiArtImportMaxImages: e.WIKI_ART_IMPORT_MAX_IMAGES,
     wikiArtImportMaxBytes: e.WIKI_ART_IMPORT_MAX_BYTES,
     feedbackDriveExport: e.FEEDBACK_DRIVE_EXPORT,

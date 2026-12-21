@@ -1,6 +1,7 @@
 /** ADR 0160. All readers and handouts use the same computation. Only a
  * completed enrichment advances its baseline. A citation is an exception for
  * that exact change, never a jump over a concurrent edit. */
+import { createHash } from 'node:crypto';
 import { checklistChanges, connectedChange } from './enrichment-changes.js';
 import type { Reason, Check, EnrichmentCounts } from './enrichment-types.js';
 import { wikiChanged } from './events.js';
@@ -13,6 +14,8 @@ import { computePages, priority, summary, type Outcome, type Version, dueIndex }
 // A handout masks the stored reasons only while it is active.
 const activeHold = "h.entity_id=d.entity_id AND h.state='held' AND h.expires>?";
 
+const reservationId = (token: string) => createHash('sha256').update(token).digest('hex');
+
 interface Scope {
   type?: string | undefined;
   workstream?: string | undefined;
@@ -24,6 +27,7 @@ export class Enrichment {
     readonly author = 'owner',
     private readonly principal?: string,
     private readonly log?: { warn(o: object, message: string): void },
+    private readonly cap = 100,
   ) {}
   private get db() {
     return this.svc.db;
@@ -212,6 +216,100 @@ export class Enrichment {
     return { count };
   }
 
+  // Principal filtering is part of each query. Only the dashboard asks for all connections.
+  private reservations(scope: { principal: string } | { owner: true; entity?: string }) {
+    const where =
+      'e.wiki_id=@wiki AND h.expires>@now' +
+      ('principal' in scope ? ' AND h.principal_id=@principal' : scope.entity ? ' AND e.uid=@entity' : '');
+    return this.db
+      .prepare<
+        { wiki: number; now: number; principal?: string; entity?: string },
+        {
+          kind: 'page' | 'check';
+          handout: string;
+          entity: string;
+          name: string;
+          type: string;
+          connection: string;
+          expires: number;
+          deleted: number;
+          neighbour: string | null;
+          changed: string | null;
+        }
+      >(
+        `SELECT 'page' kind,h.token handout,e.uid entity,e.display_name name,h.type_key type,h.author connection,
+        h.expires,e.deleted,NULL neighbour,NULL changed FROM enrichment_handed h JOIN entities e ON e.id=h.entity_id
+        WHERE h.state='held' AND ${where}
+        UNION ALL
+        SELECT 'check',h.token,e.uid,e.display_name,e.type_key,h.author,h.expires,e.deleted,n.uid,n.display_name
+        FROM enrichment_check_holds h JOIN entities e ON e.id=h.entity_id
+        JOIN entities n ON n.id=h.neighbour AND n.wiki_id=e.wiki_id
+        WHERE h.resolved_at IS NULL AND ${where}
+        ORDER BY expires,entity,neighbour`,
+      )
+      .all({ wiki: this.wikiId, now: this.svc.store.now(), ...scope });
+  }
+
+  recover() {
+    if (!this.principal) throw new WikiError('INVALID', 'Recover handouts on the original connection.');
+    return { handouts: this.reservations({ principal: this.principal }) };
+  }
+
+  // A dashboard row must not disclose a token or match a reissue (SQLite can reuse a rowid).
+  ownerHolds() {
+    return this.reservations({ owner: true }).map(({ handout, ...row }) => ({
+      ...row,
+      reservation: reservationId(handout),
+    }));
+  }
+
+  releaseByOwner(entity: string, reservation: string) {
+    this.db
+      .transaction(() => {
+        const current = this.reservations({ owner: true, entity }).find(
+          (h) => reservationId(h.handout) === reservation,
+        );
+        if (!current)
+          throw new WikiError('INVALID', 'This reservation is no longer active. Refresh the list.');
+        this.returnHold(current.kind, current.handout, 'Released by owner');
+      })
+      .immediate();
+    wikiChanged({ wiki: this.wiki, change: 'enrichment', scope: { entities: [entity] } });
+    return { released: true, entity };
+  }
+
+  // Called only inside the immediate transaction that established ownership and liveness.
+  private returnHold(kind: 'page' | 'check', handout: string, reason: string) {
+    if (kind === 'page') {
+      this.db
+        .prepare("UPDATE enrichment_handed SET state='released',release_reason=? WHERE token=?")
+        .run(reason.trim(), handout);
+    } else {
+      // As at expiry, discard only the reservation. A resolved row would advance the check baseline.
+      this.db
+        .prepare('DELETE FROM enrichment_check_holds WHERE token=? AND resolved_at IS NULL')
+        .run(handout);
+    }
+  }
+
+  // Both admission paths call this under BEGIN IMMEDIATE, across all projects in this store.
+  private batchSize(now: number, limit?: number) {
+    const holder = this.principal ? 'principal_id=@holder' : 'principal_id IS NULL AND author=@holder';
+    const { total } = this.db
+      .prepare<{ now: number; holder: string }, { total: number }>(
+        `SELECT (SELECT count(*) FROM enrichment_handed WHERE state='held' AND expires>@now AND ${holder})
+          + (SELECT count(*) FROM enrichment_check_holds WHERE resolved_at IS NULL AND expires>@now AND ${holder}) total`,
+      )
+      .get({ now, holder: this.principal ?? this.author })!;
+    const remaining = this.cap - total;
+    if (remaining <= 0)
+      throw new WikiError(
+        'INVALID',
+        `This connection has ${total} open handouts (limit ${this.cap}). Record or release pages, or resolve or release checks first. Use recover in the original project to list them.`,
+      );
+    return Math.max(0, Math.min(remaining, 20, limit ?? 5));
+  }
+
   private markRun(id: number | null) {
     if (id !== null) this.db.prepare('INSERT OR IGNORE INTO enrichment_runs VALUES(?)').run(id);
   }
@@ -222,6 +320,7 @@ export class Enrichment {
         const stream = this.stream(o.workstream);
         this.markRun(stream);
         if (o.type) this.checkType(o.type);
+        const now = this.svc.store.now();
         const ids = this.db
           .prepare<[number, number, string | number, number], { id: number }>(
             `
@@ -236,7 +335,7 @@ export class Enrichment {
           }
           ORDER BY d.priority,d.last_attempt,d.name COLLATE NOCASE,d.uid LIMIT ?`,
           )
-          .all(this.svc.store.now(), this.wikiId, o.type || stream!, Math.max(0, Math.min(20, o.limit ?? 5)))
+          .all(now, this.wikiId, o.type || stream!, this.batchSize(now, o.limit))
           .map((r) => r.id);
         const refreshed = new Map(
           computePages(this.svc, this.wikiId, ids, { ownOnly: true }).map((p) => [p.id, p]),
@@ -256,7 +355,6 @@ export class Enrichment {
           { workstream: string | null; title: string | null; revisions: string }
         >(`
        SELECT w.uid workstream,w.title,a.revisions FROM enrichments a LEFT JOIN workstreams w ON w.id=a.workstream_id WHERE a.id=?`);
-        const now = this.svc.store.now();
         const expires = now + SWEEP_HOLD_MS;
         const replace = this.db.prepare(`UPDATE enrichment_handed SET state='replaced',replacement=?
           WHERE entity_id=? AND state='held' AND expires<=?`);
@@ -317,7 +415,7 @@ export class Enrichment {
 
   // Check ownership before disclosing a previous outcome or replacement.
   // Both callers hold an immediate transaction through the state change.
-  private held(handout: string, now: number) {
+  private held(handout: string, now: number, action: 'record' | 'release') {
     const h = this.db
       .prepare<
         [number, string],
@@ -338,16 +436,22 @@ export class Enrichment {
         }
       >(
         `SELECT e.id,e.uid,e.deleted,h.application_seq seq,h.workstream_id stream,h.flag_id flag,
-      h.author,h.principal_id,h.expires,h.state,h.recorded_at,h.outcome,h.replacement
+      h.author,h.principal_id,h.expires,h.state,h.recorded_at,h.outcome,
+      (SELECT r.token FROM enrichment_handed r WHERE r.token=h.replacement AND r.principal_id=h.principal_id) replacement
       FROM enrichment_handed h JOIN entities e ON e.id=h.entity_id WHERE e.wiki_id=? AND h.token=?`,
       )
       .get(this.wikiId, handout);
     const refuse = (state: string, message: string): never => {
-      this.log?.warn({ handout, state, wiki: this.wiki }, 'Enrichment handout refused');
+      this.log?.warn({ state, wiki: this.wiki }, 'Enrichment handout refused');
       throw new WikiError('INVALID', message);
     };
     if (!h)
       return refuse('missing', 'No such handout in this project. Check the token and project from next.');
+    if (action === 'record' && !h.principal_id)
+      return refuse(
+        'legacy',
+        'This handout has no connection id. Ask the owner to release it on Enrichment.',
+      );
     if (h.principal_id === null ? h.author !== this.author : h.principal_id !== this.principal)
       return refuse(
         'another_connection',
@@ -362,7 +466,9 @@ export class Enrichment {
       case 'replaced':
         return refuse(
           h.state,
-          `This handout was replaced by ${h.replacement}. Check the later handout before continuing or call next.`,
+          h.replacement
+            ? `This handout was replaced by ${h.replacement}. Check the later handout before continuing or call next.`
+            : 'This handout was replaced. Call next again.',
         );
       case 'released':
         return refuse(h.state, 'This handout was released. Call next for a new handout.');
@@ -377,8 +483,16 @@ export class Enrichment {
         'expired',
         `This handout expired at ${new Date(h.expires).toISOString()}. Call next again.`,
       );
-    if (h.deleted)
-      return refuse('deleted', 'The page for this handout was deleted. Call next for another page.');
+    if (action === 'release' && !h.principal_id)
+      return refuse(
+        'legacy',
+        'This handout has no connection id. Ask the owner to release it on Enrichment.',
+      );
+    if (h.deleted && action === 'record')
+      return refuse(
+        'deleted',
+        'The page for this handout was deleted. Use release with the handout and a reason.',
+      );
     return h;
   }
 
@@ -386,11 +500,38 @@ export class Enrichment {
     if (!reason.trim()) throw new WikiError('INVALID', 'Give a reason for releasing this handout.');
     const result = this.db
       .transaction(() => {
-        const h = this.held(handout, this.svc.store.now());
-        this.db
-          .prepare("UPDATE enrichment_handed SET state='released',release_reason=? WHERE token=?")
-          .run(reason.trim(), handout);
-        return { released: handout, entity: h.uid };
+        const now = this.svc.store.now();
+        const check = this.db
+          .prepare<
+            [number, string],
+            {
+              entity: string;
+              neighbour: string;
+              principal_id: string | null;
+              expires: number;
+              resolved_at: number | null;
+            }
+          >(
+            `SELECT e.uid entity,n.uid neighbour,h.principal_id,h.expires,h.resolved_at
+        FROM enrichment_check_holds h JOIN entities e ON e.id=h.entity_id
+        JOIN entities n ON n.id=h.neighbour AND n.wiki_id=e.wiki_id WHERE e.wiki_id=? AND h.token=?`,
+          )
+          .get(this.wikiId, handout);
+        if (check) {
+          if (!this.principal || this.principal !== check.principal_id)
+            throw new WikiError('INVALID', 'No check for this connection and project.');
+          if (check.resolved_at !== null) throw new WikiError('INVALID', 'This check was already resolved.');
+          if (check.expires <= now) throw new WikiError('INVALID', 'This check expired. Call checks again.');
+          this.returnHold('check', handout, reason);
+          return { released: handout, entity: check.entity, neighbour: check.neighbour, credited: false };
+        }
+        const h = this.held(handout, now, 'release');
+        this.returnHold('page', handout, reason);
+        return {
+          released: handout,
+          entity: h.uid,
+          ...(h.deleted ? { sourceDeleted: true, credited: false } : {}),
+        };
       })
       .immediate();
     wikiChanged({ wiki: this.wiki, change: 'enrichment', scope: { entities: [result.entity] } });
@@ -434,7 +575,7 @@ export class Enrichment {
 
   checks(o: { type?: string | undefined; limit?: number | undefined } = {}) {
     if (o.type) this.checkType(o.type);
-    return this.db
+    const result = this.db
       .transaction(() => {
         const now = this.svc.store.now();
         const expires = now + SWEEP_HOLD_MS;
@@ -445,7 +586,7 @@ export class Enrichment {
          AND NOT EXISTS (SELECT 1 FROM enrichment_check_holds h WHERE h.entity_id=d.entity_id AND h.neighbour=j.value ->> 'neighbour' AND h.resolved_at IS NULL AND h.expires>?)
          ORDER BY j.value ->> 'oldest',d.uid,j.value ->> 'entity' LIMIT ?`,
           )
-          .all(this.wikiId, o.type ?? null, o.type ?? null, now, Math.max(0, Math.min(o.limit ?? 5, 20)));
+          .all(this.wikiId, o.type ?? null, o.type ?? null, now, this.batchSize(now, o.limit));
         const pages = new Map(
           computePages(
             this.svc,
@@ -486,6 +627,13 @@ export class Enrichment {
         return { expires, checks };
       })
       .immediate();
+    if (result.checks.length)
+      wikiChanged({
+        wiki: this.wiki,
+        change: 'enrichment',
+        scope: { entities: result.checks.map((c) => c.entity) },
+      });
+    return result;
   }
 
   resolve(o: {
@@ -510,7 +658,6 @@ export class Enrichment {
               token: string | null;
               entity: string | null;
               neighbour: string | null;
-              author: string;
               principal: string | null;
             },
             { id: number; entity: string; neighbour: string; token: string; seq: number }
@@ -519,7 +666,7 @@ export class Enrichment {
          JOIN entities e ON e.id=h.entity_id JOIN entities n ON n.id=h.neighbour
          WHERE e.wiki_id=@wiki AND e.deleted=0 AND h.resolved_at IS NULL AND h.expires>@now
          AND (@token IS NULL OR h.token=@token) AND (@entity IS NULL OR e.uid=@entity) AND (@neighbour IS NULL OR n.uid=@neighbour)
-         AND CASE WHEN h.principal_id IS NULL THEN h.author=@author ELSE h.principal_id=@principal END LIMIT 2`,
+         AND h.principal_id=@principal LIMIT 2`,
           )
           .all({
             wiki: this.wikiId,
@@ -527,8 +674,7 @@ export class Enrichment {
             token: o.handout ?? null,
             entity: o.entity ?? null,
             neighbour: o.neighbour ?? null,
-            author: this.author,
-            principal: this.principal ?? null,
+            principal: this.principal || null,
           });
         if (held.length !== 1)
           throw new WikiError(
@@ -574,7 +720,7 @@ export class Enrichment {
     const result = this.db
       .transaction(() => {
         const now = this.svc.store.now();
-        const h = this.held(o.handout, now);
+        const h = this.held(o.handout, now, 'record');
         let stream = this.stream(o.workstream) ?? h.stream;
         if (h.stream !== null && stream !== h.stream)
           throw new WikiError('INVALID', 'Keep the workstream handed out.');

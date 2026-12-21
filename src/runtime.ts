@@ -337,6 +337,8 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     imageServing: config.wiki.imageServing,
     // W5a.2 (ADR 0134): thumbnails and art imports keep to the import's conversions at once.
     imageConcurrency: () => toolsSettings.wikiImageConcurrency ?? 2,
+    // Performance review, finding 8: the reader's render cache keeps to its setting's bound.
+    renderCacheChars: () => toolsSettings.wikiRenderCacheChars ?? 24_000_000,
     // W7a.4 (ADR 0145): the canon checks' settings (the effective lists: the defaults, less the owner's removals, then
     // their additions).
     canon: {
@@ -506,6 +508,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
           }),
           ...wikiWriteTools(toolDeps, () => wikiRuntime.wiki(), {
             mode: config.wiki.mode,
+            enrichmentCap: () => toolsSettings.wikiEnrichmentCap ?? 100,
             sweepCap: () => toolsSettings.wikiSweepNightlyCap ?? 50,
           }),
         ]

@@ -9,7 +9,7 @@
  * calendar on the server, never worked out here.
  */
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ApiError, apiConfig } from '../api';
+import { ApiError, apiConfig, dashboardWrite } from '../api';
 import { useProject, useProjectApi } from '../project';
 import { useGo } from './common';
 import { EntityPicker } from './facts';
@@ -612,7 +612,7 @@ export function useArtUpload(setStatus: (s: string | null) => void) {
   const { withProject } = useProject();
   return async (f: File): Promise<string> => {
     setStatus(`Sending ${f.name}…`);
-    const res = await fetch(
+    const res = await dashboardWrite(
       `${apiConfig.base}/api/admin${withProject(`/wiki/gallery/import/file?${new URLSearchParams({ name: f.name }).toString()}`)}`,
       {
         method: 'POST',

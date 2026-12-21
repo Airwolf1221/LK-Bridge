@@ -15,3 +15,11 @@ For existing history, order by application time and then by the first recorded c
 `revision_entities` stores the subjects of changes to entities, facts, documents and passages, including both owners when a document moves. Keep each life and its person at the time. Review filters and lists, Workstreams and sweep change detection share this relation. Display names and links still lead to today's records. For earlier changes, use before and after images, looking up the document and person at that point in the change log. Flag a contribution inferred from present ownership when history is missing.
 
 The migration builds these indexes and the answer identities in ADRs 0144 and 0156. It makes no canon edits and needs no start-up pass.
+
+## Amendment of 21 December 2026 · One guard per record per revision
+
+The owner approved consolidating guard images within a revision. Group statements by their exact selection query and parameters, even when edits to different records interleave. The first entry keeps the rows before the first edit and after the final edit. Later entries keep the selection and a hash of their own before and after rows. Keep every forward and inverse statement permanently in order. The hash never authorises a revert.
+
+Revert compares the current record with those two endpoints once for the whole group. A later edit matching an intermediate value still raises an overlap. Other groups can revert independently. Reverting the revert restores the final values through its own journal.
+
+After migration 0048 and the enrichment checks, the once-only `side-effects-slim` upgrade applies the same representation to existing journals. The rewrite and its completion marker share a transaction so an interrupted pass can retry from the original rows. The report records revisions, groups, slimmed entries, bytes saved and unreadable entries. Expect zero unreadable entries. A malformed statement is left in place and counted.

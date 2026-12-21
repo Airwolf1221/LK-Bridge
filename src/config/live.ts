@@ -146,10 +146,13 @@ export const LIVE_TOOL_SETTINGS: Readonly<Record<string, readonly [Section, stri
   LEGACY_ERA_MAP: [null, 'legacyEraMap'],
   CLEANUP_HEADING_PATTERNS: [null, 'cleanupHeadingPatterns'],
   CLEANUP_PHRASE_PATTERNS: [null, 'cleanupPhrasePatterns'],
+  WIKI_ENRICHMENT_CAP: [null, 'wikiEnrichmentCap'],
   // W2b (ADR 0108): read by the thumbnails and the art import on each use.
   WIKI_IMAGE_CONCURRENCY: [null, 'wikiImageConcurrency'],
   // W4b.2 (ADR 0121): read by wiki_sweep each time it starts a night's run.
   WIKI_SWEEP_NIGHTLY_CAP: [null, 'wikiSweepNightlyCap'],
+  // Performance review, finding 8: read by the reader's render cache each time it trims itself.
+  WIKI_RENDER_CACHE_CHARS: [null, 'wikiRenderCacheChars'],
   // W5a.3 (ADR 0139): read by wiki_image's import on each call.
   WIKI_ART_IMPORT_MAX_IMAGES: [null, 'wikiArtImportMaxImages'],
   WIKI_ART_IMPORT_MAX_BYTES: [null, 'wikiArtImportMaxBytes'],
