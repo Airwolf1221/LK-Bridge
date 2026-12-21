@@ -248,6 +248,7 @@ function WikiCard({ wiki }: { wiki: NonNullable<Overview['wiki']> }) {
         <section className="sweep-report" aria-label="Enrichment">
           <div className="row row-between">
             <h3>Enrichment</h3>
+            <Link to="/enrichment">Manage handouts</Link>
             <Link to="/enrichment">Review inferred records</Link>
           </div>
           <div className="sweep-groups">

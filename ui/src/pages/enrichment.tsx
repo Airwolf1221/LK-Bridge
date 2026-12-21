@@ -70,18 +70,52 @@ function OpenChecks({ type, offset }: { type: string; offset: number }) {
   );
 }
 
+interface Hold {
+  reservation: number;
+  entity: string;
+  name: string;
+  connection: string;
+  expires: number;
+  deleted: number;
+}
+
 function Inferred() {
   const { selected } = useProject();
   const api = useProjectApi();
   const confirm = useConfirm();
   const { busy, run } = useAction();
-  const result = useLiveApi<{ rows: Row[]; writable: boolean }>(
+  const result = useLiveApi<{ rows: Row[]; holds: Hold[]; writable: boolean }>(
     '/wiki/enrichment',
     (s, _d, c) => c.change === 'enrichment' || !!s.workstreams || !!s.names,
   );
   if (result.error) return <ErrorNote error={result.error} onRetry={result.reload} />;
   if (!result.data) return <Loading />;
-  const { rows, writable } = result.data;
+  const { rows, holds, writable } = result.data;
+  async function release(h: Hold) {
+    if (
+      !(await confirm({
+        title: 'Release handout?',
+        message: (
+          <p>
+            End the reservation for {h.name} held by {h.connection}? Their token will stop working. No
+            enrichment will be recorded.
+          </p>
+        ),
+        confirmLabel: 'Release handout',
+      }))
+    )
+      return;
+    if (
+      await run(() =>
+        api.post('/wiki/enrichment', {
+          action: 'release',
+          entity: h.entity,
+          reservation: h.reservation,
+        }),
+      )
+    )
+      result.reload();
+  }
   const groups = new Map<string, Row[]>();
   for (const r of rows) {
     const group = groups.get(r.workstream) ?? [];
@@ -118,6 +152,35 @@ function Inferred() {
       <PageHeader title="Enrichment" project={selected}>
         <Link to="/w/browse">Browse by type</Link>
       </PageHeader>
+      {holds.length > 0 && (
+        <section className="card" aria-label="Open handouts">
+          <h2>Open handouts ({holds.length})</h2>
+          <p>
+            Release a handout if the connection has stopped working on the page. Its history stays unchanged.
+          </p>
+          <ul className="plain stack">
+            {holds.map((h) => (
+              <li key={h.reservation} className="row row-between">
+                <div>
+                  {h.deleted ? (
+                    <strong>{h.name} (removed)</strong>
+                  ) : (
+                    <Link to={'/w/' + h.entity}>{h.name}</Link>
+                  )}
+                  <div className="small-text">
+                    {h.connection} · until {fmtTime(h.expires)}
+                  </div>
+                </div>
+                {writable && (
+                  <Button busy={busy} onClick={() => void release(h)}>
+                    Release
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <section className="card">
         <h2>Inferred records</h2>
         <p>

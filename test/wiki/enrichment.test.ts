@@ -821,8 +821,9 @@ it('keeps a handout for the same grant after a change of label and refuses anoth
   expect(JSON.stringify(replay.content)).toMatch(/already recorded.*skipped/);
   const other = await invoke({ ...record, handout: second }, 'grant_2');
   expect(JSON.stringify(other.content)).toMatch(/another connection/);
+  expect(JSON.stringify(warn.mock.calls)).not.toContain(second);
   expect(warn).toHaveBeenCalledWith(
-    expect.objectContaining({ handout: second, state: 'another_connection' }),
+    expect.objectContaining({ state: 'another_connection', wiki: WIKI }),
     expect.any(String),
   );
 });
@@ -839,7 +840,8 @@ it('retains the original workstream after refusing a different one', async () =>
 });
 
 it('distinguishes missing, expired, replaced and recorded tokens across reissue', async () => {
-  const { svc, q, a } = world();
+  const { svc, a } = world();
+  const q = new Enrichment(svc, WIKI, AGENT.author, 'grant_1');
   await settle(q);
   const now = vi.spyOn(svc.store, 'now').mockReturnValue(Date.UTC(2026, 11, 13));
   const next = () => q.next({ type: 'place', limit: 1 });
@@ -849,16 +851,142 @@ it('distinguishes missing, expired, replaced and recorded tokens across reissue'
     q.record({ handout: token, outcome: 'skipped', note: 'Awaiting a ruling.' });
   expect(() => record('unknown')).toThrow(/No such handout.*project/);
   now.mockReturnValue(expires);
+  expect(() => q.release(handout, 'Busy')).toThrow(/expired at/);
   expect(() => record(handout)).toThrow('expired at ' + new Date(expires).toISOString());
   const later = next().entities[0]!;
   expect(later.entity).toBe(a);
   expect(() => record(handout)).toThrow('replaced by ' + later.handout);
+  expect(() => q.release(handout, 'Busy')).toThrow(/replaced by/);
   await record(later.handout);
+  expect(() => q.release(later.handout, 'Busy')).toThrow(/already recorded/);
   expect(() => record(later.handout)).toThrow(
     'already recorded at ' + new Date(expires).toISOString() + ' as skipped',
   );
   expect(q.detail(a).history).toHaveLength(1);
 });
+
+it('FB-122 never reveals a replacement token issued to another principal', async () => {
+  const { svc, q } = world();
+  await settle(q);
+  const now = vi.spyOn(svc.store, 'now').mockReturnValue(Date.UTC(2026, 11, 13));
+  const first = new Enrichment(svc, WIKI, AGENT.author, 'grant_1');
+  const other = new Enrichment(svc, WIKI, AGENT.author, 'grant_2');
+  const batch = first.next({ type: 'place', limit: 1 });
+  now.mockReturnValue(batch.expires);
+  const next = other.next({ type: 'place', limit: 1 }).entities[0]!;
+  expect(next.entity).toBe(batch.entities[0]!.entity);
+  const release = () => first.release(batch.entities[0]!.handout, 'Busy');
+  expect(release).toThrow(/replaced/);
+  expect(release).not.toThrow(next.handout);
+  expect(first.recover().handouts).toEqual([]);
+});
+
+it('FB-119 caps a connection across types and restores slots on record, return and expiry', async () => {
+  const { svc, q } = world();
+  svc.edit(WIKI, OWNER, [make('$p', 'Island', 'polity')]);
+  await settle(q);
+  const now = vi.spyOn(svc.store, 'now').mockReturnValue(Date.UTC(2026, 11, 13));
+  const held = new Enrichment(svc, WIKI, AGENT.author, 'grant_1', undefined, 2);
+  const first = held.next({ type: 'place', limit: 20 });
+  expect(first.entities).toHaveLength(2);
+  const [a, b] = first.entities;
+  expect(() => held.next({ type: 'polity' })).toThrow(/record or release/i);
+  const other = new Enrichment(svc, WIKI, AGENT.author, 'grant_2', undefined, 2);
+  expect(other.next({ type: 'place' }).entities).toHaveLength(1);
+  await held.record({ ...a!, outcome: 'enriched' });
+  expect(held.next({ type: 'polity' }).entities).toHaveLength(1);
+  held.release(b!.handout, 'Finished for today.');
+  expect(held.next({ type: 'place' }).entities).toHaveLength(1);
+  now.mockReturnValue(first.expires);
+  expect(held.next({ type: 'place' }).entities).toHaveLength(2);
+});
+
+it('FB-119 counts across projects while FB-122 recovery stays in the selected project', async () => {
+  const { svc, q } = world();
+  svc.createWiki('second', 'Second', ARKONA_CALENDAR);
+  svc.edit('second', OWNER, [make('$x', 'Ferry')]);
+  await settle(q);
+  const queue = (wiki: string) => new Enrichment(svc, wiki, AGENT.author, 'grant_1', undefined, 1);
+  const { handout } = queue(WIKI).next({ type: 'place' }).entities[0]!;
+  const second = queue('second');
+  expect(second.recover().handouts).toEqual([]);
+  expect(() => second.release(handout, 'Busy')).toThrow(/No such handout/);
+  expect(() => second.next({ type: 'place' })).toThrow(/record or release/i);
+  queue(WIKI).release(handout, 'Busy');
+  expect(second.next({ type: 'place' }).entities).toHaveLength(1);
+});
+
+it('FB-122 recovers only active tokens of the same principal, never by label or in status', async () => {
+  const { svc, q } = world();
+  await settle(q);
+  const tools = toolsOf(svc);
+  const ask = (args: Record<string, unknown>) => call(tools, 'wiki_enrichment', args);
+  const own = new Enrichment(svc, WIKI, 'Previous label', 'grant_1');
+  const other = new Enrichment(svc, WIKI, AGENT.author, 'grant_2');
+  const { entities, expires } = own.next({ type: 'place', limit: 1 });
+  const { entity, handout } = entities[0]!;
+  const foreign = other.next({ type: 'place', limit: 1 }).entities[0]!;
+  const legacy = q.next({ type: 'place', limit: 1 }).entities[0]!;
+  const recovery = await ask({ action: 'recover' });
+  expect(recovery.body).toMatchObject({ handouts: [{ entity, handout, expires }] });
+  expect(recovery.text).not.toContain(foreign.handout);
+  expect(recovery.text).not.toContain(legacy.handout);
+  expect(() => q.recover()).toThrow(/connection/);
+  const status = await ask({ action: 'status', type: 'place' });
+  for (const token of [handout, foreign.handout, legacy.handout]) expect(status.text).not.toContain(token);
+  expect((await ask({ action: 'release', handout: foreign.handout, reason: 'Busy' })).text).toContain(
+    'another connection',
+  );
+  await ask({ action: 'release', handout, reason: 'Busy' });
+  expect((await ask({ action: 'recover' })).body).toEqual({ project: WIKI, handouts: [] });
+  vi.spyOn(svc.store, 'now').mockReturnValue(expires + 60_000);
+  expect(other.recover()).toEqual({ handouts: [] });
+});
+
+it.each(['merge_entities', 'fold_entity', 'delete_entity'])(
+  'FB-126 releases the original handout after %s without credit or changes to the survivor',
+  async (op) => {
+    const svc = freshWiki();
+    const { $a: from, $b: into } = svc.edit(WIKI, OWNER, [
+      make('$a', 'Arch'),
+      make('$b', 'Bay'),
+      ...(op === 'fold_entity' ? prose('$a') : []),
+    ]).refs;
+    const q = new Enrichment(svc, WIKI, AGENT.author, 'grant_1');
+    await settle(q);
+    const tools = toolsOf(svc);
+    const ask = (args: Record<string, unknown>) => call(tools, 'wiki_enrichment', args);
+    const batch = await ask({ action: 'next', type: 'place', limit: 1 });
+    const { entities } = batch.body as { entities: [{ handout: string }] };
+    const [{ handout }] = entities;
+    const other = new Enrichment(svc, WIKI, AGENT.author, 'grant_2');
+    const survivor = other.next({ type: 'place', limit: 1 }).entities[0]!;
+    expect(survivor.entity).toBe(into);
+    svc.edit(WIKI, OWNER, [op === 'delete_entity' ? { op, entity: from } : { op, from, into }]);
+    await settle(q);
+    const before = q.detail(into!);
+    expect(q.recover().handouts).toMatchObject([{ handout, entity: from, deleted: 1 }]);
+    const reason = 'Source page removed.';
+    expect(() => other.release(handout, reason)).toThrow(/another connection/);
+    expect((await ask({ action: 'record', handout, outcome: 'enriched' })).text).toContain('deleted');
+    const release = { action: 'release', handout, reason };
+    const result = await ask(release);
+    expect(result.isError, result.text).toBe(false);
+    expect(result.body).toMatchObject({
+      released: handout,
+      entity: from,
+      sourceDeleted: true,
+      credited: false,
+    });
+    expect(
+      svc.db.prepare('SELECT state,release_reason,outcome FROM enrichment_handed WHERE token=?').get(handout),
+    ).toEqual({ state: 'released', release_reason: reason, outcome: null });
+    expect((await ask(release)).text).toContain('was released');
+    expect(q.detail(into!)).toEqual(before);
+    expect(svc.db.prepare('SELECT * FROM enrichments').all()).toEqual([]);
+    expect(other.release(survivor.handout, reason)).toMatchObject({ entity: into });
+  },
+);
 
 it('releases only an owned live handout, preserving the page, flags, priority and history', async () => {
   const { svc, q, a } = world();

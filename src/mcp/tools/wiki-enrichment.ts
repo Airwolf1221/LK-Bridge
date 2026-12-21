@@ -7,15 +7,15 @@ import type { FictionKit } from './wiki-fiction.js';
 import { authorOf } from './wiki-write.js';
 
 const ref = z.string().trim().min(1).max(300);
-export function wikiEnrichmentTool(kit: Pick<FictionKit, 'write' | 'read'>) {
+export function wikiEnrichmentTool(kit: Pick<FictionKit, 'write' | 'read'>, cap?: () => number) {
   return defineTool({
     name: 'wiki_enrichment',
     title: 'Enrichment queue and history',
     access: 'write',
     description:
-      'Start enrichment here (wiki_guide topic enrichment). next reserves due pages of a type for six hours. Give a workstream alone for pages its revisions touched, or with type to attribute the type run. Work next until empty. Separately, checks reserves lighter comparisons oldest first, optionally by type. Compare change.diff with change.passages. Use resolve with handout or entity (add neighbour if ambiguous), giving outcome consistent or your fixing revisions. Continue partly completed work from its note. record each handout once with outcome and your own applied revisions. Give a note for partly (what remains) or skipped (why). Use release with handout and reason to return an untouched page without an outcome. Only enriched closes covered reasons. Later changes stay due. status counts pages by state and reason for one type. Cost: none.',
+      'See wiki_guide topic enrichment. next reserves due pages for six hours. Give a workstream alone for pages its revisions touched, or with type to attribute the type run. Work next until empty. checks reserves comparisons oldest first, optionally by type. Compare change.diff with change.passages. Use resolve with handout or entity (add neighbour if ambiguous), giving outcome consistent or your fixing revisions. Resume from the previous note. record each handout once with outcome and your own applied revisions. Give a note for partly (what remains) or skipped (why). recover lists your open next tokens in this project. Use release with handout and reason even after merge or deletion. At the cap, record or release first. Only enriched closes covered reasons. Later changes stay due. status counts pages by state and reason for one type. Cost: none.',
     inputSchema: z.object({
-      action: z.enum(['next', 'record', 'release', 'status', 'checks', 'resolve']),
+      action: z.enum(['next', 'record', 'release', 'status', 'checks', 'resolve', 'recover']),
       type: ref.optional(),
       workstream: ref.optional(),
       limit: z.number().int().min(1).max(20).optional(),
@@ -37,7 +37,9 @@ export function wikiEnrichmentTool(kit: Pick<FictionKit, 'write' | 'read'>) {
           authorOf(ctx),
           ctx?.principal?.principalId ?? ctx?.caller?.principalId,
           ctx?.log,
+          cap?.(),
         );
+        if (a.action === 'recover') return queue.recover();
         if (a.action === 'next') return queue.next(a);
         if (a.action === 'checks') return queue.checks(a);
         if (a.action === 'resolve') {
