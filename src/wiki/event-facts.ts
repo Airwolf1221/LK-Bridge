@@ -1,4 +1,4 @@
-import type { DateSpec } from './dates.js';
+import { isSpan, type DateSpec } from './dates.js';
 import type { FactRow } from './store.js';
 
 export interface Fold {
@@ -33,7 +33,7 @@ function contains(a: FactRow, b: FactRow) {
 export function datesDisagree(a: FactRow, b: FactRow) {
   if (a.value_date === b.value_date) return false;
   if (!a.value_date || !b.value_date || a.date_problem || b.date_problem) return false;
-  if ([a, b].some((f) => (JSON.parse(f.value_date!) as DateSpec).kind === 'span')) return true;
+  if ([a, b].some((f) => isSpan(JSON.parse(f.value_date!) as DateSpec))) return true;
   return (
     (a.value_hi !== null && b.value_lo !== null && a.value_hi <= b.value_lo) ||
     (b.value_hi !== null && a.value_lo !== null && b.value_hi <= a.value_lo)

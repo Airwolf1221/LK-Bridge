@@ -1,6 +1,6 @@
 /** ADR 0153. One graph for the reader, agents, hand moves and live checks. Edges point forwards in
  * time here. Only the later event's "after" fact is stored. Never write a derived date. */
-import { POS_MAX, POS_MIN, rangeOf, type DateSpec } from './dates.js';
+import { spanBounds, isSpan, POS_MAX, POS_MIN, type DateSpec } from './dates.js';
 import { WikiError, type WikiStore, type EntityState } from './store.js';
 import type { Found } from './checks/findings.js';
 
@@ -142,12 +142,13 @@ function buildSequence(store: WikiStore, wiki: number) {
       continue;
     }
     const spec = r.spec ? (JSON.parse(r.spec) as DateSpec) : null;
-    const start = spec?.kind === 'span' ? spec.from : spec;
+    const start = isSpan(spec) ? spec.from : spec;
     const day =
       start?.kind === 'exact' && r.lo !== null ? JSON.stringify([start.year, start.month, start.day]) : null;
     const lo = r.lo ?? POS_MIN;
-    const hi = spec?.kind === 'span' ? rangeOf(cal, spec.from, () => null).hi : (r.hi ?? POS_MAX);
-    const end = spec?.kind === 'span' ? rangeOf(cal, spec.to, () => null).lo : lo;
+    const bounds = isSpan(spec) ? spanBounds(cal, spec) : null;
+    const hi = bounds?.start.hi ?? r.hi ?? POS_MAX;
+    const end = bounds?.through.lo ?? lo;
     events.set(r.uid, {
       id: r.id,
       uid: r.uid,

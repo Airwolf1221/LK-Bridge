@@ -51,7 +51,7 @@ const WRITE_ANNOTATIONS = {
 } as const;
 
 const ref = (what: string) => z.string().min(1).max(300).describe(what);
-const date = (what: string) => z.string().min(1).max(100).describe(what);
+const date = (what: string, max = 100) => z.string().min(1).max(max).describe(what);
 
 const revisionArg = ref(
   'A draft revision (r_…) from wiki_revision open: the change is added to it instead of applied at once.',
@@ -123,7 +123,14 @@ const valueArg = z
     z.string().min(1).max(2000),
     z.number(),
     z.object({ entity: ref('An entity by uid, address or name.') }).strict(),
-    z.object({ date: date('A date in the world’s calendar.') }).strict(),
+    z
+      .object({
+        date: date(
+          'A date in the world’s calendar. For a duration with an unknown end, write “ongoing from A, confirmed through B”.',
+          240,
+        ),
+      })
+      .strict(),
     z.object({ enum: z.string().min(1) }).strict(),
     z
       .object({ recurring: z.string().min(1).max(200) })

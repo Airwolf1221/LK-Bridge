@@ -237,3 +237,16 @@ test('virtual Chronology measures wrapped rows, including at 200% zoom, without 
     ).toBeLessThan(2);
   }
 });
+
+test('FB-112 shows the start and confirmation separately in the date editor', async ({ page }) => {
+  await signIn(page, '/ui/w/Kael%20Dorn/timeline');
+  await page.getByRole('button', { name: 'More about Siege of the Ford' }).click();
+  await page.getByRole('button', { name: 'Edit the date of Siege of the Ford' }).click();
+  const date = page.getByTestId('date-value');
+  await date.getByRole('combobox').selectOption('ongoing');
+  await date.getByPlaceholder('from', { exact: true }).fill('Isar 5A 846');
+  await date.getByPlaceholder('confirmed through').fill('Surion 17th, 5A 848');
+  await expect(date).toContainText('ongoing from Isar 5A 846, confirmed through Surion 17th, 5A 848');
+  mkdirSync(SHOTS, { recursive: true });
+  await page.getByTestId('fact-editor').screenshot({ path: `${SHOTS}/fb112-ongoing-editor.png` });
+});

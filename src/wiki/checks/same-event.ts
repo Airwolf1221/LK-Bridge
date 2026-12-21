@@ -20,7 +20,7 @@
  * remembered (`same_event_distinct`, migration 0026) and never raised again, until the owner reopens it on Review.
  */
 import { describer } from '../asof.js';
-import { rangeOf, type DateSpec, type Range } from '../dates.js';
+import { spanBounds, isSpan, type DateSpec, type Range } from '../dates.js';
 import type { WikiStore } from '../store.js';
 import { Findings, type Found, type Reconciled } from './findings.js';
 import type { Changed } from './live.js';
@@ -232,7 +232,7 @@ export class SameEvents {
         .all(id)
         .map((d): When => {
           const date = JSON.parse(d.value_date) as DateSpec;
-          return { lo: d.value_lo, hi: d.value_hi, date, span: date.kind === 'span' };
+          return { lo: d.value_lo, hi: d.value_hi, date, span: isSpan(date) };
         });
       if (dates.length) {
         const people = new Set(
@@ -290,16 +290,15 @@ export class SameEvents {
 
   /** A span's first and last dates as positions (null: an end the calendar cannot place). */
   private edges(s: When): { start: Range | null; end: Range | null } {
-    const d = s.date as Extract<DateSpec, { kind: 'span' }>;
+    const d = s.date;
+    if (!isSpan(d)) return { start: null, end: null };
     const cal = this.store.calendar(this.wikiId);
-    const at = (p: DateSpec) => {
-      try {
-        return rangeOf(cal, p, () => null);
-      } catch {
-        return null;
-      }
-    };
-    return { start: at(d.from), end: at(d.to) };
+    try {
+      const bounds = spanBounds(cal, d);
+      return { start: bounds.start, end: d.kind === 'span' ? bounds.through : null };
+    } catch {
+      return { start: null, end: null };
+    }
   }
 
   /** Why two events are a likely pair, or null: the first of their dates that makes them one. */
@@ -361,7 +360,7 @@ export class SameEvents {
       const e = evs.get(d.id);
       if (!e) continue;
       const date = JSON.parse(d.value_date) as DateSpec;
-      e.dates.push({ lo: d.value_lo, hi: d.value_hi, date, span: date.kind === 'span' });
+      e.dates.push({ lo: d.value_lo, hi: d.value_hi, date, span: isSpan(date) });
     }
     for (const r of db
       .prepare<[number], { id: number; p: number }>(

@@ -127,3 +127,15 @@ The Red Ford's range stored as the import before W4d.1 stored it:
 - After deploy, the enrichment chats turn Bailu's four "… blackout begins" events back into spans (W4d.4's report lists
   the post-deploy steps).
 - Migration 0018; no new setting; no re-import.
+
+## Amendment · FB-112 · 21 December 2026
+
+The owner approved an event duration whose start is known and whose end is unknown. Its date is
+`{ kind: 'ongoing', from, confirmedThrough }`. The written form is “ongoing from A, confirmed through B”.
+Each point keeps its own precision. A written month or year split by an Age boundary keeps the Age id on that
+point so the calendar engine can resolve just the named part.
+
+The as-of index and timeline cover the evidenced stretch through B at its precision. A later query has no
+evidenced occurrence. The chart marks the end as unknown at the confirmation, and moving the wiki's present
+does not change it. An editor can record later evidence in a revision. The two points use the existing JSON date
+column and derived positions. There is no migration, start-up pass or conversion of existing dates.

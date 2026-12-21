@@ -45,6 +45,13 @@ const month = z.object({ kind: z.literal('month'), year, month: monthId }).stric
 const yearOnly = z.object({ kind: z.literal('year'), year }).strict();
 const point = z.discriminatedUnion('kind', [exact, month, yearOnly]);
 export const datePointSchema = point;
+// A month or year cut by an Age boundary needs its Age to retain the written precision.
+const durationPoint = z.discriminatedUnion('kind', [
+  exact,
+  month.extend({ age: z.string().min(1).optional() }),
+  yearOnly.extend({ age: z.string().min(1).optional() }),
+]);
+export type DurationPoint = z.infer<typeof durationPoint>;
 
 export const dateSpecSchema = z.discriminatedUnion('kind', [
   exact,
@@ -62,6 +69,7 @@ export const dateSpecSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('bounded'), from: point, to: point }).strict(),
   // W4d.1 (ADR 0128): lasting from `from` to `to`, both included, each end at its own precision: true throughout.
   z.object({ kind: z.literal('span'), from: point, to: point }).strict(),
+  z.object({ kind: z.literal('ongoing'), from: durationPoint, confirmedThrough: durationPoint }).strict(),
   z.object({ kind: z.literal('event'), event: z.string().min(1) }).strict(),
   z
     .object({
@@ -398,6 +406,47 @@ const pointRange = (cal: WikiCalendar, p: DatePoint): Range => {
   }
 };
 
+export function durationPointRange(cal: WikiCalendar, point: DurationPoint): Range {
+  if (
+    point.kind === 'exact' &&
+    ((point.minute !== undefined && point.hour === undefined) ||
+      (point.second !== undefined && (point.hour === undefined || point.minute === undefined)))
+  )
+    throw new DateProblem(
+      'DATE_INVALID',
+      'A minute requires an hour, and a second requires an hour and minute.',
+    );
+  const whole = pointRange(cal, point);
+  if (point.kind === 'exact') return whole;
+  const eraAt = (p: number) => cal.calendar.engine.resolve(cal.toEngine(p)).era;
+  if (!point.age) {
+    if (eraAt(whole.lo).id !== eraAt(whole.hi - 1).id)
+      throw new DateProblem(
+        'DATE_INVALID',
+        'This endpoint straddles an Age boundary. Include the Age or write the date in calendar words.',
+      );
+    return whole;
+  }
+  const era = cal.calendar.engine.eras.find((e) => e.id === point.age);
+  if (!era) throw new DateProblem('DATE_INVALID', 'The calendar has no such Age.');
+  const lo = Math.max(whole.lo, cal.fromEngine(era.startsAt));
+  const hi = Math.min(whole.hi, era.endsBefore == null ? whole.hi : cal.fromEngine(era.endsBefore));
+  if (hi <= lo) throw new DateProblem('DATE_INVALID', 'The endpoint falls outside its named Age.');
+  return { lo, hi };
+}
+
+export function spanBounds(cal: WikiCalendar, d: Extract<DateSpec, { kind: 'span' | 'ongoing' }>) {
+  return d.kind === 'ongoing'
+    ? { start: durationPointRange(cal, d.from), through: durationPointRange(cal, d.confirmedThrough) }
+    : { start: pointRange(cal, d.from), through: pointRange(cal, d.to) };
+}
+
+export function durationPointWords(cal: WikiCalendar, p: DurationPoint): string {
+  return p.kind === 'exact'
+    ? describeDate(cal, p, () => '')
+    : cal.format(durationPointRange(cal, p).lo, p.kind === 'year' ? 1 : 2);
+}
+
 /**
  * Every moment a date could denote, as [lo, hi). Throws {@link DateProblem} for a date the calendar does not have. An
  * unknown date, or one anchored to an event with no date, is the whole timeline.
@@ -430,6 +479,12 @@ export function rangeOf(
         lo: cal.yearRange(cal.shiftYear(d.year, -n)).lo,
         hi: cal.yearRange(cal.shiftYear(d.year, n)).hi,
       };
+    }
+    case 'ongoing': {
+      const { start: from, through } = spanBounds(cal, d);
+      if (through.hi <= from.lo)
+        throw new DateProblem('DATE_INVALID', 'The confirmation falls before the start.');
+      return { lo: from.lo, hi: through.hi };
     }
     case 'bounded':
     case 'span': {
@@ -498,6 +553,8 @@ export function describeDate(cal: WikiCalendar, d: DateSpec, eventName: (uid: st
       }
       case 'bounded':
         return `between ${describeDate(cal, d.from, eventName)} and ${describeDate(cal, d.to, eventName)}`;
+      case 'ongoing':
+        return `ongoing from ${durationPointWords(cal, d.from)}, confirmed through ${durationPointWords(cal, d.confirmedThrough)}`;
       case 'span':
         return `${describeDate(cal, d.from, eventName)} – ${describeDate(cal, d.to, eventName)}`;
       case 'event':
@@ -551,6 +608,8 @@ function writtenDate(cal: WikiCalendar, d: DateSpec): string {
       return `c. ${point(d)} (± ${d.tolerance.amount} ${d.tolerance.unit})`;
     case 'bounded':
       return `between ${point(d.from)} and ${point(d.to)}`;
+    case 'ongoing':
+      return `ongoing from ${point(d.from)}, confirmed through ${point(d.confirmedThrough)}`;
     case 'span':
       return `${point(d.from)} – ${point(d.to)}`;
     default:
@@ -563,8 +622,9 @@ function writtenDate(cal: WikiCalendar, d: DateSpec): string {
  * first to its last; every other kind names one moment somewhere in its range (a bounded date, an approximate one, a
  * month or a day alike), so it is certain at a query only when its whole range lies inside the query.
  */
-export const isSpan = (d: DateSpec | null | undefined): d is Extract<DateSpec, { kind: 'span' }> =>
-  d?.kind === 'span';
+export const isSpan = (
+  d: DateSpec | null | undefined,
+): d is Extract<DateSpec, { kind: 'span' | 'ongoing' }> => d?.kind === 'span' || d?.kind === 'ongoing';
 
 /** The note a fact imported without dates carries (W2a); the reader says it once under a list, not on every fact. */
 export const IMPORTED_WITHOUT_DATES = 'imported without dates';

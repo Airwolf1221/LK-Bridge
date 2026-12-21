@@ -40,6 +40,7 @@ import { LifeSpans } from './checks/live.js';
 import { pronounsAt } from './pronouns.js';
 import { foldTypography } from './checks/names.js';
 import {
+  isSpan,
   datePointSchema,
   dateSpecSchema,
   type DatePoint,
@@ -1970,7 +1971,7 @@ export class WikiService {
           name: r.display_name,
           date: say.date(d),
           participants: parts.all(r.id).map((p) => p.display_name),
-          ...(d.kind === 'span' ? { lasts: true as const } : {}),
+          ...(isSpan(d) ? { lasts: true as const } : {}),
         };
       }),
       undated: { count: undated.length, names: undated.slice(0, 50) },
