@@ -611,6 +611,16 @@ const SPECS: readonly Spec[] = [
 
   // ---------------------------------------------------------------- Wiki
   {
+    key: 'WIKI_ENRICHMENT_CAP',
+    schema: 'tools',
+    group: 'wiki',
+    label: 'Open enrichment handouts per connection',
+    description:
+      'The most pages and neighbour checks a connection can reserve in total across projects and types. The default allows five chats a full batch of 20 each. Lowering the limit leaves existing handouts valid. Record, resolve or release handouts to free space.',
+    unit: UNITS.count,
+    applies: 'now',
+  },
+  {
     key: 'WIKI_IMAGE_CONCURRENCY',
     schema: 'tools',
     group: 'wiki',
