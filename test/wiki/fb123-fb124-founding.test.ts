@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Findings } from '../../src/wiki/checks/findings.js';
+import type { ApplyResult } from '../../src/wiki/revisions.js';
 import { enrichmentTopic } from '../../src/wiki/schema-guide.js';
 import { PRE_FOUNDING_FINDINGS, runUpgrades } from '../../src/wiki/upgrades.js';
 import { checkedWiki, WIKI, yearOf } from './helpers.js';
@@ -36,6 +37,11 @@ function world(type: 'polity' | 'institution' | 'character') {
   return { w, event };
 }
 
+function expectLifespan(result: ApplyResult, wording: RegExp) {
+  expect(result.findings?.map((f) => f.kind)).toEqual(['lifespan']);
+  expect(result.findings![0]!.text).toMatch(wording);
+}
+
 describe.each([
   ['FB-123', 'institution'],
   ['FB-124', 'polity'],
@@ -43,40 +49,31 @@ describe.each([
   it.each(['conceived', 'planned'])('allows the explicit role %s before founding only', (role) => {
     const { event } = world(type);
     expect(event('Initial meeting', 5100, role).findings ?? []).toEqual([]);
-    expect(event('Late meeting', 5400, role).findings).toMatchObject([
-      { kind: 'lifespan', text: expect.stringMatching(/certainly after .*dissolution/) },
-    ]);
+    expectLifespan(event('Late meeting', 5400, role), /certainly after .*dissolution/);
   });
 
   it('rechecks the same fact when its role changes and keeps ordinary participation bounded', () => {
     const { w, event } = world(type);
     const before = event('Planned assembly', 5100, 'planned assembly');
-    expect(before.findings).toMatchObject([
-      { kind: 'lifespan', text: expect.stringMatching(/certainly before .*founding/) },
-    ]);
+    expectLifespan(before, /certainly before .*founding/);
     const uid = before.findings![0]!.uid;
     const fact = before.refs.$fact!;
     expect(w.edit(WIKI, author, [{ op: 'set_fact', fact, role: 'conceived' }]).resolved).toMatchObject([
       { uid },
     ]);
     expect(new Findings(w.store).finding(uid).state).toBe('resolved');
-    expect(w.edit(WIKI, author, [{ op: 'set_fact', fact, role: 'observer' }]).findings).toMatchObject([
-      { kind: 'lifespan', text: expect.stringMatching(/certainly before .*founding/) },
-    ]);
-    expect(event('Later meeting', 5400, 'observer').findings).toMatchObject([
-      { kind: 'lifespan', text: expect.stringMatching(/certainly after .*dissolution/) },
-    ]);
+    expectLifespan(
+      w.edit(WIKI, author, [{ op: 'set_fact', fact, role: 'observer' }]),
+      /certainly before .*founding/,
+    );
+    expectLifespan(event('Later meeting', 5400, 'observer'), /certainly after .*dissolution/);
   });
 });
 
 it('keeps birth and death bounds for prospective roles on a life', () => {
   const { event } = world('character');
-  expect(event('Early meeting', 5100, 'conceived').findings).toMatchObject([
-    { text: expect.stringMatching(/certainly before .*birth/) },
-  ]);
-  expect(event('Late meeting', 5400, 'planned').findings).toMatchObject([
-    { text: expect.stringMatching(/certainly after .*death/) },
-  ]);
+  expectLifespan(event('Early meeting', 5100, 'conceived'), /certainly before .*birth/);
+  expectLifespan(event('Late meeting', 5400, 'planned'), /certainly after .*death/);
 });
 
 it('explains explicit pre-founding roles alongside a previously stored polity definition', () => {
