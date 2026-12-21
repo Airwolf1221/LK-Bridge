@@ -1314,6 +1314,29 @@ function predicated(toks: readonly Tok[], subject: number, at: number): boolean 
   );
 }
 
+/** A conjunction can start another predicate (“and lives nearby”) or join modifiers (“Dragon and Roc rider”). */
+function continuesWithPredicate(toks: readonly Tok[], at: number): boolean {
+  const conjunction = toks[at];
+  if (conjunction?.t !== 'word' || !['and', 'but', 'or', 'yet'].includes(conjunction.norm)) return false;
+  const start = toks[at + 1];
+  if (start?.t === 'ref') return true;
+  if (start?.t !== 'word') return false;
+  if (
+    /^(?:he|she|they|it|we|I|has|had|can|could|will|would|did|does)$/iu.test(start.text) ||
+    COPULA.has(start.norm)
+  )
+    return true;
+  const follows = toks[at + 2];
+  return (
+    /^[a-z].*(?:s|ed)$/u.test(start.text) &&
+    (!follows ||
+      (follows.t === 'word' &&
+        (PREPOSITIONS.has(follows.norm) ||
+          DETERMINERS.has(follows.norm) ||
+          /(?:ly$|^(?:here|there|nearby|away|abroad|home)$)/u.test(follows.norm))))
+  );
+}
+
 /** b. Sentences in changed prose whose vocabulary values contradict the facts of the entity they are said of. */
 export function checkProse(
   store: WikiStore,
@@ -1580,11 +1603,13 @@ export function checkProse(
             const writtenRace = hit.phrase.toLowerCase();
             const next = toks[at + hit.n];
             const standalone =
+              BROADER_RACE_NAMES.has(writtenRace) &&
               at > subject &&
               !(t.t === 'word' && t.poss) &&
               (!next ||
                 (next.t === 'gap' && (next.p === ',' || next.p === ';')) ||
                 next.t === 'date' ||
+                continuesWithPredicate(toks, at + hit.n) ||
                 (next.t === 'word' &&
                   (PREPOSITIONS.has(next.norm) || SUBORDINATE.has(next.norm) || next.norm === 'now')));
             let date = localDateFor(at);
@@ -1592,7 +1617,6 @@ export function checkProse(
               !date &&
               !early &&
               standalone &&
-              BROADER_RACE_NAMES.has(writtenRace) &&
               hit.list.some((v) => v.property === 'species' && v.value.toLowerCase() === writtenRace)
             ) {
               const wordRun = (start: number, end: number) =>

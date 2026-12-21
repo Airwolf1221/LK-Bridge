@@ -191,10 +191,51 @@ it('FB-097: the approval is specific to the stored race and follows vocabulary r
   expect(claim('Dragon rider')).toEqual([]);
   expect(claim('Dragon historian')).toEqual([]);
   expect(claim('Dragon/Roc rider')).toEqual([]);
+  expect(claim('Dragon and Roc rider')).toEqual([]);
+  expect(claim('Dragon and lives nearby').map((f) => f.details)).toEqual([
+    expect.objectContaining({ property: 'species', written: 'Dragon' }),
+  ]);
   expect(claim('Dragon (cavalry) officer')).toEqual([]);
   expect(claim('“Dragon” historian')).toEqual([]);
   expect(claim('Dragon').map((f) => f.details)).toEqual([
     expect.objectContaining({ property: 'species', written: 'Dragon' }),
+  ]);
+  const date = (text: string) => cleanTextDate(w.calendar(WIKI), text)!;
+  w.setPresent(WIKI, date('3A 90') as DatePoint);
+  w.edit(WIKI, author, [
+    { op: 'set_fact', fact: refs.$f!, end: date('3A 80') },
+    {
+      op: 'set_fact',
+      subject: refs.$life!,
+      ref: '$late',
+      property: 'species',
+      value: { text: 'Vitra' },
+      start: date('3A 80'),
+    },
+  ]);
+  for (const prefix of ['At the present day, ', 'In 3A 90, ']) {
+    const block = w.edit(WIKI, author, [
+      {
+        op: 'insert_block',
+        ref: '$b',
+        document: doc.$doc!,
+        content: {
+          type: 'paragraph',
+          content: [
+            { type: 'text', text: prefix },
+            { type: 'mention', entity: refs.$e!, words: 'Mera' },
+            { type: 'text', text: ' is now Dragon and lives nearby.' },
+          ],
+        },
+      },
+    ]).refs.$b!;
+    expect(checkProse(w.store, wiki, [w.store.block(block).id]).found.map((f) => f.details)).toEqual([
+      expect.objectContaining({ written: 'Dragon', date: '3A 90' }),
+    ]);
+  }
+  const { refs: repeated } = w.edit(WIKI, author, [
+    { op: 'create_entity', ref: '$e', type: 'character', name: 'Daro', firstLife: '$life' },
+    { op: 'set_fact', subject: '$life', property: 'species', value: { text: 'True Dragon (Lung)' } },
   ]);
   const samples = Array.from(
     { length: 12 },
@@ -209,7 +250,7 @@ it('FB-097: the approval is specific to the stored race and follows vocabulary r
               type: 'paragraph',
               content: [
                 { type: 'text', text: 'In 3A ' + (70 + i) + ', ' },
-                { type: 'mention', entity: refs.$e!, words: 'Mera' },
+                { type: 'mention', entity: repeated.$e!, words: 'Daro' },
                 { type: 'text', text: ' remains Dragon.' },
               ],
             },
@@ -217,7 +258,7 @@ it('FB-097: the approval is specific to the stored race and follows vocabulary r
         ]).refs.$b!,
       ).id,
   );
-  const lifeId = w.store.entity(refs.$life!).id;
+  const lifeId = w.store.entity(repeated.$life!).id;
   const lookups = vi.spyOn(w.store, 'entity');
   const readsFor = (blocks: number[]) => {
     lookups.mockClear();
