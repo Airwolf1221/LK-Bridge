@@ -134,7 +134,8 @@ The owner approved an event duration whose start is known and whose end is unkno
 `{ kind: 'ongoing', from, confirmedThrough }`. The written form is “ongoing from A, confirmed through B”.
 Each point keeps its own precision. A written month or year naming an Age keeps its Age id, even when the entire point currently lies in
 that Age. The engine can then resolve the named part after a boundary correction. A structured month or year
-with no recorded Age reads back in KCY, preserving that distinction when edited.
+with no recorded Age reads back in KCY, preserving that distinction when edited. Where the calendar uses
+“KCY 611” as a named date, the numeric form uses an equals sign, for example “KCY=1250918”.
 
 The as-of index and timeline cover the evidenced stretch through B at its precision. A later query has no
 evidenced occurrence. The chart marks the end as unknown at the confirmation, and moving the wiki's present

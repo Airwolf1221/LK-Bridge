@@ -279,17 +279,18 @@ export function ongoingDate(
   through: string,
   world: string,
 ): { date: DateSpec } | { why: string } {
-  const parser = new DateParser(cal.calendar.engine);
+  const parser = cal.calendar.parser;
   const endpoint = (text: string): { date: DurationPoint } | { why: string } => {
     // A structured KCY endpoint without an Age must survive editing without acquiring one.
-    const kcy = /^(?:(.+) )?KCY (-?\d+)$/iu.exec(text.trim());
-    if (kcy) {
-      const year = Number(kcy[2]);
+    const kcy = /^(?:(.+) )?KCY(=+| )(-?\d+)$/iu.exec(text.trim());
+    if (kcy && !parser.matchesForm(text)) {
+      const year = Number(kcy[3]);
       if (!Number.isSafeInteger(year)) return { why: 'Give a whole KCY year.' };
       if (!kcy[1]) return { date: { kind: 'year', year } };
       const month = parser.monthIndex(kcy[1]);
-      if (month === null) return { why: `Unknown calendar month “${kcy[1]}”.` };
-      return { date: { kind: 'month', year, month: cal.definition.months[month]!.id } };
+      if (month !== null) return { date: { kind: 'month', year, month: cal.definition.months[month]!.id } };
+      if (kcy[2] !== ' ') return { why: `Unknown calendar month “${kcy[1]}”.` };
+      // A prose calendar date can also end in “KCY <year>”, e.g. a day with a weekday.
     }
     const time = TIME.exec(text.trim());
     try {

@@ -463,20 +463,38 @@ function pointDetail(p: DatePoint) {
           : 5;
 }
 
+// A calendar can use KCY as an Age abbreviation, a month name or literal date text.
+function absolutePointWords(cal: WikiCalendar, year: number, month?: string): string {
+  const prefix = month === undefined ? '' : month + ' ';
+  // Preserve the world's own syntax, including a literal equals sign in a custom template.
+  let separator = ' ';
+  while (cal.calendar.parser.matchesForm(`${prefix}KCY${separator}${year}`)) {
+    separator = separator === ' ' ? '=' : separator + '=';
+  }
+  return `${prefix}KCY${separator}${year}`;
+}
+
 export function durationPointWords(cal: WikiCalendar, p: DurationPoint): string {
   try {
     const { lo } = durationPointRange(cal, p);
     if (p.kind !== 'exact' && !p.age) {
-      const month = p.kind === 'month' ? `${cal.monthName(p.month) ?? p.month} ` : '';
-      return `${month}KCY ${p.year}`;
+      return absolutePointWords(
+        cal,
+        p.year,
+        p.kind === 'month' ? (cal.monthName(p.month) ?? p.month) : undefined,
+      );
     }
     return cal.format(lo, pointDetail(p));
   } catch (e) {
     if (!(e instanceof DateProblem)) throw e;
     if (p.kind === 'exact') return `${writtenDate(cal, p)} (not in this calendar)`;
     // Keep a removed month or Age editable after a calendar revision.
-    const named = p.kind === 'month' ? `${cal.monthName(p.month) ?? p.month}, ` : '';
-    return `${named}KCY ${p.year}${p.age ? ` (Age ${p.age})` : ''} (not in this calendar)`;
+    const absolute = absolutePointWords(
+      cal,
+      p.year,
+      p.kind === 'month' ? (cal.monthName(p.month) ?? p.month) : undefined,
+    );
+    return `${absolute}${p.age ? ` (Age ${p.age})` : ''} (not in this calendar)`;
   }
 }
 
@@ -614,10 +632,12 @@ const nth = (n: number) => {
 function writtenDate(cal: WikiCalendar, d: DateSpec): string {
   const year = (kcy: number) => {
     try {
-      return cal.format(cal.yearRange(kcy).lo, 1);
-    } catch {
-      return `KCY ${kcy}`;
+      const pieces = cal.calendar.engine.yearsOfKcy(kcy);
+      if (pieces.length === 1) return cal.calendar.engine.format(pieces[0]!.from, 1);
+    } catch (e) {
+      if (!(e instanceof CalendarError)) throw e;
     }
+    return absolutePointWords(cal, kcy);
   };
   const point = (p: { year: number; month?: string | undefined; day?: number | undefined }) =>
     p.month === undefined

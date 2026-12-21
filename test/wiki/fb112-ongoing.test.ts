@@ -285,3 +285,60 @@ it('FB-112 round-trips previously unqualified KCY years and months without intro
     expect(writtenDateSpec(svc.calendar(WIKI), form.words)).toEqual({ date });
   }
 });
+
+it.each(['year', 'month'] as const)(
+  'FB-112 distinguishes an Age abbreviated KCY from an absolute %s',
+  (kind) => {
+    const svc = freshWiki();
+    const def = structuredClone(ARKONA_CALENDAR) as { positiveEras: { id: string; abbr: string }[] };
+    const fourth = 'twjv1s1u';
+    def.positiveEras.find((e) => e.id === fourth)!.abbr = 'KCY';
+    svc.setCalendar(WIKI, def, 'rename the Fourth Age abbreviation');
+    const c = svc.calendar(WIKI);
+    const words = kind === 'year' ? 'KCY 611' : 'Isar KCY 611';
+    const parsed = c.calendar.parser.parse(words);
+    expect(parsed.writtenAge).toBe(fourth);
+    const point = kind === 'year' ? { kind, year: 1250918 } : { kind, year: 1250918, month: 'feb' };
+    for (const endpoint of [{ ...point, age: fourth }, point]) {
+      const date = { kind: 'ongoing' as const, from: endpoint, confirmedThrough };
+      const form = formDate(svc, WIKI, date);
+      if (form.input.kind !== 'ongoing') throw new Error('missing duration');
+      if ('age' in endpoint) expect(form.input.from).toBe(words);
+      else expect(form.input.from).toBe(words.replace('KCY 611', 'KCY=1250918'));
+      expect(readDateInput(svc, WIKI, form.input).date).toEqual(date);
+      expect(writtenDateSpec(c, form.words)).toEqual({ date });
+    }
+    expect(
+      writtenDateSpec(
+        c,
+        'ongoing from ' + words.replace('611', '1250918') + ', confirmed through Isar 3rd, KCY 611',
+      ),
+    ).toHaveProperty('why');
+  },
+);
+
+it('FB-112 reports the absolute year of an unplaceable timed endpoint in a split Age year', () => {
+  const svc = freshWiki();
+  const c = svc.calendar(WIKI);
+  const words = 'ongoing from Isar 3A 309, confirmed through Azah 20th, 4A 1, 14:03:07';
+  const r = writtenDateSpec(c, words);
+  if (!('date' in r) || r.date.kind !== 'ongoing') throw new Error('missing duration');
+  const saved = r.date;
+  const { refs } = svc.edit(WIKI, { author: 'owner' }, [
+    { op: 'create_entity', ref: '$e', type: 'event', name: 'Tidal Survey' },
+    { op: 'set_fact', subject: '$e', ref: '$d', property: 'date', value: { date: saved } },
+  ]);
+  const def = structuredClone(ARKONA_CALENDAR) as { months: { name: string; length: number }[] };
+  def.months.find((m) => m.name === 'Azah')!.length = 19;
+  expect(svc.setCalendar(WIKI, def, 'shorten Azah to nineteen days').questions).toHaveLength(1);
+  const historical = 'Azah 20th, KCY ' + saved.confirmedThrough.year + ', 14:03:07 (not in this calendar)';
+  expect(formDate(svc, WIKI, saved).input).toMatchObject({ kind: 'ongoing', confirmedThrough: historical });
+  expect(svc.why(refs.$d!).fact.value).toEqual({
+    date: saved,
+    text: 'ongoing from Isar 3A 309, confirmed through ' + historical,
+  });
+  svc.setCalendar(WIKI, ARKONA_CALENDAR, 'restore Azah');
+  expect(svc.openQuestions(WIKI).filter((q) => q.kind === 'calendar_date')).toEqual([]);
+  expect(svc.why(refs.$d!).fact.value).toEqual({ date: saved, text: words });
+  expect(readDateInput(svc, WIKI, formDate(svc, WIKI, saved).input).date).toEqual(saved);
+});

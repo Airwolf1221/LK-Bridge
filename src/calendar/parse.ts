@@ -426,6 +426,12 @@ export class DateParser {
 
   // ------------------------------------------------------------------------------------------------ parsing
 
+  /** Matches the calendar's own syntax even if an endpoint is outside its supported years. */
+  matchesForm(input: string): boolean {
+    const text = input.normalize('NFKC').replace(/\s+/g, ' ').trim();
+    return this.forms.some((f) => f.strict!.test(text));
+  }
+
   /** Parses a date in any accepted form, or refuses with a precise reason. */
   parse(input: string, style: DateTextStyle = DEFAULT_DATE_STYLE): ParsedDate {
     const text = input.normalize('NFKC').replace(/\s+/g, ' ').trim();
