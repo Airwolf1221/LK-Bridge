@@ -188,9 +188,9 @@ export function authorshipOf(ctx: McpToolContext | undefined): { author: string;
 }
 
 const CHANGES_SHOWN = 12;
-// FB-093: a long list of retracted facts must not obscure the points withdrawn with an entity.
+// FB-081, FB-093: keep recorded and withdrawn points visible in long revisions.
 function shownChanges(changes: string[], limit: number) {
-  return changes.filter((line, i) => i < limit || line.startsWith('Withdrew point u_'));
+  return changes.filter((line, i) => i < limit || /^(Recorded|Withdrew) point u_/.test(line));
 }
 
 export function wikiWriteTools(
