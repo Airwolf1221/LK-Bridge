@@ -118,10 +118,13 @@ function evidenceChanged(touched: Set<string> | 'many', page: QuestionsPayload |
 
 function useQuestions(path: string | null, extra?: (scope: WikiScope, change: WikiChange) => boolean) {
   const { selected } = useProject();
-  const duringRead = useRef<Set<string> | 'many'>(new Set());
-  useLayoutEffect(() => {
-    duringRead.current = new Set();
-  }, [selected, path]);
+  const duringRead = useRef(new Set<string>());
+  useLayoutEffect(
+    () => () => {
+      duringRead.current.clear();
+    },
+    [selected, path],
+  );
   return useLiveApi<QuestionsPayload>(
     path,
     (scope, data, change, loading) => {
@@ -129,23 +132,15 @@ function useQuestions(path: string | null, extra?: (scope: WikiScope, change: Wi
       const touched = evidenceIds(scope);
       if (evidenceChanged(touched, data)) return true;
       // A response can introduce a record that was absent when the event arrived.
-      // Coalesce those ids until the read settles, capping storage for long reads.
-      if (loading && duringRead.current !== 'many' && touched !== 'many') {
-        for (const id of touched) {
-          duringRead.current.add(id);
-          if (duringRead.current.size >= 512) {
-            duringRead.current = 'many';
-            break;
-          }
-        }
-      }
+      // Keep exact ids only for this read. Explicit broad scopes match above.
+      if (loading && touched !== 'many') for (const id of touched) duringRead.current.add(id);
       return false;
     },
     undefined,
     (data) => {
-      const touched = duringRead.current;
-      duringRead.current = new Set();
-      return evidenceChanged(touched, data);
+      const changed = evidenceChanged(duringRead.current, data);
+      duringRead.current.clear();
+      return changed;
     },
   );
 }

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import userEvent from '@testing-library/user-event';
 import { act, screen } from '@testing-library/react';
-import { expect, it, vi } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import { type Call, baseRoutes, installApi, openStream, renderApp, useDom } from './helpers';
 
 useDom();
@@ -140,9 +140,11 @@ it('FB-118 refreshes only visible evidence after rehoming, renaming and editing 
   expect(reads()).toBe(initial + 8);
 });
 
-it('FB-118 rechecks a new owner rename received during a held rehome read on both lists', async ({
-  onTestFinished,
-}) => {
+it.each([
+  ['rechecks a new owner rename on both lists', 'matching'],
+  ['ignores two batches of 256 unrelated renames', 'unrelated'],
+  ['still refreshes on an explicitly broad rename', 'broad'],
+] as const)('FB-118 %s during a held rehome read', async (_, events) => {
   let owner = 'e_river';
   let name = 'River › Log';
   const releases: (() => void)[] = [];
@@ -214,8 +216,15 @@ it('FB-118 rechecks a new owner rename received during a held rehome read on bot
   expect(releases).toHaveLength(2);
   expect(screen.getAllByText('River › Log')).toHaveLength(2);
   name = 'Beck › Log';
-  await change({ renamed: [owner] });
-  await change({ names: [owner, 'e_unrelated'] });
+  if (events === 'matching') {
+    await change({ renamed: [owner] });
+    await change({ names: [owner, 'e_unrelated'] });
+  } else if (events === 'unrelated') {
+    await change({ renamed: Array.from({ length: 256 }, (_, i) => 'e_before_' + i) });
+    await change({ renamed: Array.from({ length: 256 }, (_, i) => 'e_after_' + i) });
+  } else {
+    await change({ renamed: 'many' });
+  }
   expect(api.find('GET', '/wiki/questions')).toHaveLength(initial + 2);
   rowTop += 35;
   hold = false;
@@ -227,8 +236,8 @@ it('FB-118 rechecks a new owner rename received during a held rehome read on bot
   await act(async () => {
     await vi.advanceTimersByTimeAsync(2200);
   });
-  expect(screen.getAllByText('Beck › Log')).toHaveLength(2);
-  expect(api.find('GET', '/wiki/questions')).toHaveLength(initial + 4);
+  expect(api.find('GET', '/wiki/questions')).toHaveLength(initial + (events === 'unrelated' ? 2 : 4));
+  expect(screen.getAllByText(events === 'unrelated' ? 'Brook › Log' : 'Beck › Log')).toHaveLength(2);
   expect(document.querySelector('[data-live-row="q_answered"]')).toBe(anchor);
   expect(screen.getByLabelText('Your answer')).toBe(editor);
   expect(editor).toHaveValue('Unfinished answer');
