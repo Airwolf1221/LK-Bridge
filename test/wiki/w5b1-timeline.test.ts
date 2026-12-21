@@ -558,8 +558,8 @@ it('FB-121: a corrected calendar preserves an unplaceable saved anchor and suppr
   );
   const cal = svc.calendar(WIKI);
   const view = svc.factView(svc.store.fact(id)).value;
-  expect(view).toMatchObject({ recurring: spec, text: expect.stringContaining('anchor 4A 1') });
-  expect(view).toMatchObject({ text: expect.stringContaining('cannot place') });
+  const explanation = words + ' — the current calendar cannot place this schedule';
+  expect(view).toMatchObject({ recurring: spec, text: explanation });
   expect(svc.factView(svc.store.fact(other)).value).toMatchObject({ text: valid });
   const { lo, hi } = cal.yearRange(spec.anchorYear!);
   expect(occurrences(cal, spec, lo, hi)).toBeNull();
@@ -570,6 +570,6 @@ it('FB-121: a corrected calendar preserves an unplaceable saved anchor and suppr
   expect(lane.rows.flatMap((row) => row.marks).find((m) => m.fact === id)?.shape).toMatchObject({
     kind: 'recurring',
     ticks: null,
-    words: expect.stringContaining('cannot place'),
+    words: explanation,
   });
 });
