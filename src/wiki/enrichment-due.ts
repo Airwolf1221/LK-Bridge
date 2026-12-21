@@ -250,9 +250,24 @@ class DueIndex {
       .prepare('INSERT OR IGNORE INTO enrichment_dirty SELECT value FROM json_each(?)')
       .run(JSON.stringify(ids));
   }
-  // A record replies with the new state. Give that page first place in the
-  // next background turn without waiting for an entire type to finish.
-  recorded(id: number) {
+  // A new page can open before its first row exists. Await just this page,
+  // leaving unknown, deleted and out-of-wiki ids to the usual 404.
+  async ensurePage(wiki: number, entity: string) {
+    const missing = this.svc.db
+      .prepare<[number, string], { id: number }>(
+        `
+      SELECT e.id FROM entities e WHERE e.wiki_id=? AND e.uid=? AND e.deleted=0 AND e.person_id IS NULL
+        AND NOT EXISTS (SELECT 1 FROM enrichment_due d WHERE d.entity_id=e.id)`,
+      )
+      .get(wiki, entity);
+    if (missing) {
+      this.mark([missing.id]);
+      await this.prioritise(missing.id);
+    }
+  }
+  // A record also replies with the new state. Give that page first place
+  // without waiting for an entire type to finish.
+  prioritise(id: number) {
     return new Promise<void>((resolve, reject) => {
       const waiting = this.urgent.get(id) ?? [];
       waiting.push(resolve);
@@ -261,14 +276,7 @@ class DueIndex {
     });
   }
   drain() {
-    this.running ??= this.run()
-      .catch((error: unknown) => {
-        this.urgent.clear();
-        throw error;
-      })
-      .finally(() => {
-        this.running = undefined;
-      });
+    this.running ??= this.run();
     return this.running;
   }
   private async expand(reader: Reader, revision: number) {
@@ -424,7 +432,13 @@ class DueIndex {
         )
           break;
       }
+    } catch (error) {
+      this.urgent.clear();
+      throw error;
     } finally {
+      // Release the drain in the same turn as the empty-queue check. A
+      // record continuation can enqueue its next page in the next microtask.
+      this.running = undefined;
       reader.close();
     }
     if (this.rebuildStart !== undefined) {

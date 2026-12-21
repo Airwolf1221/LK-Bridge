@@ -913,3 +913,14 @@ it('restores a failed batch for the next drain and ends its activity', async () 
   svc.db.exec('DROP TRIGGER refuse_due');
   await settle(q);
 });
+
+it('serves a new page before the first background pass without inventing a missing page', async () => {
+  const { svc, q, a } = world();
+  const index = dueIndex(svc);
+  const wiki = svc.wiki(WIKI).id;
+  await index.ensurePage(wiki, a);
+  expect(q.detail(a).state).toBe('never');
+  await index.ensurePage(wiki, 'unknown');
+  expect(() => q.detail('unknown')).toThrow('Unknown page');
+  await settle(q);
+});
