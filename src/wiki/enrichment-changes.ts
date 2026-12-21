@@ -234,9 +234,11 @@ export class JournalCache {
   private readonly connected = new Set<string>();
 
   read(svc: WikiService, revisions: number[]) {
-    if (revisions.length > 512) return meaningful(svc, revisions);
+    // A hub can share tens of thousands of old revisions with the next page.
+    // Bound the retained classifications, without bypassing the cache for a busy page.
+    if (revisions.length > 65_536) return meaningful(svc, revisions);
     const seq = svc.db.prepare<[], { n: number }>('SELECT max(application_seq) n FROM revisions').get()!.n;
-    if (seq !== this.seq || this.seen.size > 512 || this.own.size > 10000) {
+    if (seq !== this.seq || this.seen.size > 65_536 || this.own.size > 100_000) {
       this.seq = seq;
       this.seen.clear();
       this.own.clear();
@@ -259,8 +261,15 @@ export function changesSince(
   svc: WikiService,
   pages: { id: number; seq: number | null; start: number }[],
   cache?: JournalCache,
+  ownOnly = false,
 ) {
   if (!pages.length) return [];
+  // A due handout has no reason to walk (or read the history of) the circle.
+  const graph = ownOnly
+    ? `WITH base AS (
+    SELECT value ->> 'id' AS page,value ->> 'seq' AS seq,value ->> 'start' AS start FROM json_each(?)
+  ), neighbours AS (SELECT page,page person FROM base)`
+    : neighbourhood;
   const candidates = svc.db
     .prepare<
       [string],
@@ -278,7 +287,7 @@ export function changesSince(
         legacy: number;
       }
     >(
-      `${neighbourhood}
+      `${graph}
   SELECT DISTINCT r.id rev,n.person,n.page,e.uid entity,e.display_name name,r.uid revision,n.page=n.person own,
     r.application_seq seq, ${run} enrichment, prev.entity_id IS NOT NULL AND r.application_seq<=cut.seq legacy,
     coalesce(h.application_seq,prev.baseline,base.start) baseline

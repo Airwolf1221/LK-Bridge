@@ -54,7 +54,12 @@ export function summary(p: Page) {
   return { entity: p.entity, name: p.name, type: p.type, state, last: p.last, reasons: p.reasons };
 }
 
-export function computePages(svc: WikiService, wikiId: number, ids: number[], cache?: JournalCache) {
+export function computePages(
+  svc: WikiService,
+  wikiId: number,
+  ids: number[],
+  options: { cache?: JournalCache; ownOnly?: boolean } = {},
+) {
   const rows = svc.db
     .prepare<[string, number], Candidate>(
       `SELECT e.id,e.uid entity,e.display_name name,e.type_key type,v.checklist_version checklist,v.fields_version fields,
@@ -107,7 +112,7 @@ export function computePages(svc: WikiService, wikiId: number, ids: number[], ca
     )
     .all(JSON.stringify(ids)))
     pages.get(f.id)?.reasons.push({ kind: 'owner', origin: f.origin, note: f.note, at: f.at });
-  const changes = changesSince(svc, rows, cache);
+  const changes = changesSince(svc, rows, options.cache, options.ownOnly);
   if (changes.length) {
     const cited = new Set(
       svc.db
@@ -194,7 +199,7 @@ export function dueReader(svc: WikiService) {
       return { ids, done: false };
     }
     const pages = svc.db.transaction(() =>
-      computePages(svc, request.wiki, request.ids, cache).map((p) => ({
+      computePages(svc, request.wiki, request.ids, { cache }).map((p) => ({
         id: p.id,
         type: p.type,
         state: summary(p).state,

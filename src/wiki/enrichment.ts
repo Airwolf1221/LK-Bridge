@@ -238,7 +238,9 @@ export class Enrichment {
           )
           .all(this.svc.store.now(), this.wikiId, o.type || stream!, Math.max(0, Math.min(20, o.limit ?? 5)))
           .map((r) => r.id);
-        const refreshed = new Map(computePages(this.svc, this.wikiId, ids).map((p) => [p.id, p]));
+        const refreshed = new Map(
+          computePages(this.svc, this.wikiId, ids, { ownOnly: true }).map((p) => [p.id, p]),
+        );
         const picked = ids.flatMap((id) => {
           const page = refreshed.get(id);
           return page?.reasons.length && (!o.type || page.type === o.type) ? [page] : [];
