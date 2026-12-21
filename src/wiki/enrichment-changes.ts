@@ -92,6 +92,11 @@ const comparable = (value: unknown) =>
   JSON.stringify(value, (_key, v: unknown) =>
     typeof v === 'string' ? v.replace(/[\s\p{Dash_Punctuation}]/gu, '') : v,
   );
+// Use the latest attempt's stream, independently of the credited sequence.
+// NULL means no workstream. Sweep fixes and the owner's edits always count.
+export const outsideRun = (stream: 'base.stream' | '@stream') =>
+  `(${stream} IS NULL OR r.workstream_id IS NOT ${stream} OR r.author='owner' OR r.sweep=1)`;
+
 interface TypeEdit {
   uid: string;
   seq: number;
@@ -101,18 +106,18 @@ interface TypeEdit {
 }
 // A start-up pass can add a field. Keep its version for the next handout,
 // but never let that revision alone put the whole type back on the queue.
-export function latestTypeEdit(svc: WikiService, wiki: number, type: string) {
+export function latestTypeEdit(svc: WikiService, wiki: number, type: string, stream: number | null) {
   const rows = svc.db
-    .prepare<[number, string], TypeEdit>(
+    .prepare<{ wiki: number; type: string; stream: number | null }, TypeEdit>(
       `
-    SELECT r.uid,r.application_seq seq,r.housekeeping OR r.author GLOB 'bridge (*)' AS mechanical,
+    SELECT r.uid,r.application_seq seq,r.housekeeping OR r.author GLOB 'bridge (*)' OR NOT ${outsideRun('@stream')} AS mechanical,
       json_extract(t.before,'$.checklist','$.fields','$.lifecycle','$.incarnations') AS "before",
       json_extract(t.after,'$.checklist','$.fields','$.lifecycle','$.incarnations') AS "after"
     FROM type_changes t JOIN revisions r ON r.id=t.revision_id
-    WHERE r.wiki_id=? AND t.type_key=? AND r.application_seq IS NOT NULL
+    WHERE r.wiki_id=@wiki AND t.type_key=@type AND r.application_seq IS NOT NULL
     ORDER BY r.application_seq DESC`,
     )
-    .all(wiki, type);
+    .all({ wiki, type, stream });
   if (!rows.length) return undefined; // An imported definition without a revision.
   return (
     rows.find((r) => !r.mechanical && comparable(JSON.parse(r.before)) !== comparable(JSON.parse(r.after))) ??
@@ -165,7 +170,7 @@ function readEdit(row: Row): Edit {
 // Keep the seed on the left of each indexed lookup. Otherwise SQLite can
 // scan the whole references index for each batch, even for a single page.
 const neighbourhood = `WITH base AS MATERIALIZED (
-    SELECT value ->> 'id' AS page, value ->> 'seq' AS seq FROM json_each(?)
+    SELECT value ->> 'id' AS page, value ->> 'seq' AS seq, value ->> 'stream' AS stream FROM json_each(?)
   ), members AS MATERIALIZED (
     SELECT page, page AS id FROM base UNION ALL
     SELECT page,e.id FROM base JOIN entities e ON e.person_id=page WHERE e.deleted=0
@@ -209,7 +214,7 @@ function neighbours(svc: WikiService, ids: number[]) {
     .all(JSON.stringify(ids.map((id) => ({ id }))));
 }
 
-export function changesSince(svc: WikiService, pages: { id: number; seq: number }[]) {
+export function changesSince(svc: WikiService, pages: { id: number; seq: number; stream: number | null }[]) {
   if (!pages.length) return [];
   const candidates = svc.db
     .prepare<
@@ -231,6 +236,7 @@ export function changesSince(svc: WikiService, pages: { id: number; seq: number 
   JOIN revision_entities t ON t.person_id=n.person
   CROSS JOIN revisions r INDEXED BY enrichment_since ON r.id=t.revision_id
   WHERE r.application_seq>base.seq AND r.housekeeping=0 AND r.author NOT GLOB 'bridge (*)'
+    AND ${outsideRun('base.stream')}
   ORDER BY own DESC,r.application_seq,e.uid`,
     )
     .all(JSON.stringify(pages));

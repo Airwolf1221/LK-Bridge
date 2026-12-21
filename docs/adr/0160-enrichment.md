@@ -41,3 +41,11 @@ Migration 0044 adds a replaceable row per page. The type counts, state, priority
 The wiki runtime rebuilds after the start-up passes, retaining the previous rows until replaced. It yields between batches of at most 32 pages and logs the elapsed time. Counts can lag a write while the queue drains. The dashboard receives an enrichment event when the rows change. Overview combines live updates over three seconds per tab and asks for the affected parts together. A handout rechecks only its selected pages inside the reservation transaction.
 
 Group own changes once per page and connected changes once per neighbour. Keep the uncited revision ids in application order and the latest id for the summary. Each neighbour gets one diff of up to twelve items, from the credited application sequence to the present. Edits that cancel each other leave no difference. The type list shows at most three reasons and the number left. Expand a reason on the entity page for links to Review.
+
+## Amendment · Enriching a subject and its circle (FB-114)
+
+Record the subject and its circle in one workstream. When checking own content or connections, ignore agent revisions in the workstream of the page’s latest record. Compare the workstream ids for each page, even when its completed baseline is older. The order of recording and editing makes no difference, nor does closing the workstream. Two missing ids never match. Owner edits, sweep fixes and edits in other workstreams retain the usual checks. Recheck fixes when the sweep identifies them. Owner flags remain independent. Apply the same workstream check to retyping and checklist revisions so they cannot reintroduce a suppressed edit.
+
+The existing start-up rebuild replaces stale reasons in batches. Log the number of previously due pages that become enriched as `noLongerDue`.
+
+Show a current handout as **In progress** with the connection and expiry on the type list, entity page and in `status`. Exclude it from due and reason counts. Keep calculating reasons underneath so recording can account for intervening edits and releasing or expiring the handout reveals the current state.
