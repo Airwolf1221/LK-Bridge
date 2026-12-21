@@ -319,6 +319,44 @@ describe('the Wiki review routes', () => {
     await match('carryOut=to_carry_out', [ids[0]!, ids[2]!]);
   });
 
+  it('shows whether each answer has been carried out, and the owner sets one back (W5b.3)', async () => {
+    const tarek = w.entity(name, 'Tarek Voss').uid;
+    const q = w.edit(name, { author: 'mcp:Claude desktop/writer' }, [
+      { op: 'open_question', ref: '$q', text: 'Is Tarek the younger?', items: [tarek] },
+    ]).refs.$q!;
+    w.answerQuestion(name, q, { answer: 'No.' });
+    const queue = await stack.get('/api/admin/wiki/questions?state=to_carry_out');
+    expect(queue.status, queue.text).toBe(200);
+    expect(queue.json.questions.map((x: { question: string }) => x.question)).toContain(q);
+    const marked = w.markAnswer(name, q, {
+      answerVersion: w.questions(name, { uid: q, state: 'answered' }).questions[0]!.answerVersion!,
+      outcome: 'nothing_to_change',
+      reason: 'His page says the elder.',
+      author: 'mcp:a',
+    });
+    const answered = await stack.get('/api/admin/wiki/questions?state=answered');
+    expect(
+      answered.json.questions.find((x: { question: string }) => x.question === q).carryOut,
+    ).toMatchObject({
+      state: 'nothing_to_change',
+      reason: 'His page says the elder.',
+    });
+    expect((await stack.post(`/api/admin/wiki/questions/${q}/to-carry-out`, { reason: ' ' })).status).toBe(
+      400,
+    );
+    const r = await stack.post(`/api/admin/wiki/questions/${q}/to-carry-out`, {
+      reason: 'Check his birth date.',
+      decisionVersion: marked.carryOut!.decisionVersion,
+    });
+    expect(r.json.question.history).toMatchObject([
+      { reason: 'Check his birth date.', previous: { reason: 'His page says the elder.' } },
+    ]);
+    expect(r.status, r.text).toBe(200);
+    expect(r.json.question.carryOut).toEqual({ state: 'to_carry_out' });
+    expect((await stack.post(`/api/admin/wiki/questions/${q}/to-carry-out`, {})).status).toBe(400);
+    expect((await stack.get('/api/admin/wiki/questions?state=nonsense')).status).toBe(400);
+  });
+
   it('FB-113 sets a nothing-to-change answer back using the answered table’s decision version', async () => {
     const tarek = w.entity(name, 'Tarek Voss').uid;
     const q = w.edit(name, { author: 'mcp:Claude desktop/writer' }, [
