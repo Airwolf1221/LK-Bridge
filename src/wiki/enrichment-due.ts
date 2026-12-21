@@ -5,7 +5,13 @@ import { URL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { databaseFile } from '../db/open.js';
 import { Slicer, SLICE_MS, yieldToLoop } from '../observability/slices.js';
-import { changesSince, latestTypeEdit, affectedNeighbours, outsideRun } from './enrichment-changes.js';
+import {
+  JournalCache,
+  changesSince,
+  latestTypeEdit,
+  affectedNeighbours,
+  outsideRun,
+} from './enrichment-changes.js';
 import type { Reason } from './enrichment-types.js';
 import type { WikiService } from './service.js';
 import { wikiChanged } from './events.js';
@@ -46,7 +52,7 @@ export function summary(p: Page) {
   return { entity: p.entity, name: p.name, type: p.type, state, last: p.last, reasons: p.reasons };
 }
 
-export function computePages(svc: WikiService, wikiId: number, ids: number[]) {
+export function computePages(svc: WikiService, wikiId: number, ids: number[], cache?: JournalCache) {
   const rows = svc.db
     .prepare<[string, number], Candidate>(
       `SELECT e.id,e.uid entity,e.display_name name,e.type_key type,v.checklist_version checklist,v.fields_version fields,
@@ -101,7 +107,7 @@ export function computePages(svc: WikiService, wikiId: number, ids: number[]) {
     )
     .all(JSON.stringify(ids)))
     pages.get(f.id)?.reasons.push({ kind: 'owner', origin: f.origin, note: f.note, at: f.at });
-  const changes = changesSince(svc, bases);
+  const changes = changesSince(svc, bases, cache);
   if (changes.length) {
     const cited = new Set(
       svc.db
@@ -155,6 +161,7 @@ function* invalidate(svc: WikiService, revision: number) {
 // connection. Return only the columns to write, even for a very large history.
 export type DueRequest = { revision: number } | { wiki: number; ids: number[] };
 export function dueReader(svc: WikiService) {
+  const cache = new JournalCache();
   let walk: ReturnType<typeof invalidate> | undefined;
   return (request: DueRequest) => {
     if ('revision' in request) {
@@ -172,7 +179,7 @@ export function dueReader(svc: WikiService) {
       return { ids, done: false };
     }
     const pages = svc.db.transaction(() =>
-      computePages(svc, request.wiki, request.ids).map((p) => ({
+      computePages(svc, request.wiki, request.ids, cache).map((p) => ({
         id: p.id,
         type: p.type,
         state: summary(p).state,

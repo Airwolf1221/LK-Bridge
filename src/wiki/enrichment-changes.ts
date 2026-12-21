@@ -214,7 +214,41 @@ function* neighbours(svc: WikiService, ids: number[]) {
   for (const { id } of svc.db.readonly ? rows : [...rows]) yield id;
 }
 
-export function changesSince(svc: WikiService, pages: { id: number; seq: number; stream: number | null }[]) {
+// Large revisions often appear in hundreds of consecutive page queries.
+// Cache only their classification, never the graph, candidates or citations.
+// A later application can retype a subject or move a document, so invalidate
+// even a historical classification when the application sequence changes.
+export class JournalCache {
+  private seq: number | null = null;
+  private readonly seen = new Set<number>();
+  private readonly own = new Set<string>();
+  private readonly connected = new Set<string>();
+
+  read(svc: WikiService, revisions: number[]) {
+    if (revisions.length > 512) return meaningful(svc, revisions);
+    const seq = svc.db.prepare<[], { n: number }>('SELECT max(application_seq) n FROM revisions').get()!.n;
+    if (seq !== this.seq || this.seen.size > 512 || this.own.size > 10000) {
+      this.seq = seq;
+      this.seen.clear();
+      this.own.clear();
+      this.connected.clear();
+    }
+    const missing = revisions.filter((id) => !this.seen.has(id));
+    if (missing.length) {
+      const fresh = meaningful(svc, missing);
+      for (const id of missing) this.seen.add(id);
+      for (const key of fresh.own) this.own.add(key);
+      for (const key of fresh.connected) this.connected.add(key);
+    }
+    return { own: this.own, connected: this.connected };
+  }
+}
+
+export function changesSince(
+  svc: WikiService,
+  pages: { id: number; seq: number; stream: number | null }[],
+  cache?: JournalCache,
+) {
   if (!pages.length) return [];
   const candidates = svc.db
     .prepare<
@@ -241,7 +275,8 @@ export function changesSince(svc: WikiService, pages: { id: number; seq: number;
     )
     .all(JSON.stringify(pages));
   if (!candidates.length) return [];
-  const { own, connected } = meaningful(svc, [...new Set(candidates.map((c) => c.rev))]);
+  const revisions = [...new Set(candidates.map((c) => c.rev))];
+  const { own, connected } = cache ? cache.read(svc, revisions) : meaningful(svc, revisions);
   return candidates.filter((c) => (c.own ? own : connected).has(c.rev + ':' + c.person));
 }
 

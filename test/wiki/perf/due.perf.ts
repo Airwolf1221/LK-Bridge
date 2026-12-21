@@ -117,9 +117,21 @@ it('keeps three live dashboards responsive during agent edits and the entire due
     expect(
       db.prepare('SELECT 1 FROM enrichment_pending UNION ALL SELECT 1 FROM enrichment_dirty').get(),
     ).toBeUndefined();
-    expect(
-      db.prepare('SELECT json_array_length(reasons) n FROM enrichment_due WHERE entity_id=?').get(hub),
-    ).toEqual({ n: 202 });
+    // Other budget files can add older history to the shared scale world.
+    // Check the hub's own change and all 201 neighbours from these drafts.
+    const reasons = db
+      .prepare<[number, string], { revision: string; n: number }>(
+        `
+      SELECT j.value ->> 'revision' revision,count(*) n FROM enrichment_due d,json_each(d.reasons) j
+      WHERE d.entity_id=? AND j.value ->> 'revision' IN (SELECT value FROM json_each(?))
+      GROUP BY j.value ->> 'revision'`,
+      )
+      .all(hub, JSON.stringify(drafts));
+    expect(Object.fromEntries(reasons.map((r) => [r.revision, r.n]))).toEqual({
+      [drafts[0]!]: 200,
+      [drafts[1]!]: 1,
+      [drafts[2]!]: 1,
+    });
     expect(times.has('batch')).toBe(true);
     expect(times.get('invalidate')).toHaveLength(3);
     expect(active.size).toBe(0);
