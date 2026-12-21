@@ -254,7 +254,10 @@ describe('FB-121 review: calendar limits', () => {
       recurring: spec,
     });
     const r = set(w, f, spec);
-    expect(w.factView(w.store.fact(r.refs.$x!)).value).toMatchObject({ text: words, recurring: spec });
+    expect(w.factView(w.store.fact(r.refs.$x!)).value).toMatchObject({
+      text: words.replace('5A 931', `KCY ${anchorYear}`),
+      recurring: spec,
+    });
     w.revert(WIKI, r.revision, OWNER);
     expect((await write(words)).isError).toBe(false);
   });
@@ -273,6 +276,68 @@ describe('FB-121 review: calendar limits', () => {
       expect(occurrences(cal, spec, lo, hi)).toEqual([
         lo + 720 * cal.perMinute + (cal.perMinute === 1 ? 0 : 30),
       ]);
+    }
+  });
+});
+
+describe('FB-121 anchor identity and calendar cutoffs', () => {
+  const cal = new WikiCalendar(1, ARKONA_CALENDAR);
+  it('keeps its written label and ticks after an Age abbreviation changes', () => {
+    const words = 'every 13 years on Azah 18th (anchor 4A 2)';
+    const spec = readRecurring(cal, words);
+    const def = cal.definition;
+    const renamed = new WikiCalendar(2, {
+      ...def,
+      positiveEras: def.positiveEras.map((era) =>
+        era.id === spec.anchorEra ? { ...era, abbr: 'Fourth' } : era,
+      ),
+    });
+    for (const current of [cal, renamed, cal]) {
+      const { lo, hi } = current.yearRange(spec.anchorYear!);
+      expect(recurringWords(current, spec)).toBe(words);
+      expect(occurrences(current, spec, lo, hi)).toHaveLength(1);
+    }
+  });
+  it('requires both ends of the anchor time range to fit the last day', () => {
+    const words = 'every 13 years on Surion 16th (anchor 5A 931), 12:10–12:49';
+    const spec = readRecurring(cal, words);
+    const start = cal.toEngine(cal.minuteRange(spec.anchorYear!, 'aug', 16, 12, 0).lo);
+    for (const end of [9, 10, 30, 48, 49, 50]) {
+      const current = new WikiCalendar(2, { ...cal.definition, maxMinutes: start + end });
+      const { lo, hi } = current.yearRange(spec.anchorYear!);
+      expect(recurringWords(current, spec)).toBe(
+        words + (end < 49 ? ' — the current calendar cannot place this schedule' : ''),
+      );
+      expect(occurrences(current, spec, lo, hi)).toEqual(end < 49 ? null : [cal.fromEngine(start + 10)]);
+    }
+    expect(recurringWords(cal, spec)).toBe(words);
+  });
+  it('round trips a legacy numeric anchor without inferring an Age', () => {
+    const named = readRecurring(cal, 'every 13 years on Azah 18th (anchor 4A 2)');
+    const spec = {
+      every: 'year' as const,
+      interval: 13,
+      month: 'apr',
+      day: 18,
+      anchorYear: named.anchorYear!,
+    };
+    const era = named.anchorEra!;
+    const moved = new WikiCalendar(2, {
+      ...cal.definition,
+      ageStarts: { ...cal.ageStarts, [era]: { ...cal.ageStarts[era], year: spec.anchorYear, day: 19 } },
+    });
+    const words = `every 13 years on Azah 18th (anchor KCY ${spec.anchorYear})`;
+    for (const current of [cal, moved, cal]) {
+      expect(recurringWords(current, spec)).toBe(words);
+      expect(readRecurring(current, words)).toEqual(spec);
+      const withEra = { ...spec, anchorEra: era };
+      const explicit = words.replace(')', ` in Age ${era})`);
+      if (current !== moved) {
+        expect(recurringWords(current, withEra)).toBe(explicit);
+        expect(readRecurring(current, explicit)).toEqual(withEra);
+      }
+      const { lo, hi } = current.yearRange(spec.anchorYear);
+      expect(occurrences(current, spec, lo, hi)).toHaveLength(1);
     }
   });
 });

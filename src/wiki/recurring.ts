@@ -34,6 +34,8 @@ export const recurringSpecSchema = z
     anchorYear: z.number().int().optional(),
     /** The named Age of a written anchor. */
     anchorEra: z.string().min(1).optional(),
+    /** The year number within the recorded Age, independent of its displayed name. */
+    anchorOrdinal: z.number().int().optional(),
     /** The calendar's year label at the time the named anchor was recorded. */
     anchorLabel: z.string().min(1).max(200).optional(),
     /** every year: the month's id. */
@@ -77,6 +79,7 @@ function anchorMinute(cal: WikiCalendar, r: RecurringSpec, year: number): number
   }
   let lo = e.minMinute;
   let hi = e.maxMinute;
+  let lastEndpoint: number | undefined;
   if (r.month !== undefined) {
     const i = cal.definition.months.findIndex((m) => m.id === r.month);
     const start = e.kcyDayStart(year, i, r.day ?? 1);
@@ -87,10 +90,13 @@ function anchorMinute(cal: WikiCalendar, r: RecurringSpec, year: number): number
     if (r.day !== undefined && r.at) {
       lo = start + r.at.hour * e.minutesInHour + r.at.minute;
       hi = lo;
+      if (r.until) lastEndpoint = start + r.until.hour * e.minutesInHour + r.until.minute;
     }
   }
   for (const piece of pieces) {
     if (r.anchorEra !== undefined && piece.era.id !== r.anchorEra) continue;
+    if (r.anchorOrdinal !== undefined && piece.year !== r.anchorOrdinal) continue;
+    if (lastEndpoint !== undefined && (lastEndpoint < piece.from || lastEndpoint > piece.to)) continue;
     const first = Math.max(piece.from, lo);
     if (first <= Math.min(piece.to, hi)) return first;
   }
@@ -138,12 +144,15 @@ export function checkRecurring(cal: WikiCalendar, r: RecurringSpec, world = cal.
     if (t.second !== undefined && t.second >= seconds)
       refuse(`a minute has ${seconds} seconds (0–${seconds - 1})`);
   }
-  if (r.anchorLabel !== undefined && r.anchorEra === undefined) refuse('a named anchor needs its Age');
+  if ((r.anchorOrdinal !== undefined || r.anchorLabel !== undefined) && r.anchorEra === undefined)
+    refuse('a named anchor needs its Age');
   if (r.anchorYear !== undefined) {
     const minute = anchorMinute(cal, r, r.anchorYear);
     if (
       minute === null ||
-      (r.anchorLabel !== undefined && cal.calendar.engine.format(minute, 1) !== r.anchorLabel)
+      (r.anchorOrdinal === undefined &&
+        r.anchorLabel !== undefined &&
+        cal.calendar.engine.format(minute, 1) !== r.anchorLabel)
     )
       refuse('the schedule falls outside the anchor Age-year or calendar');
   }
@@ -170,15 +179,7 @@ export function recurringWords(cal: WikiCalendar, r: RecurringSpec): string {
       when += r.day === undefined ? ` in ${name}` : ` on ${name} ${nth(r.day)}`;
     }
     if (r.anchorYear !== undefined) {
-      let label = r.anchorLabel;
-      if (label === undefined) {
-        // Older values only recorded a continuous year, sometimes with an Age id.
-        const minute = anchorMinute(cal, r, r.anchorYear);
-        label =
-          minute === null
-            ? `KCY ${r.anchorYear}${r.anchorEra ? ` in Age ${r.anchorEra}` : ''}`
-            : cal.calendar.engine.format(minute, 1);
-      }
+      const label = r.anchorLabel ?? `KCY ${r.anchorYear}${r.anchorEra ? ` in Age ${r.anchorEra}` : ''}`;
       when += ` (anchor ${label})`;
     }
   } else
@@ -238,11 +239,22 @@ function readCycle(cal: WikiCalendar, head: string): RecurringSpec | null {
     if (day !== undefined) spec.day = Number(day);
   }
   if (anchor !== undefined) {
+    const numeric = /^kcy (-?\d+)(?: in age (.+))?$/.exec(anchor);
+    if (numeric) {
+      spec.anchorYear = Number(numeric[1]);
+      if (numeric[2] !== undefined) {
+        const eras = cal.calendar.engine.eras.filter((era) => fold(era.id) === numeric[2]);
+        if (eras.length !== 1) return refuse('the anchor must identify one Age');
+        spec.anchorEra = eras[0]!.id;
+      }
+      return spec;
+    }
     try {
       const parsed = cal.calendar.parser.parse(anchor);
       if (parsed.form === 'year') {
         spec.anchorYear = parsed.kcy.start;
         spec.anchorEra = parsed.era.id;
+        spec.anchorOrdinal = cal.calendar.engine.resolve(parsed.start).year;
         spec.anchorLabel = cal.calendar.engine.format(parsed.start, 1);
       }
     } catch {
