@@ -281,6 +281,7 @@ function Shell({ session, control }: { session: SessionInfo; control: ReactNode 
     connecting: 'Connecting…',
     reconnecting: 'Reconnecting…',
     ended: 'Signed out',
+    outdated: 'Reload needed',
   }[status];
 
   return (
