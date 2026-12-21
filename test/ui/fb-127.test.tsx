@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api, apiConfig, inflightPaths } from '../../ui/src/api';
@@ -21,7 +21,7 @@ afterEach(() => {
   document.getElementById('dashboard-outdated')?.remove();
 });
 
-it.each(['submit', 'resync', 'hello', 'pending version change', 'pending removal'])(
+it.each(['submit', 'resync', 'hello', 'pending version change', 'pending removal', 'two-page controls'])(
   'FB-127 keeps the unfinished reason across a changed build on %s',
   async (event) => {
     await load();
@@ -31,7 +31,7 @@ it.each(['submit', 'resync', 'hello', 'pending version change', 'pending removal
       'GET /wiki/questions': (c: Call) => ({
         slug: 'baisheng',
         writable: true,
-        total: c.query.includes('state=answered') ? 1 : 0,
+        total: c.query.includes('state=answered') ? (event === 'two-page controls' ? 51 : 1) : 0,
         questions: c.query.includes('state=answered')
           ? [
               {
@@ -56,6 +56,18 @@ it.each(['submit', 'resync', 'hello', 'pending version change', 'pending removal
     });
     const user = userEvent.setup();
     renderApp('/ui/wiki-questions');
+    const pager = within(await screen.findByRole('navigation', { name: 'answered questions' }));
+    if (event === 'two-page controls') {
+      await user.click(pager.getByRole('button', { name: 'Next' }));
+      await waitFor(() =>
+        expect(
+          calls
+            .find('GET', '/wiki/questions')
+            .some((c) => c.query.includes('state=answered') && c.query.includes('offset=50')),
+        ).toBe(true),
+      );
+      await waitFor(() => expect(inflightPaths().some((p) => p.includes('state=answered'))).toBe(false));
+    }
     await user.click(await screen.findByText('Set back'));
     const reason = screen.getByLabelText('Reason');
     await user.type(reason, 'Please check the harbour chart.');
@@ -84,7 +96,7 @@ it.each(['submit', 'resync', 'hello', 'pending version change', 'pending removal
       act(() => lastSource().emit('wiki', { change: 'question' }));
       await waitFor(() => expect(refreshes).toBe(1));
     } else if (event !== 'submit') {
-      act(() => lastSource().emit(event, { build: 'new' }));
+      act(() => lastSource().emit(event === 'two-page controls' ? 'resync' : event, { build: 'new' }));
       expect(document.getElementById('dashboard-outdated')).toHaveTextContent(/reload/i);
     }
     await user.click(screen.getByRole('button', { name: /back to carry out/ }));
@@ -94,6 +106,21 @@ it.each(['submit', 'resync', 'hello', 'pending version change', 'pending removal
       await gate;
     });
     await waitFor(() => expect(inflightPaths().some((p) => p.includes('state=answered'))).toBe(false));
+    if (event === 'two-page controls') {
+      const previous = pager.getByRole('button', { name: 'Previous' });
+      const filter = screen.getByRole('combobox', { name: 'Carry-out state' });
+      const saved = history.state as { wikiFilters: Record<string, unknown> };
+      expect(Object.entries(saved.wikiFilters)).toContainEqual([
+        expect.stringMatching(/\.questions\.\.answered$/),
+        50,
+      ]);
+      await user.click(previous);
+      await user.selectOptions(filter, 'carried_out');
+      expect(pager.getByText('Page 2 of 2')).toBeVisible();
+      expect(history.state).toEqual(saved);
+      expect(previous).toBeDisabled();
+      expect(filter).toHaveValue('');
+    }
     expect(reason).toBeVisible();
     expect(screen.getByLabelText('Reason')).toBe(reason);
     expect(refreshes).toBe(pending ? 1 : 0);
@@ -101,6 +128,10 @@ it.each(['submit', 'resync', 'hello', 'pending version change', 'pending removal
     expect(document.getElementById('dashboard-outdated')).toHaveTextContent(/copy.*reload/i);
     expect(screen.getByLabelText('Reason')).toHaveValue('Please check the harbour chart.');
     expect(screen.getByLabelText('Live updates: Reload needed')).toBeInTheDocument();
+    if (event === 'two-page controls') {
+      await user.type(reason, ' Keep this note.');
+      expect(reason).toHaveValue('Please check the harbour chart. Keep this note.');
+    }
   },
 );
 
