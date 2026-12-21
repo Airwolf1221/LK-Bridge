@@ -66,7 +66,8 @@ export class StreamHub {
     policy: Pick<PolicyStore, 'onPolicyEvent'>,
     private readonly projects: ProjectRegistry,
     private readonly settings: AdminSettings,
-    private readonly now: () => number = Date.now,
+    private readonly now: () => number,
+    private readonly build: string,
   ) {
     this.offs.push(
       policy.onPolicyEvent((x) => this.publish('policy', x)),
@@ -151,12 +152,18 @@ export class StreamHub {
     if (resume === 'resync') {
       this.send(
         c,
-        this.frame('resync', { reason: 'position_unavailable', bootId: this.bootId, lastId: this.lastId }),
+        this.frame('resync', {
+          build: this.build,
+          reason: 'position_unavailable',
+          bootId: this.bootId,
+          lastId: this.lastId,
+        }),
       );
     } else {
       this.send(
         c,
         this.frame('hello', {
+          build: this.build,
           bootId: this.bootId,
           lastId: this.lastId,
           resumed: resume !== null,

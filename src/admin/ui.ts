@@ -3,6 +3,8 @@
  * a request without one is sent to the existing sign-in page (`/oauth/login?return_to=…`) and comes back afterwards.
  * Every response carries the strict security headers of the dashboard (no inline script, no framing, no referrer).
  */
+import { createHash } from 'node:crypto';
+import { buildIdOf } from '../mcp/tools-version.js';
 import { needsBounce, sendBounce } from './bounce.js';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
@@ -77,7 +79,25 @@ async function fileIfExists(path: string): Promise<boolean> {
   }
 }
 
-export function registerUi(app: FastifyInstance, s: AuthServices, uiDir: string): void {
+/** OPS4 releases are git archives. Their directory names carry the commit even without .git.
+ * Include Vite's hashed asset references, and keep the shell and its identity together for this process. */
+export async function dashboardShell(uiDir: string, version: string) {
+  const index = join(uiDir, 'index.html');
+  const html = (await fileIfExists(index)) ? await readFile(index, 'utf8') : undefined;
+  const build = createHash('sha256')
+    .update(buildIdOf(version))
+    .update(import.meta.dirname)
+    .update(html ?? '')
+    .digest('hex');
+  return { build, html: html?.replace('<head>', `<head><meta name="lkb-build" content="${build}">`) };
+}
+
+export function registerUi(
+  app: FastifyInstance,
+  s: AuthServices,
+  uiDir: string,
+  html: string | undefined,
+): void {
   const { owner } = s;
   const root = normalize(uiDir);
 
@@ -102,7 +122,8 @@ export function registerUi(app: FastifyInstance, s: AuthServices, uiDir: string)
     const file = resolveUiPath(root, rest);
     if (file === undefined) return reply.code(404).type('text/plain; charset=utf-8').send('Not found');
 
-    if (rest !== '' && (await fileIfExists(file))) {
+    const shell = file === join(root, 'index.html');
+    if (!shell && rest !== '' && (await fileIfExists(file))) {
       const hashed = rest.startsWith('assets/');
       return reply
         .header('cache-control', hashed ? 'private, max-age=31536000, immutable' : 'private, no-cache')
@@ -110,20 +131,17 @@ export function registerUi(app: FastifyInstance, s: AuthServices, uiDir: string)
         .send(await readFile(file));
     }
     // A path with a file extension that does not exist is a missing asset, not an app route.
-    if (extname(rest) !== '') return reply.code(404).type('text/plain; charset=utf-8').send('Not found');
+    if (!shell && extname(rest) !== '')
+      return reply.code(404).type('text/plain; charset=utf-8').send('Not found');
     // Single-page-app fallback: every other path is a route inside the app.
-    const index = join(root, 'index.html');
-    if (!(await fileIfExists(index))) {
+    if (html === undefined) {
       return reply
         .code(503)
         .header('cache-control', 'no-store')
         .type('text/plain; charset=utf-8')
         .send('The dashboard has not been built. Run "npm run build" and restart the bridge.');
     }
-    return reply
-      .header('cache-control', 'no-store')
-      .type(TYPES['.html']!)
-      .send(await readFile(index));
+    return reply.header('cache-control', 'no-store').type(TYPES['.html']!).send(html);
   };
 
   app.get('/ui', handler);
