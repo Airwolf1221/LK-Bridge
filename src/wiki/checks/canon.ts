@@ -130,7 +130,7 @@ export function checkCanonDocuments(
           if (re) history.push({ block: b.uid, text: clip(text), note: 'heading' });
         } else
           for (const s of sentences(text)) {
-            const m = firstMatch(phrases, s);
+            const m = firstMatch(phrases, s, sourceExclusionTopics(s));
             if (m) history.push({ block: b.uid, text: clip(s), note: m });
           }
         // Gap 3: dates the calendar refuses, and dates in the archive's eras.
@@ -269,7 +269,7 @@ function compile(patterns: readonly string[]): RegExp[] {
   const out: RegExp[] = [];
   for (const p of patterns)
     try {
-      out.push(new RegExp(p, 'iu'));
+      out.push(new RegExp(p, 'giu'));
     } catch {
       // a pattern the owner saved that does not compile is refused on the Settings page; never here
     }
@@ -281,12 +281,59 @@ function compile(patterns: readonly string[]): RegExp[] {
 const designTerms =
   /\b(?:archives?|archived|approved|superseded|revisions?|development pass(?:es)?|retired mechanics)\b/iu;
 
-function firstMatch(res: readonly RegExp[], s: string): string | null {
+function firstMatch(res: readonly RegExp[], s: string, excluded: readonly Topic[] = []): string | null {
   for (const re of res) {
-    const m = re.exec(s);
-    if (m && (!/\bformer\b/iu.test(m[0]) || designTerms.test(s))) return m[0];
+    for (const m of s.matchAll(re)) {
+      if (excluded.some((topic) => topic.index === m.index && topic.text === m[0])) continue;
+      if (!/\bformer\b/iu.test(m[0]) || designTerms.test(s)) return m[0];
+      break;
+    }
   }
   return null;
+}
+
+interface Topic {
+  readonly index: number;
+  readonly text: string;
+}
+
+/** FB-102: recognise a whole, unquoted topic in an explicit source-scope exclusion. */
+function sourceExclusionTopics(sentence: string): Topic[] {
+  const opening =
+    /^This (?:source|document|reference) (?:does not (?:define|cover|include|describe|address)|excludes)\s+/iu.exec(
+      sentence,
+    );
+  if (!opening) return [];
+  let index = opening[0].length;
+  const list = sentence
+    .slice(index)
+    .split(/;|(?:,\s*|\s+)(?:but|yet|whereas|while|although)\s+/iu, 1)[0]!
+    .trimEnd()
+    .replace(/[.!?]$/u, '');
+  // Only split a plain list, with at most one final “or”. Leave punctuation, quotations and compound clauses alone.
+  const parts = list.split(/(,\s*(?:or\s+)?|\s+or\s+)/iu);
+  if (parts.length > 1 && !/\bor\b/iu.test(parts.at(-2)!)) return [];
+  if (/\b(?:and|unless|except|if|when|because|although|which|that)\b/iu.test(list)) return [];
+  const topics: Topic[] = [];
+  for (let i = 0; i < parts.length; i += 2) {
+    const text = parts[i]!;
+    const separator = parts[i + 1] ?? '';
+    if (!/^[\p{L}\p{N}]+(?:[\s-]+[\p{L}\p{N}]+)*$/u.test(text)) return [];
+    if (i > 0 && /^\b(?:the|an?|it|they|we|this|these|those)\b/iu.test(text)) return [];
+    if (/\bor\b/iu.test(separator) && i !== parts.length - 3) return [];
+    topics.push({ index, text });
+    index += text.length + separator.length;
+  }
+  return topics;
+}
+
+/** A stored, complete passage can prove the old hit was an excluded topic if its matching words occur only once. */
+export function wasSourceExclusion({ text, note }: Hit): boolean {
+  if (!note || text.endsWith('…')) return false;
+  return sourceExclusionTopics(text).some(
+    (topic) =>
+      topic.text === note && text.indexOf(note) === topic.index && text.lastIndexOf(note) === topic.index,
+  );
 }
 
 function sentences(text: string): string[] {
