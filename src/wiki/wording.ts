@@ -390,10 +390,14 @@ export function describeChange(
       if (canonical(a.content) !== canonical(b.content)) {
         const ta = say.blockText(a.content);
         const tb = say.blockText(b.content);
+        const mentions = mentionChanges(a.content, b.content, c.uid, where, say);
         if (ta === tb) {
-          const detail = sameWords(a.content, b.content, c.uid, where, say);
+          const detail = mentions || `formatting of ${c.uid} ${where}`;
           out.push(change ? `${change} (${detail})` : detail);
-        } else out.push(`${change ?? where} (${c.uid}): ${clip(wordDiff(ta, tb), 600)}`);
+        } else {
+          out.push(`${change ?? where} (${c.uid}): ${clip(wordDiff(ta, tb), 600)}`);
+          if (mentions) out.push(mentions);
+        }
       }
       return out.join('; ') || `${c.uid} ${where} changes`;
     }
@@ -410,11 +414,11 @@ function mentionsIn(c: BlockContent): { entity: string; words: string }[] {
 }
 
 /**
- * W3b.2: a block whose words read the same: names linked (“links 2 names”), mentions re-pointed, or formatting.
+ * Compare mentions independently of the rendered prose, which can change in the same edit.
  * W4h (ADR 0147, FB-070): every mention change is named, together: names linked, mentions re-pointed (to which
  * entities) and mentions removed, so a block that gains a link and has another re-pointed lists both.
  */
-function sameWords(a: BlockContent, b: BlockContent, uid: string, where: string, say: Sayer): string {
+function mentionChanges(a: BlockContent, b: BlockContent, uid: string, where: string, say: Sayer): string {
   const left = [...mentionsIn(a)];
   const added: string[] = [];
   const moved: { entity: string; words: string }[] = [];
@@ -444,7 +448,7 @@ function sameWords(a: BlockContent, b: BlockContent, uid: string, where: string,
     parts.push(
       `unlinks ${left.length} mention${left.length === 1 ? '' : 's'} ${where} (${uid}): ${left.map((m) => `“${m.words}”`).join(', ')}`,
     );
-  return parts.join('; ') || `formatting of ${uid} ${where}`;
+  return parts.join('; ');
 }
 
 export interface RecordChange {

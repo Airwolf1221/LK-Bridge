@@ -38,6 +38,7 @@ const questions = [
   }),
   answered('q_3', {
     state: 'nothing_to_change',
+    decisionVersion: 'decision3',
     reason: 'Her page already says so.',
     by: 'mcp:Claude Code/nightly',
     at: NOW - 60_000,
@@ -62,6 +63,42 @@ const routes = () => ({
 const item = (uid: string) => within(document.querySelector<HTMLElement>(`tr[data-question="${uid}"]`)!);
 
 describe('the Wiki Questions page: answers carried out (W5b.3)', () => {
+  it('FB-113 sends the reason and version, then shows a conflict and refreshes the row', async () => {
+    const user = userEvent.setup();
+    const original = routes();
+    let changed = false;
+    const api = installApi({
+      ...original,
+      'GET /wiki/questions': (c: Call) => {
+        const page = original['GET /wiki/questions'](c);
+        if (!changed || !page.questions.length) return page;
+        return { ...page, questions: [answered('q_3', { state: 'to_carry_out' })], total: 1 };
+      },
+      'POST /wiki/questions/q_3/to-carry-out': () => {
+        changed = true;
+        return { status: 409, body: { error: { code: 'CONFLICT', message: 'The decision has changed.' } } };
+      },
+    });
+    renderApp('/ui/wiki-questions');
+    await screen.findByTestId('answered');
+    await user.click(item('q_3').getByText('Set back'));
+    const reason = item('q_3').getByLabelText('Reason');
+    const submit = item('q_3').getByRole('button', { name: /back to carry out/ });
+    expect(reason).toHaveAttribute('maxlength', '1000');
+    await user.type(reason, '  ');
+    expect(submit).toBeDisabled();
+    await user.type(reason, 'Check the dates. ');
+    await user.click(submit);
+    await waitFor(() =>
+      expect(screen.getByTestId('questions-status')).toHaveTextContent('The decision has changed.'),
+    );
+    expect(api.find('POST', '/wiki/questions/q_3/to-carry-out')[0]?.body).toEqual({
+      reason: 'Check the dates.',
+      decisionVersion: 'decision3',
+    });
+    await item('q_3').findByText('to carry out');
+  });
+
   it('P-11 expands the warning to the original edit, grouped revert and overlap', async () => {
     const carryOut = {
       state: 'carried_out',

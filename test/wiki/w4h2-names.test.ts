@@ -327,6 +327,47 @@ describe('FB-064: the once-only repair (w4h-mention-marks-repaired)', () => {
 });
 
 describe('FB-070: the change list names every mention change in a block', () => {
+  it('FB-070: wiki_revision shows prose edits alongside links, re-pointing and unlinks', async () => {
+    const { w, r, put } = world();
+    const tools = toolsOf(w);
+    const bay: Inline = { type: 'mention', entity: w.store.entity(r.$st!).uid, words: 'Bay' };
+    const other = { ...bay, entity: w.store.entity(r.$sh!).uid };
+    const block = put(t('Visit Bay.'));
+    const where = `in “Character Art” (${block})`;
+    const show = async (...content: Inline[]) => {
+      const { revision } = w.edit(WIKI, IMPORT, [{ op: 'edit_block', block, content: p(...content) }]);
+      const result = await call(tools, 'wiki_revision', { action: 'show', revision });
+      expect(result.isError, result.text).toBe(false);
+      return result.body.changes as string[];
+    };
+
+    expect(await show(t('Leave '), bay, t('.'))).toEqual([
+      `${where}: [-Visit-]{+Leave+} Bay.; links 1 name ${where}: “Bay”`,
+    ]);
+    expect(await show(t('Enter '), other, t('.'))).toEqual([
+      `${where}: [-Leave-]{+Enter+} Bay.; re-points 1 mention ${where} to Shi’ra Vale`,
+    ]);
+    expect(await show(t('Visit Bay.'))).toEqual([
+      `${where}: [-Enter-]{+Visit+} Bay.; unlinks 1 mention ${where}: “Bay”`,
+    ]);
+    expect(await show(t('Visit Bay.', 'bold'))).toEqual([`formatting of ${block} in “Character Art”`]);
+  });
+
+  it('FB-070: counts repeated identical mentions once per changed occurrence', () => {
+    const { w, r, put } = world();
+    const bay: Inline = { type: 'mention', entity: w.store.entity(r.$st!).uid, words: 'Bay' };
+    const block = put(t('Visit '), bay, t(' and Bay.'));
+    const edit = (verb: string) =>
+      w.edit(WIKI, IMPORT, [{ op: 'edit_block', block, content: p(t(verb), bay, t(' and '), bay, t('.')) }]);
+    const where = `in “Character Art” (${block})`;
+    expect(w.revisionInWords(edit('Leave ').revision).changes).toEqual([
+      `${where}: [-Visit-]{+Leave+} Bay and Bay.; links 1 name ${where}: “Bay”`,
+    ]);
+    expect(w.revisionInWords(edit('Enter ').revision).changes).toEqual([
+      `${where}: [-Leave-]{+Enter+} Bay and Bay.`,
+    ]);
+  });
+
   it('a new link and a re-pointed mention in one block are both listed; a removed one too', () => {
     const { w, r, put } = world();
     const uid = (x: string) => w.store.entity(x).uid;

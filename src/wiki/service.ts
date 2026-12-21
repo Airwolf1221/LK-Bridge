@@ -2814,6 +2814,24 @@ export class WikiService {
   /** FB-081. Point wording is recorded as reversible side effects. Read both
    * ends of the recorded edit, even if another revision has since changed it. */
   pointEdits(rev: number): string[] {
+    // record_point inserts the words before opening the point. The first guard
+    // keeps that wording even if the same revision edits it. Older journals
+    // have no guards, so use the operation with the matching permanent uid.
+    // A revert can reopen the point, but only its creating revision records it.
+    const creations = this.db
+      .prepare<[number], { uid: string; text: string | null }>(
+        `SELECT p.uid, COALESCE(json_extract(s.do_stmt,'$.guard.before[0].text'),
+          (SELECT json_extract(op.value,'$.text') FROM revisions r, json_each(r.ops) op
+           WHERE r.id=s.revision_id AND json_extract(op.value,'$.op')='record_point'
+             AND json_extract(op.value,'$.uid')=p.uid)) AS text
+         FROM side_effects s JOIN points p ON p.id=json_extract(s.do_stmt,'$.params[0]')
+           AND p.created_rev=s.revision_id
+         WHERE s.revision_id=? AND json_extract(s.do_stmt,'$.sql')='UPDATE points SET state = ''open'' WHERE id = ?'
+         ORDER BY s.seq`,
+      )
+      .all(rev)
+      .flatMap((p) => (p.text === null ? [] : [`Recorded point ${p.uid} “${p.text.trim()}”.`]));
+
     const withdrawals = this.db
       .prepare<[number], { uid: string; text: string }>(
         `SELECT json_extract(do_stmt,'$.withdrawnPoint.uid') uid, json_extract(do_stmt,'$.withdrawnPoint.text') text
@@ -2831,7 +2849,7 @@ export class WikiService {
       )
       .all(rev)
       .map((p) => `Point ${p.uid} changed from “${p.was}” to “${p.now}”.`);
-    return [...edits, ...withdrawals];
+    return [...creations, ...edits, ...withdrawals];
   }
 
   /** W4e (ADR 0132): what retiring a document would do (nothing is changed). */
