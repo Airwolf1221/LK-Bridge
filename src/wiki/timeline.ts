@@ -17,7 +17,7 @@
  *
  * The sequence index uses event positions and links. Individual marks use the as-of indexes.
  */
-import { POS_MAX, POS_MIN, rangeOf, type DateSpec, type Range } from './dates.js';
+import { spanBounds, POS_MAX, POS_MIN, rangeOf, type DateSpec, type Range } from './dates.js';
 import { describer, type Describer, type UndatedContext } from './asof.js';
 import { eventSequence, type EventLinks } from './sequence.js';
 import { LifeSpans } from './checks/live.js';
@@ -233,6 +233,7 @@ const PRECISION: Record<DateSpec['kind'], string> = {
   year: 'year',
   approximate: 'approximate',
   bounded: 'between two dates',
+  ongoing: 'ongoing duration',
   span: 'lasting from one date to another',
   event: 'at an event',
   relative: 'relative to an event',
@@ -403,11 +404,16 @@ function momentShape(c: Ctx, d: DateSpec, lo: number | null, hi: number | null):
     }
     case 'bounded':
       return edge(lo, hi) ? { kind: 'bounded', lo, hi } : null;
+    case 'ongoing':
     case 'span': {
       try {
-        const a = rangeOf(c.cal, d.from, () => null);
-        const b = rangeOf(c.cal, d.to, () => null);
-        return { kind: 'span', from: { lo: a.lo, hi: a.hi }, to: { lo: b.lo, hi: b.hi } };
+        const { start: a, through: b } = spanBounds(c.cal, d);
+        return {
+          kind: 'span',
+          from: a,
+          to: b,
+          ...(d.kind === 'ongoing' ? { open: 'unknown' as const } : {}),
+        };
       } catch {
         return edge(lo, hi) ? { kind: 'bounded', lo, hi } : null;
       }
