@@ -573,3 +573,60 @@ it('FB-121: a corrected calendar preserves an unplaceable saved anchor and suppr
     words: explanation,
   });
 });
+
+it.each([
+  ['shortened final year', 'Surion 17th (anchor 5A 931)', 'Surion 15th (anchor 5A 931)'],
+  ['newly split year', 'Azah 18th (anchor 4A 2)', 'Azah 20th (anchor 5A 2)'],
+  ['shortened hour', 'Azah 18th (anchor 4A 2), 12:59', 'Azah 18th (anchor 4A 2), 12:49'],
+  ['invalid range end', 'Azah 18th (anchor 4A 2), 12:10–12:59', 'Azah 18th (anchor 4A 2), 12:10–12:49'],
+  ['shortened minute', 'Azah 18th (anchor 4A 2), 12:10–12:11:59', 'Azah 18th (anchor 4A 2), 12:10–12:11:49'],
+])('FB-121: %s preserves recorded words until the calendar is restored', (kind, invalid, valid) => {
+  const { svc, w } = world();
+  const initial = svc.calendar(WIKI);
+  const words = [invalid, valid].map((s) => 'every 13 years on ' + s);
+  const specs = words.map((s) => readRecurring(initial, s));
+  const ids = specs.map(
+    (recurring) =>
+      svc.edit(WIKI, { author: 'owner' }, [
+        { op: 'set_fact', ref: '$f', subject: w.keep, property: 'festival', value: { recurring } },
+      ]).refs.$f!,
+  );
+  const base = { ...initial.definition, ageStarts: initial.ageStarts };
+  const era = initial.calendar.parser.parse('4A 2').era.id;
+  const change =
+    kind === 'shortened final year'
+      ? { maxMinutes: initial.calendar.engine.maxMinute - initial.calendar.engine.minutesPerDay }
+      : kind === 'newly split year'
+        ? {
+            ageStarts: {
+              ...base.ageStarts,
+              [era]: { ...base.ageStarts[era], year: specs[0]!.anchorYear!, day: 19 },
+            },
+          }
+        : kind === 'shortened minute'
+          ? { secondsInMinute: 50 }
+          : { minutesInHour: 50 };
+  for (const restored of [false, true]) {
+    svc.setCalendar(WIKI, restored ? base : { ...base, ...change }, kind);
+    const cal = svc.calendar(WIKI);
+    for (const [i, spec] of specs.entries()) {
+      const invalidNow = !restored && i === 0;
+      const text = words[i] + (invalidNow ? ' — the current calendar cannot place this schedule' : '');
+      expect(svc.factView(svc.store.fact(ids[i]!)).value).toMatchObject({ recurring: spec, text });
+      const { lo, hi } = cal.yearRange(spec.anchorYear!);
+      const ticks = occurrences(cal, spec, lo, hi);
+      if (invalidNow) expect(ticks).toBeNull();
+      else expect(ticks).toHaveLength(1);
+      const lane = legacyView(svc, WIKI, {
+        lanes: [{ kind: 'entity', entity: w.keep }],
+        asOf: at(svc),
+        lo,
+        hi,
+      }).lanes[0]!;
+      expect(lane.rows.flatMap((row) => row.marks).find((m) => m.fact === ids[i])?.shape).toMatchObject({
+        words: text,
+        ticks,
+      });
+    }
+  }
+});

@@ -107,8 +107,9 @@ tests.
 
 The owner approved multi-year cycles with an optional anchor. In the existing recurring JSON,
 `every: "year"` may carry an integer `interval` of at least two and an optional `anchorYear` in
-continuous calendar years (KCY). For a year split across Ages, retain the named Age id in
-`anchorEra` and require the known date to fall inside that Age and the calendar. Without an interval the annual form still needs both month and day.
+continuous calendar years (KCY). For a written anchor, retain its Age id in `anchorEra` and its calendar year label in
+`anchorLabel`. Check the saved schedule against the current calendar on read. If a correction
+makes it incompatible, show its recorded words with an explanation and suppress its ticks. Without an interval the annual form still needs both month and day.
 A cycle may give neither, a month id alone, or a month id and day. Existing time and range rules apply.
 
 Write “every 25 years”, “every 13 years in Azah” or, when fully known, “every 13 years on Azah 18th

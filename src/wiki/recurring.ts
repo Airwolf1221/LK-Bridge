@@ -32,8 +32,10 @@ export const recurringSpecSchema = z
     interval: z.number().int().min(2).optional(),
     /** A known occurrence year in the calendar's continuous frame (KCY). */
     anchorYear: z.number().int().optional(),
-    /** The Age id when the stated anchor distinguishes two parts of one KCY year. */
+    /** The named Age of a written anchor. */
     anchorEra: z.string().min(1).optional(),
+    /** The calendar's year label at the time the named anchor was recorded. */
+    anchorLabel: z.string().min(1).max(200).optional(),
     /** every year: the month's id. */
     month: z.string().min(1).optional(),
     /** every year or month: the day of the month. */
@@ -136,8 +138,26 @@ export function checkRecurring(cal: WikiCalendar, r: RecurringSpec, world = cal.
     if (t.second !== undefined && t.second >= seconds)
       refuse(`a minute has ${seconds} seconds (0–${seconds - 1})`);
   }
-  if (r.anchorYear !== undefined && anchorMinute(cal, r, r.anchorYear) === null)
-    refuse('the schedule falls outside the anchor Age-year or calendar');
+  if (r.anchorLabel !== undefined && r.anchorEra === undefined) refuse('a named anchor needs its Age');
+  if (r.anchorYear !== undefined) {
+    const minute = anchorMinute(cal, r, r.anchorYear);
+    if (
+      minute === null ||
+      (r.anchorLabel !== undefined && cal.calendar.engine.format(minute, 1) !== r.anchorLabel)
+    )
+      refuse('the schedule falls outside the anchor Age-year or calendar');
+  }
+}
+
+/** Apply the same calendar rules on reads as on writes, keeping incompatible saved facts readable. */
+function placeable(cal: WikiCalendar, r: RecurringSpec): boolean {
+  try {
+    checkRecurring(cal, r);
+    return true;
+  } catch (error) {
+    if (error instanceof WikiError && error.code === 'INVALID') return false;
+    throw error;
+  }
 }
 
 /** “every year on Azah 16th”, “every week on Naelia, 08:00–20:00”. */
@@ -150,27 +170,24 @@ export function recurringWords(cal: WikiCalendar, r: RecurringSpec): string {
       when += r.day === undefined ? ` in ${name}` : ` on ${name} ${nth(r.day)}`;
     }
     if (r.anchorYear !== undefined) {
-      const minute = anchorMinute(cal, r, r.anchorYear);
-      if (minute !== null) when += ` (anchor ${cal.calendar.engine.format(minute, 1)})`;
-      else {
-        // A calendar correction can invalidate the date while leaving its named Age-year intact.
-        const yearMinute = anchorMinute(
-          cal,
-          { every: 'year', ...(r.anchorEra !== undefined ? { anchorEra: r.anchorEra } : {}) },
-          r.anchorYear,
-        );
-        const raw = `KCY ${r.anchorYear}${r.anchorEra ? ` in Age ${r.anchorEra}` : ''}`;
-        const label = yearMinute === null || !r.anchorEra ? raw : cal.calendar.engine.format(yearMinute, 1);
-        when += ` (anchor ${label}) — the current calendar cannot place this schedule`;
+      let label = r.anchorLabel;
+      if (label === undefined) {
+        // Older values only recorded a continuous year, sometimes with an Age id.
+        const minute = anchorMinute(cal, r, r.anchorYear);
+        label =
+          minute === null
+            ? `KCY ${r.anchorYear}${r.anchorEra ? ` in Age ${r.anchorEra}` : ''}`
+            : cal.calendar.engine.format(minute, 1);
       }
+      when += ` (anchor ${label})`;
     }
   } else
     when =
       r.every === 'month'
         ? `every month on the ${nth(r.day!)}`
         : `every week on ${weekdaysOf(cal)[r.weekday!] ?? `weekday ${r.weekday! + 1}`}`;
-  if (!r.at) return when;
-  return `${when}, ${clock(r.at)}${r.until ? `–${clock(r.until)}` : ''}`;
+  if (r.at) when += `, ${clock(r.at)}${r.until ? `–${clock(r.until)}` : ''}`;
+  return placeable(cal, r) ? when : when + ' — the current calendar cannot place this schedule';
 }
 
 const TIME = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/;
@@ -225,7 +242,8 @@ function readCycle(cal: WikiCalendar, head: string): RecurringSpec | null {
       const parsed = cal.calendar.parser.parse(anchor);
       if (parsed.form === 'year') {
         spec.anchorYear = parsed.kcy.start;
-        if (cal.calendar.engine.yearsOfKcy(parsed.kcy.start).length > 1) spec.anchorEra = parsed.era.id;
+        spec.anchorEra = parsed.era.id;
+        spec.anchorLabel = cal.calendar.engine.format(parsed.start, 1);
       }
     } catch {
       // Give the same instruction for an unrecognised date and a date of the wrong precision.
@@ -306,7 +324,7 @@ export function occurrences(
   max = 200,
 ): number[] | null {
   if (!(hi > lo)) return [];
-  if (cal.perMinute === 1 && (r.at?.second !== undefined || r.until?.second !== undefined)) return null;
+  if (!placeable(cal, r)) return null;
   const e = cal.calendar.engine;
   const first = e.resolve(cal.toEngine(lo));
   const last = e.resolve(cal.toEngine(hi - 1));
@@ -321,7 +339,6 @@ export function occurrences(
   if (r.interval !== undefined) {
     // A fact's bounds only clip the view. An anchor fixes the phase in both directions.
     if (r.anchorYear === undefined || r.month === undefined || r.day === undefined) return null;
-    if (anchorMinute(cal, r, r.anchorYear) === null) return null;
     const step = r.interval;
     if (!Number.isSafeInteger(step) || step < 2) return null;
     const index = (year: number) => (cal.definition.hasZeroYear || year <= 0 ? year : year - 1);
