@@ -10,6 +10,7 @@ import { WIKI_DASHES } from '../../src/wiki/dash-repair.js';
 import { Dashes } from '../../src/wiki/dashes.js';
 import { Enrichment } from '../../src/wiki/enrichment.js';
 import { clearInferences, ENRICHMENT_INFERRED, inferences } from '../../src/wiki/enrichment-inference.js';
+import { ENRICHMENT_CHECKS_REDERIVED } from '../../src/wiki/enrichment-rederive.js';
 import { EVENT_CATEGORIES, runUpgrades } from '../../src/wiki/upgrades.js';
 import { ARKONA_CALENDAR, day, freshWiki, importTypedWiki, WIKI } from './helpers.js';
 import { AGENT, OWNER, toolsOf, call } from './w5a-tools.js';
@@ -1033,6 +1034,206 @@ it('converts 0046 connected reasons once, retaining a mixed own edit and logging
   await q.resolve({ ...h!, outcome: 'consistent' });
   await dueIndex(svc).rebuild(log);
   expect(q.status('place')).toMatchObject({ due: 1, checks: 0 });
+  svc.close();
+});
+
+it('re-derives converted checks under the #231 rules, closing enrichment fact additions as superseded', async () => {
+  const db = openDatabase(':memory:');
+  const migrations = loadMigrations(wikiMigrationsDir());
+  for (const m of migrations) if (m.version < '0047') db.exec(m.sql);
+  const svc = new WikiService(db);
+  svc.createWiki(WIKI, 'Arkona', ARKONA_CALENDAR);
+  // Seven page/neighbour pairs, each page's Notes mentioning its neighbour.
+  const pageNames = ['Arch', 'Bay', 'Cape', 'Dune', 'Elm', 'Ford', 'Glen'];
+  const neighbourNames = ['Harbour', 'Island', 'Jetty', 'Knoll', 'Lagoon', 'Marsh', 'Narrows'];
+  const a: string[] = [],
+    b: string[] = [],
+    bb: string[] = [];
+  for (let i = 0; i < 7; i++) {
+    const refs = svc.edit(WIKI, OWNER, [
+      make('$a', pageNames[i]!),
+      make('$b', neighbourNames[i]!),
+      { ...doc('$a'), ref: '$ad' },
+      { ...doc('$b'), ref: '$bd' },
+      {
+        op: 'insert_block',
+        document: '$ad',
+        content: {
+          type: 'paragraph',
+          content: [
+            { type: 'text', text: 'Overlooks ' },
+            { type: 'mention', entity: '$b', words: neighbourNames[i]! },
+          ],
+        },
+      },
+      {
+        op: 'insert_block',
+        document: '$bd',
+        ref: '$bb',
+        content: paragraph(`${neighbourNames[i]} stands by the sea.`),
+      },
+    ]).refs;
+    a.push(refs.$a!);
+    b.push(refs.$b!);
+    bb.push(refs.$bb!);
+  }
+  const ev = svc.edit(WIKI, OWNER, [make('$ev', 'Landing', 'event')]).refs.$ev!;
+  db.exec(`INSERT INTO enrichments(entity_id,application_seq,type_key,checklist_version,fields_version,author,recorded_at,outcome,revisions)
+ SELECT id,(SELECT max(application_seq) FROM revisions),type_key,1,1,'agent',1,'enriched','[]' FROM entities;
+ INSERT INTO enrichment_due(entity_id,wiki_id,type_key,state,reasons,mask,priority,name,uid)
+ SELECT id,wiki_id,type_key,'due','[]',16,4,display_name,uid FROM entities;`);
+  const stream = svc.workstream(WIKI, 'Enrichment: Places', AGENT.author);
+  const run = { ...AGENT, workstream: stream };
+  // Facts, a link and a participant added to a neighbour by an enrichment
+  // run: no prose, so under the #231 rules this revision creates no check.
+  const facts = (i: number) =>
+    svc.edit(WIKI, run, [
+      { op: 'set_fact', subject: b[i]!, property: 'contained_in', value: { entity: a[i]! } },
+      { op: 'set_fact', subject: b[i]!, property: 'controlled_by', value: { entity: a[i]! } },
+      { op: 'set_link', from: b[i]!, rel: 'related', to: a[i]! },
+      { op: 'link', from: ev, property: 'participant', to: b[i]! },
+    ]).revision;
+  const rev = [
+    facts(0),
+    svc.edit(WIKI, run, [write(bb[1]!, 'The island stands in the grey sea.')]).revision,
+    svc.edit(WIKI, OWNER, [write(bb[2]!, 'The jetty stands by the cold sea.')]).revision,
+    svc.edit(WIKI, AGENT, [
+      { op: 'set_fact', subject: b[3]!, property: 'contained_in', value: { entity: a[3]! } },
+    ]).revision,
+    svc.edit(WIKI, AGENT, [
+      { op: 'set_fact', subject: b[4]!, property: 'contained_in', value: { entity: a[4]! } },
+    ]).revision,
+    facts(5),
+    facts(6),
+  ];
+  // The fifth revision carried out an owner's answer.
+  const wikiId = svc.wiki(WIKI).id;
+  const now = svc.store.now();
+  db.prepare('INSERT INTO questions(uid,wiki_id,kind,text,created_at) VALUES(?,?,?,?,?)').run(
+    svc.store.uid('q'),
+    wikiId,
+    'open',
+    'Where does Lagoon stand?',
+    now,
+  );
+  const question = db.prepare<[], { id: number }>('SELECT max(id) id FROM questions').get()!;
+  const r5 = db.prepare<[string], { id: number }>('SELECT id FROM revisions WHERE uid=?').get(rev[4]!)!;
+  db.prepare('INSERT INTO answer_outcome_revisions(question_id,revision_id) VALUES(?,?)').run(
+    question.id,
+    r5.id,
+  );
+  const set = db.prepare('UPDATE enrichment_due SET reasons=? WHERE uid=?');
+  for (let i = 0; i < 7; i++)
+    set.run(
+      JSON.stringify([
+        {
+          kind: 'connected',
+          entity: b[i]!,
+          name: neighbourNames[i]!,
+          revision: rev[i]!,
+          revisions: [rev[i]!],
+        },
+      ]),
+      a[i]!,
+    );
+  db.exec(migrations.find((m) => m.version === '0047')!.sql);
+  const idOf = (uid: string) =>
+    db.prepare<[string], { id: number }>('SELECT id FROM entities WHERE uid=?').get(uid)!.id;
+  const maxSeq = db.prepare<[], { n: number }>('SELECT max(application_seq) n FROM revisions').get()!.n;
+  // The sixth check is reserved (a live, unexpired hold); the seventh is already resolved.
+  db.prepare(
+    'INSERT INTO enrichment_check_holds(token,entity_id,neighbour,author,expires,application_seq) VALUES(?,?,?,?,?,?)',
+  ).run(svc.store.uid('en'), idOf(a[5]!), idOf(b[5]!), AGENT.author, now + 6 * 3600_000, maxSeq);
+  db.prepare(
+    `INSERT INTO enrichment_check_holds(token,entity_id,neighbour,author,expires,application_seq,resolved_at,revisions)
+     VALUES(?,?,?,?,?,?,?,?)`,
+  ).run(svc.store.uid('en'), idOf(a[6]!), idOf(b[6]!), OWNER.author, now, maxSeq, now, '[]');
+  const q = new Enrichment(svc, WIKI, AGENT.author);
+  const log = { info: vi.fn(), warn: vi.fn() };
+  await dueIndex(svc).rebuild(log);
+  expect(q.openChecks('place').map((c) => c.entity)).toEqual(expect.arrayContaining(a.slice(0, 6)));
+  expect(q.openChecks('place')).toHaveLength(6);
+  expect(q.detail(a[6]!).checks).toEqual([]);
+  expect(q.status('place').checks).toBe(6);
+
+  const reports = runUpgrades(svc, [ENRICHMENT_CHECKS_REDERIVED]);
+  expect(reports).toHaveLength(1);
+  const counts = reports[0]!.counts as Record<string, number | readonly string[]>;
+  expect(counts).toMatchObject({
+    checked: 5,
+    kept: 4,
+    closed: 1,
+    reserved: 1,
+    unexamined: 0,
+    keptOwner: 1,
+    keptOrdinary: 1,
+    keptAnswers: 1,
+    keptEnrichmentProse: 1,
+    closedEnrichmentFacts: 1,
+    checkedEnrichmentFacts: 1,
+  });
+  // The split by source sums to each total.
+  for (const fate of ['checked', 'kept', 'closed'] as const)
+    expect(
+      ['Owner', 'Ordinary', 'Answers', 'EnrichmentProse', 'EnrichmentFacts'].reduce(
+        (n, s) => n + (counts[fate + s] as number),
+        0,
+      ),
+    ).toBe(counts[fate]);
+  const passRevision = (counts.revisions as string[])[0]!;
+  expect(counts.revisions).toHaveLength(1);
+
+  const holds = (entity: string, neighbour: string) =>
+    db
+      .prepare<[number, number], { token: string; seq: number; resolved: number | null; revisions: string }>(
+        'SELECT token,application_seq seq,resolved_at resolved,revisions FROM enrichment_check_holds WHERE entity_id=? AND neighbour=? ORDER BY token',
+      )
+      .all(idOf(entity), idOf(neighbour));
+  // The closed check is recorded as superseded by the pass's one revision,
+  // its baseline covering exactly the revision examined - never as consistent.
+  const closed = holds(a[0]!, b[0]!);
+  expect(closed).toHaveLength(1);
+  expect(closed[0]!.resolved).not.toBeNull();
+  expect(JSON.parse(closed[0]!.revisions)).toEqual({ superseded: passRevision });
+  expect(closed[0]!.seq).toBe(
+    db
+      .prepare<[string], { seq: number }>('SELECT application_seq seq FROM revisions WHERE uid=?')
+      .get(rev[0]!)!.seq,
+  );
+  // The reserved and already resolved checks are untouched.
+  const reserved = holds(a[5]!, b[5]!);
+  expect(reserved).toHaveLength(1);
+  expect(reserved[0]!.resolved).toBeNull();
+  const resolved = holds(a[6]!, b[6]!);
+  expect(resolved).toHaveLength(1);
+  expect(resolved[0]!.revisions).toBe('[]');
+
+  await dueIndex(svc).rebuild(log);
+  expect(q.detail(a[0]!).checks).toEqual([]);
+  for (const i of [1, 2, 3, 4, 5]) expect(q.detail(a[i]!).checks).toHaveLength(1);
+  expect(q.status('place').checks).toBe(5);
+
+  // A check the pass kept still resolves normally afterwards, and its
+  // resolution is a genuine consistent (an empty revision list).
+  const [h] = q.checks({ type: 'place', limit: 1 }).checks;
+  expect(h!.entity).toBe(a[1]);
+  await q.resolve({ ...h!, outcome: 'consistent' });
+  expect(q.detail(a[1]!).checks).toEqual([]);
+  expect(
+    holds(a[1]!, b[1]!)
+      .filter((r) => r.resolved !== null)
+      .at(-1)!.revisions,
+  ).toBe('[]');
+
+  // The pass runs once only: a second start finds it recorded and does nothing.
+  expect(runUpgrades(svc, [ENRICHMENT_CHECKS_REDERIVED])).toEqual([]);
+  expect(holds(a[0]!, b[0]!)).toHaveLength(1);
+
+  // Reverting the pass's revision restores the closed check.
+  svc.revert(WIKI, passRevision, OWNER);
+  await dueIndex(svc).rebuild(log);
+  expect(holds(a[0]!, b[0]!)).toHaveLength(0);
+  expect(q.detail(a[0]!).checks).toMatchObject([{ entity: b[0], revisions: [rev[0]] }]);
   svc.close();
 });
 

@@ -898,9 +898,26 @@ function valueHint(issues: readonly { path: readonly PropertyKey[] }[]): string 
 
 const HOUSEKEEPING_OPS = new Set<Op['op']>(['insert_block', 'edit_block', 'delete_block', 'move_block']);
 
+/**
+ * One converted enrichment check the #231 re-derivation pass closes as superseded: the page and neighbour (ids),
+ * the application sequence of the check's latest contributing revision (which becomes the pair's new baseline),
+ * and the token of the resolved hold that records the closing.
+ */
+export interface SupersededCheck {
+  token: string;
+  entity: number;
+  neighbour: number;
+  seq: number;
+}
+
 /** Internal to the F1.2 start-up passes. No agent or dashboard operation accepts these. */
 type Repair =
-  DashRepair | { folds: Fold[] } | { titles: string[] } | { names: Found[] } | { staleFindings: number[] };
+  | DashRepair
+  | { folds: Fold[] }
+  | { titles: string[] }
+  | { names: Found[] }
+  | { staleFindings: number[] }
+  | { supersededChecks: SupersededCheck[] };
 /** The import's revisions are not checked live: it has its own report (and records identity-copy findings itself). */
 const UNCHECKED_AUTHOR = 'importer';
 
@@ -1500,6 +1517,35 @@ export class Revisions {
             params: [id, rev.id],
           },
         );
+    }
+    if (repair && 'supersededChecks' in repair) {
+      // ADR 0160 (#231): a closing is a resolved check hold whose baseline covers exactly the revisions that
+      // no longer create the check, so nothing later is suppressed. Its revisions record the outcome as
+      // superseded by this revision, never as consistent (an empty list). On Revert the journal deletes
+      // only this revision's own rows, so a check the pair later earns or resolves for itself survives.
+      for (const c of repair.supersededChecks) {
+        const now = this.store.now();
+        run.side(
+          {
+            sql: `INSERT INTO enrichment_check_holds(token,entity_id,neighbour,author,principal_id,expires,application_seq,resolved_at,revisions)
+              VALUES(?,?,?,?,NULL,?,?,?,?)`,
+            params: [
+              c.token,
+              c.entity,
+              c.neighbour,
+              rev.author,
+              now,
+              c.seq,
+              now,
+              JSON.stringify({ superseded: rev.uid }),
+            ],
+          },
+          {
+            sql: 'DELETE FROM enrichment_check_holds WHERE token=? AND resolved_at IS NOT NULL',
+            params: [c.token],
+          },
+        );
+      }
     }
     if (repair && 'names' in repair) {
       const batch = new Findings(this.store).reconcile(
