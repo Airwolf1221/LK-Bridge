@@ -12,6 +12,7 @@
  * “to carry out” on the Questions page. Only an answer the owner gave counts: a revert's overlap is carried out by its
  * own choice, and a date the calendar can place again is answered by the bridge itself.
  */
+import { hash } from 'node:crypto';
 import { replaceDashes } from './dashes.js';
 import { REVERTED_BY_SQL, byParent, pageReverts } from './reverted.js';
 import { NOT_WITHDRAWN } from './question-state.js';
@@ -124,7 +125,7 @@ export class Answers {
             reason: string | null;
             author: string;
             decided_at: number;
-            decision_version: string;
+            decision_version: string | null;
           }
         >(
           `
@@ -192,7 +193,12 @@ export class Answers {
           warnings.push('The answer itself was cited as evidence');
         return {
           state: o.outcome,
-          decisionVersion: o.decision_version,
+          // A missing stored version must still bind the form to the decision the owner saw.
+          // Both the table and the transactional reset read through this projection.
+          decisionVersion:
+            o.decision_version ||
+            'legacy:' +
+              hash('sha256', JSON.stringify([q.id, q.answered_at, q.answered_rev, q.answer, o, evidence])),
           ...(o.outcome === 'carried_out' ? { revisions: evidence.map((e) => e.uid) } : {}),
           ...(warnings.length ? { warning: warnings.join(' · '), reverted } : {}),
           ...(o.reason ? { reason: o.reason } : {}),
@@ -334,10 +340,7 @@ export class Answers {
         const q = this.question(wikiId, uid);
         const now = this.outcome(q);
         if (!now || now.state === 'to_carry_out')
-          throw new WikiError(
-            'INVALID',
-            `The answer to ${uid} is not recorded as carried out: there is nothing to set back.`,
-          );
+          throw new WikiError('CONFLICT', 'The decision has changed: there is nothing to set back.');
         if (!decisionVersion || now.decisionVersion !== decisionVersion)
           throw new WikiError(
             'CONFLICT',

@@ -62,4 +62,15 @@ test('the owner can reach the oldest answer, combine filters and see a live mark
   await expect(page.locator('article[data-question="' + pending + '"]')).toHaveCount(0);
   // The browser rounds scroll offsets to whole pixels.
   await expect.poll(async () => Math.abs((await position()) - before)).toBeLessThanOrEqual(1);
+
+  // FB-113: reset a no-change decision from the table without reloading.
+  const unchanged = rows.filter({ hasText: 'nothing to change' }).first();
+  const question = await unchanged.getAttribute('data-question');
+  const reset = page.locator(`tr[data-question="${question}"]`);
+  await reset.getByText('Set back', { exact: true }).click();
+  await reset.getByLabel('Reason').fill('Check the harbour notes again.');
+  await reset.getByRole('button', { name: /back to carry out/ }).click();
+  await expect(reset.getByText('to carry out', { exact: true })).toBeVisible();
+  await reset.getByText('History (1)').click();
+  await expect(reset.getByText(/Check the harbour notes again/)).toBeVisible();
 });
