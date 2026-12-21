@@ -20,7 +20,7 @@ export const SEED_CHECKLISTS: Readonly<Record<string, string>> = {
   ].join('\n'),
   polity: [
     '- Names: every name, dated. A revived state is its own entity, linked to its predecessor.',
-    '- Lifecycle: founded, reformed and dissolved, each as an event.',
+    '- Lifecycle: conceived, planned, founded, reformed and dissolved, each as an event.',
     '- Dated and separate: contained_in, controlled_by, sovereign, claimed_by.',
     '- Capital: dated, with every move. Population: dated figures, the basis in the note.',
     '- Rulers: offices are entities (of = the polity), held by each ruler as a dated fact. Dynasties are institutions.',

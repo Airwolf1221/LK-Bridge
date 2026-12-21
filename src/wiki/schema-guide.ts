@@ -9,7 +9,7 @@
  */
 import { SINGLE_VALUED } from './revisions.js';
 import { WikiError, type WikiStore } from './store.js';
-import { commonFields, type FieldDef } from './types.js';
+import { commonFields, hasPreFoundingStages, PRE_FOUNDING_ROLES, type FieldDef } from './types.js';
 
 export interface FieldGuide {
   readonly field: string;
@@ -188,6 +188,11 @@ export function enrichmentTopic(store: WikiStore, wikiId: number, type: string, 
     t.lifecycle?.length
       ? `Lifecycle stages: ${t.lifecycle.join(', ')}. Each is an event, dated, whose participant fact names the entity with that stage as its role; never a field.`
       : 'Lifecycle stages: none defined.',
+    ...(hasPreFoundingStages(type)
+      ? [
+          `Before founding, use the participant role ${PRE_FOUNDING_ROLES.join(' or ')} when the event records that stage. Neither stage establishes the ${type}.`,
+        ]
+      : []),
     'Fields (what each holds; one at a time or many; whose; lifelong where it holds for the whole life):',
   ].join('\n\n');
   const pages: string[][] = [[]];
