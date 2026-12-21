@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { makeCollection } from '../../src/wiki/collections.js';
 import { readDate } from '../../src/wiki/reader.js';
+import { occurrences, readRecurring } from '../../src/wiki/recurring.js';
 import { axisTicks, agesOf } from '../../src/wiki/timeaxis.js';
 import {
   laneFromParam,
@@ -490,5 +491,142 @@ it('unknown after is inclusive at its own precision, then possible in as-of, rea
     ).toMatchObject({ truth, end });
     const lane = legacyView(svc, WIKI, { lanes: [{ kind: 'entity', entity: w.kael }], asOf: date }).lanes[0]!;
     expect(mark(lane, 'Lord of the Ford')).toMatchObject({ truth, date: '5A 822 – ' + end });
+  }
+});
+
+it('FB-121: saved recurring rows show unphased words and clip phased ticks to fact bounds', () => {
+  const { svc, w } = world();
+  const cal = svc.calendar(WIKI);
+  const year = (n: number) => ({
+    kind: 'year' as const,
+    year: cal.calendar.parser.parse(`5A ${n}`).kcy.start,
+  });
+  const first = 'every 25 years on Kumikas 16th';
+  const second = 'every 13 years on Kumikas 16th (anchor 5A 820)';
+  svc.edit(WIKI, { author: 'owner' }, [
+    {
+      op: 'set_fact',
+      subject: w.keep,
+      property: 'festival',
+      value: { recurring: first },
+      start: year(800),
+      end: year(819),
+    },
+    {
+      op: 'set_fact',
+      subject: w.keep,
+      property: 'festival',
+      value: { recurring: second },
+      start: year(821),
+      end: year(846),
+    },
+  ]);
+  const lane = legacyView(svc, WIKI, { lanes: [{ kind: 'entity', entity: w.keep }], asOf: at(svc) })
+    .lanes[0]!;
+  expect(mark(lane, `Festival: ${first}`).shape).toMatchObject({
+    kind: 'recurring',
+    words: first,
+    ticks: null,
+  });
+  expect(mark(lane, `Festival: ${second}`).shape).toMatchObject({
+    kind: 'recurring',
+    words: second,
+    ticks: [833, 846].map((n) => cal.dayRange(year(n).year, 'jan', 16).lo),
+  });
+});
+
+it('FB-121: a corrected calendar preserves an unplaceable saved anchor and suppresses its ticks', () => {
+  const { svc, w } = world();
+  const before = svc.calendar(WIKI);
+  const words = 'every 13 years on Azah 18th (anchor 4A 1)';
+  const valid = words.replace('18th', '20th');
+  const spec = readRecurring(before, words);
+  const record = (recurring: string) =>
+    svc.edit(WIKI, { author: 'owner' }, [
+      { op: 'set_fact', ref: '$f', subject: w.keep, property: 'festival', value: { recurring } },
+    ]).refs.$f!;
+  const id = record(words);
+  const other = record(valid);
+  const era = spec.anchorEra!;
+  svc.setCalendar(
+    WIKI,
+    {
+      ...before.definition,
+      ageStarts: { ...before.ageStarts, [era]: { ...before.ageStarts[era], day: 19 } },
+    },
+    'correct the first day of the Age',
+  );
+  const cal = svc.calendar(WIKI);
+  const view = svc.factView(svc.store.fact(id)).value;
+  const explanation = words + ' — the current calendar cannot place this schedule';
+  expect(view).toMatchObject({ recurring: spec, text: explanation });
+  expect(svc.factView(svc.store.fact(other)).value).toMatchObject({ text: valid });
+  const { lo, hi } = cal.yearRange(spec.anchorYear!);
+  expect(occurrences(cal, spec, lo, hi)).toBeNull();
+  expect(occurrences(cal, readRecurring(cal, valid), lo, hi)).toHaveLength(1);
+  expect(() => record(words)).toThrow(/anchor/);
+  const lane = legacyView(svc, WIKI, { lanes: [{ kind: 'entity', entity: w.keep }], asOf: at(svc), lo, hi })
+    .lanes[0]!;
+  expect(lane.rows.flatMap((row) => row.marks).find((m) => m.fact === id)?.shape).toMatchObject({
+    kind: 'recurring',
+    ticks: null,
+    words: explanation,
+  });
+});
+
+it.each([
+  ['shortened final year', 'Surion 17th (anchor 5A 931)', 'Surion 15th (anchor 5A 931)'],
+  ['newly split year', 'Azah 18th (anchor 4A 2)', 'Azah 20th (anchor 5A 2)'],
+  ['shortened hour', 'Azah 18th (anchor 4A 2), 12:59', 'Azah 18th (anchor 4A 2), 12:49'],
+  ['invalid range end', 'Azah 18th (anchor 4A 2), 12:10–12:59', 'Azah 18th (anchor 4A 2), 12:10–12:49'],
+  ['shortened minute', 'Azah 18th (anchor 4A 2), 12:10–12:11:59', 'Azah 18th (anchor 4A 2), 12:10–12:11:49'],
+])('FB-121: %s preserves recorded words until the calendar is restored', (kind, invalid, valid) => {
+  const { svc, w } = world();
+  const initial = svc.calendar(WIKI);
+  const words = [invalid, valid].map((s) => 'every 13 years on ' + s);
+  const specs = words.map((s) => readRecurring(initial, s));
+  const ids = specs.map(
+    (recurring) =>
+      svc.edit(WIKI, { author: 'owner' }, [
+        { op: 'set_fact', ref: '$f', subject: w.keep, property: 'festival', value: { recurring } },
+      ]).refs.$f!,
+  );
+  const base = { ...initial.definition, ageStarts: initial.ageStarts };
+  const era = initial.calendar.parser.parse('4A 2').era.id;
+  const change =
+    kind === 'shortened final year'
+      ? { maxMinutes: initial.calendar.engine.maxMinute - initial.calendar.engine.minutesPerDay }
+      : kind === 'newly split year'
+        ? {
+            ageStarts: {
+              ...base.ageStarts,
+              [era]: { ...base.ageStarts[era], year: specs[0]!.anchorYear!, day: 19 },
+            },
+          }
+        : kind === 'shortened minute'
+          ? { secondsInMinute: 50 }
+          : { minutesInHour: 50 };
+  for (const restored of [false, true]) {
+    svc.setCalendar(WIKI, restored ? base : { ...base, ...change }, kind);
+    const cal = svc.calendar(WIKI);
+    for (const [i, spec] of specs.entries()) {
+      const invalidNow = !restored && i === 0;
+      const text = words[i] + (invalidNow ? ' — the current calendar cannot place this schedule' : '');
+      expect(svc.factView(svc.store.fact(ids[i]!)).value).toMatchObject({ recurring: spec, text });
+      const { lo, hi } = cal.yearRange(spec.anchorYear!);
+      const ticks = occurrences(cal, spec, lo, hi);
+      if (invalidNow) expect(ticks).toBeNull();
+      else expect(ticks).toHaveLength(1);
+      const lane = legacyView(svc, WIKI, {
+        lanes: [{ kind: 'entity', entity: w.keep }],
+        asOf: at(svc),
+        lo,
+        hi,
+      }).lanes[0]!;
+      expect(lane.rows.flatMap((row) => row.marks).find((m) => m.fact === ids[i])?.shape).toMatchObject({
+        words: text,
+        ticks,
+      });
+    }
   }
 });

@@ -102,3 +102,20 @@ tests.
   on Review and reverts exactly.
 - The guide's `operations` topic is split, the model operations moving to a new `operations-model` topic, to keep
   each under 1,600 characters.
+
+## Amendment for FB-121 — multi-year ceremonies
+
+The owner approved multi-year cycles with an optional anchor. In the existing recurring JSON,
+`every: "year"` may carry an integer `interval` of at least two and an optional `anchorYear` in
+continuous calendar years (KCY). For a written anchor, retain its Age id in `anchorEra` and year number in `anchorOrdinal`. Keep its written calendar year label in
+`anchorLabel`. Check the saved schedule against the current calendar on read. If a correction
+makes it incompatible, show its recorded words with an explanation and suppress its ticks. Without an interval the annual form still needs both month and day.
+A cycle may give neither, a month id alone, or a month id and day. Existing time and range rules apply.
+
+Write “every 25 years”, “every 13 years in Azah” or, when fully known, “every 13 years on Azah 18th
+(anchor 3A 91)”. The anchor identifies one year in the cycle in either direction. Count calendar years
+across Age changes, skipping year zero where the calendar does. The fact's dates only limit when it
+applies. Until the anchor, month and day are all known, show the words without timeline ticks
+([ADR 0140](0140-w5b1-timelines.md)). Never infer the anchor from a fact's start or the present.
+
+No migration, start-up pass or conversion of existing facts is needed.
