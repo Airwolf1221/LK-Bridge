@@ -1,3 +1,4 @@
+import { processActivities } from '../../src/observability/watchdog.js';
 import { Sweeps } from '../../src/wiki/sweep.js';
 import { dueIndex, computePages, summary } from '../../src/wiki/enrichment-due.js';
 import { expect, it, vi } from 'vitest';
@@ -872,4 +873,43 @@ it('releases only an owned live handout, preserving the page, flags, priority an
   const fresh = q.next({ type: 'place', limit: 1 }).entities[0]!;
   expect(fresh.entity).toBe(a);
   expect(fresh.handout).not.toBe(handout);
+});
+
+it('names due work in the watchdog and keeps a flag queued during a read', async () => {
+  const { svc, q, a } = world();
+  const id = svc.store.entity(a).id;
+  const seen: Record<string, unknown>[] = [];
+  let flagged = false;
+  const off = processActivities.subscribe((event) => {
+    if (event.type !== 'begin' || event.a.name !== 'wiki:enrichment-due') return;
+    seen.push(event.a.fields);
+    if (!flagged && event.a.fields.first === id) {
+      flagged = true;
+      // The batch has taken its snapshot by the time this microtask runs.
+      queueMicrotask(() => q.flag({ entity: a }, true, 'After the read'));
+    }
+  });
+  try {
+    await dueIndex(svc).drain();
+    expect(seen).toContainEqual({ phase: 'invalidate', revision: expect.any(Number) as unknown });
+    expect(seen.filter((f) => f.first === id)).toHaveLength(2);
+    expect(q.detail(a).reasons).toContainEqual(
+      expect.objectContaining({ kind: 'owner', note: 'After the read' }),
+    );
+    expect(processActivities.running().some((a) => a.name === 'wiki:enrichment-due')).toBe(false);
+    await settle(q);
+  } finally {
+    off();
+  }
+});
+
+it('restores a failed batch for the next drain and ends its activity', async () => {
+  const { svc, q } = world();
+  svc.db.exec(
+    "CREATE TEMP TRIGGER refuse_due BEFORE INSERT ON enrichment_due BEGIN SELECT RAISE(ABORT,'fixture failure'); END",
+  );
+  await expect(dueIndex(svc).drain()).rejects.toThrow('fixture failure');
+  expect(processActivities.running().some((a) => a.name === 'wiki:enrichment-due')).toBe(false);
+  svc.db.exec('DROP TRIGGER refuse_due');
+  await settle(q);
 });
