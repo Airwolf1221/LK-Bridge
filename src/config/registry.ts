@@ -611,6 +611,16 @@ const SPECS: readonly Spec[] = [
 
   // ---------------------------------------------------------------- Wiki
   {
+    key: 'WIKI_ENRICHMENT_CAP',
+    schema: 'tools',
+    group: 'wiki',
+    label: 'Open enrichment handouts per connection',
+    description:
+      'The most pages and neighbour checks a connection can reserve in total across projects and types. The default allows five chats a full batch of 20 each. Lowering the limit leaves existing handouts valid. Record, resolve or release handouts to free space.',
+    unit: UNITS.count,
+    applies: 'now',
+  },
+  {
     key: 'WIKI_IMAGE_CONCURRENCY',
     schema: 'tools',
     group: 'wiki',
@@ -628,6 +638,16 @@ const SPECS: readonly Spec[] = [
     description:
       'W4b.2 (ADR 0121): the most entities one night’s sweep hands out for review (wiki_sweep): those changed since their last review first, then the least recently reviewed. Read when a night’s run starts.',
     unit: UNITS.count,
+    applies: 'now',
+  },
+  {
+    key: 'WIKI_RENDER_CACHE_CHARS',
+    schema: 'tools',
+    group: 'wiki',
+    label: 'Rendered page cache size (wiki reader)',
+    description:
+      'Performance review, finding 8: the most rendered HTML the wiki reader’s cache holds, in characters. The world’s whole prose is about 12 million characters, so the default holds about two copies of it as HTML; the built-in bound it replaces held four. Read each time the cache trims itself.',
+    unit: UNITS.characters,
     applies: 'now',
   },
   {

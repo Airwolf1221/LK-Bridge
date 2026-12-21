@@ -1,4 +1,5 @@
 /** ADR 0113. Read and write the journal in the enclosing apply transaction. */
+import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { WikiStore } from './store.js';
 import { Findings } from './checks/findings.js';
@@ -20,7 +21,24 @@ interface Guard {
   before: Row[];
   after: Row[];
 }
-type Recorded = Stmt & { guard?: Guard };
+/**
+ * Performance review, finding 4: a guard slimmed to its query and a hash of its rows. Within one
+ * revision only the first statement of a record carries the full guard rows (its after-image kept
+ * current as later statements of the same record land); every further statement of that record
+ * stores this form instead. The overlap check in {@link SideEffects.revert} reads only the kept
+ * rows - the record's state before the revision and after its last statement - so nothing it or a
+ * revert needs is lost.
+ */
+export interface SlimGuard {
+  query: Query;
+  hash: string;
+}
+export type StoredGuard = Guard | SlimGuard;
+export const guardHasRows = (g: StoredGuard): g is Guard => Array.isArray((g as Guard).before);
+/** The hash a slimmed guard keeps of the rows it no longer stores. */
+export const guardHash = (before: readonly Row[], after: readonly Row[]): string =>
+  createHash('sha256').update(JSON.stringify({ before, after })).digest('hex');
+type Recorded = Stmt & { guard?: StoredGuard };
 type Overlap = (kind: 'point' | 'question' | 'record', uid: string, why: string) => void;
 
 // A point and its scope are one edit. In particular, undoing an old narrowing
@@ -72,6 +90,8 @@ function selection(change: Stmt, inverse: Stmt): Query {
 
 export class SideEffects {
   private seq = 0;
+  /** The entry keeping each record's guard rows in this revision, by guard query (finding 4). */
+  private readonly kept = new Map<string, { seq: number; stored: Recorded }>();
   constructor(
     private readonly store: WikiStore,
     private readonly rev: number,
@@ -81,7 +101,7 @@ export class SideEffects {
     return this.store.db.prepare<Value[], Row>(query.sql).all(...query.params);
   }
 
-  apply(change: Stmt, inverse: Stmt, reverse?: Guard): void {
+  apply(change: Stmt, inverse: Stmt, reverse?: StoredGuard): void {
     const query = reverse?.query ?? selection(change, inverse);
     const before = this.read(query);
     const db = this.store.db;
@@ -127,12 +147,30 @@ export class SideEffects {
           'SELECT COALESCE(MAX(seq),0) AS n FROM side_effects WHERE revision_id=?',
         )
         .get(this.rev)!.n;
+    // Finding 4: the first statement of a record in this revision keeps the guard rows; a later
+    // statement of the same record moves that entry's after-image forward and stores only a hash
+    // of its own rows, so a set-valued record's snapshots are stored once per revision, not once
+    // per statement.
+    const key = JSON.stringify(query);
+    const prior = this.kept.get(key);
+    let guard: StoredGuard = { query, before, after };
+    if (prior) {
+      (prior.stored.guard as Guard).after = after;
+      db.prepare('UPDATE side_effects SET do_stmt = ? WHERE revision_id = ? AND seq = ?').run(
+        JSON.stringify(prior.stored),
+        this.rev,
+        prior.seq,
+      );
+      guard = { query, hash: guardHash(before, after) };
+    }
+    const recorded: Recorded = { ...change, guard };
     db.prepare('INSERT INTO side_effects (revision_id,seq,do_stmt,undo_stmt) VALUES (?,?,?,?)').run(
       this.rev,
       ++this.seq,
-      JSON.stringify({ ...change, guard: { query, before, after } }),
+      JSON.stringify(recorded),
       JSON.stringify(inverse),
     );
+    if (!prior) this.kept.set(key, { seq: this.seq, stored: recorded });
   }
 
   /** Only recognise old formats whose complete written fields and identity
@@ -195,8 +233,19 @@ export class SideEffects {
       });
     // Compare the last write and first pre-image once per record. Never let
     // an intermediate value in a multi-edit revision match a later edit.
+    // Finding 4: the rows live on one entry per record (the first, its after-image kept current),
+    // and the pass in upgrades.ts puts them there for journals written before the slimming; an
+    // entry whose guard is only a hash takes its record's verdict from that entry, exactly as it
+    // did when every entry carried its own copy of the rows.
     const goals = new Map<string, Row[]>();
-    for (const { guard } of entries) if (guard) goals.set(JSON.stringify(guard.query), guard.before);
+    for (const { guard } of entries)
+      if (guard && guardHasRows(guard)) goals.set(JSON.stringify(guard.query), guard.before);
+    const kept = new Map<string, Guard>();
+    for (const { guard } of entries)
+      if (guard && guardHasRows(guard)) {
+        const key = JSON.stringify(guard.query);
+        if (!kept.has(key)) kept.set(key, guard);
+      }
     const allowed = new Map<string, boolean>();
     for (const { guard, change, inverse } of entries) {
       if (!guard) {
@@ -205,10 +254,18 @@ export class SideEffects {
         continue;
       }
       const key = JSON.stringify(guard.query);
+      const rows = kept.get(key);
+      if (!rows) {
+        // A hashed guard whose record's rows are nowhere in this journal: nothing establishes the
+        // state after this edit, as with a guard-less old entry.
+        if (this.legacy(target, change, inverse)) continue;
+        overlap('record', String(target), 'the old journal does not establish the state after this edit');
+        continue;
+      }
       if (!allowed.has(key)) {
         const current = this.read(guard.query);
         const restored = isDeepStrictEqual(current, goals.get(key));
-        const matches = isDeepStrictEqual(current, guard.after);
+        const matches = isDeepStrictEqual(current, rows.after);
         allowed.set(key, !restored && matches);
         if (!restored && !matches) {
           const kind = guard.query.sql.includes('FROM points ')
@@ -218,7 +275,7 @@ export class SideEffects {
               : 'record';
           overlap(
             kind,
-            String(guard.after[0]?.uid ?? guard.before[0]?.uid ?? guard.query.params[0]),
+            String(rows.after[0]?.uid ?? rows.before[0]?.uid ?? guard.query.params[0]),
             'a later edit changed this record',
           );
         }

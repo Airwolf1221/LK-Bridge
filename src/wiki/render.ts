@@ -25,8 +25,13 @@ import type { DateSpec } from './dates.js';
 import { laneFromParam, laneParam, timelineSearch, type LaneSpec } from './timeline-lanes.js';
 import { timelineStateOf, type TimelineRow } from './timeline-store.js';
 
-/** The rendered cache's bound, in characters of HTML (the world's whole prose is about 12 million). */
-const CACHE_CHARS = 48_000_000;
+/**
+ * The rendered cache's built-in bound, in characters of HTML: about two copies of the world's prose
+ * (the world's whole prose is about 12 million characters). Performance review, finding 8: the
+ * bound is the owner's setting WIKI_RENDER_CACHE_CHARS where the bridge's runtime provides it,
+ * read each time the cache trims itself; the old built-in held four copies.
+ */
+const CACHE_CHARS = 24_000_000;
 
 interface Entry {
   key: string;
@@ -38,7 +43,9 @@ class RenderCache {
   private chars = 0;
   hits = 0;
   misses = 0;
+  constructor(private readonly bound: () => number = () => CACHE_CHARS) {}
   get(doc: string, key: string): string | null {
+    this.trim(this.bound());
     const e = this.map.get(doc);
     if (!e || e.key !== key) return null;
     // Most recently used last.
@@ -52,10 +59,15 @@ class RenderCache {
       this.chars -= old.html.length;
       this.map.delete(doc);
     }
+    const bound = this.bound();
+    if (html.length > bound) return;
     this.map.set(doc, { key, html });
     this.chars += html.length;
+    this.trim(bound);
+  }
+  private trim(bound: number): void {
     for (const [k, v] of this.map) {
-      if (this.chars <= CACHE_CHARS || this.map.size <= 1) break;
+      if (this.chars <= bound) break;
       this.map.delete(k);
       this.chars -= v.html.length;
     }
@@ -63,19 +75,28 @@ class RenderCache {
   get size(): number {
     return this.map.size;
   }
+  /** The characters of HTML held (for tests). */
+  get heldChars(): number {
+    return this.chars;
+  }
 }
 
 const caches = new WeakMap<WikiService, RenderCache>();
 const cacheOf = (svc: WikiService): RenderCache => {
   let c = caches.get(svc);
-  if (!c) caches.set(svc, (c = new RenderCache()));
+  if (!c) caches.set(svc, (c = new RenderCache(() => svc.store.renderCacheChars?.() ?? CACHE_CHARS)));
   return c;
 };
 
 /** The render cache's counts (for tests and the perf job). */
-export function renderCacheStats(svc: WikiService): { size: number; hits: number; misses: number } {
+export function renderCacheStats(svc: WikiService): {
+  size: number;
+  chars: number;
+  hits: number;
+  misses: number;
+} {
   const c = cacheOf(svc);
-  return { size: c.size, hits: c.hits, misses: c.misses };
+  return { size: c.size, chars: c.heldChars, hits: c.hits, misses: c.misses };
 }
 
 /** Empties a service's render cache (the perf job's cold renders; nothing else needs it). */

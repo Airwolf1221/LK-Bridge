@@ -296,6 +296,7 @@ pre,
 .dot-live {
   background: var(--ok);
 }
+.dot-outdated,
 .dot-reconnecting,
 .dot-connecting {
   background: var(--warn);
@@ -4651,4 +4652,16 @@ ul.stream-lines > li {
 }
 .inferred-group li {
   padding-block: 0.35rem;
+}
+
+#dashboard-outdated {
+  position: sticky;
+  top: 0;
+  z-index: 1000;
+  padding: 0.8rem 1rem;
+  background: var(--warn-bg);
+  color: var(--warn);
+  border-bottom: 1px solid currentColor;
+  text-align: center;
+  font-weight: 600;
 }

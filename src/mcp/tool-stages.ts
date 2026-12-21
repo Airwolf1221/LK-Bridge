@@ -74,6 +74,7 @@ export const STAGES = [
   'Map places',
   'FB-111',
   'Enrichment checks',
+  'FB-122',
 ] as const;
 
 export type Stage = (typeof STAGES)[number];
@@ -238,6 +239,7 @@ export const LATER_OPTIONS: readonly {
   { tool: 'wiki_create', words: 'wiki_create places for maps', stage: 'Map places' },
   { tool: 'wiki_enrichment', words: 'wiki_enrichment release with reason', stage: 'FB-111' },
   { tool: 'wiki_enrichment', words: 'wiki_enrichment checks and resolve', stage: 'Enrichment checks' },
+  { tool: 'wiki_enrichment', words: 'wiki_enrichment recover', stage: 'FB-122' },
 ];
 
 /** A tool's stage: its own (`since`, for tools made from data), else the table's; undefined when neither has one. */
