@@ -31,7 +31,14 @@ import {
   type Inline,
   type MentionMark,
 } from '../content.js';
-import { WikiError, type BlockState, type FactRow, type ItemKind, type WikiStore } from '../store.js';
+import {
+  hasWikiTable,
+  WikiError,
+  type BlockState,
+  type FactRow,
+  type ItemKind,
+  type WikiStore,
+} from '../store.js';
 import { RETIRED_FINDING_REASON, type Found, type FindingKind } from './findings.js';
 import { nameOrder } from '../name-order.js';
 import { declarationsOf, retiredIn, type Declaration } from './retired.js';
@@ -723,12 +730,41 @@ export function numberForms(value: string): string[] {
   return [...out].map((x) => `${head}${x}`);
 }
 
+/**
+ * The closed vocabularies, cached per store and wiki behind the version migration 0048 maintains
+ * (performance review, finding 1; ADR 0096's stamp pattern). The version moves only when one of
+ * the vocabulary's true inputs moves - a fact of one of the properties it or the name dictionary
+ * reads, or one of the entity columns those reads use - so a prose-only revision reuses the cached
+ * vocabulary instead of rebuilding the whole identity vocabulary inside its apply transaction.
+ * The dictionary argument only ever reads the same state the version stamps, so a vocabulary built
+ * with one dictionary instance serves any other.
+ */
+const vocabularyCache = new WeakMap<WikiStore, Map<number, { version: number; vocab: Vocabulary }>>();
+
 /** The closed vocabularies: every value in use for the identity properties, and their aliases. */
 export function vocabulary(
   store: WikiStore,
   wikiId: number,
   dict: NameDictionary = new NameDictionary(store.db, wikiId),
 ): Vocabulary {
+  // A database built by hand at an older migration has no version table (and no triggers moving
+  // it): build afresh each time, as before the caching.
+  if (!hasWikiTable(store.db, 'vocabulary_versions')) return buildVocabulary(store, wikiId, dict);
+  const version =
+    store.db
+      .prepare<[number], { version: number }>('SELECT version FROM vocabulary_versions WHERE wiki_id = ?')
+      .get(wikiId)?.version ?? 0;
+  let byWiki = vocabularyCache.get(store);
+  const hit = byWiki?.get(wikiId);
+  if (hit && hit.version === version) return hit.vocab;
+  const vocab = buildVocabulary(store, wikiId, dict);
+  if (!byWiki)
+    vocabularyCache.set(store, (byWiki = new Map<number, { version: number; vocab: Vocabulary }>()));
+  byWiki.set(wikiId, { version, vocab });
+  return vocab;
+}
+
+function buildVocabulary(store: WikiStore, wikiId: number, dict: NameDictionary): Vocabulary {
   const db = store.db;
   const phrases = new Map<string, { property: string; value: string }[]>();
   const add = (phrase: string, property: string, value: string) => {

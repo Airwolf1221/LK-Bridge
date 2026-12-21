@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto';
 import { markdownPage } from './markdown-page.js';
 import { Findings } from './checks/findings.js';
 import type { WikiService } from './service.js';
-import { WikiError, type FactRow } from './store.js';
+import { hasWikiTable, WikiError, type FactRow } from './store.js';
 
 export type SweepOutcome = 'clean' | 'fixed' | 'asked' | 'left';
 
@@ -36,7 +36,12 @@ const FACTS_SHOWN = 80;
  */
 export const SWEEP_HOLD_MS = 6 * 60 * 60 * 1000;
 
-/** Latest applied change to the person or any life, including departures and deletions. */
+/**
+ * Latest applied change to the person or any life, including departures and deletions. Since
+ * migration 0048 the sweep queue reads this value stored per person in `sweep_rank` instead of
+ * evaluating the expression per page; the expression remains the definition the stored table
+ * maintains (and what the queue's equivalence test compares against).
+ */
 export const LAST_APPLICATION = `COALESCE((SELECT MAX(r.application_seq) FROM revision_entities t
   CROSS JOIN revisions r ON r.id=t.revision_id WHERE t.person_id=e.id),0)`;
 
@@ -103,6 +108,17 @@ export class Sweeps {
    */
   private queue(run: RunRow, limit: number) {
     const since = this.svc.store.now() - SWEEP_HOLD_MS;
+    // A page without a review cannot be "changed since review". Skip its
+    // history during ranking and read the actual handout versions only for
+    // the selected batch. The latest review is one indexed seek per page.
+    // Performance review, finding 3: the latest applied sequence comes from sweep_rank
+    // (migration 0048), which stores exactly LAST_APPLICATION per person, maintained by
+    // trigger as revisions apply - the queue no longer re-derives it over every person's
+    // whole revision history on each handout. A database built by hand at an older
+    // migration has no stored ranking: the same queue, deriving it as before.
+    const stored = hasWikiTable(this.db, 'sweep_rank');
+    const lastSeq = stored ? 'COALESCE(sr.last_seq, 0)' : LAST_APPLICATION;
+    const rankJoin = stored ? 'LEFT JOIN sweep_rank sr ON sr.person_id = e.id' : '';
     return this.db
       .prepare<
         [number, number, number, number, number],
@@ -116,14 +132,13 @@ export class Sweeps {
           reviewed_seq: number | null;
         }
       >(
-        // A page without a review cannot be "changed since review". Skip its
-        // history during ranking and read the actual handout versions only for
-        // the selected batch. The latest review is one indexed seek per page.
         `WITH cand AS MATERIALIZED (
            SELECT e.id, r.reviewed_at, v.application_seq AS reviewed_seq,
+                  ${lastSeq} AS last_seq,
                   CASE WHEN r.id IS NULL THEN 0
-                       ELSE ${LAST_APPLICATION} > COALESCE(v.application_seq, 0) END AS changed
+                       ELSE ${lastSeq} > COALESCE(v.application_seq, 0) END AS changed
              FROM entities e
+             ${rankJoin}
              LEFT JOIN sweep_reviews r ON r.id = (
                SELECT s.id FROM sweep_reviews s WHERE s.entity_id = e.id
                 ORDER BY s.reviewed_at DESC, s.id DESC LIMIT 1)
@@ -138,7 +153,7 @@ export class Sweeps {
                    AND COALESCE(o.active_at, o.started_at) >= ?
                    AND NOT EXISTS (SELECT 1 FROM sweep_reviews r WHERE r.run_id = o.id AND r.entity_id = e.id))
             ORDER BY changed DESC, r.reviewed_at, e.id LIMIT ?)
-         SELECT e.id, e.uid, e.display_name AS name, e.type_key AS type, ${LAST_APPLICATION} AS last_seq,
+         SELECT e.id, e.uid, e.display_name AS name, e.type_key AS type, c.last_seq,
                 c.reviewed_at, c.reviewed_seq
            FROM cand c JOIN entities e ON e.id = c.id
           ORDER BY c.changed DESC, c.reviewed_at, e.id`,

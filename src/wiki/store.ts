@@ -384,6 +384,12 @@ export interface StoreOptions {
    * CLEANUP_PHRASE_PATTERNS); the built-in defaults where absent. The bridge's runtime sets them (`WikiStore.canon`).
    */
   readonly canon?: CanonSettings;
+  /**
+   * Performance review, finding 8: the reader's render cache bound in characters
+   * (WIKI_RENDER_CACHE_CHARS), read each time the cache trims itself; the built-in default where
+   * absent. The bridge's runtime sets it (`WikiStore.renderCacheChars`).
+   */
+  readonly renderCacheChars?: () => number;
 }
 
 /** What one apply touched, for the cascade and the result. */
@@ -407,6 +413,8 @@ export class WikiStore {
   readonly liveChecks: boolean;
   /** W7a.4 (ADR 0145): the owner's canon settings (see StoreOptions), set by the bridge's runtime once it is attached. */
   canon: CanonSettings | null;
+  /** Performance review, finding 8: the render cache's bound (see StoreOptions), set by the bridge's runtime once attached. */
+  renderCacheChars: (() => number) | null;
   private readonly random: (() => Buffer) | undefined;
   private readonly calendars = new Map<string, WikiCalendar>();
   private readonly types = new Map<string, TypeDefinition | null>();
@@ -419,6 +427,7 @@ export class WikiStore {
     this.now = options.now ?? Date.now;
     this.liveChecks = options.liveChecks ?? true;
     this.canon = options.canon ?? null;
+    this.renderCacheChars = options.renderCacheChars ?? null;
     this.random = options.random;
     cacheStatements(db);
     this.stmt = this.prepare();
@@ -1601,6 +1610,41 @@ export class WikiStore {
 }
 
 const CACHED = new WeakSet<Db>();
+const STATEMENT_CACHES = new WeakMap<Db, Map<string, unknown>>();
+const TABLES_PRESENT = new WeakMap<Db, Set<string>>();
+
+/**
+ * Whether a wiki table exists yet. A database the migration runner opened has every table; one
+ * built by hand at an older migration (as the conversion tests build) may not, and the stored
+ * derivations of migration 0048 (the vocabulary's version, the sweep ranking, the timeline
+ * maximum) are read through this, falling back to deriving where their store is absent. Only a
+ * positive answer is remembered: a table a test creates later in the process is seen at once.
+ */
+export function hasWikiTable(db: Db, name: string): boolean {
+  let set = TABLES_PRESENT.get(db);
+  if (set?.has(name)) return true;
+  const found =
+    db
+      .prepare<[string], { n: number }>(
+        "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = ?",
+      )
+      .get(name)!.n > 0;
+  if (found) {
+    if (!set) TABLES_PRESENT.set(db, (set = new Set()));
+    set.add(name);
+  }
+  return found;
+}
+
+/** The most statements one connection's cache holds (performance review, finding 9). */
+const STATEMENT_CACHE_MAX = 4000;
+/** SQL generated for one call: an IN list of four or more placeholders, whose length follows the input. */
+const GENERATED_IN = /IN\s*\(\s*\?(?:\s*,\s*\?){3,}/i;
+
+/** How many statements a connection's cache holds (for tests). */
+export function statementCacheSize(db: Db): number {
+  return STATEMENT_CACHES.get(db)?.size ?? 0;
+}
 
 /**
  * Prepares each SQL text once per connection and reuses the statement. The wiki prepares its queries where it uses
@@ -1608,15 +1652,23 @@ const CACHED = new WeakSet<Db>();
  * small JavaScript heap rarely triggered: the harness's steady workload reached 620 MB resident, nearly all of it
  * statements. None of the wiki's statements is iterated or switched to pluck, raw or expand mode, which a shared
  * statement could not allow.
+ *
+ * Performance review, finding 9: the cache is bounded, and generated SQL is never cached. A query built for one
+ * call with an IN list as long as its input would otherwise hold a compiled statement for every length ever seen,
+ * growing the cache (and the native memory it pins) without limit; past the bound, new SQL is prepared uncached
+ * rather than evicting the hot statements every caller shares.
  */
 function cacheStatements(db: Db): void {
   if (CACHED.has(db)) return;
   CACHED.add(db);
   const prepare = db.prepare.bind(db);
   const cache = new Map<string, ReturnType<Db['prepare']>>();
+  STATEMENT_CACHES.set(db, cache);
   (db as { prepare: Db['prepare'] }).prepare = ((sql: string) => {
+    if (GENERATED_IN.test(sql)) return prepare(sql);
     let s = cache.get(sql);
     if (!s) {
+      if (cache.size >= STATEMENT_CACHE_MAX) return prepare(sql);
       s = prepare(sql);
       cache.set(sql, s);
     }

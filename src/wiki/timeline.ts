@@ -26,7 +26,7 @@ import { occurrences, type RecurringSpec } from './recurring.js';
 import { browse, participantsBySide, resolve, type BrowseFilter, type ReaderDate } from './reader.js';
 import { SINGLE_VALUED } from './revisions.js';
 import type { WikiService } from './service.js';
-import { WikiError, type EntityRow, type FactRow } from './store.js';
+import { hasWikiTable, WikiError, type EntityRow, type FactRow } from './store.js';
 import { agesOf } from './timeaxis.js';
 import { laneParam, type LaneSpec, type RowSwitches } from './timeline-lanes.js';
 import { AgeScale, type AgeBand } from './timescale.js';
@@ -1481,13 +1481,26 @@ const scaleCache = new WeakMap<WikiService, Map<string, { info: TimelineScaleInf
 /** The overview's scale: the Ages from the calendar, the last to the later of the present and the last dated thing. */
 export function timelineScale(svc: WikiService, slug: string): { info: TimelineScaleInfo; scale: AgeScale } {
   const w = svc.wiki(slug);
-  const rev =
-    svc.db
-      .prepare<[number], { n: number | null }>(
-        'SELECT MAX(application_seq) AS n FROM revisions WHERE wiki_id = ?',
-      )
-      .get(w.id)?.n ?? 0;
-  const key = `${w.id}:${w.calendar_version}:${rev}:${w.present ?? ''}`;
+  // Performance review, finding 5: the cache is keyed on the calendar version, the present and the
+  // maximum dated position, which migration 0048 maintains on write in timeline_maxima. It used to
+  // be keyed on the latest revision sequence, so any revision at all busted the cache and the
+  // rebuild re-scanned every fact for its three maxima. The stored maximum can only overstate the
+  // true one (a fact's removal or narrowing never lowers it), which the scale tolerates: it sizes
+  // an axis, and the exact scale returns whenever the calendar version changes.
+  const maxPos = hasWikiTable(svc.db, 'timeline_maxima')
+    ? (svc.db
+        .prepare<[number], { max_pos: number }>('SELECT max_pos FROM timeline_maxima WHERE wiki_id = ?')
+        .get(w.id)?.max_pos ?? null)
+    : // A database built by hand at an older migration: derive the maximum as before.
+      (svc.db
+        .prepare<[number, number, number], { hi: number | null }>(
+          `SELECT MAX(x) AS hi FROM (
+             SELECT MAX(value_hi) AS x FROM facts WHERE wiki_id = ? AND deleted = 0 AND value_hi < ${POS_MAX}
+             UNION ALL SELECT MAX(end_hi) FROM facts WHERE wiki_id = ? AND deleted = 0 AND end_hi < ${POS_MAX}
+             UNION ALL SELECT MAX(start_hi) FROM facts WHERE wiki_id = ? AND deleted = 0 AND start_hi < ${POS_MAX})`,
+        )
+        .get(w.id, w.id, w.id)?.hi ?? null);
+  const key = `${w.id}:${w.calendar_version}:${maxPos ?? ''}:${w.present ?? ''}`;
   let byWiki = scaleCache.get(svc);
   if (!byWiki) {
     byWiki = new Map();
@@ -1506,14 +1519,7 @@ export function timelineScale(svc: WikiService, slug: string): { info: TimelineS
       present = null;
     }
   }
-  const last = svc.db
-    .prepare<[number, number, number], { hi: number | null }>(
-      `SELECT MAX(x) AS hi FROM (
-         SELECT MAX(value_hi) AS x FROM facts WHERE wiki_id = ? AND deleted = 0 AND value_hi < ${POS_MAX}
-         UNION ALL SELECT MAX(end_hi) FROM facts WHERE wiki_id = ? AND deleted = 0 AND end_hi < ${POS_MAX}
-         UNION ALL SELECT MAX(start_hi) FROM facts WHERE wiki_id = ? AND deleted = 0 AND start_hi < ${POS_MAX})`,
-    )
-    .get(w.id, w.id, w.id)?.hi;
+  const last = maxPos;
   let end = Math.max(present?.hi ?? POS_MIN, last ?? POS_MIN);
   const e = cal.calendar.engine;
   if (!finite(end)) end = cal.fromEngine(e.maxMinute + 1);
