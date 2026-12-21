@@ -1,5 +1,5 @@
 import { useState, useLayoutEffect, useMemo } from 'react';
-import { ApiError } from '../api';
+import { apiConfig, ApiError } from '../api';
 import { Badge, Button, Empty, ErrorNote, Loading, PageHeader, useAction } from '../components';
 import { EntityPicker } from '../reader/facts';
 import { fmtAgo, fmtTime } from '../format';
@@ -118,10 +118,25 @@ export function WikiQuestionsPage() {
     `/wiki/questions?state=open&limit=${PAGE}&offset=${openOffset}` + (linked ? '&uid=' + linked : ''),
     questionsChanged,
   );
-  const answered = useLiveApi<QuestionsPayload>(
-    `/wiki/questions?state=answered&limit=${PAGE}&offset=${offset}&${params}`,
+  // FB-127: keep the exact rows on screen at the warning. Even a refresh already
+  // in flight could remove the row or change the key of its unfinished reset form.
+  const [heldAnswers, holdAnswers] = useState<QuestionsPayload>();
+  const liveAnswers = useLiveApi<QuestionsPayload>(
+    heldAnswers ? null : `/wiki/questions?state=answered&limit=${PAGE}&offset=${offset}&${params}`,
     (s, d, c) => questionsChanged(s, d, c) || c.change === 'reverted' || !!s.workstreams,
   );
+  useLayoutEffect(() => {
+    const hold = () => holdAnswers(liveAnswers.data);
+    window.addEventListener('dashboard-outdated', hold);
+    return () => window.removeEventListener('dashboard-outdated', hold);
+  }, [liveAnswers.data]);
+  const answered = {
+    ...liveAnswers,
+    data: heldAnswers ?? liveAnswers.data,
+    reload: () => {
+      if (!apiConfig.outdated) liveAnswers.reload();
+    },
+  };
   const facets = answered.data?.facets;
   const api = useProjectApi();
   const { run, busy } = useAction();

@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { act, screen } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
-import { api, apiConfig } from '../../ui/src/api';
+import { api, apiConfig, inflightPaths } from '../../ui/src/api';
 import { boot } from '../../ui/src/boot';
 import { baseRoutes, installApi, lastSource, renderApp, useDom, type Call } from './helpers';
 
@@ -21,10 +21,11 @@ afterEach(() => {
   document.getElementById('dashboard-outdated')?.remove();
 });
 
-it.each(['submit', 'resync', 'hello'])(
+it.each(['submit', 'resync', 'hello', 'pending version change', 'pending removal'])(
   'FB-127 keeps the unfinished reason across a changed build on %s',
   async (event) => {
     await load();
+    let changed = false;
     const calls = installApi({
       ...baseRoutes(),
       'GET /wiki/questions': (c: Call) => ({
@@ -45,7 +46,7 @@ it.each(['submit', 'resync', 'hello'])(
                 carryOut: {
                   state: 'carried_out',
                   revisions: ['r_chart'],
-                  decisionVersion: 'v1',
+                  decisionVersion: changed ? 'v2' : 'v1',
                   at: Date.now(),
                 },
               },
@@ -58,22 +59,46 @@ it.each(['submit', 'resync', 'hello'])(
     await user.click(await screen.findByText('Set back'));
     const reason = screen.getByLabelText('Reason');
     await user.type(reason, 'Please check the harbour chart.');
+    changed = true;
     const original = window.fetch.bind(window);
+    // A live refresh can already be on the wire when the tab learns of the deploy.
+    const pending = event.startsWith('pending');
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let refreshes = 0;
     vi.stubGlobal(
       'fetch',
-      vi.fn<typeof fetch>((url, init) =>
-        typeof url === 'string' && url.endsWith('/session')
-          ? Promise.resolve(session('new'))
-          : original(url, init),
-      ),
+      vi.fn<typeof fetch>(async (url, init) => {
+        if (typeof url === 'string' && url.endsWith('/session')) return session('new');
+        const response = await original(url, init);
+        if (typeof url !== 'string' || !url.includes('/wiki/questions?state=answered')) return response;
+        refreshes++;
+        if (pending) await gate;
+        if (event === 'pending removal') return Response.json({ writable: true, total: 0, questions: [] });
+        return response;
+      }),
     );
-    if (event !== 'submit') {
+    if (pending) {
+      act(() => lastSource().emit('wiki', { change: 'question' }));
+      await waitFor(() => expect(refreshes).toBe(1));
+    } else if (event !== 'submit') {
       act(() => lastSource().emit(event, { build: 'new' }));
       expect(document.getElementById('dashboard-outdated')).toHaveTextContent(/reload/i);
     }
     await user.click(screen.getByRole('button', { name: /back to carry out/ }));
+    await waitFor(() => expect(screen.getByTestId('questions-status')).toHaveTextContent(/not set back/i));
+    await act(async () => {
+      release();
+      await gate;
+    });
+    await waitFor(() => expect(inflightPaths().some((p) => p.includes('state=answered'))).toBe(false));
+    expect(reason).toBeVisible();
+    expect(screen.getByLabelText('Reason')).toBe(reason);
+    expect(refreshes).toBe(pending ? 1 : 0);
     expect(calls.find('POST', /to-carry-out/)).toHaveLength(0);
-    expect(document.getElementById('dashboard-outdated')).toHaveTextContent(/copy/i);
+    expect(document.getElementById('dashboard-outdated')).toHaveTextContent(/copy.*reload/i);
     expect(screen.getByLabelText('Reason')).toHaveValue('Please check the harbour chart.');
     expect(screen.getByLabelText('Live updates: Reload needed')).toBeInTheDocument();
   },
