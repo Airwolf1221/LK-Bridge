@@ -174,7 +174,10 @@ it('FB-118 rechecks a new owner rename received during a held rehome read on bot
   let hold = false;
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const response = await fetchFixture(input, init);
-    const url = new URL(String(input), location.origin);
+    const url = new URL(
+      typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
+      location.origin,
+    );
     if (hold && url.pathname.endsWith('/wiki/questions') && url.searchParams.get('limit') === '50')
       await new Promise<void>((resolve) => releases.push(resolve));
     return response;
@@ -216,8 +219,9 @@ it('FB-118 rechecks a new owner rename received during a held rehome read on bot
   expect(api.find('GET', '/wiki/questions')).toHaveLength(initial + 2);
   rowTop += 35;
   hold = false;
-  await act(async () => {
+  await act(() => {
     releases.forEach((release) => release());
+    return Promise.resolve();
   });
   expect(screen.getAllByText('Brook › Log')).toHaveLength(2);
   await act(async () => {
