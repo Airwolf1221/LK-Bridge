@@ -341,3 +341,22 @@ describe('FB-121 anchor identity and calendar cutoffs', () => {
     }
   });
 });
+
+it('FB-121 and FB-112 distinguish the Age KCY from a numeric recurrence anchor', () => {
+  const base = new WikiCalendar(1, ARKONA_CALENDAR);
+  const era = base.calendar.parser.parse('4A 611').era.id;
+  const cal = new WikiCalendar(2, {
+    ...base.definition,
+    positiveEras: base.definition.positiveEras.map((e) => (e.id === era ? { ...e, abbr: 'KCY' } : e)),
+  });
+  const words = 'every 13 years on Azah 18th (anchor KCY 611)';
+  const named = readRecurring(cal, words);
+  const year = cal.calendar.parser.parse('KCY 611').kcy.start;
+  expect(named).toMatchObject({ anchorEra: era, anchorOrdinal: 611, anchorYear: year });
+  expect(recurringWords(cal, named)).toBe(words);
+  const numeric = { every: 'year' as const, interval: 13, month: 'apr', day: 18, anchorYear: year };
+  const absolute = words.replace('KCY 611', `KCY=${year}`);
+  expect(recurringWords(cal, numeric)).toBe(absolute);
+  expect(readRecurring(cal, absolute)).toEqual(numeric);
+  expect(() => readRecurring(cal, words.replace('611', String(year)))).toThrow();
+});

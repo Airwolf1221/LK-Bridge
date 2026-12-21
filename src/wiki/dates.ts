@@ -464,7 +464,7 @@ function pointDetail(p: DatePoint) {
 }
 
 // A calendar can use KCY as an Age abbreviation, a month name or literal date text.
-function absolutePointWords(cal: WikiCalendar, year: number, month?: string): string {
+export function absolutePointWords(cal: WikiCalendar, year: number, month?: string): string {
   const prefix = month === undefined ? '' : month + ' ';
   // Preserve the world's own syntax, including a literal equals sign in a custom template.
   let separator = ' ';

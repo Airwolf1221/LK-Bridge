@@ -14,7 +14,7 @@
  */
 import * as z from 'zod';
 import { WikiError } from './store.js';
-import type { WikiCalendar } from './dates.js';
+import { absolutePointWords, type WikiCalendar } from './dates.js';
 
 const timeSchema = z
   .object({
@@ -179,7 +179,9 @@ export function recurringWords(cal: WikiCalendar, r: RecurringSpec): string {
       when += r.day === undefined ? ` in ${name}` : ` on ${name} ${nth(r.day)}`;
     }
     if (r.anchorYear !== undefined) {
-      const label = r.anchorLabel ?? `KCY ${r.anchorYear}${r.anchorEra ? ` in Age ${r.anchorEra}` : ''}`;
+      const label =
+        r.anchorLabel ??
+        `${absolutePointWords(cal, r.anchorYear)}${r.anchorEra ? ` in Age ${r.anchorEra}` : ''}`;
       when += ` (anchor ${label})`;
     }
   } else
@@ -239,8 +241,8 @@ function readCycle(cal: WikiCalendar, head: string): RecurringSpec | null {
     if (day !== undefined) spec.day = Number(day);
   }
   if (anchor !== undefined) {
-    const numeric = /^kcy (-?\d+)(?: in age (.+))?$/.exec(anchor);
-    if (numeric) {
+    const numeric = /^kcy(?: |=+)(-?\d+)(?: in age (.+))?$/.exec(anchor);
+    if (numeric && !cal.calendar.parser.matchesForm(anchor)) {
       spec.anchorYear = Number(numeric[1]);
       if (numeric[2] !== undefined) {
         const eras = cal.calendar.engine.eras.filter((era) => fold(era.id) === numeric[2]);
