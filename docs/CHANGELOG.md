@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — Question evidence (FB-118)
+
+- Open questions and earlier answers link to the named document on its owner’s page. A directly cited passage shows up to 300 characters of its current wording. Asking about “this” without naming the subject can prompt a reminder. The question still goes through.
+
 ## Unreleased — Lives and relationships
 
 - **P-07** · Choose **Compare lives** beside the life switcher to read the recorded lives in order. Follow quotations to their passages and dated phases to the events between them.

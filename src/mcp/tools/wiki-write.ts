@@ -1471,12 +1471,22 @@ export function wikiWriteTools(
           { revision: a.revision, summary: `Question: ${a.question.slice(0, 80)}` },
         );
         // W4h (ADR 0147, FB-062): what a revert does to a question, and no more.
-        return 'revert' in r
-          ? {
-              ...r,
-              revert: `wiki_revert ${r.revision} withdraws the question while it is open; once the owner has answered, a new question can correct it`,
-            }
-          : r;
+        // An opening “this …” can leave the owner guessing even when the context names other people.
+        const vague =
+          /^(?:(?:did|does|do|is|was|has|had|can|could|would|should|will|when did|why did)\s+)?this\s+\p{L}+/iu.test(
+            a.question.trim(),
+          ) && !/\bthis\s+\p{L}+\s+(?:of|called|named)\s+\S/iu.test(a.question);
+        return {
+          ...r,
+          ...('revert' in r
+            ? {
+                revert: `wiki_revert ${r.revision} withdraws the question while it is open; once the owner has answered, a new question can correct it`,
+              }
+            : {}),
+          ...(vague
+            ? { warning: 'Name the subject in the question itself. “This” may be unclear to the owner.' }
+            : {}),
+        };
       }),
   });
 
@@ -1632,7 +1642,7 @@ export const WIKI_GUIDE: Record<string, string> = {
   structure:
     'Tags are loose groupings that types and facts do not cover. Never substitute a tag for a typed fact. Check wiki_search tags:true or tag, then wiki_edit with entity and tags {add, remove}. Rehome (wiki_rehome) moves a document to another entity, keeping its uid; to {type, name} creates that entity in the same revision; its facts move (the default) or stay. Merge (wiki_merge) says two entities are one: documents, facts, names (as aliases), references (their words kept), links, tags, questions and rulings all go to the target, and the merged uid redirects; Kulu Menkhet’s pages are one person, so they merge. Fold-in (wiki_merge as: documents) says an entity was only ever a page of another: its documents and their facts move, references and links redirect, its uid and addresses redirect, but its names are not added; each document takes its distinguishing title (Devlet’s Census, for example). wiki_delete, only when the owner said so in this conversation, removes an entity with no documents (references need redirect or plainText), or retires a document (preview first; kept in history). Links to it need a redirect (a document, or the entity); its facts move (factsTo, else the entity); findings resolve. Check wiki_impact first. Places nest by contained_in (a fact: the region a place lies in), not by documents; control and sovereignty are separate, dated facts. All of these are revertible. Collections (wiki_collection) are the owner’s lists and saved queries, not structure: read them freely; make or change one only when the owner asked in this conversation.',
   canon:
-    'A fact has a status. established: the owner wrote or said it (the default). deduction: a necessary deduction from established facts; give its sources, and a finding opens if they change. unresolved: explicitly not established; it cites an unresolved point (point, or pointText to record one with wiki_set_facts). A point records what isn’t established about an entity (its words, the facts or blocks it concerns where known); a question asks the owner to decide (wiki_ask). They are different things: never open a question just to record that something is unknown, and never invent past a point. When the work needs a point settled, ask about it (wiki_ask with point): the owner’s answer can settle it. Points are recorded, reworded (edit_point also corrects settled wording without reopening it), narrowed to the facts or blocks they concern (narrow_point) and settled with what settled them (settle_point: the owner’s ruling, or what canon now establishes) in revisions, each revertible; wiki_entity lists them. Never present a guess as established. A ruling (wiki_ruling) records the owner’s decision, made in this conversation, with its words and the records it settles; an answer the owner marks as settling canon becomes one.',
+    'A fact has a status. established: the owner wrote or said it (the default). deduction: a necessary deduction from established facts; give its sources, and a finding opens if they change. unresolved: explicitly not established; it cites an unresolved point (point, or pointText to record one with wiki_set_facts). A point records what isn’t established about an entity (its words, the facts or blocks it concerns where known); a question asks the owner to decide (wiki_ask). They are different things: never open a question just to record that something is unknown, and never invent past a point. When the work needs a point settled, ask about it (wiki_ask with point): the owner’s answer can settle it. Name the subject in the question itself. Points are recorded, reworded (edit_point also corrects settled wording without reopening it), narrowed to the facts or blocks they concern (narrow_point) and settled with what settled them (settle_point: the owner’s ruling, or what canon now establishes) in revisions, each revertible; wiki_entity lists them. Never present a guess as established. A ruling (wiki_ruling) records the owner’s decision, made in this conversation, with its words and the records it settles; an answer the owner marks as settling canon becomes one.',
   time: 'Dates are in the world’s calendar, at the precision known: “3A 91”, “Surion, 3A 91”, “Surion 17th, 3A 91”, or a day with its time, “Surion 17th, 3A 91, 14:30” (to the second, “14:30:15”); calendar_date reads and orders them (never assume the months’ order). Arkona’s day has 30 hours (0–29) of 60 minutes, each of 60 seconds; its year 716 days in 21 months; its week eight days. A date that comes round is a recurring value: “every year on Azah 16th”, “every week on Naelia, 08:00–20:00”; its fact’s start and end say when it was kept. A span lasted from one date to another (“Surion 17th - 27th, 3A 91”: true throughout), while “between A and B” is one moment known only to fall between them. Dates read back as input: “c. 3A 91 (± 5 years)”, “unknown (by 3A 91)” or “by 3A 91”, “at <event>”, “after <event>”, “before <event>”. In wiki_set_facts, a start or event date “after Camue 19th, 4A 628” is unknown, possible only after that day. An end “unknown after 3A 91” means true through that year, possibly afterwards. Set event order only where prose (“then”, “after the battle”, “following”) or the owner gives the order. Never guess.  Write an event that lasted as a span, never as its beginning alone; a fact’s start and end are each one moment, and a birth or a death is a moment. An end known only to come before a date is end “before X”: it ended between start and X. An end on a died fact is its last moment dead before resuscitation. The death stays true, and undone. A life ends at its last death without one. Topic order: names in order, periods, overlaps, as-of.',
   // W4g (ADR 0136): split from time (each topic under 1,600 characters).
   order:

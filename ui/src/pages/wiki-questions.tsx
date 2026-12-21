@@ -30,7 +30,16 @@ export interface QuestionView {
   askedBy: string | null;
   connection?: string;
   workstream?: { uid: string; title: string };
-  records?: { document?: number; uid: string; name: string; deleted: number }[];
+  passages?: { uid: string; text: string }[];
+  missingDocuments?: number;
+  records?: {
+    type?: string;
+    owner?: string;
+    document?: number;
+    uid: string;
+    name: string;
+    deleted: number;
+  }[];
   history?: { at: number; reason: string; previous: NonNullable<QuestionView['carryOut']> }[];
   createdAt: number;
   answer?: string;
@@ -480,7 +489,9 @@ function ResetDecision({
 
 function Records({ q }: { q: QuestionView }) {
   const records = q.records ?? [];
-  const ids = q.items.filter((id) => !records.some((r) => r.uid === id));
+  const ids = q.items.filter(
+    (id) => !records.some((r) => r.uid === id) && !q.passages?.some((p) => p.uid === id),
+  );
   return (
     <>
       {records.map((r) => (
@@ -490,14 +501,37 @@ function Records({ q }: { q: QuestionView }) {
           {r.deleted ? (
             (r.name || r.uid) + ' (deleted)'
           ) : (
-            <Link to={(r.document ? '/w/doc/' : '/w/') + r.uid}>{r.name}</Link>
+            <Link
+              to={
+                r.owner
+                  ? '/w/' + r.owner + (r.type === 'description' ? '' : '/' + r.uid)
+                  : (r.document ? '/w/doc/' : '/w/') + r.uid
+              }
+            >
+              {r.name}
+            </Link>
+          )}
+          {r.type && (
+            <span className="muted"> ({r.document && r.type === 'entity' ? 'document' : r.type})</span>
           )}
         </span>
       ))}
       {ids.map((id) => (
-        <span key={id}> · {id}</span>
+        <span key={id}>
+          {' '}
+          · {id.startsWith('d_') && 'Document unavailable '}
+          {id}
+        </span>
       ))}
-      {!records.length && !ids.length && '–'}
+      {!!q.missingDocuments && <span> · Document unavailable ({q.missingDocuments})</span>}
+      {q.passages?.map((p) => (
+        <span key={p.uid}>
+          {' '}
+          <br />
+          Current passage ({p.uid}) “{p.text}”
+        </span>
+      ))}
+      {!records.length && !ids.length && !q.missingDocuments && '–'}
     </>
   );
 }
@@ -622,7 +656,7 @@ function Question(props: {
       <p className="muted">
         {q.question}
         {q.askedBy && <> · asked by {authorText(q.askedBy)}</>} · {fmtAgo(q.createdAt, props.now)}
-        {(q.items.length > 0 || !!q.records?.length) && (
+        {(q.items.length > 0 || !!q.records?.length || !!q.missingDocuments) && (
           <>
             <br />
             About
