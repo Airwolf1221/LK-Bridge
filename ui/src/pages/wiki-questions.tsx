@@ -1,4 +1,6 @@
-import { useState, useLayoutEffect, useMemo } from 'react';
+import { useState, useCallback, useLayoutEffect, useMemo, useRef } from 'react';
+import type { WikiChange } from '../../../src/wiki/events';
+import type { WikiScope } from '../../../src/wiki/scope-types';
 import { apiConfig, ApiError } from '../api';
 import { Badge, Button, Empty, ErrorNote, Loading, PageHeader, useAction } from '../components';
 import { EntityPicker } from '../reader/facts';
@@ -30,7 +32,16 @@ export interface QuestionView {
   askedBy: string | null;
   connection?: string;
   workstream?: { uid: string; title: string };
-  records?: { document?: number; uid: string; name: string; deleted: number }[];
+  passages?: { uid: string; text: string }[];
+  missingDocuments?: number;
+  records?: {
+    type?: string;
+    owner?: string;
+    document?: number;
+    uid: string;
+    name: string;
+    deleted: number;
+  }[];
   history?: { at: number; reason: string; previous: NonNullable<QuestionView['carryOut']> }[];
   createdAt: number;
   answer?: string;
@@ -63,6 +74,75 @@ interface QuestionsPayload {
   total: number;
   questions: QuestionView[];
   facets?: { connections: string[]; workstreams: { uid: string; title: string }[] };
+}
+
+// Only the two loaded lists need the evidence, not the sidebar count.
+// A block can be cited on its own, without its document in items.
+function evidenceIds(s: WikiScope) {
+  const touched = new Set<string>();
+  for (const ids of [
+    s.tabs,
+    s.documents,
+    s.wikiDocuments,
+    s.entities,
+    s.pages,
+    s.names,
+    s.renamed,
+    s.retyped,
+  ]) {
+    if (ids === 'many') return 'many';
+    for (const id of ids ?? []) touched.add(id);
+  }
+  for (const pairs of [s.owned, s.changed, s.deleted, s.moved, s.inserted]) {
+    if (pairs === 'many') return 'many';
+    for (const [parent, id] of pairs ?? []) {
+      touched.add(parent);
+      touched.add(id);
+    }
+  }
+  return touched;
+}
+
+function evidenceChanged(touched: Set<string> | 'many', page: QuestionsPayload | undefined) {
+  return (
+    touched === 'many' ||
+    (touched.size > 0 &&
+      (!page ||
+        page.questions.some(
+          (q) =>
+            q.items.some((id) => touched.has(id)) ||
+            q.records?.some((r) => touched.has(r.uid) || (r.owner && touched.has(r.owner))),
+        )))
+  );
+}
+
+function useQuestions(path: string | null, extra?: (scope: WikiScope, change: WikiChange) => boolean) {
+  const { selected } = useProject();
+  const duringRead = useRef(new Set<string>());
+  // A replacement GET of the same URL has a fresh snapshot and owns its own evidence.
+  const onRequestStart = useCallback(() => duringRead.current.clear(), []);
+  useLayoutEffect(() => onRequestStart, [selected, path, onRequestStart]);
+  return useLiveApi<QuestionsPayload>(
+    path,
+    (scope, data, change, loading) => {
+      if (questionsChanged(scope, data, change) || extra?.(scope, change)) return true;
+      const touched = evidenceIds(scope);
+      if (evidenceChanged(touched, data)) return true;
+      // A response can introduce a record that was absent when the event arrived.
+      // Keep exact ids only for this read. Explicit broad scopes match above.
+      if (loading && touched !== 'many') for (const id of touched) duringRead.current.add(id);
+      return false;
+    },
+    undefined,
+    {
+      onRequestStart,
+      recheck(data) {
+        const changed = evidenceChanged(duringRead.current, data);
+        duringRead.current.clear();
+        return changed;
+      },
+    },
+  );
 }
 
 const KIND_WORDS: Record<string, string> = {
@@ -116,15 +196,14 @@ export function WikiQuestionsPage() {
       params.set('answeredBefore', end.toISOString());
     }
   }
-  const open = useLiveApi<QuestionsPayload>(
+  const open = useQuestions(
     `/wiki/questions?state=open&limit=${PAGE}&offset=${openOffset}` + (linked ? '&uid=' + linked : ''),
-    questionsChanged,
   );
   // FB-127: keep the exact rows on screen at the warning. Even a refresh already
   // in flight could remove the row or change the key of its unfinished reset form.
-  const liveAnswers = useLiveApi<QuestionsPayload>(
+  const liveAnswers = useQuestions(
     heldAnswers ? null : `/wiki/questions?state=answered&limit=${PAGE}&offset=${offset}&${params}`,
-    (s, d, c) => questionsChanged(s, d, c) || c.change === 'reverted' || !!s.workstreams,
+    (s, c) => c.change === 'reverted' || !!s.workstreams,
   );
   useLayoutEffect(() => {
     const hold = () => holdAnswers(liveAnswers.data);
@@ -156,7 +235,7 @@ export function WikiQuestionsPage() {
     open.data && answered.data
       ? [...open.data.questions, ...answered.data.questions].map((q) => q.question)
       : undefined,
-    answered.data,
+    useMemo(() => [open.data, answered.data], [open.data, answered.data]),
   );
   const [status, setStatus] = useState<{ doing?: string; done?: string; failed?: boolean } | null>(null);
 
@@ -505,7 +584,9 @@ function ResetDecision({
 
 function Records({ q }: { q: QuestionView }) {
   const records = q.records ?? [];
-  const ids = q.items.filter((id) => !records.some((r) => r.uid === id));
+  const ids = q.items.filter(
+    (id) => !records.some((r) => r.uid === id) && !q.passages?.some((p) => p.uid === id),
+  );
   return (
     <>
       {records.map((r) => (
@@ -515,14 +596,37 @@ function Records({ q }: { q: QuestionView }) {
           {r.deleted ? (
             (r.name || r.uid) + ' (deleted)'
           ) : (
-            <Link to={(r.document ? '/w/doc/' : '/w/') + r.uid}>{r.name}</Link>
+            <Link
+              to={
+                r.owner
+                  ? '/w/' + r.owner + (r.type === 'description' ? '' : '/' + r.uid)
+                  : (r.document ? '/w/doc/' : '/w/') + r.uid
+              }
+            >
+              {r.name}
+            </Link>
+          )}
+          {r.type && (
+            <span className="muted"> ({r.document && r.type === 'entity' ? 'document' : r.type})</span>
           )}
         </span>
       ))}
       {ids.map((id) => (
-        <span key={id}> · {id}</span>
+        <span key={id}>
+          {' '}
+          · {id.startsWith('d_') && 'Document unavailable '}
+          {id}
+        </span>
       ))}
-      {!records.length && !ids.length && '–'}
+      {!!q.missingDocuments && <span> · Document unavailable ({q.missingDocuments})</span>}
+      {q.passages?.map((p) => (
+        <span key={p.uid}>
+          {' '}
+          <br />
+          Current passage ({p.uid}) “{p.text}”
+        </span>
+      ))}
+      {!records.length && !ids.length && !q.missingDocuments && '–'}
     </>
   );
 }
@@ -647,7 +751,7 @@ function Question(props: {
       <p className="muted">
         {q.question}
         {q.askedBy && <> · asked by {authorText(q.askedBy)}</>} · {fmtAgo(q.createdAt, props.now)}
-        {(q.items.length > 0 || !!q.records?.length) && (
+        {(q.items.length > 0 || !!q.records?.length || !!q.missingDocuments) && (
           <>
             <br />
             About

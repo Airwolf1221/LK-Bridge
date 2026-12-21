@@ -40,6 +40,7 @@ import { LifeSpans } from './checks/live.js';
 import { pronounsAt } from './pronouns.js';
 import { foldTypography } from './checks/names.js';
 import {
+  isSpan,
   datePointSchema,
   dateSpecSchema,
   type DatePoint,
@@ -408,7 +409,16 @@ export interface FindingView {
 /** W3b (ADR 0114): a question for the owner, with its answer once given (and the ruling it became). */
 export interface QuestionView {
   readonly history?: AnswerReset[];
-  readonly records?: { document: number; uid: string; name: string; deleted: number }[];
+  readonly passages?: { uid: string; text: string }[];
+  readonly missingDocuments?: number;
+  readonly records?: {
+    type?: string;
+    owner?: string;
+    document: number;
+    uid: string;
+    name: string;
+    deleted: number;
+  }[];
   readonly workstream?: { uid: string; title: string };
   readonly connection?: string;
   readonly question: string;
@@ -1982,7 +1992,7 @@ export class WikiService {
           name: r.display_name,
           date: say.date(d),
           participants: parts.all(r.id).map((p) => p.display_name),
-          ...(d.kind === 'span' ? { lasts: true as const } : {}),
+          ...(isSpan(d) ? { lasts: true as const } : {}),
         };
       }),
       undated: { count: undated.length, names: undated.slice(0, 50) },
@@ -2209,7 +2219,10 @@ export class WikiService {
    * a date the calendar could not keep), open first then the latest answered, each with its sides and context, the
    * records it names, and its answer and the ruling the answer became.
    */
-  questions(wiki: string, o: QuestionOptions = {}): { total: number; questions: QuestionView[] } {
+  questions(
+    wiki: string,
+    o: QuestionOptions & { dashboard?: boolean } = {},
+  ): { total: number; questions: QuestionView[] } {
     const w = this.wiki(wiki);
     const state = o.state ?? 'open';
     // W4c.6 (ADR 0127): the import's questions that became unresolved points are not questions.
@@ -2307,33 +2320,62 @@ export class WikiService {
     const ids = JSON.stringify(rows.map((q) => q.id));
     const items = byParent(
       this.db
-        .prepare<[string], { parent: number; uid: string; deleted: number | null }>(
+        .prepare<
+          [string, number, number, number],
+          {
+            parent: number;
+            uid: string | null;
+            deleted: number | null;
+            item_kind: string;
+            passage: string | null;
+          }
+        >(
           `
  WITH page AS (SELECT value id FROM json_each(?)), refs AS (
  SELECT question_id,item_kind,item_id FROM question_items WHERE question_id IN (SELECT id FROM page)
  UNION SELECT q.id,'fact',f.id FROM questions q JOIN facts f ON f.point_id=q.point_id WHERE q.id IN (SELECT id FROM page) AND f.deleted=0)
- SELECT question_id parent,COALESCE(e.uid,f.uid,b.uid,d.uid) uid,e.deleted FROM refs
+ SELECT question_id parent,item_kind,COALESCE(e.uid,f.uid,b.uid,d.uid) uid,e.deleted,
+ CASE WHEN ? AND b.deleted=0 AND bd.deleted=0 AND bd.wiki_id=?
+           AND (bd.entity_id IS NULL OR bo.deleted=0)
+ THEN substr(b.text,1,300) || CASE WHEN length(b.text)>300 THEN '…' ELSE '' END END passage
+ FROM refs
  LEFT JOIN entities e ON item_kind='entity' AND e.id=item_id
  LEFT JOIN facts f ON item_kind='fact' AND f.id=item_id
  LEFT JOIN blocks b ON item_kind='block' AND b.id=item_id
- LEFT JOIN documents d ON item_kind='document' AND d.id=item_id
+ LEFT JOIN documents bd ON bd.id=b.document_id
+ LEFT JOIN entities bo ON bo.id=bd.entity_id AND bo.wiki_id=bd.wiki_id
+ LEFT JOIN documents d ON item_kind='document' AND d.id=item_id AND d.wiki_id=?
  ORDER BY question_id,item_kind,item_id`,
         )
-        .all(ids),
+        .all(ids, Number(!!o.dashboard), w.id, w.id),
     );
     const records = byParent(
       this.db
-        .prepare<[string], { parent: number; document: number; uid: string; name: string; deleted: number }>(
+        .prepare<
+          [string, number, number],
+          {
+            parent: number;
+            type: string;
+            owner: string | null;
+            document: number;
+            uid: string;
+            name: string;
+            deleted: number;
+          }
+        >(
           `
  WITH page AS (SELECT value id FROM json_each(?))
- SELECT i.question_id parent,0 document,e.uid,e.display_name name,e.deleted FROM question_entities i
- JOIN entities e ON e.id=i.entity_id WHERE i.question_id IN (SELECT id FROM page)
- UNION SELECT i.question_id,1,d.uid,d.name,d.deleted FROM question_items i
+ SELECT i.question_id parent,0 document,e.uid,e.display_name name,e.deleted,e.type_key type,NULL owner FROM question_entities i
+ JOIN entities e ON e.id=i.entity_id AND e.wiki_id=? WHERE i.question_id IN (SELECT id FROM page)
+ UNION SELECT i.question_id,1,d.uid,COALESCE(e.display_name || ' › ','') || d.name,
+ d.deleted OR (d.entity_id IS NOT NULL AND COALESCE(e.deleted,1)),d.kind,e.uid FROM question_items i
  LEFT JOIN blocks b ON i.item_kind='block' AND b.id=i.item_id
  JOIN documents d ON d.id=CASE WHEN i.item_kind='document' THEN i.item_id ELSE b.document_id END
- WHERE i.question_id IN (SELECT id FROM page) AND d.entity_id IS NULL ORDER BY name`,
+ LEFT JOIN entities e ON e.id=d.entity_id AND e.wiki_id=d.wiki_id
+ WHERE i.question_id IN (SELECT id FROM page) AND d.wiki_id=?
+ AND (i.item_kind='document' OR d.entity_id IS NULL) ORDER BY name`,
         )
-        .all(ids),
+        .all(ids, w.id, w.id),
     );
     const answers = new Answers(this.store).forPage(rows);
     return {
@@ -2341,10 +2383,16 @@ export class WikiService {
       questions: rows.map((q) => {
         const d = JSON.parse(q.details) as { sides?: string[]; context?: string; withdrawalReason?: string };
         const refs = items.get(q.id) ?? [];
-        const deletedItems = refs.filter((i) => i.deleted).map((i) => i.uid);
+        const deletedItems = refs.flatMap((i) => (i.deleted && i.uid ? [i.uid] : []));
+        const missingDocuments = refs.filter((i) => i.item_kind === 'document' && !i.uid).length;
+        const passages = refs.flatMap((i) => (i.uid && i.passage ? [{ uid: i.uid, text: i.passage }] : []));
         const carryOut = answers.outcome(q);
         const history = answers.history(q.id);
-        const named = records.get(q.id) ?? [];
+        const named = (records.get(q.id) ?? []).map(({ owner, type, ...r }) => ({
+          ...r,
+          ...(owner ? { owner } : {}),
+          ...(r.document || o.dashboard ? { type } : {}),
+        }));
         return {
           question: q.uid,
           kind: q.kind,
@@ -2352,7 +2400,9 @@ export class WikiService {
           ...(d.sides?.length ? { sides: d.sides } : {}),
           ...(d.context ? { context: d.context } : {}),
           ...(deletedItems.length ? { deletedItems } : {}),
-          items: refs.map((i) => i.uid),
+          items: refs.flatMap((i) => (i.uid ? [i.uid] : [])),
+          ...(missingDocuments ? { missingDocuments } : {}),
+          ...(passages.length ? { passages } : {}),
           state: q.state,
           askedBy: q.author,
           createdAt: q.created_at,
@@ -2636,14 +2686,24 @@ export class WikiService {
    * uids chosen now, a name created twice refused, the draft so far tried. A revision applied at once (edit) and the
    * import skip it: applying checks the same things.
    */
-  addOperations(revision: string, ops: readonly unknown[], o: { validate?: boolean } = {}) {
-    return this.revisions.add(revision, ops, { validate: o.validate ?? true });
+  addOperations(
+    revision: string,
+    ops: readonly unknown[],
+    o: { validate?: boolean; principalId?: string | undefined } = {},
+  ) {
+    return this.revisions.add(revision, ops, { ...o, validate: o.validate ?? true });
   }
 
   /** W3b amendment: takes operation `index` (from 1) out of a draft, or replaces it with others. */
-  changeOperation(wiki: string, revision: string, index: number, replacement: readonly unknown[] | null) {
+  changeOperation(
+    wiki: string,
+    revision: string,
+    index: number,
+    replacement: readonly unknown[] | null,
+    principalId?: string,
+  ) {
     this.revisionOf(wiki, revision);
-    return this.revisions.change(revision, index, replacement);
+    return this.revisions.change(revision, index, replacement, principalId);
   }
 
   /**
@@ -3446,9 +3506,9 @@ export class WikiService {
     };
   }
 
-  apply(revision: string): ApplyResult {
+  apply(revision: string, principalId?: string): ApplyResult {
     try {
-      return this.revisions.apply(revision);
+      return this.revisions.apply(revision, principalId);
     } catch (e) {
       throw this.explainConflict(e);
     }
@@ -3504,8 +3564,8 @@ export class WikiService {
     // A single edit announces its applied revision, without a separate draft event.
     const rev = this.revisions.open(this.wiki(wiki).id, o);
     try {
-      this.addOperations(rev, ops, { validate: false });
-      return this.apply(rev);
+      this.addOperations(rev, ops, { validate: false, principalId: o.principalId });
+      return this.apply(rev, o.principalId);
     } catch (e) {
       this.db.prepare("UPDATE revisions SET state = 'abandoned' WHERE uid = ? AND state = 'draft'").run(rev);
       throw e;

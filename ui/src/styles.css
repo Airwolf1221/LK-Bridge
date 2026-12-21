@@ -4543,6 +4543,9 @@ ul.stream-lines > li {
 .question-table th:nth-child(2) {
   width: 19%;
 }
+.question-table th:nth-child(6) {
+  width: 18%;
+}
 .question-table th:last-child {
   width: 18%;
 }

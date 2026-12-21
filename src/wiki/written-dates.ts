@@ -16,7 +16,15 @@
 import { DateParser } from '../calendar/parse.js';
 import { DEFAULT_LEGACY_ERA_MAP, parseEraMapSafe } from '../config/canon-defaults.js';
 import { convertLegacy, findLegacyDates } from './legacy-dates.js';
-import type { DatePoint, DateSpec, WikiCalendar } from './dates.js';
+import {
+  durationPointRange,
+  DateProblem,
+  rangeOf,
+  type DurationPoint,
+  type DatePoint,
+  type DateSpec,
+  type WikiCalendar,
+} from './dates.js';
 
 export type Precision = 'year' | 'month' | 'day' | 'minute';
 
@@ -264,6 +272,52 @@ export function singleDate(
   return { why: `“${text}” is not one day, month or year (${d.kind === 'span' ? 'it is a span' : d.kind})` };
 }
 
+/** Read each endpoint independently so its calendar precision survives a round trip. */
+export function ongoingDate(
+  cal: WikiCalendar,
+  start: string,
+  through: string,
+  world: string,
+): { date: DateSpec } | { why: string } {
+  const parser = cal.calendar.parser;
+  const endpoint = (text: string): { date: DurationPoint } | { why: string } => {
+    // A structured KCY endpoint without an Age must survive editing without acquiring one.
+    const kcy = /^(?:(.+) )?KCY(=+| )(-?\d+)$/iu.exec(text.trim());
+    if (kcy && !parser.matchesForm(text)) {
+      const year = Number(kcy[3]);
+      if (!Number.isSafeInteger(year)) return { why: 'Give a whole KCY year.' };
+      if (!kcy[1]) return { date: { kind: 'year', year } };
+      const month = parser.monthIndex(kcy[1]);
+      if (month !== null) return { date: { kind: 'month', year, month: cal.definition.months[month]!.id } };
+      if (kcy[2] !== ' ') return { why: `Unknown calendar month “${kcy[1]}”.` };
+      // A prose calendar date can also end in “KCY <year>”, e.g. a day with a weekday.
+    }
+    const time = TIME.exec(text.trim());
+    try {
+      const parsed = parser.parse(time ? time[1]! : text);
+      if (parsed.end !== null) return { why: 'Give one calendar point.' };
+      if (time) return timedDate(cal, text.trim(), world)!;
+      const p = pointAt(cal, parsed.start, DETAIL[parsed.detail]!);
+      if (p.kind !== 'exact' && parsed.writtenAge) return { date: { ...p, age: parsed.writtenAge } };
+      return { date: p };
+    } catch (e) {
+      return { why: e instanceof Error ? e.message : String(e) };
+    }
+  };
+  const from = endpoint(start);
+  if ('why' in from) return { why: `when it began: ${from.why}` };
+  const confirmed = endpoint(through);
+  if ('why' in confirmed) return { why: `when it was last confirmed: ${confirmed.why}` };
+  const date = { kind: 'ongoing', from: from.date, confirmedThrough: confirmed.date } as const;
+  try {
+    rangeOf(cal, date, () => null);
+    return { date };
+  } catch (e) {
+    if (e instanceof DateProblem) return { why: e.message };
+    throw e;
+  }
+}
+
 /** W4g (ADR 0136, FB-050): what `writtenDateSpec` may need beyond the calendar. */
 export interface WrittenDateOptions {
   /** An event by its name (or uid), as its uid; null when there is none. For “at …”, “after …” and “before …”. */
@@ -294,6 +348,8 @@ export function writtenDateSpec(
   const t = text.normalize('NFKC').replace(/\s+/g, ' ').trim();
   const world = o.world ?? 'The world';
   const one = (x: string) => singleDate(cal, x, world);
+  const ongoing = /^ongoing from (.+?), confirmed through (.+)$/iu.exec(t);
+  if (ongoing) return ongoingDate(cal, ongoing[1]!, ongoing[2]!, world);
   if (/^unknown$/iu.test(t)) return { date: { kind: 'unknown' } };
   const last = /^unknown after (.+)$/iu.exec(t);
   if (last) {
@@ -335,9 +391,37 @@ export function writtenDateSpec(
     if ('why' in b) return { why: `the latest it can be: ${b.why}` };
     return { date: { kind: 'bounded', from: a.date, to: b.date } };
   }
+  // The engine's closed ranges have one precision. Read two complete, differently precise
+  // month/day endpoints independently, leaving compressed calendar forms to the engine.
+  const parts = t.split(/\s+(?:[–—-]|to)\s+/iu);
+  if (parts.length === 2) {
+    const parser = new DateParser(cal.calendar.engine);
+    const readPoint = (text: string) => {
+      try {
+        const p = parser.parse(text);
+        return p.form === 'day' || p.form === 'month' ? pointAt(cal, p.start, p.form) : null;
+      } catch {
+        return null;
+      }
+    };
+    const from = readPoint(parts[0]!);
+    const to = readPoint(parts[1]!);
+    if (from && to && from.kind !== to.kind) {
+      const d = { kind: 'span', from, to } as const;
+      try {
+        // A historical span's month point cannot carry an Age qualifier.
+        durationPointRange(cal, from);
+        durationPointRange(cal, to);
+        rangeOf(cal, d, () => null);
+        return { date: d };
+      } catch (e) {
+        if (e instanceof DateProblem) return { why: e.message };
+        throw e;
+      }
+    }
+  }
   // A span whose ends carry times (the calendar's range forms have none).
   if (/\d:\d\d/u.test(t)) {
-    const parts = t.split(/\s+(?:[–—-]|to)\s+/u);
     if (parts.length === 2) {
       const a = one(parts[0]!);
       if ('why' in a) return { why: `when it began: ${a.why}` };

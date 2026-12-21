@@ -15,10 +15,11 @@
  */
 import { recurringWords, type RecurringSpec } from './recurring.js';
 import {
+  spanBounds,
+  isSpan,
   describeDate,
   POS_MAX,
   POS_MIN,
-  rangeOf,
   type DateSpec,
   type Range,
   type WikiCalendar,
@@ -53,10 +54,9 @@ export function judgeEventDate(
   whole: Range,
   q: Range,
 ): 'true' | 'false' | 'possibly' {
-  if (d.kind === 'span') {
+  if (isSpan(d)) {
     try {
-      const a = rangeOf(cal, d.from, () => null);
-      const b = rangeOf(cal, d.to, () => null);
+      const { start: a, through: b } = spanBounds(cal, d);
       return judgeInterval({ start_lo: a.lo, start_hi: a.hi, end_lo: b.lo, end_hi: b.hi }, q);
     } catch {
       return 'possibly';

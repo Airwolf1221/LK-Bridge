@@ -107,3 +107,9 @@ handout, even when the database reuses a row number. Identify each check by its 
 The connection can release its own handout with a reason after a merge, fold or deletion. Keep the original
 page identity and record the release reason. Never follow a redirect to give credit or alter the survivor’s
 reservation. Recording still requires a live page.
+
+## Citation provenance (FB-120 and FB-081)
+
+For both page handouts and connected checks, the owner requires verified provenance and rejects unverifiable legacy citations. A cited revision must originate from the verified connection that holds the handout, contain only that creator's draft contributions, and have been applied in the same wiki after handout. Applying someone else's draft gives the applier no authorship. Changes of display label preserve credit for the same verified connection. Handouts may still be recorded without citations.
+
+Alongside the historical page and life subjects, citation validation reads map changes by map identity and feature changes by the owning map recorded on each side of the change. Point journal images record the owning entity, and an applied point creation may also name it directly. A life belongs to its person at the cited revision. Later moves, deletion and merges preserve this attribution. These reads are specific to citations. Review, Workstreams and due selection retain ADR 0157's shared subject relation.

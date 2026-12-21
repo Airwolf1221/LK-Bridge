@@ -299,6 +299,7 @@ export const registerWikiReview: Register = (api, ctx) => {
         writable: isWritable(),
         ...(filters.state === 'answered' ? { facets: t.svc.questionFacets(t.slug) } : {}),
         ...t.svc.questions(t.slug, {
+          dashboard: true,
           ...questionOptions(filters),
           ...(uid ? { uid } : {}),
           ...(offset ? { offset } : {}),

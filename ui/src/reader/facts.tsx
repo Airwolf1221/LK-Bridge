@@ -35,6 +35,7 @@ export type DateInput =
   | { kind: 'point'; text: string }
   | { kind: 'approximate'; text: string; amount: number; unit: 'years' | 'days' }
   | { kind: 'bounded'; from: string; to: string }
+  | { kind: 'ongoing'; from: string; confirmedThrough: string }
   | { kind: 'span'; from: string; to: string }
   | { kind: 'event'; event: string }
   | { kind: 'relative'; after?: string[]; before?: string[] }
@@ -42,7 +43,17 @@ export type DateInput =
   | { kind: 'unknown'; by?: string };
 
 interface FormDate {
-  kind: 'exact' | 'month' | 'year' | 'approximate' | 'bounded' | 'span' | 'event' | 'relative' | 'unknown';
+  kind:
+    | 'exact'
+    | 'month'
+    | 'year'
+    | 'approximate'
+    | 'bounded'
+    | 'span'
+    | 'ongoing'
+    | 'event'
+    | 'relative'
+    | 'unknown';
   input: DateInput;
   words: string;
   events: { uid: string; name: string }[];
@@ -161,6 +172,7 @@ type Precision =
   | 'approximate'
   | 'bounded'
   | 'span'
+  | 'ongoing'
   | 'event'
   | 'relative'
   | 'unknown';
@@ -171,6 +183,7 @@ const PRECISIONS: { key: Precision; label: string }[] = [
   { key: 'year', label: 'A year' },
   { key: 'approximate', label: 'About (give or take)' },
   { key: 'bounded', label: 'Between two dates' },
+  { key: 'ongoing', label: 'Ongoing, confirmed through' },
   { key: 'span', label: 'Lasting from–to' },
   { key: 'event', label: 'At an event' },
   { key: 'relative', label: 'Before or after events' },
@@ -202,8 +215,7 @@ function precisionOf(d: FormDate | null): DateState {
 }
 
 function blankInput(p: Precision, was: DateInput | null, end: boolean): DateInput | null {
-  const text =
-    was && 'text' in was ? was.text : was?.kind === 'bounded' || was?.kind === 'span' ? was.from : '';
+  const text = was && 'text' in was ? was.text : was && 'from' in was ? was.from : '';
   switch (p) {
     case 'none':
       return null;
@@ -215,6 +227,8 @@ function blankInput(p: Precision, was: DateInput | null, end: boolean): DateInpu
       return { kind: 'approximate', text, amount: 1, unit: 'years' };
     case 'bounded':
       return { kind: 'bounded', from: text, to: '' };
+    case 'ongoing':
+      return { kind: 'ongoing', from: text, confirmedThrough: '' };
     case 'span':
       return { kind: 'span', from: text, to: '' };
     case 'event':
@@ -231,6 +245,8 @@ function blankInput(p: Precision, was: DateInput | null, end: boolean): DateInpu
 /** Whether there is anything to read yet (nothing is asked of a date not typed). */
 function typed(i: DateInput): boolean {
   switch (i.kind) {
+    case 'ongoing':
+      return i.from.trim() !== '' && i.confirmedThrough.trim() !== '';
     case 'unknown_after':
     case 'point':
     case 'approximate':
@@ -324,7 +340,7 @@ export function DateField({
           }}
         >
           {optional && <option value="none">No date</option>}
-          {PRECISIONS.map((p) => (
+          {PRECISIONS.filter((p) => p.key !== 'ongoing' || id === 'value').map((p) => (
             <option key={p.key} value={p.key}>
               {p.key === 'unknown_after' && id !== 'end' ? 'After a date' : p.label}
             </option>
@@ -381,7 +397,7 @@ export function DateField({
             />
           </>
         )}
-        {i?.kind === 'span' && (
+        {(i?.kind === 'span' || i?.kind === 'ongoing') && (
           <>
             <input
               aria-label={`${label}: from`}
@@ -390,10 +406,16 @@ export function DateField({
               onChange={(e) => set({ ...i, from: e.target.value })}
             />
             <input
-              aria-label={`${label}: to (included)`}
-              value={i.to}
-              placeholder="to (included)"
-              onChange={(e) => set({ ...i, to: e.target.value })}
+              aria-label={`${label}: ${i.kind === 'ongoing' ? 'confirmed through' : 'to (included)'}`}
+              value={i.kind === 'ongoing' ? i.confirmedThrough : i.to}
+              placeholder={i.kind === 'ongoing' ? 'confirmed through' : 'to (included)'}
+              onChange={(e) =>
+                set(
+                  i.kind === 'ongoing'
+                    ? { ...i, confirmedThrough: e.target.value }
+                    : { ...i, to: e.target.value },
+                )
+              }
             />
           </>
         )}

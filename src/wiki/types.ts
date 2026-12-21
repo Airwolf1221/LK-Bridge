@@ -121,6 +121,10 @@ export const AFTER_FIELD: FieldDef = {
     'This event began after the other ended or happened. Record each predecessor only where the prose (“then”, “after the battle”, “following”) or the owner gives the order. Never guess.',
 };
 
+// The owner's explicit participant roles for events before a polity or institution exists.
+export const PRE_FOUNDING_ROLES: readonly string[] = ['conceived', 'planned'];
+export const hasPreFoundingStages = (type: string): boolean => type === 'polity' || type === 'institution';
+
 /**
  * The starting types of a new wiki: a draft for the owner to approve and change, never fixed in code. Everything about
  * Arkona specifically arrives with the structural import (W2).
@@ -131,7 +135,7 @@ export const STARTER_TYPES: Readonly<Record<string, TypeDefinition>> = {
   polity: {
     label: 'Polity',
     fields: [...placeFields, { key: 'capital', label: 'Capital', value: 'entity', entityTypes: ['place'] }],
-    lifecycle: ['founded', 'reformed', 'dissolved'],
+    lifecycle: [...PRE_FOUNDING_ROLES, 'founded', 'reformed', 'dissolved'],
   },
   place: { label: 'Place', fields: placeFields },
   office: { label: 'Office', fields: [{ key: 'of', label: 'Office of', value: 'entity' }] },
@@ -154,7 +158,7 @@ export const STARTER_TYPES: Readonly<Record<string, TypeDefinition>> = {
   institution: {
     label: 'Institution',
     fields: [...placeFields, { key: 'seat', label: 'Seat', value: 'entity' }],
-    lifecycle: ['conceived', 'planned', 'established', 'activated', 'relocated', 'reformed', 'dissolved'],
+    lifecycle: [...PRE_FOUNDING_ROLES, 'established', 'activated', 'relocated', 'reformed', 'dissolved'],
   },
   artefact: { label: 'Artefact', fields: [{ key: 'held_by', label: 'Held by', value: 'entity' }] },
 };

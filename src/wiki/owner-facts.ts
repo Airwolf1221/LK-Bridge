@@ -24,8 +24,8 @@ import { describer } from './asof.js';
 import type { RecurringSpec } from './recurring.js';
 import { IDENTITY_PROPERTIES } from './checks/live.js';
 import { normName } from './checks/names.js';
-import { dateSpecSchema, rangeOf, type DateSpec } from './dates.js';
-import { singleDate } from './written-dates.js';
+import { durationPointWords, dateSpecSchema, rangeOf, type DateSpec } from './dates.js';
+import { ongoingDate, singleDate } from './written-dates.js';
 import { IDENTITY, LABELS } from './reader.js';
 import { readerHref } from './render.js';
 import { nearDuplicates, OWNER_AUTHOR, type ApplyResult } from './revisions.js';
@@ -50,6 +50,9 @@ export const dateInputSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('bounded'), from: z.string().max(100), to: z.string().max(100) }).strict(),
   /** W4d.1 (ADR 0128): lasting from one date to another, both included (a duration, true throughout). */
   z.object({ kind: z.literal('span'), from: z.string().max(100), to: z.string().max(100) }).strict(),
+  z
+    .object({ kind: z.literal('ongoing'), from: z.string().max(100), confirmedThrough: z.string().max(100) })
+    .strict(),
   /** At an event (an event entity, by uid or any name). */
   z.object({ kind: z.literal('event'), event: z.string().max(300) }).strict(),
   z
@@ -120,6 +123,12 @@ function eventOf(svc: WikiService, slug: string, ref: string): EntityRow {
 export function readDateInput(svc: WikiService, slug: string, input: DateInput): ReadDate {
   let date: DateSpec;
   switch (input.kind) {
+    case 'ongoing': {
+      const read = ongoingDate(svc.calendar(slug), input.from, input.confirmedThrough, svc.wiki(slug).name);
+      if ('why' in read) throw new WikiError('INVALID', read.why);
+      date = read.date;
+      break;
+    }
     case 'point':
       date = point(svc, slug, input.text, 'a date');
       break;
@@ -213,6 +222,16 @@ function formInput(svc: WikiService, slug: string, d: DateSpec): Omit<FormDate, 
     case 'bounded':
     case 'span':
       return { input: { kind: d.kind, from: say.date(d.from), to: say.date(d.to) }, words, events: [] };
+    case 'ongoing':
+      return {
+        input: {
+          kind: d.kind,
+          from: durationPointWords(svc.calendar(slug), d.from),
+          confirmedThrough: durationPointWords(svc.calendar(slug), d.confirmedThrough),
+        },
+        words,
+        events: [],
+      };
     case 'event':
       return { input: { kind: 'event', event: d.event }, words, events: [name(d.event)] };
     case 'relative':
