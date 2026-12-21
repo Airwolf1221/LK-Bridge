@@ -24,6 +24,7 @@
  * refused (the import is what changes it).
  */
 import * as z from 'zod';
+import { dueIndex } from '../../wiki/enrichment-due.js';
 import { Enrichment } from '../../wiki/enrichment.js';
 import { inferences, clearInferences } from '../../wiki/enrichment-inference.js';
 import { questionFilters, questionOptions } from '../../wiki/question-filter.js';
@@ -59,12 +60,15 @@ export const registerWikiReview: Register = (api, ctx) => {
   const isWritable = () => ownerWritable(rt.wiki?.mode);
   const writable = () => requireWritable(rt.wiki?.mode);
 
-  api.get('/wiki/enrichment', (req) => {
+  api.get('/wiki/enrichment', async (req) => {
     const q = req.query as { project?: string; entity?: string; type?: string; ids?: string };
     const { svc, slug } = target(q);
     const queue = new Enrichment(svc, slug);
     try {
-      if (q.entity) return queue.detail(q.entity);
+      if (q.entity) {
+        await dueIndex(svc).ensurePage(svc.wiki(slug).id, q.entity);
+        return queue.detail(q.entity);
+      }
       if (q.type) return queue.list(q.type, q.ids?.split(',').slice(0, 100) ?? []);
       return { rows: inferences(svc, slug), writable: isWritable() };
     } catch (e) {

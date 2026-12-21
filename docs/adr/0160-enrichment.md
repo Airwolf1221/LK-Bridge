@@ -38,7 +38,7 @@ On Overview, **Review inferred records** groups these inferences by workstream a
 
 Migration 0044 adds a replaceable row per page. The type counts, state, priority and reasons come from this index. A revision leaves a pending id in its transaction. Only after commit does the background task expand the affected subjects to their current neighbours, using the same journal filter as the check. Changes to links and references also retain the departing endpoints. Type definition changes invalidate that type's pages when the checklist, fields, lifecycle or lives change. Flags, records and cleared inferences queue their pages directly. A rollback leaves no work.
 
-The wiki runtime rebuilds after the start-up passes, retaining the previous rows until replaced. It yields between batches of at most 32 pages and logs the elapsed time. Counts can lag a write while the queue drains. The dashboard receives an enrichment event when the rows change. Overview combines live updates over three seconds per tab and asks for the affected parts together. A handout rechecks only its selected pages inside the reservation transaction.
+The wiki runtime rebuilds after the start-up passes, retaining the previous rows until replaced. It logs the elapsed time and yields between slices (see the amendment below). Counts can lag a write while the queue drains. The dashboard receives an enrichment event when the rows change. Overview combines live updates over three seconds per tab and asks for the affected parts together. A handout rechecks only its selected pages inside the reservation transaction.
 
 Group own changes once per page and connected changes once per neighbour. Keep the uncited revision ids in application order and the latest id for the summary. Each neighbour gets one diff of up to twelve items, from the credited application sequence to the present. Edits that cancel each other leave no difference. The type list shows at most three reasons and the number left. Expand a reason on the entity page for links to Review.
 
@@ -49,3 +49,11 @@ Record the subject and its circle in one workstream. When checking own content o
 The existing start-up rebuild replaces stale reasons in batches. Log the number of previously due pages that become enriched as `noLongerDue`.
 
 Show a current handout as **In progress** with the connection and expiry on the type list, entity page and in `status`. Exclude it from due and reason counts. Keep calculating reasons underneath so recording can account for intervening edits and releasing or expiring the handout reveals the current state.
+
+## Amendment · Keeping the due drain responsive
+
+The watchdog names the due task, the revision or page batch and its elapsed time. This includes time waiting for the reader. Measure main-thread stalls separately with a timer through application and the entire drain.
+
+Use the bridge’s 20 ms slice for seeding the rebuild, expanding a revision, walking neighbours and saving results. Keep the revision pending until the last slice commits. Size the next page query from the time the previous one took. A single page with thousands of connections can take seconds, so run the graph and journal queries on a worker with its own read-only connection. In-memory fixtures share their sole connection.
+
+Only the main thread writes. Take pages off the dirty queue before dispatch so another change can queue them again. Skip a result if its page has reappeared, and restore the batch on failure. A restart still rebuilds every page. The synchronous recheck at handout stays in its reservation transaction.

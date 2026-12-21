@@ -437,7 +437,7 @@ export class Enrichment {
       })
       .immediate();
     return dueIndex(this.svc)
-      .recorded(result.id)
+      .prioritise(result.id)
       .then(() => {
         const { id: _id, ...page } = this.stored([result.uid])[0]!;
         return { outcome: o.outcome, ...page };

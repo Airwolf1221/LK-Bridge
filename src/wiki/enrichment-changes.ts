@@ -207,14 +207,48 @@ const neighbourhood = `WITH base AS MATERIALIZED (
   )
 `;
 
-function neighbours(svc: WikiService, ids: number[]) {
-  if (!ids.length) return [];
-  return svc.db
+function* neighbours(svc: WikiService, ids: number[]) {
+  const rows = svc.db
     .prepare<[string], { id: number }>(`${neighbourhood} SELECT DISTINCT person id FROM neighbours`)
-    .all(JSON.stringify(ids.map((id) => ({ id }))));
+    .iterate(JSON.stringify(ids.map((id) => ({ id }))));
+  for (const { id } of svc.db.readonly ? rows : [...rows]) yield id;
 }
 
-export function changesSince(svc: WikiService, pages: { id: number; seq: number; stream: number | null }[]) {
+// Large revisions often appear in hundreds of consecutive page queries.
+// Cache only their classification, never the graph, candidates or citations.
+// A later application can retype a subject or move a document, so invalidate
+// even a historical classification when the application sequence changes.
+export class JournalCache {
+  private seq: number | null = null;
+  private readonly seen = new Set<number>();
+  private readonly own = new Set<string>();
+  private readonly connected = new Set<string>();
+
+  read(svc: WikiService, revisions: number[]) {
+    if (revisions.length > 512) return meaningful(svc, revisions);
+    const seq = svc.db.prepare<[], { n: number }>('SELECT max(application_seq) n FROM revisions').get()!.n;
+    if (seq !== this.seq || this.seen.size > 512 || this.own.size > 10000) {
+      this.seq = seq;
+      this.seen.clear();
+      this.own.clear();
+      this.connected.clear();
+    }
+    const missing = revisions.filter((id) => !this.seen.has(id));
+    if (missing.length) {
+      const fresh = meaningful(svc, missing);
+      for (const id of missing) this.seen.add(id);
+      for (const key of fresh.own) this.own.add(key);
+      for (const key of fresh.connected) this.connected.add(key);
+    }
+    return { own: this.own, connected: this.connected };
+  }
+}
+
+export function changesSince(
+  svc: WikiService,
+  pages: { id: number; seq: number; stream: number | null }[],
+  cache?: JournalCache,
+) {
   if (!pages.length) return [];
   const candidates = svc.db
     .prepare<
@@ -241,7 +275,8 @@ export function changesSince(svc: WikiService, pages: { id: number; seq: number;
     )
     .all(JSON.stringify(pages));
   if (!candidates.length) return [];
-  const { own, connected } = meaningful(svc, [...new Set(candidates.map((c) => c.rev))]);
+  const revisions = [...new Set(candidates.map((c) => c.rev))];
+  const { own, connected } = cache ? cache.read(svc, revisions) : meaningful(svc, revisions);
   return candidates.filter((c) => (c.own ? own : connected).has(c.rev + ':' + c.person));
 }
 
@@ -272,20 +307,29 @@ function meaningful(svc: WikiService, revisions: number[]) {
 // Reuse the journal's exact eligibility rule for reverse invalidation. Edits
 // to a document's owner or the membership of a life change the graph even
 // when the author is a mechanical pass.
-export function affectedNeighbours(svc: WikiService, revision: number) {
+export function* affectedNeighbours(svc: WikiService, revision: number) {
   const eligible = svc.db
     .prepare("SELECT 1 FROM revisions WHERE id=? AND housekeeping=0 AND author NOT GLOB 'bridge (*)'")
     .get(revision);
   const people = new Set<number>();
-  for (const row of journal(svc, [revision])) {
+  // Only the dedicated reader may keep a cursor between turns. In-memory
+  // fixtures share their connection with callers (including handouts).
+  const rows = journal(svc, [revision]);
+  for (const row of svc.db.readonly ? rows : [...rows]) {
     const edit = readEdit(row);
     const moved =
       row.kind === 'document' &&
       (edit.before as DocumentState | null)?.entity !== (edit.after as DocumentState).entity;
     if (row.kind === 'entity' || moved || (eligible && relevance(edit, row.subjectType) === 'both'))
       people.add(row.person);
+    yield;
   }
-  return neighbours(svc, [...people]);
+  // Bound the materialised graph to a few seeds. A single hub can still
+  // reach thousands of pages, so also stop between individual neighbours.
+  const seeds = [...people];
+  for (let i = 0; i < seeds.length; i += 8) {
+    yield* neighbours(svc, seeds.slice(i, i + 8));
+  }
 }
 
 /** Limit the diff to the changed neighbour and its lives, even for a batch revision. */

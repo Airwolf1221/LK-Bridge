@@ -1,7 +1,17 @@
 /** ADR 0160. The only calculator of due reasons. Called by the background
  * queue, and for the bounded selection just before a handout. */
-import { setImmediate as yieldTurn } from 'node:timers/promises';
-import { changesSince, latestTypeEdit, affectedNeighbours, outsideRun } from './enrichment-changes.js';
+import { processActivities } from '../observability/watchdog.js';
+import { URL } from 'node:url';
+import { Worker } from 'node:worker_threads';
+import { databaseFile } from '../db/open.js';
+import { Slicer, SLICE_MS, yieldToLoop } from '../observability/slices.js';
+import {
+  JournalCache,
+  changesSince,
+  latestTypeEdit,
+  affectedNeighbours,
+  outsideRun,
+} from './enrichment-changes.js';
 import type { Reason } from './enrichment-types.js';
 import type { WikiService } from './service.js';
 import { wikiChanged } from './events.js';
@@ -42,7 +52,7 @@ export function summary(p: Page) {
   return { entity: p.entity, name: p.name, type: p.type, state, last: p.last, reasons: p.reasons };
 }
 
-export function computePages(svc: WikiService, wikiId: number, ids: number[]) {
+export function computePages(svc: WikiService, wikiId: number, ids: number[], cache?: JournalCache) {
   const rows = svc.db
     .prepare<[string, number], Candidate>(
       `SELECT e.id,e.uid entity,e.display_name name,e.type_key type,v.checklist_version checklist,v.fields_version fields,
@@ -97,7 +107,7 @@ export function computePages(svc: WikiService, wikiId: number, ids: number[]) {
     )
     .all(JSON.stringify(ids)))
     pages.get(f.id)?.reasons.push({ kind: 'owner', origin: f.origin, note: f.note, at: f.at });
-  const changes = changesSince(svc, bases);
+  const changes = changesSince(svc, bases, cache);
   if (changes.length) {
     const cited = new Set(
       svc.db
@@ -132,28 +142,73 @@ export function computePages(svc: WikiService, wikiId: number, ids: number[]) {
   return [...pages.values()];
 }
 
-// The journal and graph are read only after commit. Category-only batches,
-// housekeeping and local notes do not fan out to every participant.
-function invalidate(svc: WikiService, revision: number) {
-  const db = svc.db;
-  db.prepare(
-    `INSERT OR IGNORE INTO enrichment_dirty
-    SELECT person_id FROM revision_entities WHERE revision_id=?`,
-  ).run(revision);
-  db.prepare(
-    `INSERT OR IGNORE INTO enrichment_dirty
+// Only the worker keeps a read cursor across turns. No writer transaction
+// spans a yield. Replay after a failure is harmless (INSERT OR IGNORE).
+function* invalidate(svc: WikiService, revision: number) {
+  const subjects = svc.db.prepare<[number, number], { id: number }>(`
+    SELECT person_id id FROM revision_entities WHERE revision_id=?
+    UNION ALL
     SELECT e.id FROM type_changes t JOIN revisions r ON r.id=t.revision_id
     JOIN entities e ON e.wiki_id=r.wiki_id AND e.type_key=t.type_key AND e.deleted=0 AND e.person_id IS NULL
     WHERE t.revision_id=? AND json_extract(t.before,'$.checklist','$.fields','$.lifecycle','$.incarnations')
-      IS NOT json_extract(t.after,'$.checklist','$.fields','$.lifecycle','$.incarnations')`,
-  ).run(revision);
-  const mark = db.prepare('INSERT OR IGNORE INTO enrichment_dirty VALUES (?)');
-  for (const { id } of affectedNeighbours(svc, revision)) mark.run(id);
-  db.prepare('DELETE FROM enrichment_pending WHERE revision_id=?').run(revision);
+      IS NOT json_extract(t.after,'$.checklist','$.fields','$.lifecycle','$.incarnations')`);
+  const rows = subjects.iterate(revision, revision);
+  for (const { id } of svc.db.readonly ? rows : [...rows]) yield id;
+  yield* affectedNeighbours(svc, revision);
 }
 
-const BATCH = 32;
+// The same reader runs inline for in-memory fixtures, which have no second
+// connection. Return only the columns to write, even for a very large history.
+export type DueRequest = { revision: number } | { wiki: number; ids: number[] };
+export function dueReader(svc: WikiService) {
+  const cache = new JournalCache();
+  let walk: ReturnType<typeof invalidate> | undefined;
+  return (request: DueRequest) => {
+    if ('revision' in request) {
+      walk ??= invalidate(svc, request.revision);
+      const slice = new Slicer();
+      const ids: number[] = [];
+      do {
+        const step = walk.next();
+        if (step.done) {
+          walk = undefined;
+          return { ids, done: true };
+        }
+        if (step.value !== undefined) ids.push(step.value);
+      } while (!slice.due() && ids.length < 512);
+      return { ids, done: false };
+    }
+    const pages = svc.db.transaction(() =>
+      computePages(svc, request.wiki, request.ids, cache).map((p) => ({
+        id: p.id,
+        type: p.type,
+        state: summary(p).state,
+        reasons: JSON.stringify(p.reasons),
+        mask: p.reasons.reduce((bits, r) => bits | (1 << priority.indexOf(r.kind)), 0),
+        rank: p.reasons.length ? priority.indexOf(p.reasons[0]!.kind) : null,
+        last: p.last,
+        name: p.name,
+        uid: p.entity,
+      })),
+    )();
+    return { pages };
+  };
+}
+type Reply = ReturnType<ReturnType<typeof dueReader>>;
+
+interface Target {
+  id: number;
+  wiki: number;
+  slug: string;
+}
+interface Progress {
+  changed: Set<string>;
+  settled: Set<number>;
+  count: number;
+}
+
 class DueIndex {
+  private seed: Generator<void> | undefined;
   private running: Promise<void> | undefined;
   private rebuildStart: number | undefined;
   private log: StartupLog | undefined;
@@ -163,18 +218,63 @@ class DueIndex {
   rebuild(log?: StartupLog) {
     this.log = log;
     this.rebuildStart = performance.now();
-    // Preserve the previous snapshot while it is refreshed. Include obsolete
-    // rows so that a deletion or a move into a life also removes its old page.
-    this.svc.db.transaction(() => {
-      this.svc.db.exec(`DELETE FROM enrichment_pending;
-        INSERT OR IGNORE INTO enrichment_dirty SELECT entity_id FROM enrichment_due;
-        INSERT OR IGNORE INTO enrichment_dirty SELECT id FROM entities WHERE deleted=0 AND person_id IS NULL;`);
-    })();
+    this.seed = this.rebuildSteps();
     return this.drain();
   }
-  // A record replies with the new state. Give that page first place in the
-  // next background turn without waiting for an entire type to finish.
-  recorded(id: number) {
+  private *rebuildSteps() {
+    const { db } = this.svc;
+    // Only discard pre-rebuild hints. Drafts with lower ids may apply later.
+    const seq = db.prepare<[], { n: number }>('SELECT max(application_seq) n FROM revisions').get()!.n;
+    for (;;) {
+      const result = db
+        .prepare(
+          `DELETE FROM enrichment_pending WHERE revision_id IN (
+        SELECT p.revision_id FROM enrichment_pending p JOIN revisions r ON r.id=p.revision_id
+        WHERE r.application_seq<=? LIMIT 512)`,
+        )
+        .run(seq);
+      if (!result.changes) break;
+      yield;
+    }
+    // Include obsolete rows so deletions and moves into lives remove old pages.
+    for (const sql of [
+      'SELECT entity_id id FROM enrichment_due WHERE entity_id>?',
+      'SELECT id FROM entities WHERE id>? AND deleted=0 AND person_id IS NULL',
+    ]) {
+      const next = db.prepare<[number], { id: number }>(sql + ' ORDER BY id LIMIT 512');
+      let after = 0;
+      for (;;) {
+        const rows = next.all(after);
+        if (!rows.length) break;
+        this.mark(rows.map((r) => r.id));
+        after = rows.at(-1)!.id;
+        yield;
+      }
+    }
+  }
+  private mark(ids: number[]) {
+    this.svc.db
+      .prepare('INSERT OR IGNORE INTO enrichment_dirty SELECT value FROM json_each(?)')
+      .run(JSON.stringify(ids));
+  }
+  // A new page can open before its first row exists. Await just this page,
+  // leaving unknown, deleted and out-of-wiki ids to the usual 404.
+  async ensurePage(wiki: number, entity: string) {
+    const missing = this.svc.db
+      .prepare<[number, string], { id: number }>(
+        `
+      SELECT e.id FROM entities e WHERE e.wiki_id=? AND e.uid=? AND e.deleted=0 AND e.person_id IS NULL
+        AND NOT EXISTS (SELECT 1 FROM enrichment_due d WHERE d.entity_id=e.id)`,
+      )
+      .get(wiki, entity);
+    if (missing) {
+      this.mark([missing.id]);
+      await this.prioritise(missing.id);
+    }
+  }
+  // A record also replies with the new state. Give that page first place
+  // without waiting for an entire type to finish.
+  prioritise(id: number) {
     return new Promise<void>((resolve, reject) => {
       const waiting = this.urgent.get(id) ?? [];
       waiting.push(resolve);
@@ -183,109 +283,226 @@ class DueIndex {
     });
   }
   drain() {
-    this.running ??= this.run().finally(() => {
-      this.running = undefined;
-    });
+    this.running ??= this.run();
     return this.running;
   }
-  private async run() {
-    const { svc } = this;
-    const db = svc.db;
-    const changed = new Set<string>();
-    let count = 0;
-    const settled = new Set<number>();
-    for (;;) {
-      await yieldTurn();
-      if (!db.open) {
-        if (this.urgent.size) throw new Error('Wiki closed during enrichment update');
-        return;
+  private async expand(reader: Reader, revision: number) {
+    const { db } = this.svc;
+    const end = processActivities.begin('task', 'wiki:enrichment-due', { phase: 'invalidate', revision });
+    try {
+      // Keep this revision pending until the last slice has committed. Finish
+      // its cursor before lending the reader to any page computation.
+      while (db.open) {
+        const result = await reader.read({ revision });
+        if (!db.open) return;
+        if (!result.ids) throw new Error('Expected enrichment invalidation');
+        this.mark(result.ids);
+        if (result.done) {
+          db.prepare('DELETE FROM enrichment_pending WHERE revision_id=?').run(revision);
+          return;
+        }
+        await yieldToLoop();
       }
-      const pending = db
-        .prepare<[], { id: number }>('SELECT revision_id id FROM enrichment_pending LIMIT 1')
-        .get();
-      if (pending && !this.urgent.size) {
-        db.transaction(() => invalidate(svc, pending.id))();
-        continue;
-      }
-      const first = this.urgent.keys().next().value;
-      const rows =
-        first === undefined
-          ? db.prepare<[], { id: number }>(`SELECT entity_id id FROM enrichment_dirty LIMIT ${BATCH}`).all()
-          : [{ id: first }];
-      if (!rows.length) break;
-      db.transaction(() => {
-        const ids = JSON.stringify(rows.map((r) => r.id));
-        const groups = db
-          .prepare<[string], { id: number; slug: string; ids: string }>(
-            `
-          SELECT w.id,w.slug,json_group_array(e.id) ids FROM entities e JOIN wikis w ON w.id=e.wiki_id
-          WHERE e.id IN (SELECT value FROM json_each(?)) GROUP BY w.id`,
-          )
-          .all(ids);
-        const previouslyDue =
-          this.rebuildStart === undefined
-            ? undefined
-            : new Set(
-                db
-                  .prepare<[string], { id: number }>(
-                    'SELECT entity_id id FROM enrichment_due WHERE priority IS NOT NULL AND entity_id IN (SELECT value FROM json_each(?))',
-                  )
-                  .all(ids)
-                  .map((r) => r.id),
-              );
-        const put =
-          db.prepare(`INSERT INTO enrichment_due(entity_id,wiki_id,type_key,state,reasons,mask,priority,last_attempt,name,uid)
+    } finally {
+      end();
+    }
+  }
+
+  private async refresh(reader: Reader, rows: Target[], progress: Progress) {
+    const { db } = this.svc;
+    const { wiki, slug } = rows[0]!;
+    const ids = rows.filter((r) => r.wiki === wiki).map((r) => r.id);
+    const end = processActivities.begin('task', 'wiki:enrichment-due', {
+      phase: 'batch',
+      first: ids[0],
+      batch: ids.length,
+    });
+    try {
+      // Claim before reading. A flag, record or removed edge arriving
+      // meanwhile can now enqueue the same id again without being lost.
+      db.prepare('DELETE FROM enrichment_dirty WHERE entity_id IN (SELECT value FROM json_each(?))').run(
+        JSON.stringify(ids),
+      );
+      const result = await reader.read({ wiki, ids });
+      if (!db.open) return 0;
+      if (!result.pages) throw new Error('Expected enrichment pages');
+      const pages = new Map(result.pages.map((p) => [p.id, p]));
+      const dirty = db.prepare('SELECT 1 FROM enrichment_dirty WHERE entity_id=?');
+      const due = db.prepare('SELECT 1 FROM enrichment_due WHERE entity_id=? AND priority IS NOT NULL');
+      const remove = db.prepare('DELETE FROM enrichment_due WHERE entity_id=?');
+      const put =
+        db.prepare(`INSERT INTO enrichment_due(entity_id,wiki_id,type_key,state,reasons,mask,priority,last_attempt,name,uid)
           VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(entity_id) DO UPDATE SET
           type_key=excluded.type_key,state=excluded.state,reasons=excluded.reasons,mask=excluded.mask,
           priority=excluded.priority,last_attempt=excluded.last_attempt,name=excluded.name
           WHERE (type_key,state,reasons,last_attempt,name) IS NOT
             (excluded.type_key,excluded.state,excluded.reasons,excluded.last_attempt,excluded.name)`);
-        for (const g of groups) {
-          const remaining = new Set(JSON.parse(g.ids) as number[]);
-          for (const p of computePages(svc, g.id, [...remaining])) {
-            remaining.delete(p.id);
-            const mask = p.reasons.reduce((bits, r) => bits | (1 << priority.indexOf(r.kind)), 0);
-            const rank = p.reasons.length ? priority.indexOf(p.reasons[0]!.kind) : null;
-            if (rank !== null) settled.delete(p.id);
-            else if (previouslyDue?.has(p.id)) settled.add(p.id);
-            if (
-              put.run(
-                p.id,
-                g.id,
-                p.type,
-                summary(p).state,
-                JSON.stringify(p.reasons),
-                mask,
-                rank,
-                p.last,
-                p.name,
-                p.entity,
-              ).changes
-            )
-              changed.add(g.slug);
+      let cursor = 0;
+      const save = db.transaction(() => {
+        const slice = new Slicer();
+        const saved: number[] = [];
+        do {
+          const id = ids[cursor++]!;
+          if (dirty.get(id)) continue;
+          const p = pages.get(id);
+          if (p && this.rebuildStart !== undefined) {
+            if (p.rank !== null) progress.settled.delete(id);
+            else if (due.get(id)) progress.settled.add(id);
           }
-          for (const id of remaining)
-            if (db.prepare('DELETE FROM enrichment_due WHERE entity_id=?').run(id).changes)
-              changed.add(g.slug);
+          const write = p
+            ? put.run(id, wiki, p.type, p.state, p.reasons, p.mask, p.rank, p.last, p.name, p.uid)
+            : remove.run(id);
+          if (write.changes) progress.changed.add(slug);
+          saved.push(id);
+        } while (cursor < ids.length && !slice.due());
+        return saved;
+      });
+      while (db.open) {
+        for (const id of save()) {
+          for (const resolve of this.urgent.get(id) ?? []) resolve();
+          this.urgent.delete(id);
+          progress.count++;
         }
-        db.prepare('DELETE FROM enrichment_dirty WHERE entity_id IN (SELECT value FROM json_each(?))').run(
-          ids,
-        );
-      })();
-      if (first !== undefined) {
-        for (const resolve of this.urgent.get(first)!) resolve();
-        this.urgent.delete(first);
+        if (cursor === ids.length) break;
+        await yieldToLoop();
       }
-      count += rows.length;
+      return ids.length;
+    } catch (error) {
+      if (db.open) this.mark(ids);
+      throw error;
+    } finally {
+      end();
+    }
+  }
+
+  private async run() {
+    const { db } = this.svc;
+    const progress: Progress = { changed: new Set(), settled: new Set(), count: 0 };
+    const reader = new Reader(this.svc);
+    let width = 1;
+    const slice = new Slicer();
+    try {
+      for (;;) {
+        await slice.turn();
+        if (!db.open) {
+          if (this.urgent.size) throw new Error('Wiki closed during enrichment update');
+          return;
+        }
+        if (this.seed && !this.urgent.size) {
+          const end = processActivities.begin('task', 'wiki:enrichment-due', { phase: 'rebuild' });
+          try {
+            while (!slice.due()) {
+              if (this.seed.next().done) {
+                this.seed = undefined;
+                break;
+              }
+            }
+          } finally {
+            end();
+          }
+          continue;
+        }
+        if (!this.urgent.size) {
+          const pending = db
+            .prepare<[], { id: number }>('SELECT revision_id id FROM enrichment_pending LIMIT 1')
+            .get();
+          if (pending) {
+            await this.expand(reader, pending.id);
+            continue;
+          }
+        }
+        do {
+          const first = this.urgent.keys().next().value;
+          const rows = db
+            .prepare<[number, number], Target>(
+              `
+          SELECT d.entity_id id,e.wiki_id wiki,w.slug FROM enrichment_dirty d
+          LEFT JOIN entities e ON e.id=d.entity_id LEFT JOIN wikis w ON w.id=e.wiki_id
+          WHERE d.entity_id>=? ORDER BY d.entity_id LIMIT ?`,
+            )
+            .all(first ?? 0, first === undefined ? width : 1);
+          if (!rows.length) break;
+          const start = performance.now();
+          const n = await this.refresh(reader, rows, progress);
+          // Target one slice per database round trip. Bound the message size
+          // and double at most, but shrink immediately after an expensive read.
+          const elapsed = performance.now() - start;
+          width = Math.max(1, Math.min(n * 2, Math.round((n * SLICE_MS) / elapsed), 128));
+        } while (db.open && !slice.due() && !this.urgent.size && !this.seed);
+        if (
+          db.open &&
+          !this.seed &&
+          !this.urgent.size &&
+          !db
+            .prepare('SELECT 1 FROM enrichment_dirty UNION ALL SELECT 1 FROM enrichment_pending LIMIT 1')
+            .get()
+        )
+          break;
+      }
+    } catch (error) {
+      this.urgent.clear();
+      throw error;
+    } finally {
+      // Release the drain in the same turn as the empty-queue check. A
+      // record continuation can enqueue its next page in the next microtask.
+      this.running = undefined;
+      reader.close();
     }
     if (this.rebuildStart !== undefined) {
       this.log?.info(
-        { pages: count, noLongerDue: settled.size, ms: Math.round(performance.now() - this.rebuildStart) },
+        {
+          pages: progress.count,
+          noLongerDue: progress.settled.size,
+          ms: Math.round(performance.now() - this.rebuildStart),
+        },
         'wiki: enrichment due state rebuilt',
       );
       this.rebuildStart = undefined;
     }
-    for (const wiki of changed) wikiChanged({ wiki, change: 'enrichment', scope: {} });
+    for (const wiki of progress.changed) wikiChanged({ wiki, change: 'enrichment', scope: {} });
+  }
+}
+
+class Reader {
+  private worker: Worker | undefined;
+  private readonly local;
+  private file: string | null | undefined;
+  constructor(private readonly svc: WikiService) {
+    this.local = dueReader(svc);
+  }
+  async read(job: DueRequest): Promise<Reply> {
+    if (this.file === undefined) this.file = databaseFile(this.svc.db);
+    const file = this.file;
+    if (!file) return this.local(job);
+    if (!this.worker) {
+      const source = import.meta.url.endsWith('.ts');
+      const entry = new URL(source ? './enrichment-worker.ts' : './enrichment-worker.js', import.meta.url);
+      this.worker = new Worker(entry, { workerData: file, execArgv: source ? ['--import', 'tsx'] : [] });
+    }
+    const worker = this.worker;
+    return new Promise<Reply>((resolve, reject) => {
+      const cleanup = () => {
+        worker.off('message', message);
+        worker.off('error', failed);
+        worker.off('exit', exit);
+      };
+      const message = (result: Reply) => {
+        cleanup();
+        resolve(result);
+      };
+      const failed = (err: Error) => {
+        cleanup();
+        reject(err);
+      };
+      const exit = (code: number) => failed(new Error('Enrichment reader stopped (exit ' + code + ')'));
+      worker.once('message', message);
+      worker.once('error', failed);
+      worker.once('exit', exit);
+      worker.postMessage(job);
+    });
+  }
+  close() {
+    void this.worker?.terminate();
   }
 }
 const workers = new WeakMap<WikiService, DueIndex>();
