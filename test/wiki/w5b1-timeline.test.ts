@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { makeCollection } from '../../src/wiki/collections.js';
 import { readDate } from '../../src/wiki/reader.js';
+import { occurrences, readRecurring } from '../../src/wiki/recurring.js';
 import { axisTicks, agesOf } from '../../src/wiki/timeaxis.js';
 import {
   laneFromParam,
@@ -531,5 +532,44 @@ it('FB-121: saved recurring rows show unphased words and clip phased ticks to fa
     kind: 'recurring',
     words: second,
     ticks: [833, 846].map((n) => cal.dayRange(year(n).year, 'jan', 16).lo),
+  });
+});
+
+it('FB-121: a corrected calendar preserves an unplaceable saved anchor and suppresses its ticks', () => {
+  const { svc, w } = world();
+  const before = svc.calendar(WIKI);
+  const words = 'every 13 years on Azah 18th (anchor 4A 1)';
+  const valid = words.replace('18th', '20th');
+  const spec = readRecurring(before, words);
+  const record = (recurring: string) =>
+    svc.edit(WIKI, { author: 'owner' }, [
+      { op: 'set_fact', ref: '$f', subject: w.keep, property: 'festival', value: { recurring } },
+    ]).refs.$f!;
+  const id = record(words);
+  const other = record(valid);
+  const era = spec.anchorEra!;
+  svc.setCalendar(
+    WIKI,
+    {
+      ...before.definition,
+      ageStarts: { ...before.ageStarts, [era]: { ...before.ageStarts[era], day: 19 } },
+    },
+    'correct the first day of the Age',
+  );
+  const cal = svc.calendar(WIKI);
+  const view = svc.factView(svc.store.fact(id)).value;
+  expect(view).toMatchObject({ recurring: spec, text: expect.stringContaining('anchor 4A 1') });
+  expect(view).toMatchObject({ text: expect.stringContaining('cannot place') });
+  expect(svc.factView(svc.store.fact(other)).value).toMatchObject({ text: valid });
+  const { lo, hi } = cal.yearRange(spec.anchorYear!);
+  expect(occurrences(cal, spec, lo, hi)).toBeNull();
+  expect(occurrences(cal, readRecurring(cal, valid), lo, hi)).toHaveLength(1);
+  expect(() => record(words)).toThrow(/anchor/);
+  const lane = legacyView(svc, WIKI, { lanes: [{ kind: 'entity', entity: w.keep }], asOf: at(svc), lo, hi })
+    .lanes[0]!;
+  expect(lane.rows.flatMap((row) => row.marks).find((m) => m.fact === id)?.shape).toMatchObject({
+    kind: 'recurring',
+    ticks: null,
+    words: expect.stringContaining('cannot place'),
   });
 });
