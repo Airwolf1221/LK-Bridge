@@ -20,7 +20,7 @@ import { commonFields, fieldOf } from './types.js';
 import type { NameKind } from './name-kind.js';
 import { NOT_WITHDRAWN, OPEN_QUESTION } from './question-state.js';
 import type { RecurringSpec } from './recurring.js';
-import { fieldRows, nameOrder, orderOf, type NameOrder, type OrderStanding } from './name-order.js';
+import { nameOrder, type OrderStanding } from './name-order.js';
 import { collectionChangeWords } from './collection-store.js';
 import { mapChangeWords } from './maps/model.js';
 import { linksOf, eventSequence, type EventLinks } from './sequence.js';
@@ -35,6 +35,7 @@ import {
   distinctNames,
   type Judgement,
   type UndatedContext,
+  undatedContext,
 } from './asof.js';
 import { LifeSpans } from './checks/live.js';
 import { pronounsAt } from './pronouns.js';
@@ -1202,80 +1203,7 @@ export class WikiService {
    * subject's life (a person's: its lives', first to last), and the world's present. Built once per answer.
    */
   undatedContext(wikiId: number): UndatedContext {
-    const spans = new LifeSpans(this.store, wikiId);
-    const w = this.db
-      .prepare<[number], { present: string | null }>('SELECT present FROM wikis WHERE id = ?')
-      .get(wikiId);
-    let present: Range | null;
-    try {
-      present = w?.present
-        ? rangeOf(this.store.calendar(wikiId), JSON.parse(w.present) as DateSpec, () => null)
-        : null;
-    } catch {
-      present = null;
-    }
-    const lifelong = new Map<string, boolean>();
-    const lives = this.db.prepare<[number], { id: number }>(
-      'SELECT id FROM entities WHERE person_id = ? AND deleted = 0 ORDER BY ordinal',
-    );
-    const lifeOf = new Map<number, ReturnType<UndatedContext['life']>>();
-    const orders = new Map<string, NameOrder>();
-    return {
-      present,
-      order: (f) => {
-        const k = `${f.subject_id}|${f.property}`;
-        let o = orders.get(k);
-        if (!o) {
-          o = orderOf(fieldRows(this.db, f.subject_id, f.property));
-          orders.set(k, o);
-        }
-        if (!o.ordered || !o.orderOnly.has(f.id)) return null;
-        const i = o.sequence.findIndex((r) => r.id === f.id);
-        const before = o.sequence[i - 1];
-        const after = o.sequence[i + 1];
-        const words = [
-          before ? `after ${before.value_text ?? ''}` : '',
-          after ? `before ${after.value_text ?? ''}` : '',
-        ]
-          .filter(Boolean)
-          .join(', ');
-        return {
-          standing: o.standing.get(f.id) === 'current' ? 'current' : 'former',
-          words: words || 'in order',
-        };
-      },
-      lifelong: (f) => {
-        const e = this.store.entity(f.subject_id);
-        const k = `${e.type_key}|${f.property}`;
-        let v = lifelong.get(k);
-        if (v === undefined) {
-          v =
-            this.store.typeDef(wikiId, e.type_key)?.fields.find((x) => x.key === f.property)?.lifelong ===
-            true;
-          lifelong.set(k, v);
-        }
-        return v;
-      },
-      life: (id) => {
-        if (lifeOf.has(id)) return lifeOf.get(id)!;
-        const range = (b: { range: Range } | null) => b?.range ?? null;
-        const own = spans.existence(id);
-        let out: ReturnType<UndatedContext['life']> = own
-          ? { begin: range(own.begin), end: range(own.end), words: own.words }
-          : null;
-        if (!out) {
-          // A person: from its first life's beginning to its last life's end.
-          const ls = lives.all(id).map((l) => spans.existence(l.id));
-          if (ls.length && ls.every((x) => x !== null)) {
-            const first = ls[0]!;
-            const last = ls[ls.length - 1]!;
-            out = { begin: range(first.begin), end: range(last.end), words: first.words };
-          }
-        }
-        lifeOf.set(id, out);
-        return out;
-      },
-    };
+    return undatedContext(this.store, wikiId, new LifeSpans(this.store, wikiId));
   }
 
   private factsAt(

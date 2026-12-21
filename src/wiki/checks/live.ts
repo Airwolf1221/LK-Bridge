@@ -20,7 +20,7 @@
  * in W7a.3 (ADR 0145), and the findings it raised stay as they are.
  */
 import { hasPreFoundingStages, PRE_FOUNDING_ROLES } from '../types.js';
-import { judgeInterval } from '../asof.js';
+import { describer, judge, judgeInterval, undatedContext } from '../asof.js';
 import { describeDate, POS_MAX, POS_MIN, type DateSpec, type Range } from '../dates.js';
 import { cleanTextDate } from '../written-dates.js';
 import {
@@ -676,6 +676,9 @@ const PROPERTY_WORDS: Record<string, string> = {
   species: 'race',
   life_state: 'life state',
 };
+/** FB-097: only these precise race facts license a broader word in prose. Keep punctuation in the lookup. */
+const BROADER_RACE_NAMES = new Map([['dragon', 'True Dragon (Lung)']]);
+const APPROVED_PRECISE_RACES = new Set(BROADER_RACE_NAMES.values());
 /** Built-in aliases of life states (the vocabulary's own values come from the facts). */
 const LIFE_ALIASES: Record<string, string[]> = {
   deceased: ['dead', 'deceased'],
@@ -836,6 +839,11 @@ function buildVocabulary(store: WikiStore, wikiId: number, dict: NameDictionary)
       const property = field === 'naming_culture' ? 'culture' : field;
       const v = value_text.trim();
       if (!v || v.length > 60) continue;
+      if (property === 'species') {
+        for (const [word, race] of BROADER_RACE_NAMES) {
+          if (v === race) add(word, property, word);
+        }
+      }
       const byEntity = entity !== null || dict.lookup(v).some((e) => !NOT_VOCABULARY.has(e.type));
       if (!byEntity && !recognisedValue(v)) continue;
       add(v, property, v);
@@ -1309,6 +1317,8 @@ export function checkProse(
   const vocab = o.vocabulary ?? vocabulary(store, wikiId, dict);
   const cal = store.calendar(wikiId);
   const lifeSpans = new LifeSpans(store, wikiId);
+  let raceContext: ReturnType<typeof undatedContext> | undefined;
+  let raceDescriber: ReturnType<typeof describer> | undefined;
   const identity = new Map<number, IdentityFacts>();
   const identityOf = (id: number): IdentityFacts => {
     const hit = identity.get(id);
@@ -1341,7 +1351,11 @@ export function checkProse(
           continue;
         }
         // Free text is never compared mechanically: only a recognised vocabulary value.
-        if (!vocab.phrases.has(normName(f.value_text))) continue;
+        if (
+          !vocab.phrases.has(normName(f.value_text)) &&
+          !(f.property === 'species' && APPROVED_PRECISE_RACES.has(f.value_text.trim()))
+        )
+          continue;
         const list = values.get(f.property) ?? [];
         list.push({ value: f.value_text, fact: f.uid, row: f });
         values.set(f.property, list);
@@ -1533,13 +1547,28 @@ export function checkProse(
             // values for any of those fields at that date (“her Therian daughter”: Therian is her race, whatever else
             // the word also names), and a field the subject has no value for cannot show it wrong. Only a word that
             // agrees with none, where every field it names has a value, raises.
-            const truth = (r: FactRow) => {
-              const j = judgeInterval(r, when!);
-              return j === 'true' && r.status !== 'established' ? 'possibly' : j;
-            };
             const judged = hit.list.map(({ property, value }) => {
               const values = identityOf(ref.entity).values;
               let all = values.get(property) ?? [];
+              // An order-only former race is possible in the past but cannot excuse a mismatch at the present.
+              const hasApprovedRace =
+                property === 'species' && all.some((v) => APPROVED_PRECISE_RACES.has(v.value.trim()));
+              const preciseRace =
+                property === 'species' && value.toLowerCase() === hit.phrase.toLowerCase()
+                  ? BROADER_RACE_NAMES.get(hit.phrase.toLowerCase())
+                  : undefined;
+              const truth = (r: FactRow) => {
+                const j = hasApprovedRace
+                  ? judge(
+                      store,
+                      r,
+                      when!,
+                      (raceDescriber ??= describer(store, wikiId)),
+                      (raceContext ??= undatedContext(store, wikiId, lifeSpans)),
+                    ).truth
+                  : judgeInterval(r, when!);
+                return j === 'true' && r.status !== 'established' ? 'possibly' : j;
+              };
               if (property === 'culture') {
                 // Only replace belonging for the life and period with naming evidence.
                 const naming = (values.get('naming_culture') ?? []).filter(
@@ -1551,7 +1580,8 @@ export function checkProse(
                     ...all.filter((v) => !naming.some((n) => n.row.subject_id === v.row.subject_id)),
                   ];
               }
-              const same = (v: { value: string }) => sameValue(v.value, value, vocab, property);
+              const same = (v: { value: string }) =>
+                v.value.trim() === preciseRace || sameValue(v.value, value, vocab, property);
               // A fact possibly holding then (or not established) never contradicts; one that may hold then and
               // agrees settles it.
               const agrees = when ? all.some((v) => truth(v.row) !== 'false' && same(v)) : all.some(same);
