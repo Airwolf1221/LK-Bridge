@@ -258,11 +258,14 @@ export function useLiveApi<T>(
   path: string | null,
   match: Match<T>,
   blocked?: () => boolean,
-  recheck?: (data: T | undefined) => boolean,
+  afterRead?: {
+    onRequestStart: () => void;
+    recheck: (data: T | undefined) => boolean;
+  },
 ): Resource<T> {
   const queue = useContext(Context);
   const shown = usePanelShown();
-  const r = useScopedApi<T>(path, undefined, !queue);
+  const r = useScopedApi<T>(path, undefined, !queue, afterRead?.onRequestStart);
   useLiveView(
     path ?? '',
     {
@@ -273,8 +276,8 @@ export function useLiveApi<T>(
     shown && path !== null,
   );
   useLayoutEffect(() => {
-    if (shown && path !== null && !r.loading && recheck?.(r.data)) queue?.invalidate(r.reload);
-  }, [queue, shown, path, r.loading, r.data, r.reload, recheck]);
+    if (shown && path !== null && !r.loading && afterRead?.recheck(r.data)) queue?.invalidate(r.reload);
+  }, [queue, shown, path, r.loading, r.data, r.reload, afterRead]);
   const reload = useCallback(() => {
     queue?.reloading(r.reload);
     r.reload();

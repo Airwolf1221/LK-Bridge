@@ -25,7 +25,7 @@ export interface Resource<T> {
  * the owner's reload, or a new path, aborts the pending request and sends one afresh; leaving the page (the component
  * unmounting, as navigation does) aborts it. `api.get` also shares one request between hooks asking for the same path.
  */
-export function useApi<T>(path: string | null, reconnect = true): Resource<T> {
+export function useApi<T>(path: string | null, reconnect = true, onRequestStart?: () => void): Resource<T> {
   const [data, setData] = useState<T | undefined>(undefined);
   const [error, setError] = useState<ApiError | undefined>(undefined);
   const [loading, setLoading] = useState(path !== null);
@@ -60,6 +60,7 @@ export function useApi<T>(path: string | null, reconnect = true): Resource<T> {
     const controller = new AbortController();
     const entry = { path, controller };
     pending.current = entry;
+    onRequestStart?.();
     setLoading(true);
     const settle = () => {
       if (pending.current === entry) pending.current = null;
@@ -79,7 +80,7 @@ export function useApi<T>(path: string | null, reconnect = true): Resource<T> {
         setLoading(false);
       },
     );
-  }, [path, tick, reconnect ? epoch : 0]);
+  }, [path, tick, reconnect ? epoch : 0, onRequestStart]);
 
   // Leaving the page: whatever is still in flight is aborted (and its answer ignored).
   useEffect(

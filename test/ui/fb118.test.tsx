@@ -144,12 +144,16 @@ it.each([
   ['rechecks a new owner rename on both lists', 'matching'],
   ['ignores two batches of 256 unrelated renames', 'unrelated'],
   ['still refreshes on an explicitly broad rename', 'broad'],
+  ['discards evidence for cancelled reads after a same-URL answer reload', 'cancelled'],
+  ['retains evidence received during the replacement read', 'replacement'],
 ] as const)('FB-118 %s during a held rehome read', async (_, events) => {
   let owner = 'e_river';
   let name = 'River › Log';
-  const releases: (() => void)[] = [];
+  const held: { release: () => void; signal: AbortSignal | null | undefined; url: string }[] = [];
+  const readsReplaced = events === 'cancelled' || events === 'replacement';
   const api = installApi({
     ...baseRoutes(),
+    'POST /wiki/questions/q_open/answer': { message: 'Answer saved.' },
     'GET /wiki/questions': ({ query }: Call) => {
       const state = new URLSearchParams(query).get('state')!;
       return {
@@ -181,7 +185,7 @@ it.each([
       location.origin,
     );
     if (hold && url.pathname.endsWith('/wiki/questions') && url.searchParams.get('limit') === '50')
-      await new Promise<void>((resolve) => releases.push(resolve));
+      await new Promise<void>((release) => held.push({ release, signal: init?.signal, url: url.href }));
     return response;
   });
   renderApp('/ui/wiki-questions');
@@ -213,10 +217,10 @@ it.each([
   owner = 'e_brook';
   name = 'Brook › Log';
   await change({ tabs: ['d_log'] });
-  expect(releases).toHaveLength(2);
+  expect(held).toHaveLength(2);
   expect(screen.getAllByText('River › Log')).toHaveLength(2);
   name = 'Beck › Log';
-  if (events === 'matching') {
+  if (events === 'matching' || readsReplaced) {
     await change({ renamed: [owner] });
     await change({ names: [owner, 'e_unrelated'] });
   } else if (events === 'unrelated') {
@@ -226,21 +230,40 @@ it.each([
     await change({ renamed: 'many' });
   }
   expect(api.find('GET', '/wiki/questions')).toHaveLength(initial + 2);
+  if (readsReplaced) {
+    await act(async () => {
+      screen.getByRole('button', { name: 'Answer q_open', exact: true }).click();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(api.find('POST', '/wiki/questions/q_open/answer')).toHaveLength(1);
+    expect(held).toHaveLength(4);
+    expect(held.slice(0, 2).every(({ signal }) => signal?.aborted)).toBe(true);
+    expect(held.slice(2).map(({ url }) => url)).toEqual(held.slice(0, 2).map(({ url }) => url));
+    if (events === 'replacement') {
+      name = 'Brookside › Log';
+      await change({ renamed: [owner] });
+    }
+  }
   rowTop += 35;
   hold = false;
   await act(() => {
-    releases.forEach((release) => release());
+    held.forEach(({ release }) => release());
     return Promise.resolve();
   });
-  expect(screen.getAllByText('Brook › Log')).toHaveLength(2);
+  expect(screen.getAllByText(readsReplaced ? 'Beck › Log' : 'Brook › Log')).toHaveLength(2);
   await act(async () => {
     await vi.advanceTimersByTimeAsync(2200);
   });
-  expect(api.find('GET', '/wiki/questions')).toHaveLength(initial + (events === 'unrelated' ? 2 : 4));
-  expect(screen.getAllByText(events === 'unrelated' ? 'Brook › Log' : 'Beck › Log')).toHaveLength(2);
+  const expectedReads = events === 'unrelated' ? 2 : events === 'replacement' ? 6 : 4;
+  expect(api.find('GET', '/wiki/questions')).toHaveLength(initial + expectedReads);
+  expect(
+    screen.getAllByText(
+      name === 'Brookside › Log' ? name : events === 'unrelated' ? 'Brook › Log' : 'Beck › Log',
+    ),
+  ).toHaveLength(2);
   expect(document.querySelector('[data-live-row="q_answered"]')).toBe(anchor);
   expect(screen.getByLabelText('Your answer')).toBe(editor);
-  expect(editor).toHaveValue('Unfinished answer');
+  expect(editor).toHaveValue(readsReplaced ? '' : 'Unfinished answer');
   expect(scroll).toHaveBeenCalledWith(0, 35);
   expect(rowTop).toBe(40);
 });

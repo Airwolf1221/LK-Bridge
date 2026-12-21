@@ -1,4 +1,4 @@
-import { useState, useLayoutEffect, useMemo, useRef } from 'react';
+import { useState, useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import type { WikiChange } from '../../../src/wiki/events';
 import type { WikiScope } from '../../../src/wiki/scope-types';
 import { apiConfig, ApiError } from '../api';
@@ -119,12 +119,9 @@ function evidenceChanged(touched: Set<string> | 'many', page: QuestionsPayload |
 function useQuestions(path: string | null, extra?: (scope: WikiScope, change: WikiChange) => boolean) {
   const { selected } = useProject();
   const duringRead = useRef(new Set<string>());
-  useLayoutEffect(
-    () => () => {
-      duringRead.current.clear();
-    },
-    [selected, path],
-  );
+  // A replacement GET of the same URL has a fresh snapshot and owns its own evidence.
+  const onRequestStart = useCallback(() => duringRead.current.clear(), []);
+  useLayoutEffect(() => onRequestStart, [selected, path, onRequestStart]);
   return useLiveApi<QuestionsPayload>(
     path,
     (scope, data, change, loading) => {
@@ -137,10 +134,13 @@ function useQuestions(path: string | null, extra?: (scope: WikiScope, change: Wi
       return false;
     },
     undefined,
-    (data) => {
-      const changed = evidenceChanged(duringRead.current, data);
-      duringRead.current.clear();
-      return changed;
+    {
+      onRequestStart,
+      recheck(data) {
+        const changed = evidenceChanged(duringRead.current, data);
+        duringRead.current.clear();
+        return changed;
+      },
     },
   );
 }
