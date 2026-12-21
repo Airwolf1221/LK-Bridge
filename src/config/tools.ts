@@ -89,6 +89,7 @@ export const TOOLS_ENV_SCHEMA = z.object({
   CLEANUP_HEADING_PATTERNS: layeredListField('CLEANUP_HEADING_PATTERNS'),
   /** The clean-up's design-history phrase patterns, layered over the defaults (C1.2). */
   CLEANUP_PHRASE_PATTERNS: layeredListField('CLEANUP_PHRASE_PATTERNS'),
+  WIKI_ENRICHMENT_CAP: intFrom(100, 1, 1000),
   /**
    * W2b (ADR 0108): image conversions the wiki runs at once (each holds one decoded image in memory): thumbnails and art
    * imports (W5a.2). W7a.3 (ADR 0145): the import whose image pass it first set has gone.
@@ -173,6 +174,7 @@ export interface ToolsSettings {
   readonly legacyEraMap?: string;
   readonly cleanupHeadingPatterns?: string;
   readonly cleanupPhrasePatterns?: string;
+  readonly wikiEnrichmentCap?: number;
   readonly wikiImageConcurrency?: number;
   readonly wikiSweepNightlyCap?: number;
   readonly wikiRenderCacheChars?: number;
@@ -240,6 +242,7 @@ export const DEFAULT_TOOLS_SETTINGS: ToolsSettings = {
   legacyEraMap: DEFAULT_LEGACY_ERA_MAP,
   cleanupHeadingPatterns: EMPTY_LAYERED_TEXT,
   cleanupPhrasePatterns: EMPTY_LAYERED_TEXT,
+  wikiEnrichmentCap: 100,
   wikiImageConcurrency: 2,
   wikiSweepNightlyCap: 50,
   wikiRenderCacheChars: 24_000_000,
@@ -294,6 +297,7 @@ export function loadToolsConfig(env: NodeJS.ProcessEnv = process.env): ToolsSett
     legacyEraMap: e.LEGACY_ERA_MAP,
     cleanupHeadingPatterns: e.CLEANUP_HEADING_PATTERNS,
     cleanupPhrasePatterns: e.CLEANUP_PHRASE_PATTERNS,
+    wikiEnrichmentCap: e.WIKI_ENRICHMENT_CAP,
     wikiImageConcurrency: e.WIKI_IMAGE_CONCURRENCY,
     wikiSweepNightlyCap: e.WIKI_SWEEP_NIGHTLY_CAP,
     wikiRenderCacheChars: e.WIKI_RENDER_CACHE_CHARS,

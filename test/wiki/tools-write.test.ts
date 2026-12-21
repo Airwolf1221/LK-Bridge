@@ -433,6 +433,7 @@ describe('the wiki write tools', () => {
     expect(await topic('names')).toContain('After a split');
     expect(await topic('canon')).toMatch(/established.*deduction.*unresolved/s);
     expect(await topic('enrichment')).toContain('wiki_enrichment next');
+    expect(await topic('enrichment')).toMatch(/recover.*wiki_enrichment release.*merge/);
     expect(await topic('enrichment')).toMatch(/Mehrana and Yue Bailu.*stubs.*backlog/s);
     expect(await topic('finding')).toContain('asOf');
     for (const t of ['findings', 'workstreams']) expect((await topic(t)).length).toBeGreaterThan(100);

@@ -508,6 +508,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
           }),
           ...wikiWriteTools(toolDeps, () => wikiRuntime.wiki(), {
             mode: config.wiki.mode,
+            enrichmentCap: () => toolsSettings.wikiEnrichmentCap ?? 100,
             sweepCap: () => toolsSettings.wikiSweepNightlyCap ?? 50,
           }),
         ]

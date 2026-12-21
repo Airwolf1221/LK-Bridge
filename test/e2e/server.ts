@@ -16,6 +16,7 @@ import { runMigrations } from '../../src/db/migrate.js';
 import { openDatabase } from '../../src/db/open.js';
 import { systemClock } from '../../src/lk/index.js';
 import { createBridge } from '../../src/server.js';
+import { Enrichment } from '../../src/wiki/enrichment.js';
 import { ENRICHMENT_INFERRED } from '../../src/wiki/enrichment-inference.js';
 import { addLifeWorld } from '../wiki/life-world.js';
 import { WikiService } from '../../src/wiki/service.js';
@@ -166,7 +167,18 @@ createServer((req, res) => {
   try {
     const url = new URL(req.url ?? '/', 'http://x');
     res.setHeader('content-type', 'application/json');
-    if (url.pathname === '/enrichment-fixture') {
+    if (url.pathname === '/reserve-programme') {
+      const queue = new Enrichment(live, 'test', 'Coast writer', 'fixture-grant');
+      const batch = queue.next({ type: 'programme', limit: 1 });
+      live.db
+        .prepare(
+          `INSERT INTO enrichment_check_holds(token,entity_id,neighbour,author,principal_id,expires,application_seq)
+        SELECT ?,e.id,n.id,'Harbour writer','fixture-check',?,0 FROM entities e JOIN entities n ON n.wiki_id=e.wiki_id
+        WHERE e.uid=? AND n.display_name='Beacon Restoration' LIMIT 1`,
+        )
+        .run(live.store.uid('en'), batch.expires, batch.entities[0]!.entity);
+      res.end(JSON.stringify({ count: batch.entities.length }));
+    } else if (url.pathname === '/enrichment-fixture') {
       const author = 'mcp:Claude desktop/writer';
       const type = 'programme';
       const { refs } = live.edit('test', { author: 'owner' }, [

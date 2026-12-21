@@ -42,6 +42,7 @@ describe('tools configuration', () => {
       feedbackDriveExport: true,
       feedbackDriveFolder: 'LK-Bridge feedback',
       wikiArtImportMaxImages: 20,
+      wikiEnrichmentCap: 100,
       wikiImageConcurrency: 2,
       // W4b.2 (ADR 0121): the nightly sweep's cap.
       wikiSweepNightlyCap: 50,

@@ -50,6 +50,21 @@ test('Browse, history, live owner flags and inferred workstreams', async ({ page
   await page
     .getByTestId('wiki-card')
     .screenshot({ path: 'test-results/screenshots/enrichment-overview.png' });
+  const reservation = await request.get(control.replace('/enrichment-fixture', '/reserve-programme'));
+  expect(await reservation.json()).toEqual({ count: 1 });
+  await link('Manage handouts').click();
+  const holds = page.getByRole('region', { name: 'Open handouts' });
+  await expect(holds).toContainText('Coast writer');
+  await page.screenshot({ path: 'test-results/screenshots/enrichment-handout.png' });
+  const check = holds.getByRole('listitem').filter({ hasText: 'Check against Beacon Restoration' });
+  await check.getByRole('button', { name: 'Release' }).click();
+  await button('Release handout').click();
+  await expect(check).toHaveCount(0);
+  await expect(holds).toContainText('Coast writer');
+  await holds.getByRole('button', { name: 'Release' }).click();
+  await button('Release handout').click();
+  await expect(holds).toHaveCount(0);
+  await page.goto('/ui/');
   await link('Review inferred records').click();
   const group = page.locator('.inferred-group').filter({ hasText: 'programme' });
   await group.locator('summary').click();
