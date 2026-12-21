@@ -108,7 +108,7 @@ it('FB-097: Dragon agrees with the approved earlier race and still contradicts t
       w
         .asOf(WIKI, refs.$person!, d(date), { includeFalse: true })
         .incarnations[0]!.facts.filter((f) => f.property === 'species')
-        .map((f) => [f.value, f.truth]),
+        .map((f) => [String(f.value), f.truth] as const),
     );
   expect(state('3A 70')).toEqual({ 'True Dragon (Lung)': 'possibly', Vitra: 'possibly' });
   expect(state('3A 90')).toEqual({ 'True Dragon (Lung)': 'false', Vitra: 'true' });
@@ -133,6 +133,28 @@ it('FB-097: the approval is specific to the stored race and follows vocabulary r
     },
     { op: 'set_fact', subject: '$life', property: 'culture', value: { text: 'True Dragon (Lung)' } },
   ]);
+  const doc = w.edit(WIKI, author, [
+    { op: 'create_entity', ref: '$person', type: 'character', name: 'Leto', firstLife: '$other' },
+    { op: 'set_fact', subject: '$other', property: 'species', value: { text: 'Vitra' } },
+    { op: 'create_document', ref: '$doc', entity: '$person', name: 'Biography' },
+  ]).refs;
+  const claim = (words: string) => {
+    const block = w.edit(WIKI, author, [
+      {
+        op: 'insert_block',
+        ref: '$b',
+        document: doc.$doc!,
+        content: {
+          type: 'paragraph',
+          content: [
+            { type: 'mention', entity: doc.$person!, words: 'Leto' },
+            { type: 'text', text: ' is a ' + words + '.' },
+          ],
+        },
+      },
+    ]).refs.$b!;
+    return checkProse(w.store, wiki, [w.store.block(block).id]).found;
+  };
   const hasDragon = () => vocabulary(w.store, wiki).phrases.has('dragon');
   expect(hasDragon()).toBe(false);
   const change = (text: string) =>
@@ -146,6 +168,12 @@ it('FB-097: the approval is specific to the stored race and follows vocabulary r
   ).toThrow('discard preview');
   change('True Dragon (Other)');
   expect(hasDragon()).toBe(false);
+  change('True Dragon (Lung)');
+  expect(claim('Dragon rider')).toEqual([]);
+  expect(claim('Dragon historian')).toEqual([]);
+  expect(claim('Dragon').map((f) => f.details)).toEqual([
+    expect.objectContaining({ property: 'species', written: 'Dragon' }),
+  ]);
   w.close();
 });
 
@@ -158,9 +186,15 @@ it('FB-097: the broader word licenses no reverse claim or alias of its own', () 
     { op: 'create_entity', ref: '$broad', type: 'species', name: 'Dragon' },
     { op: 'set_fact', subject: '$broad', property: 'alias', value: { text: 'Sky Wyrm' } },
     { op: 'create_entity', ref: '$a', type: 'character', name: 'Mera', firstLife: '$al' },
-    { op: 'set_fact', subject: '$al', property: 'species', value: { text: 'True Dragon (Lung)' } },
+    {
+      op: 'set_fact',
+      ref: '$preciseFact',
+      subject: '$al',
+      property: 'species',
+      value: { text: 'True Dragon (Lung)' },
+    },
     { op: 'create_entity', ref: '$b', type: 'character', name: 'Nelo', firstLife: '$bl' },
-    { op: 'set_fact', subject: '$bl', property: 'species', value: { text: 'Dragon' } },
+    { op: 'set_fact', ref: '$broadFact', subject: '$bl', property: 'species', value: { text: 'Dragon' } },
     { op: 'create_document', ref: '$doc', entity: '$a', name: 'Biography' },
   ]);
   const claim = (subject: string, species: string, words: string) => {
@@ -186,13 +220,13 @@ it('FB-097: the broader word licenses no reverse claim or alias of its own', () 
   expect(claim(refs.$b!, refs.$precise!, 'True Dragon (Lung)')).toEqual([
     expect.objectContaining({
       written: 'True Dragon (Lung)',
-      facts: [{ value: 'Dragon', fact: expect.any(String) }],
+      facts: [{ value: 'Dragon', fact: refs.$broadFact }],
     }),
   ]);
   expect(claim(refs.$a!, refs.$broad!, 'Sky Wyrm')).toEqual([
     expect.objectContaining({
       written: 'Sky Wyrm',
-      facts: [{ value: 'True Dragon (Lung)', fact: expect.any(String) }],
+      facts: [{ value: 'True Dragon (Lung)', fact: refs.$preciseFact }],
     }),
   ]);
   w.close();

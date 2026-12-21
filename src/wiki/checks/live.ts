@@ -714,6 +714,8 @@ interface Vocabulary {
   /** normalised phrase → the properties and values it stands for. */
   readonly phrases: Map<string, { property: string; value: string }[]>;
   readonly longest: number;
+  /** Race words supplied only by a broader-name approval, with no matching ordinary race value. */
+  readonly impliedRaceWords: ReadonlySet<string>;
   /**
    * W3b.2: entity id → the values it stands for: an entity whose name or alias is a value, in the singular or the plural
    * (“Humans” for Human). A mention of it is that value, not a reference to a subject.
@@ -822,6 +824,7 @@ function buildVocabulary(store: WikiStore, wikiId: number, dict: NameDictionary)
       list.push({ property, value });
     phrases.set(n, list);
   };
+  const approvedRaceWords = new Set<string>();
   const aliasesOf = db.prepare<[number, string], { value_text: string }>(
     `SELECT a.value_text FROM facts n JOIN facts a ON a.subject_id = n.subject_id AND a.property = 'alias' AND a.deleted = 0
        JOIN entities e ON e.id = n.subject_id AND e.deleted = 0
@@ -841,7 +844,7 @@ function buildVocabulary(store: WikiStore, wikiId: number, dict: NameDictionary)
       if (!v || v.length > 60) continue;
       if (property === 'species') {
         for (const [word, race] of BROADER_RACE_NAMES) {
-          if (v === race) add(word, property, word);
+          if (v === race) approvedRaceWords.add(word);
         }
       }
       const byEntity = entity !== null || dict.lookup(v).some((e) => !NOT_VOCABULARY.has(e.type));
@@ -853,6 +856,13 @@ function buildVocabulary(store: WikiStore, wikiId: number, dict: NameDictionary)
       for (const a of aliasesOf.all(wikiId, v)) add(a.value_text, property, v);
       if (property === 'life_state') for (const a of LIFE_ALIASES[normName(v)] ?? []) add(a, property, v);
     }
+  const impliedRaceWords = new Set<string>();
+  for (const word of approvedRaceWords) {
+    if (phrases.get(word)?.some((entry) => entry.property === 'species' && normName(entry.value) === word))
+      continue;
+    impliedRaceWords.add(word);
+    add(word, 'species', word);
+  }
   let longest = 1;
   for (const k of phrases.keys()) longest = Math.max(longest, k.split(' ').length);
   // W3b.2: the entities that stand for a value, by name or alias, singular or plural.
@@ -867,7 +877,7 @@ function buildVocabulary(store: WikiStore, wikiId: number, dict: NameDictionary)
             had.push({ property, value });
           entities.set(e.id, had);
         }
-  return { phrases, longest, entities };
+  return { phrases, longest, entities, impliedRaceWords };
 }
 
 type Tok =
@@ -1547,7 +1557,22 @@ export function checkProse(
             // values for any of those fields at that date (“her Therian daughter”: Therian is her race, whatever else
             // the word also names), and a field the subject has no value for cannot show it wrong. Only a word that
             // agrees with none, where every field it names has a value, raises.
-            const judged = hit.list.map(({ property, value }) => {
+            // A broader word introduced only by the approval must itself assert identity. An alias displayed on
+            // a link to Dragon or a modifier such as “a Dragon rider” supplies no such evidence.
+            const next = at + hit.n < c[1] ? toks[at + hit.n] : undefined;
+            const candidates = hit.list.filter(
+              ({ property, value }) =>
+                property !== 'species' ||
+                !vocab.impliedRaceWords.has(value) ||
+                (value === hit.phrase.toLowerCase() &&
+                  at > subject &&
+                  !(t.t === 'word' && t.poss) &&
+                  (!next ||
+                    next.t === 'gap' ||
+                    next.t === 'date' ||
+                    (next.t === 'word' && PREPOSITIONS.has(next.norm)))),
+            );
+            const judged = candidates.map(({ property, value }) => {
               const values = identityOf(ref.entity).values;
               let all = values.get(property) ?? [];
               // An order-only former race is possible in the past but cannot excuse a mismatch at the present.
