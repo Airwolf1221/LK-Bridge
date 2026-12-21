@@ -17,7 +17,6 @@ import { DateParser } from '../calendar/parse.js';
 import { DEFAULT_LEGACY_ERA_MAP, parseEraMapSafe } from '../config/canon-defaults.js';
 import { convertLegacy, findLegacyDates } from './legacy-dates.js';
 import {
-  supportedPointRange,
   durationPointRange,
   DateProblem,
   rangeOf,
@@ -282,20 +281,23 @@ export function ongoingDate(
 ): { date: DateSpec } | { why: string } {
   const parser = new DateParser(cal.calendar.engine);
   const endpoint = (text: string): { date: DurationPoint } | { why: string } => {
+    // A structured KCY endpoint without an Age must survive editing without acquiring one.
+    const kcy = /^(?:(.+) )?KCY (-?\d+)$/iu.exec(text.trim());
+    if (kcy) {
+      const year = Number(kcy[2]);
+      if (!Number.isSafeInteger(year)) return { why: 'Give a whole KCY year.' };
+      if (!kcy[1]) return { date: { kind: 'year', year } };
+      const month = parser.monthIndex(kcy[1]);
+      if (month === null) return { why: `Unknown calendar month “${kcy[1]}”.` };
+      return { date: { kind: 'month', year, month: cal.definition.months[month]!.id } };
+    }
     const time = TIME.exec(text.trim());
     try {
       const parsed = parser.parse(time ? time[1]! : text);
       if (parsed.end !== null) return { why: 'Give one calendar point.' };
       if (time) return timedDate(cal, text.trim(), world)!;
       const p = pointAt(cal, parsed.start, DETAIL[parsed.detail]!);
-      if (p.kind !== 'exact') {
-        const r = supportedPointRange(cal, p);
-        if (
-          cal.calendar.engine.resolve(cal.toEngine(r.lo)).era.id !==
-          cal.calendar.engine.resolve(cal.toEngine(r.hi - 1)).era.id
-        )
-          return { date: { ...p, age: parsed.era.id } };
-      }
+      if (p.kind !== 'exact' && parsed.writtenAge) return { date: { ...p, age: parsed.writtenAge } };
       return { date: p };
     } catch (e) {
       return { why: e instanceof Error ? e.message : String(e) };

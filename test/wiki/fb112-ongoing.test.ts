@@ -11,7 +11,7 @@ import { freshWiki, WIKI, ARKONA_CALENDAR } from './helpers.js';
 const cal = new WikiCalendar(1, ARKONA_CALENDAR);
 const from = { kind: 'month', year: 1250918, month: 'jan' } as const;
 const confirmedThrough = { kind: 'exact', year: 1250918, month: 'feb', day: 3 } as const;
-const spec = { kind: 'ongoing', from, confirmedThrough } as const;
+const spec = { kind: 'ongoing', from: { ...from, age: 'twjv1s1u' }, confirmedThrough } as const;
 const none = () => null;
 
 it('FB-112 retains the start and the last confirmation of an ongoing duration', () => {
@@ -191,4 +191,68 @@ it('reindexes a stored month when a calendar correction ends partway through it'
   ).toEqual([]);
   expect(svc.store.fact(refs.$d!).value_hi).toBe(hi);
   expect(timelineScale(svc, WIKI).info.end).toBe(hi);
+});
+
+it('FB-112 keeps a closed span readable when a calendar correction removes both endpoints', () => {
+  const svc = freshWiki();
+  const c = svc.calendar(WIKI);
+  const words = 'Surion 1st, 5A 931 – Surion 5A 931';
+  const read = writtenDateSpec(c, words);
+  if (!('date' in read) || read.date.kind !== 'span') throw new Error('expected a closed span');
+  const { refs } = svc.edit(WIKI, { author: 'owner' }, [
+    { op: 'create_entity', ref: '$e', type: 'event', name: 'Shore Survey' },
+    { op: 'set_fact', ref: '$d', subject: '$e', property: 'date', value: { date: read.date } },
+  ]);
+  const limit = c.toEngine(rangeOf(c, read.date.from, none).lo) - 1;
+  expect(
+    svc.setCalendar(WIKI, { ...ARKONA_CALENDAR, maxMinutes: limit }, 'move the cutoff before Surion')
+      .questions,
+  ).toHaveLength(1);
+  const expected = 'Surion 1st, 5A 931 (not in this calendar) – Surion 5A 931 (not in this calendar)';
+  expect(svc.why(refs.$d!).fact.value).toEqual({ date: read.date, text: expected });
+  const form = formDate(svc, WIKI, read.date);
+  expect(form.words).toBe(expected);
+  expect(form.input).toEqual({
+    kind: 'span',
+    from: 'Surion 1st, 5A 931 (not in this calendar)',
+    to: 'Surion 5A 931 (not in this calendar)',
+  });
+  svc.setCalendar(WIKI, ARKONA_CALENDAR, 'restore Surion');
+  expect(svc.why(refs.$d!).fact.value).toEqual({ date: read.date, text: words });
+  expect(readDateInput(svc, WIKI, formDate(svc, WIKI, read.date).input).date).toEqual(read.date);
+});
+
+it('FB-112 retains an explicit Age through an unsplit month and editor round trip', () => {
+  const svc = freshWiki();
+  const c = svc.calendar(WIKI);
+  const age = 'twjv1s1u';
+  const starts = c.ageStarts;
+  const text = 'ongoing from Isar 3A 309, confirmed through Azah 4A 1';
+  const r = writtenDateSpec(c, text);
+  if (!('date' in r) || r.date.kind !== 'ongoing') throw new Error('expected an ongoing duration');
+  expect(r.date.confirmedThrough).toMatchObject({ kind: 'month', age });
+  const original = rangeOf(c, r.date, none);
+  svc.setCalendar(
+    WIKI,
+    { ...ARKONA_CALENDAR, ageStarts: { ...starts, [age]: { ...starts[age]!, day: 1 } } },
+    'start the Age on the first day of Azah',
+  );
+  const form = formDate(svc, WIKI, r.date);
+  expect(form.words).toBe(text);
+  const edited = readDateInput(svc, WIKI, form.input);
+  expect(edited.date).toEqual(r.date);
+  expect(writtenDateSpec(svc.calendar(WIKI), form.words)).toEqual({ date: r.date });
+  svc.setCalendar(WIKI, { ...ARKONA_CALENDAR, ageStarts: starts }, 'restore the original Age start');
+  expect(rangeOf(svc.calendar(WIKI), edited.date, none)).toEqual(original);
+});
+
+it('FB-112 round-trips previously unqualified KCY years and months without introducing an Age', () => {
+  const svc = freshWiki();
+  for (const start of [from, { kind: 'year', year: from.year } as const]) {
+    const date = { ...spec, from: start };
+    const form = formDate(svc, WIKI, date);
+    expect(form.words).toContain('KCY ' + from.year);
+    expect(readDateInput(svc, WIKI, form.input).date).toEqual(date);
+    expect(writtenDateSpec(svc.calendar(WIKI), form.words)).toEqual({ date });
+  }
 });

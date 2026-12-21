@@ -76,6 +76,8 @@ export interface ParsedDate {
   readonly start: number;
   readonly end: number | null;
   readonly era: Era;
+  /** The Age explicitly named on the first endpoint, if present in the input. */
+  readonly writtenAge?: string;
   readonly endEra: Era | null;
   readonly startDate: EventDate;
   readonly endDate: EventDate | null;
@@ -511,7 +513,7 @@ export class DateParser {
     }
   }
 
-  private monthIndex(name: string): number | null {
+  monthIndex(name: string): number | null {
     const n = norm(name);
     const months = this.cal.definition.months;
     let i = months.findIndex((m) => norm(m.name) === n);
@@ -719,7 +721,8 @@ export class DateParser {
         { start, end },
       );
     }
-    return this.result(form, start, end, input, style);
+    const result = this.result(form, start, end, input, style);
+    return groups.era1 || groups.eraName1 ? { ...result, writtenAge: era1.id } : result;
   }
 
   /** The parse result for minutes in a form. */

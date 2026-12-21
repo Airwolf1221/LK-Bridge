@@ -451,20 +451,26 @@ export function spanBounds(cal: WikiCalendar, d: Extract<DateSpec, { kind: 'span
     : { start: supportedPointRange(cal, d.from), through: supportedPointRange(cal, d.to) };
 }
 
+function pointDetail(p: DatePoint) {
+  return p.kind === 'year'
+    ? 1
+    : p.kind === 'month'
+      ? 2
+      : p.hour === undefined
+        ? 3
+        : p.second === undefined
+          ? 4
+          : 5;
+}
+
 export function durationPointWords(cal: WikiCalendar, p: DurationPoint): string {
   try {
     const { lo } = durationPointRange(cal, p);
-    const detail =
-      p.kind === 'year'
-        ? 1
-        : p.kind === 'month'
-          ? 2
-          : p.hour === undefined
-            ? 3
-            : p.second === undefined
-              ? 4
-              : 5;
-    return cal.format(lo, detail);
+    if (p.kind !== 'exact' && !p.age) {
+      const month = p.kind === 'month' ? `${cal.monthName(p.month) ?? p.month} ` : '';
+      return `${month}KCY ${p.year}`;
+    }
+    return cal.format(lo, pointDetail(p));
   } catch (e) {
     if (!(e instanceof DateProblem)) throw e;
     if (p.kind === 'exact') return `${writtenDate(cal, p)} (not in this calendar)`;
@@ -559,15 +565,9 @@ export function describeDate(cal: WikiCalendar, d: DateSpec, eventName: (uid: st
   try {
     switch (d.kind) {
       case 'exact':
-        return d.hour === undefined
-          ? ordinalDay(cal, d)
-          : d.second !== undefined
-            ? cal.format(cal.secondRange(d.year, d.month, d.day, d.hour, d.minute ?? 0, d.second).lo, 5)
-            : cal.format(cal.minuteRange(d.year, d.month, d.day, d.hour, d.minute ?? 0).lo, 4);
       case 'month':
-        return cal.format(cal.monthRange(d.year, d.month).lo, 2);
       case 'year':
-        return cal.format(cal.yearRange(d.year).lo, 1);
+        return cal.format(supportedPointRange(cal, d).lo, pointDetail(d));
       case 'approximate': {
         const c =
           d.month === undefined

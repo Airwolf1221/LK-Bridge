@@ -132,8 +132,9 @@ The Red Ford's range stored as the import before W4d.1 stored it:
 
 The owner approved an event duration whose start is known and whose end is unknown. Its date is
 `{ kind: 'ongoing', from, confirmedThrough }`. The written form is “ongoing from A, confirmed through B”.
-Each point keeps its own precision. A written month or year split by an Age boundary keeps the Age id on that
-point so the calendar engine can resolve just the named part.
+Each point keeps its own precision. A written month or year naming an Age keeps its Age id, even when the entire point currently lies in
+that Age. The engine can then resolve the named part after a boundary correction. A structured month or year
+with no recorded Age reads back in KCY, preserving that distinction when edited.
 
 The as-of index and timeline cover the evidenced stretch through B at its precision. A later query has no
 evidenced occurrence. The chart marks the end as unknown at the confirmation, and moving the wiki's present
