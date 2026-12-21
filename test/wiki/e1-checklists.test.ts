@@ -144,7 +144,7 @@ describe('wiki_guide topic enrichment', () => {
     const r = await call(w, 'wiki_guide', { topic: 'enrichment', type: 'polity' });
     const g = r.body.guide as string;
     expect(g).toContain('The owner has given this type no checklist: the fields below are the list.');
-    expect(g).toContain('Lifecycle stages: founded, reformed, dissolved.');
+    expect(g).toContain('Lifecycle stages: conceived, planned, founded, reformed, dissolved.');
     expect(g).not.toContain('Levels:');
     expect(g).toContain('- Capital (capital): an entity (place); one at a time.');
     const v = (await call(w, 'wiki_guide', { topic: 'enrichment', type: 'vessel' })).body.guide as string;
