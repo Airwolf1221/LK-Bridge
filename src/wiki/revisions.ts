@@ -165,6 +165,7 @@ import { editDistance, NameDictionary, nearLimit, normName } from './checks/name
 import {
   addressName,
   canonical,
+  hasWikiTable,
   kindOfUid,
   newTouched,
   WikiError,
@@ -1837,12 +1838,22 @@ export class Revisions {
     });
     // W7a.4 (ADR 0145, gaps 3 and 4): dates the calendar cannot read and design history, over every document of each
     // entity whose prose changed (one finding per document, on the entity).
+    const movedBlocks = changed.filter(
+      (c) => c.kind === 'block' && c.before && c.before.position !== c.after.position,
+    );
+    const approvedMove =
+      movedBlocks.length && hasWikiTable(this.db, 'source_boundary_approvals')
+        ? this.db.prepare(
+            'SELECT 1 FROM source_boundary_approvals WHERE wiki_id=? AND block_id=? AND revoked_at IS NULL LIMIT 1',
+          )
+        : undefined;
     const canon = checkCanonDocuments(this.store, rev.wiki_id, [
       // A deleted block has no prose left for proseChanged. Its document still
       // needs checking, including any other passages in a grouped finding.
       ...entitiesOfBlocks(this.store, [
         ...blocks,
         ...changed.filter((c) => c.kind === 'block' && c.after.deleted).map((c) => c.id),
+        ...movedBlocks.filter((c) => approvedMove?.get(rev.wiki_id, c.id)).map((c) => c.id),
       ]),
       ...entitiesOfDocuments(
         this.store,
