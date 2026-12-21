@@ -326,6 +326,8 @@ interface Topic {
 const bareTopic = /^[\p{L}\p{N}]+(?:(?:\s+|-)[\p{L}\p{N}]+)*$/u;
 const singleWord = /^[\p{L}\p{N}]+$/u;
 const clauseWords = /\b(?:and|nor|so|unless|except|if|when|because|although|which|that|whether)\b/iu;
+const reviewClauseWords =
+  /\b(?:but|yet|however|while|whereas|though|for|instead|rather|otherwise|nevertheless|nonetheless|conversely|also|still|then|thus|moreover|furthermore)\b/iu;
 
 /** FB-102: recognise a whole direct object or the final topic of an explicit source-exclusion list. */
 function sourceExclusionTopic(sentence: string): Topic | undefined {
@@ -366,7 +368,8 @@ export function reviewableSourceTopic(
   if (!phrase || sentence.endsWith('…') || sentences(block).filter((s) => s === sentence).length !== 1)
     return;
   const objects = /^This source does not define (.+)\.$/iu.exec(sentence)?.[1];
-  if (!objects || clauseWords.test(objects)) return;
+  // Approval inspects the whole list. A conjunction or transition can put its final topic in a positive clause.
+  if (!objects || clauseWords.test(objects) || reviewClauseWords.test(objects)) return;
   const alternatives = objects.split(/,?\s+or\s+/iu);
   if (alternatives.length !== 2 || alternatives[1] !== phrase || !bareTopic.test(phrase)) return;
   // Earlier multi-word topics may qualify only before any single-word entries. A second such topic

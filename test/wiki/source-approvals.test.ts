@@ -116,6 +116,32 @@ it.each([
   expect(approvals()).toEqual([]);
 });
 
+it.each(
+  patterns.flatMap((pattern) =>
+    ['but', 'yet', 'however', 'instead', 'while', 'and'].map((connector) => ({ pattern, connector })),
+  ),
+)(
+  'keeps the positive clause introduced by $connector outside approval with $pattern',
+  ({ pattern, connector }) => {
+    const actor = connector === 'while' ? 'the appendix ' : '';
+    const sentence = `This source does not define policy ${connector} ${actor}recommends skills, ranks, units or System mechanics.`;
+    const f = world(pattern, sentence);
+    expect(f.check()[0]!.details).toMatchObject({
+      found: [{ text: sentence, note: 'System mechanics' }],
+      total: 1,
+    });
+    const before = f.open();
+    expect(before).toHaveLength(1);
+    const [startup] = runUpgrades(f.w, [SOURCE_BOUNDARY_FINDINGS]);
+    expect(startup!.counts).toEqual({ checked: 0, closed: 0, revisions: [] });
+    const candidates = f.inspect();
+    expect.soft(candidates).toEqual([]);
+    expect.soft(() => f.approve(candidates[0]?.version ?? '0'.repeat(64))).toThrow(/no longer eligible/u);
+    expect.soft(f.approvals()).toEqual([]);
+    expect(f.open()).toEqual(before);
+  },
+);
+
 it('checks the current version and applies neither an inspection nor an approval across wikis', () => {
   const f = world();
   const other = f.w.createWiki('other', 'Other', f.w.calendar(WIKI).definition);
