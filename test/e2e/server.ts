@@ -170,6 +170,13 @@ createServer((req, res) => {
     if (url.pathname === '/reserve-programme') {
       const queue = new Enrichment(live, 'test', 'Coast writer', 'fixture-grant');
       const batch = queue.next({ type: 'programme', limit: 1 });
+      live.db
+        .prepare(
+          `INSERT INTO enrichment_check_holds(token,entity_id,neighbour,author,principal_id,expires,application_seq)
+        SELECT ?,e.id,n.id,'Harbour writer','fixture-check',?,0 FROM entities e JOIN entities n ON n.wiki_id=e.wiki_id
+        WHERE e.uid=? AND n.display_name='Beacon Restoration' LIMIT 1`,
+        )
+        .run(live.store.uid('en'), batch.expires, batch.entities[0]!.entity);
       res.end(JSON.stringify({ count: batch.entities.length }));
     } else if (url.pathname === '/enrichment-fixture') {
       const author = 'mcp:Claude desktop/writer';

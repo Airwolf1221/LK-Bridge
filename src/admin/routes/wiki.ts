@@ -88,7 +88,11 @@ export const registerWikiReview: Register = (api, ctx) => {
   });
   const ref = z.string().trim().min(1).max(200);
   const instruction = z.discriminatedUnion('action', [
-    z.strictObject({ action: z.literal('release'), entity: ref, reservation: z.number().int().positive() }),
+    z.strictObject({
+      action: z.literal('release'),
+      entity: ref,
+      reservation: z.string().regex(/^[a-f0-9]{64}$/),
+    }),
     z.strictObject({
       action: z.literal('flag'),
       entity: ref.optional(),

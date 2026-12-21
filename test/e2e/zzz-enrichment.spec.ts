@@ -56,6 +56,11 @@ test('Browse, history, live owner flags and inferred workstreams', async ({ page
   const holds = page.getByRole('region', { name: 'Open handouts' });
   await expect(holds).toContainText('Coast writer');
   await page.screenshot({ path: 'test-results/screenshots/enrichment-handout.png' });
+  const check = holds.getByRole('listitem').filter({ hasText: 'Check against Beacon Restoration' });
+  await check.getByRole('button', { name: 'Release' }).click();
+  await button('Release handout').click();
+  await expect(check).toHaveCount(0);
+  await expect(holds).toContainText('Coast writer');
   await holds.getByRole('button', { name: 'Release' }).click();
   await button('Release handout').click();
   await expect(holds).toHaveCount(0);

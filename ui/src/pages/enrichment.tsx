@@ -71,7 +71,9 @@ function OpenChecks({ type, offset }: { type: string; offset: number }) {
 }
 
 interface Hold {
-  reservation: number;
+  reservation: string;
+  kind: 'page' | 'check';
+  changed: string | null;
   entity: string;
   name: string;
   connection: string;
@@ -97,8 +99,9 @@ function Inferred() {
         title: 'Release handout?',
         message: (
           <p>
-            End the reservation for {h.name} held by {h.connection}? Their token will stop working. No
-            enrichment will be recorded.
+            End the reservation for {h.name}
+            {h.kind === 'check' && ' with ' + h.changed} held by {h.connection}? Their token will stop
+            working. This records no outcome.
           </p>
         ),
         confirmLabel: 'Release handout',
@@ -167,6 +170,7 @@ function Inferred() {
                   ) : (
                     <Link to={'/w/' + h.entity}>{h.name}</Link>
                   )}
+                  {h.kind === 'check' && <> · Check against {h.changed}</>}
                   <div className="small-text">
                     {h.connection} · until {fmtTime(h.expires)}
                   </div>
