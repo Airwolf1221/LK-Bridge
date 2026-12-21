@@ -32,6 +32,8 @@ export const recurringSpecSchema = z
     interval: z.number().int().min(2).optional(),
     /** A known occurrence year in the calendar's continuous frame (KCY). */
     anchorYear: z.number().int().optional(),
+    /** The Age id when the stated anchor distinguishes two parts of one KCY year. */
+    anchorEra: z.string().min(1).optional(),
     /** every year: the month's id. */
     month: z.string().min(1).optional(),
     /** every year or month: the day of the month. */
@@ -55,27 +57,51 @@ const clock = (t: TimeOfDay) =>
   `${two(t.hour)}:${two(t.minute)}${t.second !== undefined ? `:${two(t.second)}` : ''}`;
 
 const weekdaysOf = (cal: WikiCalendar) => (cal.definition.weekdays ?? []).map((w) => w.name);
-const secondsOf = (cal: WikiCalendar) =>
-  (cal.definition as { secondsInMinute?: number }).secondsInMinute ?? 60;
 const fold = (s: string) => s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().trim();
 
 const refuse = (why: string): never => {
   throw new WikiError('INVALID', `Not a recurring date: ${why}.`);
 };
 
+/** Find a minute shared by the recorded Age-year and the known part of the schedule.
+ * A KCY year can straddle two Ages or be cut short by the calendar's last minute. */
+function anchorMinute(cal: WikiCalendar, r: RecurringSpec, year: number): number {
+  const e = cal.calendar.engine;
+  let pieces;
+  try {
+    pieces = e.yearsOfKcy(year);
+  } catch {
+    return refuse('the anchor year is outside this calendar');
+  }
+  let lo = e.minMinute;
+  let hi = e.maxMinute;
+  if (r.month !== undefined) {
+    const i = cal.definition.months.findIndex((m) => m.id === r.month);
+    const start = e.kcyDayStart(year, i, r.day ?? 1);
+    if (start === null) return refuse('the anchor year lacks that month or day');
+    const days = r.day === undefined ? e.rules.monthLength(year, i) : 1;
+    lo = start;
+    hi = start + days * e.minutesPerDay - 1;
+    if (r.day !== undefined && r.at) {
+      lo = start + r.at.hour * e.minutesInHour + r.at.minute;
+      hi = lo;
+    }
+  }
+  for (const piece of pieces) {
+    if (r.anchorEra !== undefined && piece.era.id !== r.anchorEra) continue;
+    const first = Math.max(piece.from, lo);
+    if (first <= Math.min(piece.to, hi)) return first;
+  }
+  return refuse('the schedule falls outside the anchor Age-year or calendar');
+}
+
 /** Throws, in words, unless the spec is one the calendar has; `world` names whose day it is (the wiki's name). */
 export function checkRecurring(cal: WikiCalendar, r: RecurringSpec, world = cal.definition.name): void {
   const months = cal.definition.months;
   if (!recurringSpecSchema.safeParse(r).success) refuse('check the interval, calendar fields and times');
   if (r.interval !== undefined && r.every !== 'year') refuse('only years take an interval');
-  if (r.anchorYear !== undefined) {
-    if (r.interval === undefined) refuse('an anchor needs a multi-year cycle');
-    try {
-      cal.yearRange(r.anchorYear);
-    } catch {
-      refuse('the anchor year is outside this calendar');
-    }
-  }
+  if (r.anchorEra !== undefined && r.anchorYear === undefined) refuse('an anchor Age needs its year');
+  if (r.anchorYear !== undefined && r.interval === undefined) refuse('an anchor needs a multi-year cycle');
   if (r.every === 'year') {
     if (r.interval === undefined && (r.month === undefined || r.day === undefined))
       refuse('every year needs a month and a day');
@@ -100,14 +126,17 @@ export function checkRecurring(cal: WikiCalendar, r: RecurringSpec, world = cal.
   if (r.until && !r.at) refuse('a range of times needs its start');
   const hours = cal.calendar.engine.hoursInDay;
   const minutes = cal.calendar.engine.minutesInHour;
-  const seconds = secondsOf(cal);
+  const seconds = cal.perMinute;
   for (const t of [r.at, r.until]) {
     if (!t) continue;
     if (t.hour >= hours) refuse(`${world}’s day has ${hours} hours (0–${hours - 1})`);
     if (t.minute >= minutes) refuse(`an hour has ${minutes} minutes (0–${minutes - 1})`);
+    if (t.second !== undefined && seconds === 1)
+      refuse('this calendar counts no seconds: give the time to the minute');
     if (t.second !== undefined && t.second >= seconds)
       refuse(`a minute has ${seconds} seconds (0–${seconds - 1})`);
   }
+  if (r.anchorYear !== undefined) anchorMinute(cal, r, r.anchorYear);
 }
 
 /** “every year on Azah 16th”, “every week on Naelia, 08:00–20:00”. */
@@ -120,10 +149,8 @@ export function recurringWords(cal: WikiCalendar, r: RecurringSpec): string {
       when += r.day === undefined ? ` in ${name}` : ` on ${name} ${nth(r.day)}`;
     }
     if (r.anchorYear !== undefined) {
-      const i = cal.definition.months.findIndex((m) => m.id === r.month);
-      const minute = cal.calendar.engine.kcyDayStart(r.anchorYear, i, r.day ?? 1);
-      const pos = minute === null ? cal.yearRange(r.anchorYear).lo : cal.fromEngine(minute);
-      when += ` (anchor ${cal.format(pos, 1)})`;
+      const minute = anchorMinute(cal, r, r.anchorYear);
+      when += ` (anchor ${cal.calendar.engine.format(minute, 1)})`;
     }
   } else
     when =
@@ -184,7 +211,10 @@ function readCycle(cal: WikiCalendar, head: string): RecurringSpec | null {
   if (anchor !== undefined) {
     try {
       const parsed = cal.calendar.parser.parse(anchor);
-      if (parsed.form === 'year') spec.anchorYear = parsed.kcy.start;
+      if (parsed.form === 'year') {
+        spec.anchorYear = parsed.kcy.start;
+        if (cal.calendar.engine.yearsOfKcy(parsed.kcy.start).length > 1) spec.anchorEra = parsed.era.id;
+      }
     } catch {
       // Give the same instruction for an unrecognised date and a date of the wrong precision.
     }
@@ -264,6 +294,7 @@ export function occurrences(
   max = 200,
 ): number[] | null {
   if (!(hi > lo)) return [];
+  if (cal.perMinute === 1 && (r.at?.second !== undefined || r.until?.second !== undefined)) return null;
   const e = cal.calendar.engine;
   const first = e.resolve(cal.toEngine(lo));
   const last = e.resolve(cal.toEngine(hi - 1));

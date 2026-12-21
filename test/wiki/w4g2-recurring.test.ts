@@ -206,3 +206,73 @@ describe('FB-121: multi-year ceremonies', () => {
       expect(() => set(w, f, value), JSON.stringify(value)).toThrow();
   });
 });
+
+describe('FB-121 review: calendar limits', () => {
+  it('preserves an Age-only anchor and rejects a day or month outside that Age', () => {
+    const cal = new WikiCalendar(1, ARKONA_CALENDAR);
+    for (const when of [
+      '(anchor 4A 1)',
+      'in Azah (anchor 4A 1)',
+      'on Azah 17th (anchor 3A 310)',
+      'on Azah 18th (anchor 4A 1)',
+    ]) {
+      const text = 'every 13 years ' + when;
+      const spec = readRecurring(cal, text);
+      expect(recurringWords(cal, spec)).toBe(text);
+      expect(readRecurring(cal, recurringWords(cal, spec))).toEqual(spec);
+    }
+    for (const when of [
+      'on Kumikas 1st (anchor 4A 1)',
+      'in Kumikas (anchor 4A 1)',
+      'on Azah 18th (anchor 3A 310)',
+      'on Azah 17th (anchor 4A 1)',
+    ])
+      expect(() => readRecurring(cal, 'every 13 years ' + when)).toThrow(/anchor/);
+  });
+
+  it('validates the last supported day on calendar_date and text and structured wiki_set_facts writes', async () => {
+    const { w, f } = await world();
+    const tools = toolsOf(w);
+    tools.set('calendar_date', calendarToolOf(w));
+    const cal = w.calendar(WIKI);
+    const anchorYear = cal.calendar.parser.parse('5A 931').kcy.start;
+    const words = 'every 13 years on Surion 17th (anchor 5A 931)';
+    const spec = { every: 'year', interval: 13, month: 'aug', day: 17, anchorYear };
+    const write = (recurring: unknown) =>
+      call(tools, 'wiki_set_facts', { entity: f, facts: [{ property: 'observed', value: { recurring } }] });
+    for (const date of [
+      words.replace('17th', '18th'),
+      words.replace('Surion 17th', 'Frostmoot 1st'),
+      words.replace('on Surion 17th', 'in Frostmoot'),
+    ]) {
+      expect((await call(tools, 'calendar_date', { date })).isError, date).toBe(true);
+      expect((await write(date)).isError, date).toBe(true);
+    }
+    expect((await write({ ...spec, day: 18 })).isError).toBe(true);
+    expect((await call(tools, 'calendar_date', { date: words })).body).toMatchObject({
+      text: words,
+      recurring: spec,
+    });
+    const r = set(w, f, spec);
+    expect(w.factView(w.store.fact(r.refs.$x!)).value).toMatchObject({ text: words, recurring: spec });
+    w.revert(WIKI, r.revision, OWNER);
+    expect((await write(words)).isError).toBe(false);
+  });
+
+  it('refuses explicit seconds at either endpoint on a minute calendar and places them on a seconds calendar', () => {
+    const minute = new WikiCalendar(1, ARKONA_CALENDAR);
+    const second = new WikiCalendar(1, { ...ARKONA_CALENDAR, secondsInMinute: 60 });
+    const head = 'every 13 years on Kumikas 1st (anchor 3A 91), ';
+    for (const time of ['12:00:30', '12:00–13:00:30', '12:00:00–13:00']) {
+      expect(() => readRecurring(minute, head + time)).toThrow(/no seconds/);
+      expect(recurringWords(second, readRecurring(second, head + time))).toBe(head + time);
+    }
+    for (const cal of [minute, second]) {
+      const spec = readRecurring(cal, head + (cal.perMinute === 1 ? '12:00' : '12:00:30'));
+      const { lo, hi } = cal.yearRange(spec.anchorYear!);
+      expect(occurrences(cal, spec, lo, hi)).toEqual([
+        lo + 720 * cal.perMinute + (cal.perMinute === 1 ? 0 : 30),
+      ]);
+    }
+  });
+});
