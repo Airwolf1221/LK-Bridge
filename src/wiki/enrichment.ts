@@ -585,8 +585,8 @@ export class Enrichment {
         for (const id of streams) this.markRun(id);
         this.db
           .prepare(
-            `INSERT INTO enrichments(entity_id,application_seq,type_key,checklist_version,fields_version,author,recorded_at,workstream_id,outcome,note,revisions)
-      SELECT entity_id,application_seq,type_key,checklist_version,fields_version,author,?,?,?,?,? FROM enrichment_handed WHERE token=?`,
+            `INSERT INTO enrichments(entity_id,application_seq,type_key,checklist_version,fields_version,author,recorded_at,workstream_id,outcome,note,revisions,handout_token)
+      SELECT entity_id,application_seq,type_key,checklist_version,fields_version,author,?,?,?,?,?,token FROM enrichment_handed WHERE token=?`,
           )
           .run(now, stream, o.outcome, note, JSON.stringify(revisions), o.handout);
         if (o.outcome === 'enriched')

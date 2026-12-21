@@ -28,6 +28,10 @@ CREATE INDEX check_history ON enrichment_check_holds(entity_id,neighbour,applica
 CREATE UNIQUE INDEX check_hold ON enrichment_check_holds(entity_id,neighbour) WHERE resolved_at IS NULL;
 CREATE TABLE enrichment_fixes (id INTEGER PRIMARY KEY REFERENCES revisions(id));
 
+-- Identify new interactive records directly. Initial imported credit may
+-- predate tracking, but a live handout must never move the check baseline.
+ALTER TABLE enrichments ADD COLUMN handout_token TEXT REFERENCES enrichment_handed(token);
+
 -- Freeze the old connected reasons once. Subsequent enrichment records
 -- must neither discard outstanding checks nor resurrect resolved ones.
 ALTER TABLE enrichment_due ADD COLUMN checks TEXT NOT NULL DEFAULT '[]';

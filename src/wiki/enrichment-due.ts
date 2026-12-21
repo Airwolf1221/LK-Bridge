@@ -65,8 +65,13 @@ export function computePages(
       `SELECT e.id,e.uid entity,e.display_name name,e.type_key type,v.checklist_version checklist,v.fields_version fields,
     c.id credit,c.outcome='enriched' completed,c.application_seq seq,c.type_key previousType,c.checklist_version oldChecklist,c.fields_version oldFields,
     a.id attempt,a.recorded_at last,a.outcome,a.note,
+    -- An imported history can already have credit when a page first enters
+    -- the index. A record from a live handout never advances check coverage.
     max((SELECT seq FROM enrichment_check_start),
-        coalesce((SELECT application_seq FROM revisions WHERE id=e.created_rev),0)) start
+        coalesce((SELECT application_seq FROM revisions WHERE id=e.created_rev),0),
+        coalesce((SELECT initial.application_seq FROM enrichments initial
+          WHERE initial.id=(SELECT min(id) FROM enrichments WHERE entity_id=e.id)
+            AND initial.outcome='enriched' AND initial.handout_token IS NULL),0)) start
    FROM entities e JOIN enrichment_types v ON v.wiki_id=e.wiki_id AND v.type_key=e.type_key
    LEFT JOIN enrichments c ON c.id=coalesce(
      (SELECT max(id) FROM enrichments WHERE entity_id=e.id AND outcome='enriched'),

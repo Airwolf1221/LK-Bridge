@@ -299,11 +299,12 @@ export function changesSince(
     WHERE entity_id=n.page AND neighbour=n.person AND resolved_at IS NOT NULL ORDER BY application_seq DESC LIMIT 1)
   JOIN revision_entities t ON t.person_id=n.person
   CROSS JOIN revisions r INDEXED BY enrichment_since ON r.id=t.revision_id
-  WHERE r.housekeeping=0 AND r.author NOT GLOB 'bridge (*)' AND r.sweep=0
-    AND (${interactive} OR ${run} OR prev.entity_id IS NOT NULL)
-    AND CASE WHEN n.page=n.person THEN r.application_seq>base.seq AND NOT ${run}
-      ELSE r.application_seq>coalesce(h.application_seq,0) AND
-        (r.application_seq>base.start OR (prev.entity_id IS NOT NULL AND r.uid IN (SELECT value FROM json_each(prev.revisions)))) END
+  WHERE r.application_seq > CASE WHEN n.page=n.person THEN base.seq
+      ELSE coalesce(h.application_seq,prev.baseline,base.start) END
+    AND r.housekeeping=0 AND r.author NOT GLOB 'bridge (*)' AND r.sweep=0
+    AND CASE WHEN n.page=n.person THEN ${interactive} AND NOT ${run}
+      WHEN r.application_seq>base.start THEN ${interactive} OR ${run}
+      ELSE prev.entity_id IS NOT NULL AND r.uid IN (SELECT value FROM json_each(prev.revisions)) END
   ORDER BY own DESC,seq,e.uid`,
     )
     .all(JSON.stringify(pages));

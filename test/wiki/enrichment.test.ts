@@ -1035,3 +1035,20 @@ it('converts 0046 connected reasons once, retaining a mixed own edit and logging
   expect(q.status('place')).toMatchObject({ due: 1, checks: 0 });
   svc.close();
 });
+
+it('keeps checks through a first live completion, in order across expiry and reissue', async () => {
+  const { svc, q, a, b, c } = world();
+  svc.edit(WIKI, OWNER, prose(c, 'Earlier'));
+  svc.edit(WIKI, OWNER, prose(a, 'Later'));
+  await finish(q);
+  const { checks, expires } = q.checks({ limit: 1 });
+  expect(checks).toMatchObject([{ entity: b, neighbour: c }]);
+  expect(q.checks().checks).toMatchObject([{ entity: b, neighbour: a }]);
+  expect(() => q.resolve({ entity: b, outcome: 'consistent' })).toThrow(/Several/);
+  await q.resolve({ entity: b, neighbour: a, outcome: 'consistent' });
+  vi.spyOn(svc.store, 'now').mockReturnValue(expires);
+  expect(() => q.resolve({ handout: checks[0]!.handout, outcome: 'consistent' })).toThrow(/live check/);
+  const second = q.checks().checks;
+  expect(second).toMatchObject([{ entity: b, neighbour: c }]);
+  expect(second[0]!.handout).not.toBe(checks[0]!.handout);
+});
