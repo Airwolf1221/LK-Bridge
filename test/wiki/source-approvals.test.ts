@@ -116,15 +116,25 @@ it.each([
   expect(approvals()).toEqual([]);
 });
 
+const positiveClauses = {
+  but: 'but recommends skills',
+  yet: 'yet recommends skills',
+  however: 'however recommends skills',
+  instead: 'instead recommends skills',
+  while: 'while the appendix recommends skills',
+  and: 'and recommends skills',
+  despite: 'despite recommending skills',
+  since: 'since the appendix recommends skills',
+};
+
 it.each(
   patterns.flatMap((pattern) =>
-    ['but', 'yet', 'however', 'instead', 'while', 'and'].map((connector) => ({ pattern, connector })),
+    Object.entries(positiveClauses).map(([connector, clause]) => ({ pattern, connector, clause })),
   ),
 )(
   'keeps the positive clause introduced by $connector outside approval with $pattern',
-  ({ pattern, connector }) => {
-    const actor = connector === 'while' ? 'the appendix ' : '';
-    const sentence = `This source does not define policy ${connector} ${actor}recommends skills, ranks, units or System mechanics.`;
+  ({ pattern, clause }) => {
+    const sentence = `This source does not define policy ${clause}, ranks, units or System mechanics.`;
     const f = world(pattern, sentence);
     expect(f.check()[0]!.details).toMatchObject({
       found: [{ text: sentence, note: 'System mechanics' }],

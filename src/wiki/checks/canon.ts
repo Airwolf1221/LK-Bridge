@@ -327,7 +327,7 @@ const bareTopic = /^[\p{L}\p{N}]+(?:(?:\s+|-)[\p{L}\p{N}]+)*$/u;
 const singleWord = /^[\p{L}\p{N}]+$/u;
 const clauseWords = /\b(?:and|nor|so|unless|except|if|when|because|although|which|that|whether)\b/iu;
 const reviewClauseWords =
-  /\b(?:but|yet|however|while|whereas|though|for|instead|rather|otherwise|nevertheless|nonetheless|conversely|also|still|then|thus|moreover|furthermore)\b/iu;
+  /\b(?:but|yet|however|while|whereas|though|albeit|despite|notwithstanding|for|since|as|instead|rather|otherwise|nevertheless|nonetheless|conversely|also|still|then|thus|moreover|furthermore|plus)\b/iu;
 
 /** FB-102: recognise a whole direct object or the final topic of an explicit source-exclusion list. */
 function sourceExclusionTopic(sentence: string): Topic | undefined {
