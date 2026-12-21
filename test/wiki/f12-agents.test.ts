@@ -55,6 +55,77 @@ it('FB-090 stages entity and description with the other operations, previews and
   expect(now.body.description.text).toBe('A harbour on the coast.');
   expect(now.text).toContain('Which quay?');
 });
+it('FB-081 record_point appears in revision changes once with its original wording', async () => {
+  const { w, r, tools, draft, act } = setup();
+  await call(tools, 'wiki_revision', {
+    action: 'add',
+    revision: draft,
+    operations: [{ op: 'record_point', entity: r.$e, ref: '$new', text: 'Which tide?' }],
+  });
+  const preview = await act('preview');
+  const point = String(preview.body.created.$new);
+  expect(point).toMatch(/^u_/);
+  const recorded = [`Recorded point ${point} “Which tide?”.`];
+  expect(preview.body.wouldChange).toEqual(recorded);
+  expect((await act('apply')).body.changes).toEqual(recorded);
+  expect(w.store.point(point).uid).toBe(point);
+
+  const narrow = w.edit(WIKI, AGENT, [
+    { op: 'narrow_point', point, items: [r.$b], text: 'Which high tide?' },
+  ]);
+  const scope = w.edit(WIKI, AGENT, [{ op: 'narrow_point', point, items: [] }]);
+  expect(w.revisionInWords(scope.revision).changes.join(' ')).not.toMatch(/Recorded point|changed from/);
+  expect(w.revisionInWords(narrow.revision).changes).toEqual([
+    `Point ${point} changed from “Which tide?” to “Which high tide?”.`,
+  ]);
+  expect((await act('show')).body.changes).toEqual(recorded);
+  // Older journals predate the guard snapshots.
+  w.db
+    .prepare("UPDATE side_effects SET do_stmt=json_remove(do_stmt,'$.guard') WHERE revision_id=?")
+    .run(w.revisionOf(WIKI, draft).id);
+  expect((await act('show')).body.changes).toEqual(recorded);
+});
+
+it('FB-081 separates creation from edits, withdrawal and restoration', () => {
+  const { w, r } = setup();
+  const rec = w.edit(WIKI, AGENT, [
+    { op: 'record_point', entity: r.$e, ref: '$new', text: 'Which tide?' },
+    { op: 'edit_point', point: '$new', text: 'Which high tide?' },
+    { op: 'edit_point', point: r.$p, text: 'Which inlet?' },
+  ]);
+  const point = rec.refs.$new!;
+  const changes = w.revisionInWords(rec.revision).changes;
+  expect(changes).toEqual([
+    `Recorded point ${point} “Which tide?”.`,
+    `Point ${point} changed from “Which tide?” to “Which high tide?”.`,
+    `Point ${r.$p} changed from “Which harbour?” to “Which inlet?”.`,
+  ]);
+  const undo = w.revert(WIKI, rec.revision, AGENT);
+  expect(w.store.point(point).state).toBe('withdrawn');
+  const redo = w.revert(WIKI, undo.revision, AGENT);
+  expect(w.store.point(point).state).toBe('open');
+  for (const rev of [undo, redo])
+    expect(w.revisionInWords(rev.revision).changes.join(' ')).not.toContain('Recorded point');
+  expect(w.revisionInWords(rec.revision).changes).toEqual(changes);
+});
+
+it('FB-081 keeps the point visible past the change limit in a mixed revision', async () => {
+  const { w, r, draft, act } = setup();
+  w.addOperations(draft, [
+    ...Array.from({ length: 41 }, (_, i) => ({
+      op: 'create_document',
+      entity: r.$e,
+      name: `Log ${i}`,
+    })),
+    { op: 'record_point', entity: r.$e, ref: '$new', text: 'Which tide?' },
+  ]);
+  const preview = await act('preview');
+  const line = `Recorded point ${String(preview.body.created.$new)} “Which tide?”.`;
+  expect(preview.body.wouldChange).toContain(line);
+  expect((await act('apply')).body.changes).toContain(line);
+  expect((await act('show')).body.changes).toContain(line);
+});
+
 it('FB-081 previews and reports the old and new point wording', async () => {
   const { r, tools, draft, act } = setup();
   await call(tools, 'wiki_revision', {

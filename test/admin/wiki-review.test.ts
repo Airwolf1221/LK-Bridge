@@ -357,6 +357,61 @@ describe('the Wiki review routes', () => {
     expect((await stack.get('/api/admin/wiki/questions?state=nonsense')).status).toBe(400);
   });
 
+  it('FB-113 sets a nothing-to-change answer back using the answered table’s decision version', async () => {
+    const tarek = w.entity(name, 'Tarek Voss').uid;
+    const q = w.edit(name, { author: 'mcp:Claude desktop/writer' }, [
+      { op: 'open_question', ref: '$q', text: 'Is Tarek the younger?', items: [tarek] },
+    ]).refs.$q!;
+    w.answerQuestion(name, q, { answer: 'No.' });
+    const queue = await stack.get('/api/admin/wiki/questions?state=to_carry_out');
+    expect(queue.status, queue.text).toBe(200);
+    expect(queue.json.questions.map((x: { question: string }) => x.question)).toContain(q);
+    w.markAnswer(name, q, {
+      answerVersion: w.questions(name, { uid: q, state: 'answered' }).questions[0]!.answerVersion!,
+      outcome: 'nothing_to_change',
+      reason: 'His page says the elder.',
+      author: 'mcp:a',
+    });
+    // Simulate a decision without a stored version (the column is nullable).
+    w.db
+      .prepare(
+        'UPDATE answer_outcomes SET decision_version=NULL WHERE question_id=(SELECT id FROM questions WHERE uid=?)',
+      )
+      .run(q);
+    const answered = await stack.get('/api/admin/wiki/questions?state=answered&uid=' + q);
+    const decision = answered.json.questions[0].carryOut;
+    expect(decision).toMatchObject({
+      decisionVersion: expect.stringMatching(/.+/),
+      state: 'nothing_to_change',
+      reason: 'His page says the elder.',
+    });
+    expect(
+      (
+        await stack.post(`/api/admin/wiki/questions/${q}/to-carry-out`, {
+          reason: ' ',
+          decisionVersion: decision.decisionVersion,
+        })
+      ).status,
+    ).toBe(400);
+    const stale = await stack.post(`/api/admin/wiki/questions/${q}/to-carry-out`, {
+      reason: 'Check his birth date.',
+      decisionVersion: 'old',
+    });
+    expect(stale.status).toBe(409);
+    expect(stale.json.error.message).toContain('The decision has changed');
+    const r = await stack.post(`/api/admin/wiki/questions/${q}/to-carry-out`, {
+      reason: 'Check his birth date.',
+      decisionVersion: decision.decisionVersion,
+    });
+    expect(r.json.question.history).toMatchObject([
+      { reason: 'Check his birth date.', previous: { reason: 'His page says the elder.' } },
+    ]);
+    expect(r.status, r.text).toBe(200);
+    expect(r.json.question.carryOut).toEqual({ state: 'to_carry_out' });
+    expect((await stack.post(`/api/admin/wiki/questions/${q}/to-carry-out`, {})).status).toBe(400);
+    expect((await stack.get('/api/admin/wiki/questions?state=nonsense')).status).toBe(400);
+  });
+
   it('lists the wiki’s questions and answers one, made a ruling in the owner’s words (W3b part 9)', async () => {
     const slug = name;
     const tarek = w.entity(slug, 'Tarek Voss').uid;
