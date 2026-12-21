@@ -152,6 +152,7 @@ describe('the registry agrees with the schemas', () => {
       // OPS2 (ADR 0112): the nightly database prune's retention.
       BUDGET_SAMPLE_RETENTION_DAYS: [14, 2, 3650],
       // W2b (ADR 0108): image conversions at once (thumbnails and art imports).
+      WIKI_ENRICHMENT_CAP: [100, 1, 1000],
       WIKI_IMAGE_CONCURRENCY: [2, 1, 4],
       UPLOAD_MAX_BYTES: [10485760, 1024, 104857600],
       UPLOAD_FETCH_TIMEOUT_MS: [15000, 1000, 120000],

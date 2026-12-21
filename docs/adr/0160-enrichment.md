@@ -87,3 +87,23 @@ The owner narrowed checks again after the `enrichment-checks-231` pass kept 18,7
 The sources differ. The owner's own edits keep the rule above unchanged: any meaningful neighbour change, one hop. An ordinary chat, or an answer carried out, keeps that rule for facts, links and participations, but a prose change of theirs counts only when the block's words changed. An enrichment run needs a word change and more: the changed block, before or after, must mention the checked page, by mention markup or by one of its names (its display name, or a name or alias of it or one of its lives) appearing in the block's words.
 
 The once-only `enrichment-checks-real-changes` upgrade, after `enrichment-checks-231`, re-derives each open, unreserved check under these rules and closes the rest as **superseded by the 21 December rules**, never as consistent, in one revertible revision per wiki on the same terms as the earlier pass, logging the numbers checked, kept and closed split by the same five sources. It also carries the guard the #232 review suggested: a pair that already has a resolved check hold at or after its latest contributing revision is skipped and counted as already resolved, never also recorded as superseded.
+
+## Amendment · Managing open handouts (FB-119, FB-122, FB-126)
+
+The owner approved a configurable limit, recovery by the holding connection and release from the dashboard.
+The owner chose **both page and neighbour-check reservations**. Apply one `WIKI_ENRICHMENT_CAP` to the sum
+of active `next` and `checks` handouts per connection across types, workstreams and projects.
+The default of 100 allows five parallel chats to take a full batch of twenty each. Check inside the reservation
+transaction, give only the remaining allowance and refuse when full. Lowering the setting leaves existing holds
+valid. A record, resolution, release or expiry frees a slot. Returning an unresolved check discards only
+its reservation, as at expiry. It gives no credit and leaves the pair available to check again.
+
+Use `wiki_enrichment recover` in the original project. Return only active page and check handouts with the caller’s
+principal id. A label alone cannot recover or release a handout. Keep tokens out of status, dashboard and refusal logs.
+The owner can release a specific current handout on Enrichment, including one predating principal ids.
+Check the page and a fingerprint of the reservation token together so an old view cannot release a newer
+handout, even when the database reuses a row number. Identify each check by its page and neighbour.
+
+The connection can release its own handout with a reason after a merge, fold or deletion. Keep the original
+page identity and record the release reason. Never follow a redirect to give credit or alter the survivor’s
+reservation. Recording still requires a live page.
