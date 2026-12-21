@@ -442,9 +442,15 @@ export function spanBounds(cal: WikiCalendar, d: Extract<DateSpec, { kind: 'span
 }
 
 export function durationPointWords(cal: WikiCalendar, p: DurationPoint): string {
-  return p.kind === 'exact'
-    ? describeDate(cal, p, () => '')
-    : cal.format(durationPointRange(cal, p).lo, p.kind === 'year' ? 1 : 2);
+  if (p.kind === 'exact') return describeDate(cal, p, () => '');
+  try {
+    return cal.format(durationPointRange(cal, p).lo, p.kind === 'year' ? 1 : 2);
+  } catch (e) {
+    if (!(e instanceof DateProblem)) throw e;
+    // Keep a removed month or Age editable after a calendar revision.
+    const named = p.kind === 'month' ? `${cal.monthName(p.month) ?? p.month}, ` : '';
+    return `${named}KCY ${p.year}${p.age ? ` (Age ${p.age})` : ''} (not in this calendar)`;
+  }
 }
 
 /**

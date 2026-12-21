@@ -118,6 +118,6 @@ it('reads a fully written closed month-to-day span at the precision of each endp
     date: { kind: 'span', from: { day: 17 }, to: { day: 27 } },
   });
   expect(writtenDateSpec(cal, 'Isar 3rd, 4A 611 - Kumikas 4A 611')).toMatchObject({
-    why: expect.stringMatching(/before/),
+    why: 'A span’s end is before its start.',
   });
 });
