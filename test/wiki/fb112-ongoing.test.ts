@@ -5,7 +5,7 @@ import { judgeEventDate } from '../../src/wiki/asof.js';
 import { writtenDateSpec } from '../../src/wiki/written-dates.js';
 import { formDate, readDateInput } from '../../src/wiki/owner-facts.js';
 import { readDate } from '../../src/wiki/reader.js';
-import { timelineView } from '../../src/wiki/timeline.js';
+import { timelineScale, timelineView } from '../../src/wiki/timeline.js';
 import { freshWiki, WIKI, ARKONA_CALENDAR } from './helpers.js';
 
 const cal = new WikiCalendar(1, ARKONA_CALENDAR);
@@ -120,4 +120,75 @@ it('reads a fully written closed month-to-day span at the precision of each endp
   expect(writtenDateSpec(cal, 'Isar 3rd, 4A 611 - Kumikas 4A 611')).toMatchObject({
     why: 'A span’s end is before its start.',
   });
+});
+
+it('excludes an unplaceable confirmation from participant queries and restores it with the calendar', () => {
+  const svc = freshWiki();
+  const day = { ...confirmedThrough, day: 40, hour: 14, minute: 3, second: 7 };
+  const date = { ...spec, confirmedThrough: day };
+  const { refs } = svc.edit(WIKI, { author: 'owner' }, [
+    { op: 'create_entity', ref: '$e', type: 'event', name: 'Coastal Survey' },
+    { op: 'create_entity', ref: '$c', type: 'character', name: 'Survey Witness' },
+    { op: 'set_fact', ref: '$d', subject: '$e', property: 'date', value: { date } },
+    { op: 'set_fact', subject: '$e', property: 'participant', value: { entity: '$c' } },
+  ]);
+  const shorter = structuredClone(ARKONA_CALENDAR) as { months: { id: string; length: number }[] };
+  shorter.months.find((m) => m.id === 'feb')!.length = 30;
+  expect(svc.setCalendar(WIKI, shorter, 'shorten Isar').questions).toHaveLength(1);
+  const later = { ...confirmedThrough, year: day.year + 5 };
+  expect(svc.asOf(WIKI, refs.$c!, later).events).toEqual([]);
+  expect(svc.store.fact(refs.$d!)).toMatchObject({ value_lo: null, value_hi: null });
+  const input = formDate(svc, WIKI, date).input;
+  if (input.kind !== 'ongoing') throw new Error('missing duration');
+  expect(input.confirmedThrough).toBe('Isar 40th, 4A 611, 14:03:07 (not in this calendar)');
+  expect(svc.why(refs.$d!).fact.value).toEqual({
+    date,
+    text: 'ongoing from Kumikas 4A 611, confirmed through ' + input.confirmedThrough,
+  });
+  svc.setCalendar(WIKI, ARKONA_CALENDAR, 'restore Isar');
+  expect(svc.openQuestions(WIKI).filter((q) => q.kind === 'calendar_date')).toEqual([]);
+  expect(svc.asOf(WIKI, refs.$c!, day).events.map((e) => e.uid)).toEqual([refs.$e]);
+  expect(svc.asOf(WIKI, refs.$c!, later).events).toEqual([]);
+});
+
+it('clips the last partial month and day to the final supported minute', () => {
+  const c = freshWiki().calendar(WIKI);
+  const max = c.calendar.engine.maxMinute;
+  const hi = c.fromEngine(max + 1);
+  const day = c.dayAt(hi - 1);
+  for (const text of ['Surion 5A 931', 'Surion 17th, 5A 931', 'Surion 17th, 5A 931, 00:00:59']) {
+    const read = writtenDateSpec(c, 'ongoing from 5A 930, confirmed through ' + text);
+    if (!('date' in read)) throw new Error(read.why);
+    expect(rangeOf(c, read.date, none).hi).toBe(hi);
+  }
+  for (const text of ['Surion 17th, 5A 931, 00:01', 'Surion 17th, 5A 931, 01:00'])
+    expect(writtenDateSpec(c, 'ongoing from 5A 930, confirmed through ' + text)).toHaveProperty('why');
+  expect(() => rangeOf(c, { ...spec, confirmedThrough: { ...day, day: 18 } }, none)).toThrow(/outside/);
+  const mixed = writtenDateSpec(c, 'Surion 1st, 5A 931 - Surion 5A 931');
+  if (!('date' in mixed)) throw new Error(mixed.why);
+  expect(rangeOf(c, mixed.date, none).hi).toBe(hi);
+});
+
+it('reindexes a stored month when a calendar correction ends partway through it', () => {
+  const svc = freshWiki();
+  const c = svc.calendar(WIKI);
+  const last = c.dayAt(c.fromEngine(c.calendar.engine.maxMinute));
+  const month = { kind: 'month', year: last.year - 1, month: last.month } as const;
+  const date = { ...spec, confirmedThrough: month };
+  const { refs } = svc.edit(WIKI, { author: 'owner' }, [
+    { op: 'create_entity', ref: '$e', type: 'event', name: 'Winter Survey' },
+    { op: 'set_fact', ref: '$d', subject: '$e', property: 'date', value: { date } },
+  ]);
+  const limit = c.toEngine(c.dayRange(month.year, month.month, last.day).lo);
+  const hi = c.fromEngine(limit + 1);
+  expect(svc.store.fact(refs.$d!).value_hi).toBeGreaterThan(hi);
+  expect(
+    svc.setCalendar(
+      WIKI,
+      { ...ARKONA_CALENDAR, maxMinutes: limit },
+      'end the calendar within the confirmation month',
+    ).questions,
+  ).toEqual([]);
+  expect(svc.store.fact(refs.$d!).value_hi).toBe(hi);
+  expect(timelineScale(svc, WIKI).info.end).toBe(hi);
 });
