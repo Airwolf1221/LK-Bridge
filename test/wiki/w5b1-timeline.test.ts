@@ -492,3 +492,44 @@ it('unknown after is inclusive at its own precision, then possible in as-of, rea
     expect(mark(lane, 'Lord of the Ford')).toMatchObject({ truth, date: '5A 822 – ' + end });
   }
 });
+
+it('FB-121: saved recurring rows show unphased words and clip phased ticks to fact bounds', () => {
+  const { svc, w } = world();
+  const cal = svc.calendar(WIKI);
+  const year = (n: number) => ({
+    kind: 'year' as const,
+    year: cal.calendar.parser.parse(`5A ${n}`).kcy.start,
+  });
+  const first = 'every 25 years on Kumikas 16th';
+  const second = 'every 13 years on Kumikas 16th (anchor 5A 820)';
+  svc.edit(WIKI, { author: 'owner' }, [
+    {
+      op: 'set_fact',
+      subject: w.keep,
+      property: 'festival',
+      value: { recurring: first },
+      start: year(800),
+      end: year(819),
+    },
+    {
+      op: 'set_fact',
+      subject: w.keep,
+      property: 'festival',
+      value: { recurring: second },
+      start: year(821),
+      end: year(846),
+    },
+  ]);
+  const lane = legacyView(svc, WIKI, { lanes: [{ kind: 'entity', entity: w.keep }], asOf: at(svc) })
+    .lanes[0]!;
+  expect(mark(lane, `Festival: ${first}`).shape).toMatchObject({
+    kind: 'recurring',
+    words: first,
+    ticks: null,
+  });
+  expect(mark(lane, `Festival: ${second}`).shape).toMatchObject({
+    kind: 'recurring',
+    words: second,
+    ticks: [833, 846].map((n) => cal.dayRange(year(n).year, 'jan', 16).lo),
+  });
+});

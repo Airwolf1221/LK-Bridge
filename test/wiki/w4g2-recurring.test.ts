@@ -6,11 +6,12 @@
  */
 import { describe, expect, it } from 'vitest';
 import { cleanTextDate } from '../../src/wiki/written-dates.js';
-import { readRecurring, recurringWords } from '../../src/wiki/recurring.js';
+import { occurrences, readRecurring, recurringWords } from '../../src/wiki/recurring.js';
 import type { WikiService } from '../../src/wiki/service.js';
-import { importTypedWiki, WIKI } from './helpers.js';
+import { WikiCalendar } from '../../src/wiki/dates.js';
+import { ARKONA_CALENDAR, importTypedWiki, WIKI } from './helpers.js';
 import { typeCall } from './w4g2-helpers.js';
-import { AGENT, OWNER } from './w5a-tools.js';
+import { AGENT, OWNER, calendarToolOf, toolsOf, call } from './w5a-tools.js';
 
 async function world() {
   const w = importTypedWiki();
@@ -105,5 +106,103 @@ describe('2c: recurring dates', () => {
     expect(w.store.fact(uid).deleted).toBe(1);
     // The field goes once nothing uses it.
     w.revert(WIKI, added, OWNER);
+  });
+});
+describe('FB-121: multi-year ceremonies', () => {
+  it('keeps only known precision, independently of the dates the fact applies', async () => {
+    const { w, f } = await world();
+    const cal = w.calendar(WIKI);
+    const tools = toolsOf(w);
+    tools.set('calendar_date', calendarToolOf(w));
+    const start = cleanTextDate(cal, '3A 91')!;
+    const lo = cal.yearRange(cal.calendar.parser.parse('3A 91').kcy.start).lo;
+    for (const [input, text] of [
+      ['every twenty-five years', 'every 25 years'],
+      ['every thirteenth year in Azah', 'every 13 years in Azah'],
+      ['every 13 years on Azah 18th', 'every 13 years on Azah 18th'],
+      ['every 25 years (anchor 3A 91)', 'every 25 years (anchor 3A 91)'],
+      ['every 13 years in Azah (anchor 3A 91)', 'every 13 years in Azah (anchor 3A 91)'],
+    ] as const) {
+      const spec = readRecurring(cal, input);
+      expect(recurringWords(cal, spec)).toBe(text);
+      expect(readRecurring(cal, text)).toEqual(spec);
+      expect(occurrences(cal, spec, lo, lo + cal.perDay * 50000)).toBeNull();
+      const result = await call(tools, 'calendar_date', { date: input });
+      expect(result.body).toMatchObject({ form: 'recurring', text, recurring: spec });
+      const r = set(w, f, input, { start });
+      expect(w.factView(w.store.fact(r.refs.$x!)).value).toEqual({ text, recurring: spec });
+      w.revert(WIKI, r.revision, OWNER);
+    }
+    const recurring = { every: 'year', interval: 13, month: 'apr' };
+    expect(readRecurring(cal, 'every 13 years in Azah')).toEqual(recurring);
+    const written = await call(tools, 'wiki_set_facts', {
+      entity: f,
+      facts: [{ property: 'observed', value: { recurring } }],
+    });
+    expect(written.isError, written.text).toBe(false);
+  });
+
+  it('counts continuous years across a mid-year Age change and clips ticks to [lo, hi)', () => {
+    const cal = new WikiCalendar(1, { ...ARKONA_CALENDAR, secondsInMinute: 60 });
+    const y = cal.calendar.parser.parse('4A 1').kcy.start;
+    const words = 'every 13 years on Azah 18th (anchor 4A 14), 29:00:01';
+    const spec = readRecurring(cal, words);
+    expect(recurringWords(cal, spec)).toBe(words);
+    expect(spec).toMatchObject({ interval: 13, anchorYear: y + 13 });
+    const tick = (year: number) =>
+      cal.fromEngine(
+        cal.calendar.engine.kcyDayStart(
+          year,
+          cal.definition.months.findIndex((m) => m.id === 'apr'),
+          18,
+        )!,
+      ) +
+      29 * 3600 +
+      1;
+    const a = tick(y - 13),
+      b = tick(y),
+      c = tick(y + 13);
+    expect(occurrences(cal, spec, a, c)).toEqual([a, b]);
+    expect(occurrences(cal, spec, a + 1, c + 1)).toEqual([b, c]);
+    expect(occurrences(cal, spec, b, b)).toEqual([]);
+    expect(occurrences(cal, spec, b, c + 1, 1)).toBeNull();
+    const quarter = readRecurring(cal, 'every 25 years on Azah 18th (anchor 4A 26)');
+    expect(occurrences(cal, quarter, cal.yearRange(y).lo, cal.yearRange(y + 25).hi, 2)).toEqual(
+      [y, y + 25].map((year) => tick(year) - 29 * 3600 - 1),
+    );
+  });
+
+  it('skips the missing year zero in both directions', () => {
+    const cal = new WikiCalendar(1, ARKONA_CALENDAR);
+    const spec = { every: 'year', interval: 13, anchorYear: 1, month: 'jan', day: 1 } as const;
+    expect(occurrences(cal, spec, cal.yearRange(-13).lo, cal.yearRange(14).hi)).toEqual(
+      [-13, 1, 14].map((year) => cal.yearRange(year).lo),
+    );
+  });
+
+  it('refuses invalid intervals, partial days, conflicting schedules and uncertain anchors', async () => {
+    const { w, f } = await world();
+    for (const value of [
+      ...[0, -1, 1, 1.5, Number.MAX_SAFE_INTEGER + 1, '13'].map((interval) => ({ every: 'year', interval })),
+      { every: 'year', interval: 13, day: 1 },
+      { every: 'year', interval: 13, weekday: 1 },
+      { every: 'year', month: 'apr', day: 1, anchorYear: 100 },
+      { every: 'week', interval: 13, weekday: 1 },
+      { every: 'month', day: 1, anchorYear: 100 },
+      { every: 'year', interval: 13, anchorYear: 1.5 },
+      { every: 'year', interval: 13, anchorYear: 0 },
+      'every 0 years',
+      'every -2 years',
+      'every 2.5 years',
+      'every 13 or 25 years',
+      'every 13 years on Azah 0',
+      'every 13 years on Azah 37',
+      'every 13 years in Smarch',
+      'every 13 years (anchor 3A 91 - 3A 92)',
+      'every 13 years (anchor 91)',
+      'every 13 years in Azah, 30:00',
+      'every 13 years, 01:00–02:00–03:00',
+    ])
+      expect(() => set(w, f, value), JSON.stringify(value)).toThrow();
   });
 });

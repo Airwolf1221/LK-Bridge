@@ -28,6 +28,10 @@ export type TimeOfDay = z.infer<typeof timeSchema>;
 export const recurringSpecSchema = z
   .object({
     every: z.enum(['year', 'month', 'week']),
+    /** A multi-year cycle. Omit for the ordinary annual schedule. */
+    interval: z.number().int().min(2).optional(),
+    /** A known occurrence year in the calendar's continuous frame (KCY). */
+    anchorYear: z.number().int().optional(),
     /** every year: the month's id. */
     month: z.string().min(1).optional(),
     /** every year or month: the day of the month. */
@@ -62,12 +66,26 @@ const refuse = (why: string): never => {
 /** Throws, in words, unless the spec is one the calendar has; `world` names whose day it is (the wiki's name). */
 export function checkRecurring(cal: WikiCalendar, r: RecurringSpec, world = cal.definition.name): void {
   const months = cal.definition.months;
+  if (!recurringSpecSchema.safeParse(r).success) refuse('check the interval, calendar fields and times');
+  if (r.interval !== undefined && r.every !== 'year') refuse('only years take an interval');
+  if (r.anchorYear !== undefined) {
+    if (r.interval === undefined) refuse('an anchor needs a multi-year cycle');
+    try {
+      cal.yearRange(r.anchorYear);
+    } catch {
+      refuse('the anchor year is outside this calendar');
+    }
+  }
   if (r.every === 'year') {
-    if (r.month === undefined || r.day === undefined) refuse('every year needs a month and a day');
+    if (r.interval === undefined && (r.month === undefined || r.day === undefined))
+      refuse('every year needs a month and a day');
     if (r.weekday !== undefined) refuse('every year takes a month and day, not a weekday');
-    const m = months.find((x) => x.id === r.month);
-    if (!m) refuse(`the calendar has no month “${r.month}”`);
-    if (r.day! > m!.length) refuse(`${m!.name} has ${m!.length} days`);
+    if (r.day !== undefined && r.month === undefined) refuse('a day needs a month');
+    if (r.month !== undefined) {
+      const m = months.find((x) => x.id === r.month);
+      if (!m) return refuse(`the calendar has no month “${r.month}”`);
+      if (r.day !== undefined && r.day > m.length) refuse(`${m.name} has ${m.length} days`);
+    }
   } else if (r.every === 'month') {
     if (r.day === undefined) refuse('every month needs a day');
     if (r.month !== undefined || r.weekday !== undefined) refuse('every month takes a day alone');
@@ -94,10 +112,22 @@ export function checkRecurring(cal: WikiCalendar, r: RecurringSpec, world = cal.
 
 /** “every year on Azah 16th”, “every week on Naelia, 08:00–20:00”. */
 export function recurringWords(cal: WikiCalendar, r: RecurringSpec): string {
-  const when =
-    r.every === 'year'
-      ? `every year on ${cal.monthName(r.month!) ?? r.month} ${nth(r.day!)}`
-      : r.every === 'month'
+  let when: string;
+  if (r.every === 'year') {
+    when = r.interval === undefined ? 'every year' : `every ${r.interval} years`;
+    if (r.month !== undefined) {
+      const name = cal.monthName(r.month) ?? r.month;
+      when += r.day === undefined ? ` in ${name}` : ` on ${name} ${nth(r.day)}`;
+    }
+    if (r.anchorYear !== undefined) {
+      const i = cal.definition.months.findIndex((m) => m.id === r.month);
+      const minute = cal.calendar.engine.kcyDayStart(r.anchorYear, i, r.day ?? 1);
+      const pos = minute === null ? cal.yearRange(r.anchorYear).lo : cal.fromEngine(minute);
+      when += ` (anchor ${cal.format(pos, 1)})`;
+    }
+  } else
+    when =
+      r.every === 'month'
         ? `every month on the ${nth(r.day!)}`
         : `every week on ${weekdaysOf(cal)[r.weekday!] ?? `weekday ${r.weekday! + 1}`}`;
   if (!r.at) return when;
@@ -110,6 +140,58 @@ const timeOf = (s: string): TimeOfDay | null => {
   if (!m) return null;
   return { hour: +m[1]!, minute: +m[2]!, ...(m[3] !== undefined ? { second: +m[3] } : {}) };
 };
+
+// Accept ordinary cardinal and ordinal words below a hundred as well as numeric intervals.
+const counts = new Map<string, number>();
+const small =
+  'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(
+    ' ',
+  );
+const ordinals =
+  'zeroth first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth'.split(
+    ' ',
+  );
+const tens = 'zero ten twenty thirty forty fifty sixty seventy eighty ninety'.split(' ');
+for (let n = 2; n < 100; n++) {
+  const ten = tens[Math.floor(n / 10)]!;
+  const unit = n % 10;
+  const cardinal = n < 20 ? small[n] : unit ? `${ten} ${small[unit]}` : ten;
+  const ordinal = n < 20 ? ordinals[n] : unit ? `${ten} ${ordinals[unit]}` : ten.slice(0, -1) + 'ieth';
+  counts.set(`${cardinal} years`, n);
+  counts.set(`${ordinal} year`, n);
+  counts.set(`${nth(n)} year`, n);
+}
+
+function readCycle(cal: WikiCalendar, head: string): RecurringSpec | null {
+  const match =
+    /^every ([a-z]+(?:[- ][a-z]+)?|\d+(?:st|nd|rd|th)?) (years?)(?: (?:in (.+?)|on (.+?) (\d+)(?:st|nd|rd|th)?))?(?: \(anchor (.+)\))?$/.exec(
+      head,
+    );
+  if (!match) return null;
+  const [, count, unit, inMonth, onMonth, day, anchor] = match;
+  const plural = unit === 'years';
+  const interval =
+    plural && /^\d+$/.test(count!) ? Number(count) : counts.get(`${count!.replace('-', ' ')} ${unit}`);
+  if (interval === undefined) return null;
+  const spec: RecurringSpec = { every: 'year', interval };
+  const name = inMonth ?? onMonth;
+  if (name !== undefined) {
+    const matches = cal.definition.months.filter((m) => fold(m.name) === name);
+    if (matches.length !== 1) return refuse(`“${name}” must name one calendar month`);
+    spec.month = matches[0]!.id;
+    if (day !== undefined) spec.day = Number(day);
+  }
+  if (anchor !== undefined) {
+    try {
+      const parsed = cal.calendar.parser.parse(anchor);
+      if (parsed.form === 'year') spec.anchorYear = parsed.kcy.start;
+    } catch {
+      // Give the same instruction for an unrecognised date and a date of the wrong precision.
+    }
+    if (spec.anchorYear === undefined) refuse('the anchor must be one calendar year');
+  }
+  return spec;
+}
 
 /**
  * Reads the words `recurringWords` writes (and their usual variants: “every Azah 16th”, “yearly on …”, “weekly on …”,
@@ -124,9 +206,10 @@ export function readRecurring(cal: WikiCalendar, words: string, world?: string):
   const comma = text.lastIndexOf(',');
   if (comma >= 0) {
     const tail = text.slice(comma + 1).trim();
-    const [a, b] = tail.split(/\s*(?:–|—|-|\bto\b)\s*/);
+    const [a, b, extra] = tail.split(/\s*(?:–|—|-|\bto\b)\s*/);
     const ta = a ? timeOf(a) : null;
     if (ta) {
+      if (extra !== undefined) refuse('give only one range of times');
       at = ta;
       if (b !== undefined) {
         const tb = timeOf(b);
@@ -142,7 +225,9 @@ export function readRecurring(cal: WikiCalendar, words: string, world?: string):
   const week = /^(?:every week on|weekly on|every) (.+)$/.exec(h);
   const month = /^(?:every month on|monthly on) (?:the )?(\d+)(?:st|nd|rd|th)?$/.exec(h);
   const year = /^(?:every year on|yearly on|annually on|every) (.+?) (\d+)(?:st|nd|rd|th)?$/.exec(h);
-  if (month) spec = { every: 'month', day: +month[1]!, ...times };
+  const cycle = readCycle(cal, h);
+  if (cycle) spec = { ...cycle, ...times };
+  else if (month) spec = { every: 'month', day: +month[1]!, ...times };
   else if (year) {
     const m = cal.definition.months.find((x) => fold(x.name) === year[1]);
     if (m) spec = { every: 'year', month: m.id, day: +year[2]!, ...times };
@@ -153,7 +238,7 @@ export function readRecurring(cal: WikiCalendar, words: string, world?: string):
   }
   if (!spec)
     refuse(
-      `“${words}” is not one: write “every year on <month> <day>”, “every month on the <day>” or “every week on <weekday>”, with a time or range after a comma if known`,
+      `“${words}” is not one: write “every 13 years in <month>”, “every year on <month> <day>”, “every month on the <day>” or “every week on <weekday>”, with a time or range after a comma if known`,
     );
   checkRecurring(cal, spec!, world);
   return spec!;
@@ -190,6 +275,24 @@ export function occurrences(
     return out.length <= max;
   };
   const months = cal.definition.months;
+  if (r.interval !== undefined) {
+    // A fact's bounds only clip the view. An anchor fixes the phase in both directions.
+    if (r.anchorYear === undefined || r.month === undefined || r.day === undefined) return null;
+    const step = r.interval;
+    if (!Number.isSafeInteger(step) || step < 2) return null;
+    const index = (year: number) => (cal.definition.hasZeroYear || year <= 0 ? year : year - 1);
+    const remainder = (index(r.anchorYear) - index(first.kcy)) % step;
+    const start = cal.shiftYear(first.kcy, remainder < 0 ? remainder + step : remainder);
+    if (start > last.kcy) return [];
+    if ((index(last.kcy) - index(start)) / step > max + 1) return null;
+    const month = months.findIndex((m) => m.id === r.month);
+    for (let year = start; year <= last.kcy; year = cal.shiftYear(year, step)) {
+      // The day can fall on either side of a mid-year Age boundary.
+      const minute = e.kcyDayStart(year, month, r.day);
+      if (minute !== null && !push(cal.fromEngine(minute))) return null;
+    }
+    return out;
+  }
   if (r.every === 'year' || r.every === 'month') {
     const years = last.kcy - first.kcy + 1;
     if ((r.every === 'year' ? years : years * months.length) > max * 2 + months.length * 2) return null;
