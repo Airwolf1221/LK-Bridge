@@ -1,4 +1,5 @@
-import { useState, useLayoutEffect, useMemo } from 'react';
+import { useState, useLayoutEffect, useMemo, useRef } from 'react';
+import type { WikiChange } from '../../../src/wiki/events';
 import type { WikiScope } from '../../../src/wiki/scope-types';
 import { ApiError } from '../api';
 import { Badge, Button, Empty, ErrorNote, Loading, PageHeader, useAction } from '../components';
@@ -77,7 +78,7 @@ interface QuestionsPayload {
 
 // Only the two loaded lists need the evidence, not the sidebar count.
 // A block can be cited on its own, without its document in items.
-function evidenceChanged(s: WikiScope, page: QuestionsPayload | undefined) {
+function evidenceIds(s: WikiScope) {
   const touched = new Set<string>();
   for (const ids of [
     s.tabs,
@@ -89,24 +90,63 @@ function evidenceChanged(s: WikiScope, page: QuestionsPayload | undefined) {
     s.renamed,
     s.retyped,
   ]) {
-    if (ids === 'many') return true;
+    if (ids === 'many') return 'many';
     for (const id of ids ?? []) touched.add(id);
   }
   for (const pairs of [s.owned, s.changed, s.deleted, s.moved, s.inserted]) {
-    if (pairs === 'many') return true;
+    if (pairs === 'many') return 'many';
     for (const [parent, id] of pairs ?? []) {
       touched.add(parent);
       touched.add(id);
     }
   }
+  return touched;
+}
+
+function evidenceChanged(touched: Set<string> | 'many', page: QuestionsPayload | undefined) {
   return (
-    touched.size > 0 &&
-    (!page ||
-      page.questions.some(
-        (q) =>
-          q.items.some((id) => touched.has(id)) ||
-          q.records?.some((r) => touched.has(r.uid) || (r.owner && touched.has(r.owner))),
-      ))
+    touched === 'many' ||
+    (touched.size > 0 &&
+      (!page ||
+        page.questions.some(
+          (q) =>
+            q.items.some((id) => touched.has(id)) ||
+            q.records?.some((r) => touched.has(r.uid) || (r.owner && touched.has(r.owner))),
+        )))
+  );
+}
+
+function useQuestions(path: string | null, extra?: (scope: WikiScope, change: WikiChange) => boolean) {
+  const { selected } = useProject();
+  const duringRead = useRef<Set<string> | 'many'>(new Set());
+  useLayoutEffect(() => {
+    duringRead.current = new Set();
+  }, [selected, path]);
+  return useLiveApi<QuestionsPayload>(
+    path,
+    (scope, data, change, loading) => {
+      if (questionsChanged(scope, data, change) || extra?.(scope, change)) return true;
+      const touched = evidenceIds(scope);
+      if (evidenceChanged(touched, data)) return true;
+      // A response can introduce a record that was absent when the event arrived.
+      // Coalesce those ids until the read settles, capping storage for long reads.
+      if (loading && duringRead.current !== 'many' && touched !== 'many') {
+        for (const id of touched) {
+          duringRead.current.add(id);
+          if (duringRead.current.size >= 512) {
+            duringRead.current = 'many';
+            break;
+          }
+        }
+      }
+      return false;
+    },
+    undefined,
+    (data) => {
+      const touched = duringRead.current;
+      duringRead.current = new Set();
+      return evidenceChanged(touched, data);
+    },
   );
 }
 
@@ -159,14 +199,12 @@ export function WikiQuestionsPage() {
       params.set('answeredBefore', end.toISOString());
     }
   }
-  const open = useLiveApi<QuestionsPayload>(
+  const open = useQuestions(
     `/wiki/questions?state=open&limit=${PAGE}&offset=${openOffset}` + (linked ? '&uid=' + linked : ''),
-    (s, d, c) => questionsChanged(s, d, c) || evidenceChanged(s, d),
   );
-  const answered = useLiveApi<QuestionsPayload>(
+  const answered = useQuestions(
     `/wiki/questions?state=answered&limit=${PAGE}&offset=${offset}&${params}`,
-    (s, d, c) =>
-      questionsChanged(s, d, c) || c.change === 'reverted' || !!s.workstreams || evidenceChanged(s, d),
+    (s, c) => c.change === 'reverted' || !!s.workstreams,
   );
   const facets = answered.data?.facets;
   const api = useProjectApi();

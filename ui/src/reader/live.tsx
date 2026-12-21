@@ -152,6 +152,14 @@ export class LiveQueue {
     for (const slot of this.slots) if (slot.view.refresh === reload) slot.pending.clear();
     this.recount();
   }
+  invalidate(reload: () => void) {
+    for (const slot of this.slots) {
+      if (slot.view.refresh !== reload || slot.pending.size) continue;
+      slot.pending.set('#' + ++this.sequence, undefined);
+      this.recount();
+      this.schedule(65);
+    }
+  }
   remove(slot: Slot) {
     this.slots.delete(slot);
     this.recount();
@@ -242,23 +250,31 @@ export function LiveReader({
   return <Context.Provider value={enabled ? queue : null}>{children(control)}</Context.Provider>;
 }
 
-type Match<T> = (scope: WikiScope, data: T | undefined, change: WikiChange) => boolean;
+type Match<T> = (scope: WikiScope, data: T | undefined, change: WikiChange, loading: boolean) => boolean;
 
 /** Live resources delegate reconnects to the queue too. Never drop a trailing
  * invalidation while a slow request is still on its way. */
-export function useLiveApi<T>(path: string | null, match: Match<T>, blocked?: () => boolean): Resource<T> {
+export function useLiveApi<T>(
+  path: string | null,
+  match: Match<T>,
+  blocked?: () => boolean,
+  recheck?: (data: T | undefined) => boolean,
+): Resource<T> {
   const queue = useContext(Context);
   const shown = usePanelShown();
   const r = useScopedApi<T>(path, undefined, !queue);
   useLiveView(
     path ?? '',
     {
-      match: (s, change) => match(s, r.data, change),
+      match: (s, change) => match(s, r.data, change, r.loading),
       blocked: () => r.loading || !!blocked?.(),
       refresh: r.reload,
     },
     shown && path !== null,
   );
+  useLayoutEffect(() => {
+    if (shown && path !== null && !r.loading && recheck?.(r.data)) queue?.invalidate(r.reload);
+  }, [queue, shown, path, r.loading, r.data, r.reload, recheck]);
   const reload = useCallback(() => {
     queue?.reloading(r.reload);
     r.reload();

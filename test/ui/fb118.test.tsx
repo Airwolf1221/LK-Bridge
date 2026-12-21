@@ -139,3 +139,95 @@ it('FB-118 refreshes only visible evidence after rehoming, renaming and editing 
   expect(editor).toHaveValue('Keep this draft');
   expect(reads()).toBe(initial + 8);
 });
+
+it('FB-118 rechecks a new owner rename received during a held rehome read on both lists', async ({
+  onTestFinished,
+}) => {
+  let owner = 'e_river';
+  let name = 'River › Log';
+  const releases: (() => void)[] = [];
+  const api = installApi({
+    ...baseRoutes(),
+    'GET /wiki/questions': ({ query }: Call) => {
+      const state = new URLSearchParams(query).get('state')!;
+      return {
+        slug: 'baisheng',
+        writable: true,
+        total: 1,
+        questions: [
+          {
+            question: 'q_' + state,
+            kind: 'open',
+            state,
+            text: state + '?',
+            createdAt: 1,
+            askedBy: null,
+            ...(state === 'answered' ? { answer: 'Yes', answeredAt: 2 } : {}),
+            items: ['d_log'],
+            records: [{ uid: 'd_log', owner, name, document: 1, deleted: 0 }],
+          },
+        ],
+      };
+    },
+  });
+  const fetchFixture = globalThis.fetch;
+  let hold = false;
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const response = await fetchFixture(input, init);
+    const url = new URL(String(input), location.origin);
+    if (hold && url.pathname.endsWith('/wiki/questions') && url.searchParams.get('limit') === '50')
+      await new Promise<void>((resolve) => releases.push(resolve));
+    return response;
+  });
+  renderApp('/ui/wiki-questions');
+  const editor = await screen.findByLabelText('Your answer');
+  await userEvent.type(editor, 'Unfinished answer');
+  const stream = await openStream();
+  const initial = api.find('GET', '/wiki/questions').length;
+  const anchor = document.querySelector('[data-live-row="q_answered"]')!;
+  let rowTop = 40;
+  vi.spyOn(anchor, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, rowTop, 550, 100));
+  const scroll = vi.spyOn(window, 'scrollBy').mockImplementation((_x, y?: number) => {
+    rowTop -= y ?? 0;
+  });
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+    scroll.mockRestore();
+  });
+  await act(async () => {
+    window.dispatchEvent(new Event('scroll'));
+    await vi.advanceTimersByTimeAsync(50);
+  });
+  const change = async (scope: object) =>
+    act(async () => {
+      stream.emit('wiki', { wiki: 'baisheng', change: 'applied', scope });
+      await vi.advanceTimersByTimeAsync(1100);
+    });
+  hold = true;
+  owner = 'e_brook';
+  name = 'Brook › Log';
+  await change({ tabs: ['d_log'] });
+  expect(releases).toHaveLength(2);
+  expect(screen.getAllByText('River › Log')).toHaveLength(2);
+  name = 'Beck › Log';
+  await change({ renamed: [owner] });
+  await change({ names: [owner, 'e_unrelated'] });
+  expect(api.find('GET', '/wiki/questions')).toHaveLength(initial + 2);
+  rowTop += 35;
+  hold = false;
+  await act(async () => {
+    releases.forEach((release) => release());
+  });
+  expect(screen.getAllByText('Brook › Log')).toHaveLength(2);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2200);
+  });
+  expect(screen.getAllByText('Beck › Log')).toHaveLength(2);
+  expect(api.find('GET', '/wiki/questions')).toHaveLength(initial + 4);
+  expect(document.querySelector('[data-live-row="q_answered"]')).toBe(anchor);
+  expect(screen.getByLabelText('Your answer')).toBe(editor);
+  expect(editor).toHaveValue('Unfinished answer');
+  expect(scroll).toHaveBeenCalledWith(0, 35);
+  expect(rowTop).toBe(40);
+});
