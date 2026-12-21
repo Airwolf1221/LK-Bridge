@@ -739,7 +739,13 @@ export function numberForms(value: string): string[] {
  * The dictionary argument only ever reads the same state the version stamps, so a vocabulary built
  * with one dictionary instance serves any other.
  */
-const vocabularyCache = new WeakMap<WikiStore, Map<number, { version: number; vocab: Vocabulary }>>();
+interface VocabularyEntry {
+  version: number;
+  vocab: Vocabulary;
+  ticket: number | null;
+}
+const vocabularyCache = new WeakMap<WikiStore, Map<number, VocabularyEntry>>();
+let nextTicket = 0;
 
 /** The closed vocabularies: every value in use for the identity properties, and their aliases. */
 export function vocabulary(
@@ -756,11 +762,33 @@ export function vocabulary(
       .get(wikiId)?.version ?? 0;
   let byWiki = vocabularyCache.get(store);
   const hit = byWiki?.get(wikiId);
-  if (hit && hit.version === version) return hit.vocab;
+  if (hit?.version === version && hit.ticket === null) return hit.vocab;
+
+  // A preview or failed apply can roll its version back, then a different edit can reuse it.
+  // Keep a connection-local ticket in SQLite's transaction (including nested savepoints).
+  // The JS counter never rolls back. Recreate the table if its creation rolled back too.
+  const db = store.db;
+  if (db.inTransaction && db.readonly) return buildVocabulary(store, wikiId, dict);
+  if (db.inTransaction || hit?.ticket != null) {
+    db.prepare(
+      'CREATE TEMP TABLE IF NOT EXISTS vocabulary_tickets (wiki_id INTEGER PRIMARY KEY, ticket INTEGER NOT NULL) WITHOUT ROWID',
+    ).run();
+    if (
+      hit?.version === version &&
+      db
+        .prepare('SELECT 1 FROM temp.vocabulary_tickets WHERE wiki_id = ? AND ticket = ?')
+        .get(wikiId, hit.ticket)
+    ) {
+      if (!db.inTransaction) hit.ticket = null;
+      return hit.vocab;
+    }
+  }
   const vocab = buildVocabulary(store, wikiId, dict);
-  if (!byWiki)
-    vocabularyCache.set(store, (byWiki = new Map<number, { version: number; vocab: Vocabulary }>()));
-  byWiki.set(wikiId, { version, vocab });
+  const ticket = db.inTransaction ? ++nextTicket : null;
+  if (ticket !== null)
+    db.prepare('INSERT OR REPLACE INTO temp.vocabulary_tickets VALUES (?, ?)').run(wikiId, ticket);
+  if (!byWiki) vocabularyCache.set(store, (byWiki = new Map<number, VocabularyEntry>()));
+  byWiki.set(wikiId, { version, vocab, ticket });
   return vocab;
 }
 

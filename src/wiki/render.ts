@@ -45,6 +45,7 @@ class RenderCache {
   misses = 0;
   constructor(private readonly bound: () => number = () => CACHE_CHARS) {}
   get(doc: string, key: string): string | null {
+    this.trim(this.bound());
     const e = this.map.get(doc);
     if (!e || e.key !== key) return null;
     // Most recently used last.
@@ -58,11 +59,15 @@ class RenderCache {
       this.chars -= old.html.length;
       this.map.delete(doc);
     }
+    const bound = this.bound();
+    if (html.length > bound) return;
     this.map.set(doc, { key, html });
     this.chars += html.length;
-    const bound = this.bound();
+    this.trim(bound);
+  }
+  private trim(bound: number): void {
     for (const [k, v] of this.map) {
-      if (this.chars <= bound || this.map.size <= 1) break;
+      if (this.chars <= bound) break;
       this.map.delete(k);
       this.chars -= v.html.length;
     }

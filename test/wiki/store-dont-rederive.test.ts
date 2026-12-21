@@ -10,19 +10,105 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { revertPreview } from '../../src/wiki/review.js';
+import { POS_MIN } from '../../src/wiki/dates.js';
 import { vocabulary } from '../../src/wiki/checks/live.js';
-import { renderCacheStats, renderDocument } from '../../src/wiki/render.js';
+import { clearRenderCache, renderCacheStats, renderDocument } from '../../src/wiki/render.js';
 import { createWikiRuntime, tilesMayConcern } from '../../src/wiki/runtime.js';
 import { statementCacheSize } from '../../src/wiki/store.js';
 import { LAST_APPLICATION, Sweeps, SWEEP_HOLD_MS } from '../../src/wiki/sweep.js';
 import { timelineScale } from '../../src/wiki/timeline.js';
 import { blocksToMarkdown } from '../../src/wiki/markdown.js';
-import { freshWiki, importTypedWiki, WIKI, yearOf } from './helpers.js';
+import { ARKONA_CALENDAR, freshWiki, importTypedWiki, WIKI, yearOf } from './helpers.js';
 import { mapWorld } from './maps/map-world.js';
 
 const owner = { author: 'owner' };
 
 describe('finding 1: the identity vocabulary is cached behind its inputs', () => {
+  it('discards a preview vocabulary when a committed identity edit reuses its stamp', () => {
+    const svc = importTypedWiki();
+    const wiki = svc.wiki(WIKI).id;
+    const { refs } = svc.edit(WIKI, owner, [
+      { op: 'create_entity', ref: '$e', type: 'character', name: 'Magda', firstLife: '$life' },
+      { op: 'create_document', ref: '$d', entity: '$e', name: 'Biography' },
+    ]);
+    const culture = (text: string) => ({
+      op: 'set_fact' as const,
+      subject: refs.$life!,
+      property: 'culture',
+      value: { text },
+    });
+    const draft = svc.openRevision(WIKI, owner);
+    svc.addOperations(draft, [
+      culture('Ashari'),
+      {
+        op: 'insert_block',
+        document: refs.$d!,
+        content: { type: 'paragraph', content: [{ type: 'text', text: 'Magda ruled.' }] },
+      },
+    ]);
+    svc.preview(draft);
+    svc.edit(WIKI, owner, [culture('Menkheti')]);
+    const committed = vocabulary(svc.store, wiki);
+    expect(committed.phrases.has('ashari')).toBe(false);
+    expect(committed.phrases.has('menkheti')).toBe(true);
+    svc.close();
+  });
+
+  it('keeps a committed transaction cacheable and rejects the stamp reused after a revert preview', () => {
+    const svc = importTypedWiki();
+    const wiki = svc.wiki(WIKI).id;
+    const paragraph = (text: string) => ({
+      type: 'paragraph' as const,
+      content: [{ type: 'text' as const, text }],
+    });
+    const { refs } = svc.edit(WIKI, owner, [
+      { op: 'create_entity', ref: '$e', type: 'character', name: 'Magda', firstLife: '$life' },
+      { op: 'set_fact', ref: '$c', subject: '$life', property: 'culture', value: { text: 'Ashari' } },
+      { op: 'create_document', ref: '$d', entity: '$e', name: 'Biography' },
+      { op: 'insert_block', ref: '$b', document: '$d', content: paragraph('She arrived.') },
+    ]);
+    const read = svc.db.transaction(() => vocabulary(svc.store, wiki));
+    const first = read();
+    expect(read()).toBe(first);
+    const changed = svc.edit(WIKI, owner, [
+      { op: 'set_fact', fact: refs.$c!, value: { text: 'Rangawan' } },
+      { op: 'edit_block', block: refs.$b!, content: paragraph('She stayed.') },
+    ]);
+    expect(revertPreview(svc, WIKI, [changed.revision]).ok).toBe(true);
+    svc.edit(WIKI, owner, [{ op: 'set_fact', fact: refs.$c!, value: { text: 'Menkheti' } }]);
+    expect(read().phrases.has('menkheti')).toBe(true);
+    expect(read().phrases.has('ashari')).toBe(false);
+    svc.close();
+  });
+
+  it('rolls back vocabulary publication with a nested savepoint and a failed outer transaction', () => {
+    const svc = importTypedWiki();
+    const wiki = svc.wiki(WIKI).id;
+    const { refs } = svc.edit(WIKI, owner, [
+      { op: 'create_entity', ref: '$e', type: 'character', name: 'Magda', firstLife: '$life' },
+      { op: 'set_fact', ref: '$c', subject: '$life', property: 'culture', value: { text: 'Original' } },
+    ]);
+    const change = (text: string) => {
+      svc.edit(WIKI, owner, [{ op: 'set_fact', fact: refs.$c!, value: { text } }]);
+      return vocabulary(svc.store, wiki);
+    };
+    const inner = svc.db.transaction(() => {
+      expect(change('Ashari').phrases.has('ashari')).toBe(true);
+      throw new Error('inner');
+    });
+    const outer = svc.db.transaction(() => {
+      expect(inner).toThrow('inner');
+      expect(change('Menkheti').phrases.has('menkheti')).toBe(true);
+      throw new Error('outer');
+    });
+    expect(outer).toThrow('outer');
+    const committed = change('Rangawan');
+    expect(committed.phrases.has('rangawan')).toBe(true);
+    expect(svc.db.transaction(() => vocabulary(svc.store, wiki))()).toBe(committed);
+    svc.close();
+  });
+
   it('rebuilds only when a fact or entity it reads changes', () => {
     const svc = importTypedWiki();
     const wikiId = svc.wiki(WIKI).id;
@@ -166,6 +252,43 @@ describe('finding 3: the sweep queue reads the maintained ranking', () => {
 });
 
 describe('finding 5: the timeline scale is keyed on the maintained maximum', () => {
+  it('resets narrowed, removed and empty maxima even when surviving dates do not move', () => {
+    const svc = freshWiki();
+    const { refs } = svc.edit(WIKI, owner, [
+      { op: 'create_entity', ref: '$a', type: 'character', name: 'Ana', firstLife: '$life' },
+      { op: 'set_fact', ref: '$aDate', subject: '$life', property: 'born', value: { date: yearOf(900) } },
+      { op: 'create_entity', ref: '$b', type: 'character', name: 'Bora', firstLife: '$other' },
+      { op: 'set_fact', ref: '$bDate', subject: '$other', property: 'born', value: { date: yearOf(950) } },
+    ]);
+    const maximum = () =>
+      svc.db
+        .prepare<[number], { max_pos: number }>('SELECT max_pos FROM timeline_maxima WHERE wiki_id = ?')
+        .get(svc.wiki(WIKI).id)?.max_pos;
+    const old = timelineScale(svc, WIKI);
+    svc.edit(WIKI, owner, [{ op: 'set_fact', fact: refs.$bDate!, value: { date: yearOf(920) } }]);
+    expect(timelineScale(svc, WIKI)).toBe(old);
+    expect(svc.setCalendar(WIKI, ARKONA_CALENDAR).recalculated).toBe(0);
+    expect(maximum()).toBe(svc.store.fact(refs.$bDate!).value_hi);
+    expect(timelineScale(svc, WIKI).info.end).toBeLessThan(old.info.end);
+    svc.edit(WIKI, owner, [{ op: 'retract_fact', fact: refs.$bDate! }]);
+    svc.setCalendar(WIKI, ARKONA_CALENDAR);
+    expect(maximum()).toBe(svc.store.fact(refs.$aDate!).value_hi);
+    svc.edit(WIKI, owner, [{ op: 'retract_fact', fact: refs.$aDate! }]);
+    svc.setCalendar(WIKI, ARKONA_CALENDAR);
+    // The remaining undated name facts have the unbounded start sentinel.
+    expect(maximum()).toBe(POS_MIN);
+    svc.close();
+  });
+
+  it('clears the stored maximum for a wiki with no facts', () => {
+    const svc = freshWiki();
+    const wiki = svc.wiki(WIKI).id;
+    svc.db.prepare('INSERT INTO timeline_maxima (wiki_id, max_pos) VALUES (?, ?)').run(wiki, 123);
+    svc.setCalendar(WIKI, ARKONA_CALENDAR);
+    expect(svc.db.prepare('SELECT * FROM timeline_maxima WHERE wiki_id = ?').get(wiki)).toBeUndefined();
+    svc.close();
+  });
+
   it('survives unrelated revisions and advances when a later date lands', () => {
     const svc = freshWiki();
     const ana = svc.edit(WIKI, owner, [
@@ -265,6 +388,35 @@ describe('finding 7: tile syncs follow the change’s scope', () => {
 });
 
 describe('finding 8: the render cache keeps to its setting', () => {
+  it('retains an exact fit and skips an oversized render even as the only entry', () => {
+    const svc = freshWiki();
+    const { refs } = svc.edit(WIKI, owner, [
+      { op: 'create_entity', ref: '$p', type: 'place', name: 'Desert' },
+      { op: 'create_document', ref: '$d', entity: '$p', name: 'Account' },
+      {
+        op: 'insert_block',
+        document: '$d',
+        content: { type: 'paragraph', content: [{ type: 'text', text: 'Sand.' }] },
+      },
+    ]);
+    const render = () => renderDocument(svc, WIKI, refs.$d!);
+    const html = render().html;
+    const size = renderCacheStats(svc).chars;
+    clearRenderCache(svc);
+    svc.store.renderCacheChars = () => size - 1;
+    expect(render().html).toBe(html);
+    expect(renderCacheStats(svc)).toMatchObject({ size: 0, chars: 0 });
+    expect(render().cached).toBe(false);
+    svc.store.renderCacheChars = () => size;
+    expect(render().cached).toBe(false);
+    expect(render().cached).toBe(true);
+    expect(renderCacheStats(svc)).toMatchObject({ size: 1, chars: size });
+    svc.store.renderCacheChars = () => size - 1;
+    expect(render().cached).toBe(false);
+    expect(renderCacheStats(svc)).toMatchObject({ size: 0, chars: 0 });
+    svc.close();
+  });
+
   it('trims to the bound the store is given', () => {
     const svc = freshWiki();
     const { refs } = svc.edit(WIKI, owner, [

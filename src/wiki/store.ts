@@ -1609,6 +1609,19 @@ export class WikiStore {
   }
 }
 
+export function maximumDatedPosition(db: Db, wikiId: number): number | null {
+  return (
+    db
+      .prepare<[number, number, number], { hi: number | null }>(
+        `SELECT MAX(x) AS hi FROM (
+             SELECT MAX(value_hi) AS x FROM facts WHERE wiki_id = ? AND deleted = 0 AND value_hi < ${POS_MAX}
+             UNION ALL SELECT MAX(end_hi) FROM facts WHERE wiki_id = ? AND deleted = 0 AND end_hi < ${POS_MAX}
+             UNION ALL SELECT MAX(start_hi) FROM facts WHERE wiki_id = ? AND deleted = 0 AND start_hi < ${POS_MAX})`,
+      )
+      .get(wikiId, wikiId, wikiId)?.hi ?? null
+  );
+}
+
 const CACHED = new WeakSet<Db>();
 const STATEMENT_CACHES = new WeakMap<Db, Map<string, unknown>>();
 const TABLES_PRESENT = new WeakMap<Db, Set<string>>();

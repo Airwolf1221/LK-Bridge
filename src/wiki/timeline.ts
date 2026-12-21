@@ -26,7 +26,7 @@ import { occurrences, type RecurringSpec } from './recurring.js';
 import { browse, participantsBySide, resolve, type BrowseFilter, type ReaderDate } from './reader.js';
 import { SINGLE_VALUED } from './revisions.js';
 import type { WikiService } from './service.js';
-import { hasWikiTable, WikiError, type EntityRow, type FactRow } from './store.js';
+import { maximumDatedPosition, hasWikiTable, WikiError, type EntityRow, type FactRow } from './store.js';
 import { agesOf } from './timeaxis.js';
 import { laneParam, type LaneSpec, type RowSwitches } from './timeline-lanes.js';
 import { AgeScale, type AgeBand } from './timescale.js';
@@ -1492,14 +1492,7 @@ export function timelineScale(svc: WikiService, slug: string): { info: TimelineS
         .prepare<[number], { max_pos: number }>('SELECT max_pos FROM timeline_maxima WHERE wiki_id = ?')
         .get(w.id)?.max_pos ?? null)
     : // A database built by hand at an older migration: derive the maximum as before.
-      (svc.db
-        .prepare<[number, number, number], { hi: number | null }>(
-          `SELECT MAX(x) AS hi FROM (
-             SELECT MAX(value_hi) AS x FROM facts WHERE wiki_id = ? AND deleted = 0 AND value_hi < ${POS_MAX}
-             UNION ALL SELECT MAX(end_hi) FROM facts WHERE wiki_id = ? AND deleted = 0 AND end_hi < ${POS_MAX}
-             UNION ALL SELECT MAX(start_hi) FROM facts WHERE wiki_id = ? AND deleted = 0 AND start_hi < ${POS_MAX})`,
-        )
-        .get(w.id, w.id, w.id)?.hi ?? null);
+      maximumDatedPosition(svc.db, w.id);
   const key = `${w.id}:${w.calendar_version}:${maxPos ?? ''}:${w.present ?? ''}`;
   let byWiki = scaleCache.get(svc);
   if (!byWiki) {

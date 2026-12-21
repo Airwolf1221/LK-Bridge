@@ -146,3 +146,76 @@ it('E-01 the slimming pass rewrites an old journal without changing what its rev
   expect(revert(a.revision).revert?.questions).toMatchObject([{ kind: 'point', uid: point }]);
   expect(svc.store.point(point).text).toBe('fourth');
 });
+
+it('rewrites interleaved legacy guards atomically and keeps both records reversible', () => {
+  const svc = checkedWiki();
+  const { refs } = svc.edit(WIKI, owner, [
+    { op: 'create_entity', ref: '$e', type: 'character', name: 'Magda' },
+    { op: 'record_point', ref: '$a', entity: '$e', text: 'A' },
+    { op: 'record_point', ref: '$x', entity: '$e', text: 'X' },
+  ]);
+  const a = refs.$a!;
+  const x = refs.$x!;
+  const { revision } = svc.edit(WIKI, owner, [
+    { op: 'edit_point', point: a, text: 'B' },
+    { op: 'edit_point', point: x, text: 'Y' },
+    { op: 'edit_point', point: a, text: 'C' },
+    { op: 'edit_point', point: x, text: 'Z' },
+  ]);
+  const id = svc.revisionOf(WIKI, revision).id;
+  const journal = pointJournal(svc, revision);
+  expect(journal).toHaveLength(4);
+  // Restore each statement's own pre-slimming images, including the intermediate B and Y.
+  const transitions = [
+    ['A', 'B'],
+    ['X', 'Y'],
+    ['B', 'C'],
+    ['Y', 'Z'],
+  ] as const;
+  const rewrite = svc.db.prepare('UPDATE side_effects SET do_stmt = ? WHERE revision_id = ? AND seq = ?');
+  for (const [i, row] of journal.entries()) {
+    const statement = JSON.parse(row.do_stmt) as {
+      guard: { query: unknown; before?: object[]; after?: object[] };
+    };
+    const first = JSON.parse(journal[i % 2]!.do_stmt) as { guard: { before: object[]; after: object[] } };
+    const [before, after] = transitions[i]!;
+    statement.guard.before = first.guard.before.map((r) => ({ ...r, text: before }));
+    statement.guard.after = first.guard.after.map((r) => ({ ...r, text: after }));
+    rewrite.run(JSON.stringify(statement), id, row.seq);
+  }
+  const snapshot = () => svc.db.prepare('SELECT * FROM side_effects ORDER BY revision_id, seq').all();
+  const legacy = snapshot();
+  const run = () => runUpgrades(svc, [SIDE_EFFECTS_SLIMMED]);
+  svc.db.exec(`CREATE TEMP TRIGGER interrupt_slim BEFORE UPDATE OF do_stmt ON side_effects
+    WHEN OLD.revision_id = ${id} AND OLD.seq = ${journal[3]!.seq}
+    BEGIN SELECT RAISE(ABORT, 'interrupted rewrite'); END`);
+  expect(run).toThrow('interrupted rewrite');
+  expect(snapshot()).toEqual(legacy);
+  const marker = svc.db.prepare('SELECT name FROM wiki_upgrades WHERE name = ?');
+  expect(marker.get(SIDE_EFFECTS_SLIMMED.name)).toBeUndefined();
+  svc.db.exec('DROP TRIGGER interrupt_slim');
+  expect(run()).toMatchObject([{ counts: { revisions: 1, groups: 2, slimmed: 2, unreadable: 0 } }]);
+  expect(marker.get(SIDE_EFFECTS_SLIMMED.name)).toEqual({ name: SIDE_EFFECTS_SLIMMED.name });
+  const guards = pointJournal(svc, revision).map(
+    (row) => (JSON.parse(row.do_stmt) as { guard: unknown }).guard,
+  );
+  expect(guards.slice(0, 2)).toMatchObject([
+    { before: [{ text: 'A' }], after: [{ text: 'C' }] },
+    { before: [{ text: 'X' }], after: [{ text: 'Z' }] },
+  ]);
+  for (const guard of guards.slice(2)) expect(Object.keys(guard as object).sort()).toEqual(['hash', 'query']);
+  const slimmed = snapshot();
+  expect(run()).toEqual([]);
+  expect(snapshot()).toEqual(slimmed);
+
+  const texts = () => [svc.store.point(a).text, svc.store.point(x).text];
+  const undo = svc.revert(WIKI, revision, owner);
+  expect(undo.revert?.questions).toEqual([]);
+  expect(texts()).toEqual(['A', 'X']);
+  expect(svc.revert(WIKI, undo.revision, owner).revert?.questions).toEqual([]);
+  expect(texts()).toEqual(['C', 'Z']);
+  svc.edit(WIKI, owner, [{ op: 'edit_point', point: a, text: 'B' }]);
+  expect(svc.revert(WIKI, revision, owner).revert?.questions).toMatchObject([{ kind: 'point', uid: a }]);
+  expect(texts()).toEqual(['B', 'X']);
+  svc.close();
+});
