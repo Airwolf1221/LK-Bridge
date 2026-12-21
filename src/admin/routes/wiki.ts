@@ -29,6 +29,13 @@ import { Enrichment } from '../../wiki/enrichment.js';
 import { inferences, clearInferences } from '../../wiki/enrichment-inference.js';
 import { questionFilters, questionOptions } from '../../wiki/question-filter.js';
 import { FINDING_KINDS, type FindingKind } from '../../wiki/checks/findings.js';
+import {
+  approveSourcePassage,
+  inspectSourceApprovals,
+  listSourceApprovals,
+  revokeSourcePassage,
+} from '../../wiki/checks/source-approvals.js';
+import { wikiChanged } from '../../wiki/events.js';
 import { WikiError } from '../../wiki/store.js';
 import {
   markAllReviewed,
@@ -183,6 +190,80 @@ export const registerWikiReview: Register = (api, ctx) => {
         ...(q.limit ? { limit: Number(q.limit) } : {}),
       });
       return { slug: t.slug, ...r };
+    } catch (e) {
+      return wikiFail(e);
+    }
+  });
+
+  api.get('/wiki/findings/:finding/source-boundaries', (req) => {
+    const { svc, slug } = target(req.query as { project?: string });
+    try {
+      return {
+        passages: inspectSourceApprovals(
+          svc.store,
+          svc.wiki(slug).id,
+          (req.params as { finding: string }).finding,
+        ),
+      };
+    } catch (e) {
+      return wikiFail(e);
+    }
+  });
+
+  const decisionReason = z.string().trim().min(1).max(500);
+  const sourceApproval = z.strictObject({
+    version: z.string().regex(/^[a-f0-9]{64}$/u),
+    reason: decisionReason,
+  });
+  api.post('/wiki/findings/:finding/source-boundaries', (req) => {
+    writable();
+    const { svc, slug } = target(req.query as { project?: string });
+    const body = sourceApproval.safeParse(req.body);
+    if (!body.success)
+      throw new AdminHttpError(400, 'INVALID', 'Inspect the reference and enter a reason for approving it.');
+    try {
+      approveSourcePassage(
+        svc.store,
+        svc.wiki(slug).id,
+        (req.params as { finding: string }).finding,
+        body.data.version,
+        ctx.deps.services.config.owner.username,
+        body.data.reason,
+      );
+      wikiChanged({ wiki: slug, change: 'finding' });
+      return { message: 'Approved the source-boundary reference and checked the finding again.' };
+    } catch (e) {
+      return wikiFail(e);
+    }
+  });
+
+  api.get('/wiki/source-boundary-approvals', (req) => {
+    const { svc, slug } = target(req.query as { project?: string });
+    return { approvals: listSourceApprovals(svc.store, svc.wiki(slug).id) };
+  });
+
+  const sourceRevocation = z.strictObject({ reason: decisionReason });
+  api.post('/wiki/source-boundary-approvals/:approval/revoke', (req) => {
+    writable();
+    const { svc, slug } = target(req.query as { project?: string });
+    const id = z.coerce
+      .number()
+      .int()
+      .positive()
+      .safeParse((req.params as { approval: string }).approval);
+    const body = sourceRevocation.safeParse(req.body);
+    if (!id.success || !body.success)
+      throw new AdminHttpError(400, 'INVALID', 'Choose an approval and enter a reason for revoking it.');
+    try {
+      revokeSourcePassage(
+        svc.store,
+        svc.wiki(slug).id,
+        id.data,
+        ctx.deps.services.config.owner.username,
+        body.data.reason,
+      );
+      wikiChanged({ wiki: slug, change: 'finding' });
+      return { message: 'Revoked the source-boundary approval and checked the document again.' };
     } catch (e) {
       return wikiFail(e);
     }
