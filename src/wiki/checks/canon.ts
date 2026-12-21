@@ -297,7 +297,7 @@ interface Topic {
   readonly text: string;
 }
 
-const bareTopic = /^[\p{L}\p{N}]+(?:[\s-]+[\p{L}\p{N}]+)*$/u;
+const bareTopic = /^[\p{L}\p{N}]+(?:(?:\s+|-)[\p{L}\p{N}]+)*$/u;
 const singleWord = /^[\p{L}\p{N}]+$/u;
 
 /** FB-102: recognise a whole direct object or the final topic of an explicit source-exclusion list. */
@@ -314,17 +314,14 @@ function sourceExclusionTopic(sentence: string): Topic | undefined {
     .split(/;|(?:,\s*|\s+)(?:but|yet|whereas|while|although)\s+/iu, 1)[0]!
     .trimEnd()
     .replace(/[.!]$/u, '');
-  if (/\b(?:and|unless|except|if|when|because|although|which|that|whether)\b/iu.test(objects)) return;
+  if (/\b(?:and|nor|so|unless|except|if|when|because|although|which|that|whether)\b/iu.test(objects)) return;
   const alternatives = objects.split(/,?\s+or\s+/iu);
   if (alternatives.length === 1 && bareTopic.test(objects)) return { index, text: objects };
   if (alternatives.length !== 2) return;
   const [preceding, last] = alternatives as [string, string];
   if (!bareTopic.test(last)) return;
-  // In a longer list, two adjacent single-word entries make the final coordination explicit.
-  // For two alternatives require a single-word peer. A clause before “or” can take scope of its own.
-  const peers = preceding.split(/,\s+/u);
-  if (!peers.every((peer) => bareTopic.test(peer)) || !peers.slice(-2).every((peer) => singleWord.test(peer)))
-    return;
+  // Require single-word peers throughout. A multi-word entry anywhere before “or” could be a separate clause.
+  if (!preceding.split(/,\s+/u).every((peer) => singleWord.test(peer))) return;
   return { index: index + objects.length - last.length, text: last };
 }
 

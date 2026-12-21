@@ -192,17 +192,54 @@ describe('W7a.4 gap 4: design history in current canon', () => {
   });
 });
 
-const sourceBoundary =
-  'This source does not define regional shipping policy, new guild offices, ranks, units or System mechanics.';
+const sourceBoundary = 'This source does not define policy, offices, ranks, units or System mechanics.';
 const systemPatterns = ['System mechanics', String.raw`\bSystem\s+mechanics\b`];
 
 describe('FB-102: configured phrases in source boundaries', () => {
+  it.each(systemPatterns)(
+    'keeps a positive clause before the final list peers reportable and outside repair with %s',
+    async (pattern) => {
+      const { SOURCE_BOUNDARY_FINDINGS, runUpgrades } = await import('../../src/wiki/upgrades.js');
+      const { w, r, open, insert, checkFound } = world();
+      w.store.canon = { ...DEFAULT_CANON, phrases: () => [pattern] };
+      const words =
+        'This source excludes ranks, so scholars recommend units, skills, traits or System mechanics.';
+      const blocks = insert(IMPORT, r.$n!, p(words));
+      const entity = w.store.entity(r.$c!).id;
+      const wikiId = w.wiki(WIKI).id;
+      const key = `prose:${r.$n}:design-history`;
+      const details = {
+        check: 'design-history',
+        document: r.$n,
+        total: 1,
+        blocks: [blocks.$b0],
+        found: [{ block: blocks.$b0, text: words, note: 'System mechanics' }],
+      };
+      new Findings(w.store).reconcile(wikiId, null, { kinds: [], items: new Set() }, [
+        { kind: 'prose', key, entity, item: null, text: 'Stored design-history finding', details },
+      ]);
+      const before = open();
+      expect(before.map((row) => row.key)).toEqual([key]);
+      const [report] = runUpgrades(w, [SOURCE_BOUNDARY_FINDINGS]);
+      expect.soft(report!.counts).toEqual({ checked: 0, closed: 0, revisions: [] });
+      expect.soft(open()).toEqual(before);
+      expect(checkFound()).toMatchObject([{ key, details }]);
+    },
+  );
+
   it.each(systemPatterns)(
     'excludes a listed topic using %s and preserves the positive finding elsewhere',
     (pattern) => {
       const { w, r, insert, checkFound } = world();
       w.store.canon = { ...DEFAULT_CANON, phrases: () => [pattern, ...DEFAULT_CANON.phrases()] };
-      insert(IMPORT, r.$n!, p(sourceBoundary));
+      insert(
+        IMPORT,
+        r.$n!,
+        p(sourceBoundary),
+        p('This source excludes System mechanics.'),
+        p('This reference does not include ranks or System mechanics.'),
+        p('This document does not cover ranks, units, or System mechanics.'),
+      );
       expect(checkFound()).toEqual([]);
       const positive = 'The appendix explains SYSTEM MECHANICS.';
       const b = insert(
@@ -283,6 +320,10 @@ describe('FB-102: configured phrases in source boundaries', () => {
         'This source excludes System mechanics?',
         'This source does not cover whether to use ranks or System mechanics.',
         'This source excludes ranks, scholars recommend units or System mechanics.',
+        'This source excludes ranks, scholars recommend units, skills, traits or System mechanics.',
+        'This source does not define regional shipping policy, new guild offices, ranks, units or System mechanics.',
+        'This source excludes ranks: the appendix recommends units, skills, traits or System mechanics.',
+        'This source excludes ranks - the appendix recommends units, skills, traits or System mechanics.',
       ];
       // Give each historical passage its own finding so no other passage can prevent it qualifying for repair.
       const docs = w.edit(
