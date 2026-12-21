@@ -267,7 +267,7 @@ describe('FB-102: configured phrases in source boundaries', () => {
       p('The appendix describes Rules v1x2.'),
     );
     expect(checkFound()[0]!.details).toMatchObject({
-      found: reports.map((text) => expect.objectContaining({ text })),
+      found: reports.map((text) => ({ text })),
     });
   });
 
