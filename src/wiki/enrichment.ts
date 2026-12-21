@@ -598,8 +598,21 @@ export class Enrichment {
     const streams = new Set<number>();
     for (const uid of revisions) {
       const r = this.svc.revisionOf(this.wiki, uid);
-      if (r.author !== this.author)
-        throw new WikiError('INVALID', `Revision ${uid} belongs to another author. Cite your own edits.`);
+      if (!r.creator_principal || !this.principal)
+        throw new WikiError(
+          'INVALID',
+          `Revision ${uid} cannot be cited without verified connection provenance.`,
+        );
+      if (r.creator_principal !== this.principal)
+        throw new WikiError(
+          'INVALID',
+          `Revision ${uid} was created by another connection. Cite your own edits.`,
+        );
+      if (r.mixed_authorship)
+        throw new WikiError(
+          'INVALID',
+          `Revision ${uid} includes changes to its draft by another or unidentified writer.`,
+        );
       if (r.application_seq === null) throw new WikiError('INVALID', `Revision ${uid} has not been applied.`);
       if (r.application_seq <= seq)
         throw new WikiError(

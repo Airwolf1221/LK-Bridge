@@ -15,3 +15,9 @@ For existing history, order by application time and then by the first recorded c
 `revision_entities` stores the subjects of changes to entities, facts, documents and passages, including both owners when a document moves. Keep each life and its person at the time. Review filters and lists, Workstreams and sweep change detection share this relation. Display names and links still lead to today's records. For earlier changes, use before and after images, looking up the document and person at that point in the change log. Flag a contribution inferred from present ownership when history is missing.
 
 The migration builds these indexes and the answer identities in ADRs 0144 and 0156. It makes no canon edits and needs no start-up pass.
+
+## Verified authorship of revisions (FB-120)
+
+The owner requires verified provenance for enrichment citations and rejects unverifiable legacy citations. Wiki migration 0049 adds the creating and applying connections and a marker for drafts edited by more than their verified creator. MCP supplies the stable PAT ID or OAuth family ID from the authenticated request. A refreshed credential in the same family retains that identity. The author label remains available for display.
+
+Opening a revision fixes its creator. Adding, removing or replacing operations through another connection, or without a verified connection, permanently marks the draft as having other contributions. Applying a draft records its applier separately in the application transaction. Preview rolls back, and reading or verifying a revision preserves both identities. A revert is a new revision with its own creator and applier. Existing revisions retain unknown provenance. The migration makes no canon edits.

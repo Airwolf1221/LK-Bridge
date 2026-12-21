@@ -4,7 +4,9 @@ import { Enrichment } from '../../src/wiki/enrichment.js';
 import { dueIndex } from '../../src/wiki/enrichment-due.js';
 import { freshWiki, WIKI } from './helpers.js';
 import { mapWorld } from './maps/map-world.js';
-import { AGENT, OWNER } from './w5a-tools.js';
+import { AGENT as agentLabel, OWNER } from './w5a-tools.js';
+
+const AGENT = { ...agentLabel, principalId: 'fixture-connection' };
 
 it('FB-120 credits the feature’s historical map and the other edited map after the feature is deleted', async () => {
   const { svc, dir } = mapWorld();
@@ -95,4 +97,20 @@ it('does not credit a point to the survivor it moved to after the cited revision
   const made = svc.edit(WIKI, AGENT, [{ op: 'record_point', entity: refs.$old, text: 'When?' }]);
   svc.edit(WIKI, OWNER, [{ op: 'merge_entities', from: refs.$old, into: refs.$new }]);
   expect(() => q.record({ ...h, outcome: 'enriched', revisions: [made.revision] })).toThrow(/did not touch/);
+});
+
+it('keeps a point on a reassigned life with its historical person', async () => {
+  const svc = freshWiki();
+  const q = new Enrichment(svc, WIKI, AGENT.author, AGENT.principalId);
+  const { refs } = svc.edit(WIKI, OWNER, [
+    { op: 'create_entity', type: 'character', name: 'River', ref: '$old', firstLife: '$first' },
+    { op: 'create_entity', type: 'incarnation', name: 'River Reborn', person: '$old', ref: '$life' },
+    { op: 'create_entity', type: 'character', name: 'Ash', ref: '$new', firstLife: '$other' },
+  ]);
+  await dueIndex(svc).drain();
+  const h = q.next({ type: 'character' }).entities.find((p) => p.entity === refs.$new)!;
+  const { revision } = svc.edit(WIKI, AGENT, [{ op: 'record_point', entity: refs.$life, text: 'When?' }]);
+  svc.edit(WIKI, OWNER, [{ op: 'merge_entities', from: refs.$old, into: refs.$new }]);
+  expect(svc.store.entity(refs.$life!).person_id).toBe(svc.store.entity(refs.$new!).id);
+  expect(() => q.record({ ...h, outcome: 'enriched', revisions: [revision] })).toThrow(/did not touch/);
 });
