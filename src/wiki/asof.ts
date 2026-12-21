@@ -152,6 +152,7 @@ export function undatedContext(store: WikiStore, wikiId: number, spans: LifeSpan
   } catch {
     present = null;
   }
+  const typeOfSubject = new Map<number, string>();
   const lifelong = new Map<string, boolean>();
   const lives = store.db.prepare<[number], { id: number }>(
     'SELECT id FROM entities WHERE person_id = ? AND deleted = 0 ORDER BY ordinal',
@@ -183,11 +184,15 @@ export function undatedContext(store: WikiStore, wikiId: number, spans: LifeSpan
       };
     },
     lifelong: (f) => {
-      const e = store.entity(f.subject_id);
-      const k = `${e.type_key}|${f.property}`;
+      let type = typeOfSubject.get(f.subject_id);
+      if (type === undefined) {
+        type = store.entity(f.subject_id).type_key;
+        typeOfSubject.set(f.subject_id, type);
+      }
+      const k = `${type}|${f.property}`;
       let v = lifelong.get(k);
       if (v === undefined) {
-        v = store.typeDef(wikiId, e.type_key)?.fields.find((x) => x.key === f.property)?.lifelong === true;
+        v = store.typeDef(wikiId, type)?.fields.find((x) => x.key === f.property)?.lifelong === true;
         lifelong.set(k, v);
       }
       return v;

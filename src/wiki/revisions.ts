@@ -154,7 +154,6 @@ import {
   RETROSPECTIVE,
   REVISION_KINDS,
   unlinkedNames,
-  vocabulary,
   type AlsoUnlinked,
   type Changed,
   type NameChoice,
@@ -1831,9 +1830,6 @@ export class Revisions {
     ]);
     const prose = checkProse(this.store, rev.wiki_id, blocks, {
       dictionary: dict,
-      vocabulary: blocks.length
-        ? vocabulary(this.store, rev.wiki_id, dict)
-        : { phrases: new Map(), longest: 1, entities: new Map() },
     });
     // W7a.4 (ADR 0145, gaps 3 and 4): dates the calendar cannot read and design history, over every document of each
     // entity whose prose changed (one finding per document, on the entity).

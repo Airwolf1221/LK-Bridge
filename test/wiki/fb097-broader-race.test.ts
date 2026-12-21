@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { Findings } from '../../src/wiki/checks/findings.js';
 import { checkProse, vocabulary } from '../../src/wiki/checks/live.js';
 import { recheckFindings } from '../../src/wiki/checks/recheck.js';
@@ -35,7 +35,7 @@ it('FB-097: Dragon agrees with the approved earlier race and still contradicts t
     { op: 'set_fact', subject: '$wyrmLife', property: 'species', value: { text: 'Wyrm' } },
     { op: 'create_document', ref: '$doc', entity: '$person', name: 'Biography' },
   ]);
-  const passage = (prefix: string, claim: string) =>
+  const passage = (prefix: string, claim: string, verb = 'remains') =>
     w.store.block(
       w.edit(WIKI, author, [
         {
@@ -47,7 +47,7 @@ it('FB-097: Dragon agrees with the approved earlier race and still contradicts t
             content: [
               ...(prefix ? [{ type: 'text' as const, text: prefix }] : []),
               { type: 'mention', entity: refs.$person!, words: 'Mera' },
-              { type: 'text', text: ' remains ' + claim + '.' },
+              { type: 'text', text: ' ' + verb + ' ' + claim + '.' },
             ],
           },
         },
@@ -95,6 +95,21 @@ it('FB-097: Dragon agrees with the approved earlier race and still contradicts t
   );
   expect(findings.finding(raised[1]!.uid).state).toBe('open');
   expect(facts()).toEqual(before);
+  const current = passage('At the present day, ', 'Dragon', 'is now');
+  w.setPresent(WIKI, null);
+  expect(check(current.id)).toEqual([]);
+  w.setPresent(WIKI, d('3A 90') as DatePoint);
+  for (const block of [current, passage('', 'Dragon', 'is now'), passage('At the present day, ', 'Dragon')]) {
+    expect(check(block.id).map((f) => f.details)).toEqual([
+      expect.objectContaining({
+        date: '3A 90',
+        written: 'Dragon',
+        facts: [{ value: 'Vitra', fact: refs.$late }],
+      }),
+    ]);
+  }
+  expect(check(passage('In 3A 70, ', 'Dragon', 'is now').id)).toEqual([]);
+  expect(check(undated.id)).toEqual([]);
   // Ordered without dates, neither phase is certain in the past. Only Vitra holds at the present.
   w.setPresent(WIKI, d('3A 90') as DatePoint);
   w.edit(WIKI, author, [
@@ -108,10 +123,10 @@ it('FB-097: Dragon agrees with the approved earlier race and still contradicts t
       w
         .asOf(WIKI, refs.$person!, d(date), { includeFalse: true })
         .incarnations[0]!.facts.filter((f) => f.property === 'species')
-        .map((f) => [String(f.value), f.truth] as const),
+        .map((f) => [f.fact, f.truth] as const),
     );
-  expect(state('3A 70')).toEqual({ 'True Dragon (Lung)': 'possibly', Vitra: 'possibly' });
-  expect(state('3A 90')).toEqual({ 'True Dragon (Lung)': 'false', Vitra: 'true' });
+  expect(state('3A 70')).toEqual({ [refs.$early!]: 'possibly', [refs.$late!]: 'possibly' });
+  expect(state('3A 90')).toEqual({ [refs.$early!]: 'false', [refs.$late!]: 'true' });
   expect(check(early.id)).toEqual([]);
   expect(check(late.id)).toEqual([wrong]);
   expect(check(passage('In 3A 40, ', 'Wyrm').id)).toEqual([]);
@@ -171,9 +186,42 @@ it('FB-097: the approval is specific to the stored race and follows vocabulary r
   change('True Dragon (Lung)');
   expect(claim('Dragon rider')).toEqual([]);
   expect(claim('Dragon historian')).toEqual([]);
+  expect(claim('“Dragon” historian')).toEqual([]);
   expect(claim('Dragon').map((f) => f.details)).toEqual([
     expect.objectContaining({ property: 'species', written: 'Dragon' }),
   ]);
+  const samples = Array.from(
+    { length: 12 },
+    (_, i) =>
+      w.store.block(
+        w.edit(WIKI, author, [
+          {
+            op: 'insert_block',
+            ref: '$b',
+            document: doc.$doc!,
+            content: {
+              type: 'paragraph',
+              content: [
+                { type: 'text', text: 'In 3A ' + (70 + i) + ', ' },
+                { type: 'mention', entity: refs.$e!, words: 'Mera' },
+                { type: 'text', text: ' remains Dragon.' },
+              ],
+            },
+          },
+        ]).refs.$b!,
+      ).id,
+  );
+  const lifeId = w.store.entity(refs.$life!).id;
+  const lookups = vi.spyOn(w.store, 'entity');
+  const readsFor = (blocks: number[]) => {
+    lookups.mockClear();
+    expect(checkProse(w.store, wiki, blocks).found).toEqual([]);
+    return lookups.mock.calls.filter(([id]) => id === lifeId).length;
+  };
+  const once = readsFor(samples.slice(0, 1));
+  expect(once).toBeGreaterThan(0);
+  expect(readsFor(samples)).toBe(once);
+  lookups.mockRestore();
   w.close();
 });
 
@@ -229,5 +277,67 @@ it('FB-097: the broader word licenses no reverse claim or alias of its own', () 
       facts: [{ value: 'True Dragon (Lung)', fact: refs.$preciseFact }],
     }),
   ]);
+  w.close();
+});
+
+it('FB-097: an explicitly started race stops supplying evidence when its life ends', () => {
+  const w = importTypedWiki(1, { liveChecks: false });
+  const d = (text: string) => cleanTextDate(w.calendar(WIKI), text)!;
+  const author = { author: 'importer' };
+  const { refs } = w.edit(WIKI, author, [
+    { op: 'create_entity', ref: '$one', type: 'character', name: 'Mera', firstLife: '$first' },
+    {
+      op: 'set_fact',
+      subject: '$first',
+      property: 'species',
+      value: { text: 'True Dragon (Lung)' },
+      start: d('3A 51'),
+    },
+    { op: 'set_fact', subject: '$first', property: 'died', value: { date: d('3A 75') } },
+    { op: 'create_entity', ref: '$second', type: 'incarnation', name: 'Nelo', person: '$one' },
+    { op: 'set_fact', subject: '$second', property: 'born', value: { date: d('3A 80') } },
+    {
+      op: 'set_fact',
+      ref: '$vitra',
+      subject: '$second',
+      property: 'species',
+      value: { text: 'Vitra' },
+      start: d('3A 80'),
+    },
+    { op: 'create_document', ref: '$doc', entity: '$one', name: 'Biography' },
+  ]);
+  const check = (date: string, subject = refs.$one!) => {
+    const block = w.edit(WIKI, author, [
+      {
+        op: 'insert_block',
+        ref: '$b',
+        document: refs.$doc!,
+        content: {
+          type: 'paragraph',
+          content: [
+            ...(date ? [{ type: 'text' as const, text: 'In ' + date + ', ' }] : []),
+            { type: 'mention', entity: subject, words: w.store.entity(subject).display_name },
+            { type: 'text', text: ' remains Dragon.' },
+          ],
+        },
+      },
+    ]).refs.$b!;
+    return checkProse(w.store, w.wiki(WIKI).id, [w.store.block(block).id]).found.map((f) => f.details);
+  };
+  expect(check('3A 90')).toEqual([
+    expect.objectContaining({
+      date: '3A 90',
+      written: 'Dragon',
+      facts: [{ value: 'Vitra', fact: refs.$vitra }],
+    }),
+  ]);
+  expect(check('', refs.$second)).toEqual([
+    expect.objectContaining({ written: 'Dragon', facts: [{ value: 'Vitra', fact: refs.$vitra }] }),
+  ]);
+  expect(check('3A 90', refs.$first)).toEqual([]);
+  w.edit(WIKI, author, [
+    { op: 'set_fact', subject: refs.$second!, property: 'died', value: { date: d('3A 95') } },
+  ]);
+  expect(check('3A 100')).toEqual([]);
   w.close();
 });

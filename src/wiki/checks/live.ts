@@ -993,6 +993,7 @@ function selves(store: WikiStore, id: number): number[] {
 }
 
 interface IdentityFacts {
+  readonly isIncarnation: boolean;
   readonly values: Map<string, { value: string; fact: string; row: FactRow }[]>;
   readonly names: { norm: string; text: string; fact: FactRow }[];
   /**
@@ -1329,6 +1330,33 @@ export function checkProse(
   const lifeSpans = new LifeSpans(store, wikiId);
   let raceContext: ReturnType<typeof undatedContext> | undefined;
   let raceDescriber: ReturnType<typeof describer> | undefined;
+  let presentDate: { text: string; range: Range } | null | undefined;
+  const presentForClaim = () => {
+    if (presentDate !== undefined) return presentDate;
+    const ctx = (raceContext ??= undatedContext(store, wikiId, lifeSpans));
+    const stored = ctx.present && store.wikiById(wikiId).present;
+    presentDate =
+      stored && ctx.present
+        ? {
+            range: ctx.present,
+            text: (raceDescriber ??= describer(store, wikiId)).date(JSON.parse(stored) as DateSpec),
+          }
+        : null;
+    return presentDate;
+  };
+  const raceTruthAt = (row: FactRow, when: Range) => {
+    const { truth } = judge(
+      store,
+      row,
+      when,
+      (raceDescriber ??= describer(store, wikiId)),
+      (raceContext ??= undatedContext(store, wikiId, lifeSpans)),
+    );
+    if (truth === 'false') return truth;
+    // Even an explicitly started race with no written end belongs to the life that held it.
+    const life = lifeSpans.existence(row.subject_id);
+    return (life && LifeSpans.judge(when, life)?.truth) ?? truth;
+  };
   const identity = new Map<number, IdentityFacts>();
   const identityOf = (id: number): IdentityFacts => {
     const hit = identity.get(id);
@@ -1337,7 +1365,8 @@ export function checkProse(
     const names: IdentityFacts['names'] = [];
     const held: IdentityFacts['held'] = [];
     let birth: Range | null = null;
-    for (const s of selves(store, id))
+    const subjects = selves(store, id);
+    for (const s of subjects)
       for (let f of store.db
         .prepare<[number], FactRow>(
           "SELECT * FROM facts WHERE subject_id = ? AND deleted = 0 AND property IN ('culture','naming_culture', 'species', 'life_state', 'name', 'alias', 'given_name', 'surname', 'born')",
@@ -1370,7 +1399,7 @@ export function checkProse(
         list.push({ value: f.value_text, fact: f.uid, row: f });
         values.set(f.property, list);
       }
-    const out = { values, names, held, birth };
+    const out = { values, names, held, birth, isIncarnation: subjects[0] !== id };
     identity.set(id, out);
     return out;
   };
@@ -1547,7 +1576,39 @@ export function checkProse(
             if (FORM_QUALIFIERS.has(normName(hit.phrase.split(/\s+/u)[0] ?? ''))) continue;
             // The time the clause is about: its date; else, said of the beginning of a life, its birth; else none (any
             // value it has held agrees).
-            const date = dateFor(at);
+            const writtenRace = hit.phrase.toLowerCase();
+            const next = at + hit.n < c[1] ? toks[at + hit.n] : undefined;
+            const standalone =
+              at > subject &&
+              !(t.t === 'word' && t.poss) &&
+              (!next ||
+                next.t === 'gap' ||
+                next.t === 'date' ||
+                (next.t === 'word' && (PREPOSITIONS.has(next.norm) || next.norm === 'now')));
+            let date = dateFor(at);
+            if (
+              !date &&
+              !early &&
+              standalone &&
+              BROADER_RACE_NAMES.has(writtenRace) &&
+              hit.list.some((v) => v.property === 'species' && v.value.toLowerCase() === writtenRace)
+            ) {
+              const wordRun = (start: number, end: number) =>
+                toks
+                  .slice(start, end)
+                  .map((x) => (x.t === 'word' ? x.norm : x.t === 'gap' ? x.p : '#'))
+                  .join(' ')
+                  .trim();
+              const presentCue = /^(?:now|at (?:the )?present(?: day)?)(?: ,)?$/u;
+              if (
+                presentCue.test(wordRun(c[0], subject)) ||
+                presentCue.test(wordRun(at + hit.n, c[1])) ||
+                toks.slice(subject + 1, at).some((x) => x.t === 'word' && x.norm === 'now')
+              ) {
+                date = presentForClaim();
+                if (!date) continue;
+              }
+            }
             const birth = identityOf(ref.entity).birth;
             const when = date ? date.range : early ? birth : null;
             if (early && !when) continue;
@@ -1559,18 +1620,11 @@ export function checkProse(
             // agrees with none, where every field it names has a value, raises.
             // A broader word introduced only by the approval must itself assert identity. An alias displayed on
             // a link to Dragon or a modifier such as “a Dragon rider” supplies no such evidence.
-            const next = at + hit.n < c[1] ? toks[at + hit.n] : undefined;
             const candidates = hit.list.filter(
               ({ property, value }) =>
                 property !== 'species' ||
                 !vocab.impliedRaceWords.has(value) ||
-                (value === hit.phrase.toLowerCase() &&
-                  at > subject &&
-                  !(t.t === 'word' && t.poss) &&
-                  (!next ||
-                    next.t === 'gap' ||
-                    next.t === 'date' ||
-                    (next.t === 'word' && PREPOSITIONS.has(next.norm)))),
+                (value === writtenRace && standalone),
             );
             const judged = candidates.map(({ property, value }) => {
               const values = identityOf(ref.entity).values;
@@ -1578,20 +1632,15 @@ export function checkProse(
               // An order-only former race is possible in the past but cannot excuse a mismatch at the present.
               const hasApprovedRace =
                 property === 'species' && all.some((v) => APPROVED_PRECISE_RACES.has(v.value.trim()));
+              if (hasApprovedRace && identityOf(ref.entity).isIncarnation) {
+                all = all.filter((v) => v.row.subject_id === ref.entity);
+              }
               const preciseRace =
-                property === 'species' && value.toLowerCase() === hit.phrase.toLowerCase()
-                  ? BROADER_RACE_NAMES.get(hit.phrase.toLowerCase())
+                property === 'species' && value.toLowerCase() === writtenRace
+                  ? BROADER_RACE_NAMES.get(writtenRace)
                   : undefined;
               const truth = (r: FactRow) => {
-                const j = hasApprovedRace
-                  ? judge(
-                      store,
-                      r,
-                      when!,
-                      (raceDescriber ??= describer(store, wikiId)),
-                      (raceContext ??= undatedContext(store, wikiId, lifeSpans)),
-                    ).truth
-                  : judgeInterval(r, when!);
+                const j = hasApprovedRace ? raceTruthAt(r, when!) : judgeInterval(r, when!);
                 return j === 'true' && r.status !== 'established' ? 'possibly' : j;
               };
               if (property === 'culture') {
