@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { act, screen, waitFor } from '@testing-library/react';
 import { expect, it } from 'vitest';
-import { type Call, baseRoutes, installApi, renderApp, useDom } from './helpers';
+import { type Call, baseRoutes, installApi, openStream, renderApp, useDom } from './helpers';
 
 useDom();
 
@@ -67,4 +68,64 @@ it('FB-118 links the exact tab and standalone document on open and answered card
   expect(screen.getAllByText(/Document unavailable.*d_missing/)).toHaveLength(2);
   expect(screen.getAllByText(/River kept the keys/)).toHaveLength(2);
   expect(screen.queryByText(/d_log/)).toBeNull();
+});
+
+it('FB-118 refreshes only visible evidence after rehoming, renaming and editing or deleting a citation without losing a draft', async () => {
+  let owner = 'e_river',
+    name = 'River › Log',
+    quote = 'First entry.';
+  const api = installApi({
+    ...baseRoutes(),
+    'GET /wiki/questions': ({ query }: Call) => {
+      const state = new URLSearchParams(query).get('state')!;
+      return {
+        slug: 'baisheng',
+        writable: true,
+        total: 1,
+        questions: [
+          {
+            question: 'q_' + state,
+            kind: 'open',
+            state,
+            text: state + '?',
+            createdAt: 1,
+            askedBy: null,
+            ...(state === 'answered' ? { answer: 'Yes', answeredAt: 2 } : {}),
+            items: ['d_log', 'b_note'],
+            records: [{ uid: 'd_log', owner, name, document: 1, deleted: 0 }],
+            passages: quote ? [{ uid: 'b_note', text: quote }] : [],
+          },
+        ],
+      };
+    },
+  });
+  renderApp('/ui/wiki-questions');
+  const editor = await screen.findByLabelText('Your answer');
+  await userEvent.type(editor, 'Keep this draft');
+  const stream = await openStream();
+  const change = (scope: object) =>
+    act(() => stream.emit('wiki', { wiki: 'baisheng', change: 'applied', scope }));
+  const reads = () => api.find('GET', '/wiki/questions').length;
+  const initial = reads();
+  change({ tabs: ['d_other'], entities: ['e_other'], changed: [['d_other', 'b_other']] });
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 160)));
+  expect(reads()).toBe(initial);
+  owner = 'e_brook';
+  name = 'Brook › Log';
+  change({ tabs: ['d_log'] });
+  await waitFor(() => expect(screen.getAllByText(name)).toHaveLength(2));
+  for (const link of screen.getAllByText(name)) expect(link).toHaveAttribute('href', '/ui/w/e_brook/d_log');
+  expect(reads()).toBe(initial + 2);
+  name = 'Beck › Log';
+  change({ renamed: [owner] });
+  await waitFor(() => expect(screen.getAllByText(name)).toHaveLength(2));
+  quote = 'Revised entry.';
+  change({ changed: [['d_source', 'b_note']] });
+  await waitFor(() => expect(screen.getAllByText(/Revised entry/)).toHaveLength(2));
+  quote = '';
+  change({ deleted: [['d_source', 'b_note']] });
+  await waitFor(() => expect(screen.queryAllByText(/Current passage/)).toHaveLength(0));
+  expect(screen.getByLabelText('Your answer')).toBe(editor);
+  expect(editor).toHaveValue('Keep this draft');
+  expect(reads()).toBe(initial + 8);
 });

@@ -1,4 +1,5 @@
 import { useState, useLayoutEffect, useMemo } from 'react';
+import type { WikiScope } from '../../../src/wiki/scope-types';
 import { ApiError } from '../api';
 import { Badge, Button, Empty, ErrorNote, Loading, PageHeader, useAction } from '../components';
 import { EntityPicker } from '../reader/facts';
@@ -74,6 +75,41 @@ interface QuestionsPayload {
   facets?: { connections: string[]; workstreams: { uid: string; title: string }[] };
 }
 
+// Only the two loaded lists need the evidence, not the sidebar count.
+// A block can be cited on its own, without its document in items.
+function evidenceChanged(s: WikiScope, page: QuestionsPayload | undefined) {
+  const touched = new Set<string>();
+  for (const ids of [
+    s.tabs,
+    s.documents,
+    s.wikiDocuments,
+    s.entities,
+    s.pages,
+    s.names,
+    s.renamed,
+    s.retyped,
+  ]) {
+    if (ids === 'many') return true;
+    for (const id of ids ?? []) touched.add(id);
+  }
+  for (const pairs of [s.owned, s.changed, s.deleted, s.moved, s.inserted]) {
+    if (pairs === 'many') return true;
+    for (const [parent, id] of pairs ?? []) {
+      touched.add(parent);
+      touched.add(id);
+    }
+  }
+  return (
+    touched.size > 0 &&
+    (!page ||
+      page.questions.some(
+        (q) =>
+          q.items.some((id) => touched.has(id)) ||
+          q.records?.some((r) => touched.has(r.uid) || (r.owner && touched.has(r.owner))),
+      ))
+  );
+}
+
 const KIND_WORDS: Record<string, string> = {
   open: 'asked',
   revert_overlap: 'revert overlap',
@@ -125,11 +161,12 @@ export function WikiQuestionsPage() {
   }
   const open = useLiveApi<QuestionsPayload>(
     `/wiki/questions?state=open&limit=${PAGE}&offset=${openOffset}` + (linked ? '&uid=' + linked : ''),
-    questionsChanged,
+    (s, d, c) => questionsChanged(s, d, c) || evidenceChanged(s, d),
   );
   const answered = useLiveApi<QuestionsPayload>(
     `/wiki/questions?state=answered&limit=${PAGE}&offset=${offset}&${params}`,
-    (s, d, c) => questionsChanged(s, d, c) || c.change === 'reverted' || !!s.workstreams,
+    (s, d, c) =>
+      questionsChanged(s, d, c) || c.change === 'reverted' || !!s.workstreams || evidenceChanged(s, d),
   );
   const facets = answered.data?.facets;
   const api = useProjectApi();
@@ -149,7 +186,7 @@ export function WikiQuestionsPage() {
     open.data && answered.data
       ? [...open.data.questions, ...answered.data.questions].map((q) => q.question)
       : undefined,
-    answered.data,
+    useMemo(() => [open.data, answered.data], [open.data, answered.data]),
   );
   const [status, setStatus] = useState<{ doing?: string; done?: string; failed?: boolean } | null>(null);
 
