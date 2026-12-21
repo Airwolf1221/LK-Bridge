@@ -85,7 +85,7 @@ it('FB-081 credits a point-only creation and wording edit on a life to its perso
 
 it('does not credit a point to the survivor it moved to after the cited revision', async () => {
   const svc = freshWiki();
-  const q = new Enrichment(svc, WIKI, AGENT.author);
+  const q = new Enrichment(svc, WIKI, AGENT.author, 'fixture-connection');
   const { refs } = svc.edit(WIKI, OWNER, [
     { op: 'create_entity', type: 'place', name: 'Bay', ref: '$old' },
     { op: 'create_entity', type: 'place', name: 'Cape', ref: '$new' },
