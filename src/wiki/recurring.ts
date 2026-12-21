@@ -223,29 +223,29 @@ for (let n = 2; n < 100; n++) {
 
 function readCycle(cal: WikiCalendar, head: string): RecurringSpec | null {
   const match =
-    /^every ([a-z]+(?:[- ][a-z]+)?|\d+(?:st|nd|rd|th)?) (years?)(?: (?:in (.+?)|on (.+?) (\d+)(?:st|nd|rd|th)?))?(?: \(anchor (.+)\))?$/.exec(
+    /^every ([a-z]+(?:[- ][a-z]+)?|\d+(?:st|nd|rd|th)?) (years?)(?: (?:in (.+?)|on (.+?) (\d+)(?:st|nd|rd|th)?))?(?: \(anchor (.+)\))?$/iu.exec(
       head,
     );
   if (!match) return null;
   const [, count, unit, inMonth, onMonth, day, anchor] = match;
-  const plural = unit === 'years';
+  const plural = unit!.toLowerCase() === 'years';
   const interval =
-    plural && /^\d+$/.test(count!) ? Number(count) : counts.get(`${count!.replace('-', ' ')} ${unit}`);
+    plural && /^\d+$/.test(count!) ? Number(count) : counts.get(fold(`${count!.replace('-', ' ')} ${unit}`));
   if (interval === undefined) return null;
   const spec: RecurringSpec = { every: 'year', interval };
   const name = inMonth ?? onMonth;
   if (name !== undefined) {
-    const matches = cal.definition.months.filter((m) => fold(m.name) === name);
+    const matches = cal.definition.months.filter((m) => fold(m.name) === fold(name));
     if (matches.length !== 1) return refuse(`“${name}” must name one calendar month`);
     spec.month = matches[0]!.id;
     if (day !== undefined) spec.day = Number(day);
   }
   if (anchor !== undefined) {
-    const numeric = /^kcy(?: |=+)(-?\d+)(?: in age (.+))?$/.exec(anchor);
+    const numeric = /^kcy(?: |=+)(-?\d+)(?: in age (.+))?$/iu.exec(anchor);
     if (numeric && !cal.calendar.parser.matchesForm(anchor)) {
       spec.anchorYear = Number(numeric[1]);
       if (numeric[2] !== undefined) {
-        const eras = cal.calendar.engine.eras.filter((era) => fold(era.id) === numeric[2]);
+        const eras = cal.calendar.engine.eras.filter((era) => era.id === numeric[2]);
         if (eras.length !== 1) return refuse('the anchor must identify one Age');
         spec.anchorEra = eras[0]!.id;
       }
@@ -299,7 +299,7 @@ export function readRecurring(cal: WikiCalendar, words: string, world?: string):
   const week = /^(?:every week on|weekly on|every) (.+)$/.exec(h);
   const month = /^(?:every month on|monthly on) (?:the )?(\d+)(?:st|nd|rd|th)?$/.exec(h);
   const year = /^(?:every year on|yearly on|annually on|every) (.+?) (\d+)(?:st|nd|rd|th)?$/.exec(h);
-  const cycle = readCycle(cal, h);
+  const cycle = readCycle(cal, head);
   if (cycle) spec = { ...cycle, ...times };
   else if (month) spec = { every: 'month', day: +month[1]!, ...times };
   else if (year) {
@@ -343,10 +343,15 @@ export function occurrences(
   const first = e.resolve(cal.toEngine(lo));
   const last = e.resolve(cal.toEngine(hi - 1));
   const at = timeOffset(cal, r.at);
+  const until = r.until ? timeOffset(cal, r.until) : at;
+  const supported = (position: number) => {
+    const minute = cal.toEngine(position);
+    return minute >= e.minMinute && minute <= e.maxMinute;
+  };
   const out: number[] = [];
   const push = (dayLo: number) => {
     const p = dayLo + at;
-    if (p >= lo && p < hi) out.push(p);
+    if (p >= lo && p < hi && supported(p) && supported(dayLo + until)) out.push(p);
     return out.length <= max;
   };
   const months = cal.definition.months;

@@ -342,21 +342,45 @@ describe('FB-121 anchor identity and calendar cutoffs', () => {
   });
 });
 
-it('FB-121 and FB-112 distinguish the Age KCY from a numeric recurrence anchor', () => {
-  const base = new WikiCalendar(1, ARKONA_CALENDAR);
-  const era = base.calendar.parser.parse('4A 611').era.id;
-  const cal = new WikiCalendar(2, {
-    ...base.definition,
-    positiveEras: base.definition.positiveEras.map((e) => (e.id === era ? { ...e, abbr: 'KCY' } : e)),
-  });
-  const words = 'every 13 years on Azah 18th (anchor KCY 611)';
-  const named = readRecurring(cal, words);
-  const year = cal.calendar.parser.parse('KCY 611').kcy.start;
-  expect(named).toMatchObject({ anchorEra: era, anchorOrdinal: 611, anchorYear: year });
-  expect(recurringWords(cal, named)).toBe(words);
-  const numeric = { every: 'year' as const, interval: 13, month: 'apr', day: 18, anchorYear: year };
-  const absolute = words.replace('KCY 611', `KCY=${year}`);
-  expect(recurringWords(cal, numeric)).toBe(absolute);
-  expect(readRecurring(cal, absolute)).toEqual(numeric);
-  expect(() => readRecurring(cal, words.replace('611', String(year)))).toThrow();
+it.each(['KCY', 'KĆY'])(
+  'FB-121 and FB-112 distinguish the original Age %s from a numeric recurrence anchor',
+  (abbr) => {
+    const base = new WikiCalendar(1, ARKONA_CALENDAR);
+    const era = base.calendar.parser.parse('4A 611').era.id;
+    const cal = new WikiCalendar(2, {
+      ...base.definition,
+      positiveEras: base.definition.positiveEras.map((e) => (e.id === era ? { ...e, abbr } : e)),
+    });
+    const words = `every 13 years on Azah 18th (anchor ${abbr} 611)`;
+    const named = readRecurring(cal, words);
+    const year = cal.calendar.parser.parse(`${abbr} 611`).kcy.start;
+    expect(named).toMatchObject({ anchorEra: era, anchorOrdinal: 611, anchorYear: year });
+    const { lo, hi } = cal.yearRange(year);
+    expect(occurrences(cal, named, lo, hi)).toEqual([cal.dayRange(year, 'apr', 18).lo]);
+    expect(recurringWords(cal, named)).toBe(words);
+    const numeric = { every: 'year' as const, interval: 13, month: 'apr', day: 18, anchorYear: year };
+    const absolute = words.replace(
+      `${abbr} 611`,
+      cal.calendar.parser.matchesForm(`KCY ${year}`) ? `KCY=${year}` : `KCY ${year}`,
+    );
+    expect(recurringWords(cal, numeric)).toBe(absolute);
+    expect(readRecurring(cal, absolute)).toEqual(numeric);
+    expect(() => readRecurring(cal, words.replace('611', String(year)))).toThrow();
+  },
+);
+
+it('FB-121: a later occurrence must fit both endpoints inside the active calendar', () => {
+  const cal = new WikiCalendar(1, ARKONA_CALENDAR);
+  const spec = readRecurring(cal, 'every 13 years on Surion 16th (anchor 5A 918), 12:10–12:49');
+  const first = spec.anchorYear!,
+    last = first + 13;
+  const start = (year: number) => cal.minuteRange(year, 'aug', 16, 12, 10).lo;
+  const cutoff = cal.toEngine(cal.minuteRange(last, 'aug', 16, 12, 30).lo);
+  const clipped = new WikiCalendar(2, { ...cal.definition, maxMinutes: cutoff });
+  for (const current of [cal, clipped, cal]) {
+    const ticks = occurrences(current, spec, start(first), current.yearRange(last).hi);
+    expect(ticks).toEqual(current === clipped ? [start(first)] : [start(first), start(last)]);
+  }
+  // Only the tick start must lie inside the requested view.
+  expect(occurrences(cal, spec, start(last), start(last) + 1)).toEqual([start(last)]);
 });
