@@ -44,7 +44,7 @@ import type { McpToolContext, McpToolResult } from '../server.js';
 import { checkTargetUrl, fetchToFile, UploadHttpError } from './upload-http.js';
 import { FILE_URL_EXPIRED_HINT, resolveImage, UploadSourceError } from './upload-source.js';
 import { errorResult, render, type ProjectDeps, type ToolDeps } from './shape.js';
-import { authorOf } from './wiki-write.js';
+import { authorOf, authorshipOf } from './wiki-write.js';
 
 /** How long a call waits for its batch by default, and at most (as bridge_job_status's wait_seconds). */
 export const ART_WAIT_DEFAULT_S = 15;
@@ -592,8 +592,7 @@ export async function importArt(
   try {
     const { sources, choices } = prepare(svc, slug, a, deps, call, held);
     batch = art.startAgent(svc, slug, sources, choices, {
-      author: authorOf(ctx),
-      ...(ctx?.tool ? { tool: ctx.tool } : {}),
+      ...authorshipOf(ctx),
       maxBytes: deps.settings.wikiArtImportMaxBytes ?? 64 * 1024 * 1024,
       ...(a.name ? { name: a.name } : {}),
     });

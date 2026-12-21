@@ -65,7 +65,11 @@ describe('who made it, and with what', () => {
       principal: { principalId: 'g', profile: 'writer', label: 'Claude desktop' },
       tool: 'wiki_edit',
     };
-    expect(authorshipOf(ctx as never)).toEqual({ author: 'mcp:Claude desktop/writer', tool: 'wiki_edit' });
+    expect(authorshipOf(ctx as never)).toEqual({
+      author: 'mcp:Claude desktop/writer',
+      principalId: 'g',
+      tool: 'wiki_edit',
+    });
     const { w, r } = world();
     const e = w.edit(WIKI, AGENT, [
       { op: 'edit_block', block: r.$b!, content: p(m(r.$t!, 'Tarek Voss'), t(' was a duellist.')) },
