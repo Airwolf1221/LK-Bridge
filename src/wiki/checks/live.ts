@@ -1318,22 +1318,27 @@ function predicated(toks: readonly Tok[], subject: number, at: number): boolean 
 function continuesWithPredicate(toks: readonly Tok[], at: number): boolean {
   const conjunction = toks[at];
   if (conjunction?.t !== 'word' || !['and', 'but', 'or', 'yet'].includes(conjunction.norm)) return false;
-  const start = toks[at + 1];
-  if (start?.t === 'ref') return true;
-  if (start?.t !== 'word') return false;
-  if (
-    /^(?:he|she|they|it|we|I|has|had|can|could|will|would|did|does)$/iu.test(start.text) ||
-    COPULA.has(start.norm)
-  )
-    return true;
-  const follows = toks[at + 2];
+  // Use the written words: resolving “Roc” to a page does not turn “Roc rider” into a predicate.
+  const written = (token: Tok | undefined) =>
+    token?.t === 'word'
+      ? token.text
+      : token?.t === 'ref'
+        ? token.words
+        : token?.t === 'vocab'
+          ? token.phrase
+          : '';
+  const start = written(toks[at + 1]);
+  const follows = written(toks[at + 2]);
+  if (!start) return false;
+  if (COPULA.has(start.toLowerCase()) || COPULA.has(follows.toLowerCase())) return true;
+  if (/^(?:he|she|they|it|we|I|has|had|can|could|will|would|did|does)$/iu.test(start)) return true;
+  // An inflected verb with an object or adverb (“rides horses”, “lives nearby”).
   return (
-    /^[a-z].*(?:s|ed)$/u.test(start.text) &&
+    /^[a-z].*(?:s|ed)$/u.test(start) &&
     (!follows ||
-      (follows.t === 'word' &&
-        (PREPOSITIONS.has(follows.norm) ||
-          DETERMINERS.has(follows.norm) ||
-          /(?:ly$|^(?:here|there|nearby|away|abroad|home)$)/u.test(follows.norm))))
+      PREPOSITIONS.has(follows) ||
+      DETERMINERS.has(follows) ||
+      /^(?:[a-z]+(?:s|ly)|here|there|nearby|away|abroad|home)$/u.test(follows))
   );
 }
 
@@ -1645,13 +1650,12 @@ export function checkProse(
             // values for any of those fields at that date (“her Therian daughter”: Therian is her race, whatever else
             // the word also names), and a field the subject has no value for cannot show it wrong. Only a word that
             // agrees with none, where every field it names has a value, raises.
-            // A broader word introduced only by the approval must itself assert identity. An alias displayed on
-            // a link to Dragon or a modifier such as “a Dragon rider” supplies no such evidence.
+            // Dragon must assert identity even if another entity has Dragon as its literal race. A displayed
+            // alias cannot acquire an inferred race meaning from the page it links to.
             const candidates = hit.list.filter(
               ({ property, value }) =>
                 property !== 'species' ||
-                !vocab.impliedRaceWords.has(value) ||
-                (value === writtenRace && standalone),
+                (BROADER_RACE_NAMES.has(writtenRace) ? standalone : !vocab.impliedRaceWords.has(value)),
             );
             const judged = candidates.map(({ property, value }) => {
               const values = identityOf(ref.entity).values;

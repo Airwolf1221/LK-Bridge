@@ -200,6 +200,23 @@ it('FB-097: the approval is specific to the stored race and follows vocabulary r
   expect(claim('Dragon').map((f) => f.details)).toEqual([
     expect.objectContaining({ property: 'species', written: 'Dragon' }),
   ]);
+  const checkCoordination = () => {
+    expect(claim('Dragon rider')).toEqual([]);
+    expect(claim('Dragon and Roc rider')).toEqual([]);
+    expect(claim('Dragon and rides horses').map((f) => f.details)).toEqual([
+      expect.objectContaining({ property: 'species', written: 'Dragon' }),
+    ]);
+  };
+  checkCoordination();
+  w.edit(WIKI, author, [
+    { op: 'create_entity', ref: '$unrelated', type: 'character', name: 'Kira', firstLife: '$otherLife' },
+    { op: 'set_fact', subject: '$otherLife', property: 'species', value: { text: 'Dragon' } },
+  ]);
+  checkCoordination();
+  w.edit(WIKI, author, [
+    { op: 'create_entity', ref: '$roc', type: 'character', name: 'Roc', firstLife: '$rocLife' },
+  ]);
+  checkCoordination();
   const date = (text: string) => cleanTextDate(w.calendar(WIKI), text)!;
   w.setPresent(WIKI, date('3A 90') as DatePoint);
   w.edit(WIKI, author, [
