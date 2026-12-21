@@ -9,7 +9,7 @@ import { api } from '../api';
 import { useProject } from '../project';
 import { Badge, Empty, ErrorNote, Loading } from '../components';
 import { useRoute } from '../router';
-import { Flag, Status, useEnrichmentList } from './enrichment';
+import { Flag, Status, TypeStatus, useEnrichmentList } from './enrichment';
 import { SaveAsCollection } from './collections';
 import { DescriptionLine, TYPE_NAMES, WLink, useGo, useReadApi, useReaderInfo, useTabTitle } from './common';
 
@@ -448,7 +448,10 @@ export function BrowseView() {
       </p>
       {f.type && enrichment.error && <ErrorNote error={enrichment.error} onRetry={enrichment.reload} />}
       {f.type && enrichment.data && (
-        <Flag key={f.type} type={f.type} on={enrichment.data.flagged} reload={enrichment.reload} />
+        <div className="row">
+          {enrichment.data.counts && <TypeStatus counts={enrichment.data.counts} />}
+          <Flag key={f.type} type={f.type} on={enrichment.data.flagged} reload={enrichment.reload} />
+        </div>
       )}
       <div className="save-collection">
         <SaveAsCollection

@@ -2,7 +2,7 @@ import { Badge, Button, Empty, ErrorNote, Loading, PageHeader, useAction, useCon
 import { fmtTime } from '../format';
 import { useProject, useProjectApi } from '../project';
 import { useLiveApi } from '../reader/live';
-import { Link } from '../router';
+import { Link, useRoute } from '../router';
 
 const kinds = { enriched: 'Enriched', covered: 'Covered unchanged', progress: 'In progress' };
 interface Row {
@@ -27,6 +27,50 @@ function Counts({ rows }: { rows: Row[] }) {
 }
 
 export function EnrichmentPage() {
+  const { query } = useRoute();
+  const type = query.get('checks');
+  return type ? (
+    <OpenChecks type={type} offset={Math.max(0, Number.parseInt(query.get('offset') ?? '0', 10) || 0)} />
+  ) : (
+    <Inferred />
+  );
+}
+
+function OpenChecks({ type, offset }: { type: string; offset: number }) {
+  const { selected } = useProject();
+  const result = useLiveApi<{
+    checks: { entity: string; name: string; neighbour: string; changed: string; revision: string }[];
+    more: boolean;
+  }>(
+    '/wiki/enrichment?checks=1&type=' + encodeURIComponent(type) + '&offset=' + offset,
+    (s, _d, c) => c.change === 'enrichment' || !!s.entities || !!s.types,
+  );
+  if (result.error) return <ErrorNote error={result.error} onRetry={result.reload} />;
+  if (!result.data) return <Loading />;
+  const link = (start: number) => '/enrichment?checks=' + encodeURIComponent(type) + '&offset=' + start;
+  return (
+    <>
+      <PageHeader title="Open checks" project={selected}>
+        <Link to={'/w/browse?type=' + encodeURIComponent(type)}>Browse {type}</Link>
+      </PageHeader>
+      <section className="card">
+        {!result.data.checks.length && <Empty>No open checks on this page.</Empty>}
+        <ul className="plain stack">
+          {result.data.checks.map((c) => (
+            <li key={c.entity + c.neighbour}>
+              <Link to={'/w/' + c.entity}>{c.name}</Link> · <Link to={'/w/' + c.neighbour}>{c.changed}</Link>{' '}
+              changed · <Link to={'/review?revision=' + c.revision}>Latest revision</Link>
+            </li>
+          ))}
+        </ul>
+        {offset > 0 && <Link to={link(Math.max(0, offset - 100))}>Previous checks</Link>}{' '}
+        {result.data.more && <Link to={link(offset + 100)}>Next checks</Link>}
+      </section>
+    </>
+  );
+}
+
+function Inferred() {
   const { selected } = useProject();
   const api = useProjectApi();
   const confirm = useConfirm();

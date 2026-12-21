@@ -1,3 +1,4 @@
+import type { EnrichmentCounts } from '../../src/wiki/enrichment-types';
 import type { PrincipalNames } from './format';
 /** Shapes of the admin API (docs/dashboard.md). Only the fields the pages use are described. */
 
@@ -303,7 +304,7 @@ export interface Overview {
     questionsWaiting: number;
     openFeedback: number;
     unreviewedImages: number;
-    enrichment?: { type: string; label: string; due: number }[];
+    enrichment?: EnrichmentCounts[];
     lastSweep: LastSweep | null;
   } | null;
   /** v2 E1b: the off-site copy's health (absent from a bridge without it). */

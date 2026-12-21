@@ -61,13 +61,24 @@ export const registerWikiReview: Register = (api, ctx) => {
   const writable = () => requireWritable(rt.wiki?.mode);
 
   api.get('/wiki/enrichment', async (req) => {
-    const q = req.query as { project?: string; entity?: string; type?: string; ids?: string };
+    const q = req.query as {
+      project?: string;
+      entity?: string;
+      type?: string;
+      ids?: string;
+      checks?: string;
+      offset?: string;
+    };
     const { svc, slug } = target(q);
     const queue = new Enrichment(svc, slug);
     try {
       if (q.entity) {
         await dueIndex(svc).ensurePage(svc.wiki(slug).id, q.entity);
         return queue.detail(q.entity);
+      }
+      if (q.checks) {
+        const rows = queue.openChecks(q.type, Math.max(0, Number.parseInt(q.offset ?? '0', 10) || 0));
+        return { checks: rows.slice(0, 100), more: rows.length > 100 };
       }
       if (q.type) return queue.list(q.type, q.ids?.split(',').slice(0, 100) ?? []);
       return { rows: inferences(svc, slug), writable: isWritable() };

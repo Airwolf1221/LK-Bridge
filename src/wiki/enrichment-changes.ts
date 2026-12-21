@@ -92,10 +92,13 @@ const comparable = (value: unknown) =>
   JSON.stringify(value, (_key, v: unknown) =>
     typeof v === 'string' ? v.replace(/[\s\p{Dash_Punctuation}]/gu, '') : v,
   );
-// Use the latest attempt's stream, independently of the credited sequence.
-// NULL means no workstream. Sweep fixes and the owner's edits always count.
-export const outsideRun = (stream: 'base.stream' | '@stream') =>
-  `(${stream} IS NULL OR r.workstream_id IS NOT ${stream} OR r.author='owner' OR r.sweep=1)`;
+const run =
+  '(EXISTS (SELECT 1 FROM enrichment_runs WHERE id=r.workstream_id) OR EXISTS (SELECT 1 FROM enrichment_fixes WHERE id=r.id))';
+// The dashboard and MCP supply these author formats. Imported rows and
+// automatic passes can share the same journal as ordinary canon edits.
+const interactive = `(r.author IN ('owner','mcp') OR r.author GLOB 'mcp:*'
+  OR EXISTS (SELECT 1 FROM answer_outcome_revisions WHERE revision_id=r.id))`;
+export const ordinary = `r.sweep=0 AND ${interactive} AND NOT ${run}`;
 
 interface TypeEdit {
   uid: string;
@@ -106,18 +109,18 @@ interface TypeEdit {
 }
 // A start-up pass can add a field. Keep its version for the next handout,
 // but never let that revision alone put the whole type back on the queue.
-export function latestTypeEdit(svc: WikiService, wiki: number, type: string, stream: number | null) {
+export function latestTypeEdit(svc: WikiService, wiki: number, type: string) {
   const rows = svc.db
-    .prepare<{ wiki: number; type: string; stream: number | null }, TypeEdit>(
+    .prepare<{ wiki: number; type: string }, TypeEdit>(
       `
-    SELECT r.uid,r.application_seq seq,r.housekeeping OR r.author GLOB 'bridge (*)' OR NOT ${outsideRun('@stream')} AS mechanical,
+    SELECT r.uid,r.application_seq seq,r.housekeeping OR r.author GLOB 'bridge (*)' OR r.sweep=1 AS mechanical,
       json_extract(t.before,'$.checklist','$.fields','$.lifecycle','$.incarnations') AS "before",
       json_extract(t.after,'$.checklist','$.fields','$.lifecycle','$.incarnations') AS "after"
     FROM type_changes t JOIN revisions r ON r.id=t.revision_id
     WHERE r.wiki_id=@wiki AND t.type_key=@type AND r.application_seq IS NOT NULL
     ORDER BY r.application_seq DESC`,
     )
-    .all({ wiki, type, stream });
+    .all({ wiki, type });
   if (!rows.length) return undefined; // An imported definition without a revision.
   return (
     rows.find((r) => !r.mechanical && comparable(JSON.parse(r.before)) !== comparable(JSON.parse(r.after))) ??
@@ -143,9 +146,14 @@ function relevance(edit: Edit, subjectType: string) {
   if (kind === 'entity') return 'both';
   const a = factContent(before as FactState | null);
   const b = factContent(after as FactState);
-  if (comparable(a) === comparable(b)) return 'own';
+  if (comparable(a) === comparable(b)) {
+    const withoutKind = (f: FactState | null) => f && { ...f, nameKind: undefined };
+    return comparable(withoutKind(before as FactState | null)) === comparable(withoutKind(after as FactState))
+      ? 'none'
+      : 'own';
+  }
   if (subjectType === 'event' && (a ?? b)?.property === 'category' && (!b || b.property === 'category'))
-    return 'category';
+    return 'none';
   const affectsNeighbour = (f: typeof a) =>
     f &&
     (loreFields.has(f.property) ||
@@ -170,7 +178,7 @@ function readEdit(row: Row): Edit {
 // Keep the seed on the left of each indexed lookup. Otherwise SQLite can
 // scan the whole references index for each batch, even for a single page.
 const neighbourhood = `WITH base AS MATERIALIZED (
-    SELECT value ->> 'id' AS page, value ->> 'seq' AS seq, value ->> 'stream' AS stream FROM json_each(?)
+    SELECT value ->> 'id' AS page, value ->> 'seq' AS seq, value ->> 'start' AS start FROM json_each(?)
   ), members AS MATERIALIZED (
     SELECT page, page AS id FROM base UNION ALL
     SELECT page,e.id FROM base JOIN entities e ON e.person_id=page WHERE e.deleted=0
@@ -222,6 +230,7 @@ export class JournalCache {
   private seq: number | null = null;
   private readonly seen = new Set<number>();
   private readonly own = new Set<string>();
+  private readonly prose = new Set<string>();
   private readonly connected = new Set<string>();
 
   read(svc: WikiService, revisions: number[]) {
@@ -232,21 +241,23 @@ export class JournalCache {
       this.seen.clear();
       this.own.clear();
       this.connected.clear();
+      this.prose.clear();
     }
     const missing = revisions.filter((id) => !this.seen.has(id));
     if (missing.length) {
       const fresh = meaningful(svc, missing);
       for (const id of missing) this.seen.add(id);
+      for (const key of fresh.prose) this.prose.add(key);
       for (const key of fresh.own) this.own.add(key);
       for (const key of fresh.connected) this.connected.add(key);
     }
-    return { own: this.own, connected: this.connected };
+    return { prose: this.prose, own: this.own, connected: this.connected };
   }
 }
 
 export function changesSince(
   svc: WikiService,
-  pages: { id: number; seq: number; stream: number | null }[],
+  pages: { id: number; seq: number | null; start: number }[],
   cache?: JournalCache,
 ) {
   if (!pages.length) return [];
@@ -261,47 +272,61 @@ export function changesSince(
         name: string;
         revision: string;
         own: number;
+        enrichment: number;
+        seq: number;
+        baseline: number;
+        legacy: number;
       }
     >(
       `${neighbourhood}
-  SELECT DISTINCT r.id rev,n.person,n.page,e.uid entity,e.display_name name,r.uid revision,n.page=n.person own,r.application_seq
+  SELECT DISTINCT r.id rev,n.person,n.page,e.uid entity,e.display_name name,r.uid revision,n.page=n.person own,
+    r.application_seq seq, ${run} enrichment, prev.entity_id IS NOT NULL AND r.application_seq<=cut.seq legacy,
+    coalesce(h.application_seq,prev.baseline,base.start) baseline
   FROM neighbours n JOIN base ON base.page=n.page
   JOIN entities e ON e.id=n.person JOIN entities p ON p.id=n.page AND p.wiki_id=e.wiki_id
+  CROSS JOIN enrichment_check_start cut
+  LEFT JOIN enrichment_previous_checks prev ON prev.entity_id=n.page AND prev.neighbour=n.person
+  LEFT JOIN enrichment_check_holds h ON h.token=(SELECT token FROM enrichment_check_holds
+    WHERE entity_id=n.page AND neighbour=n.person AND resolved_at IS NOT NULL ORDER BY application_seq DESC LIMIT 1)
   JOIN revision_entities t ON t.person_id=n.person
   CROSS JOIN revisions r INDEXED BY enrichment_since ON r.id=t.revision_id
-  WHERE r.application_seq>base.seq AND r.housekeeping=0 AND r.author NOT GLOB 'bridge (*)'
-    AND ${outsideRun('base.stream')}
-  ORDER BY own DESC,r.application_seq,e.uid`,
+  WHERE r.housekeeping=0 AND r.author NOT GLOB 'bridge (*)' AND r.sweep=0
+    AND (${interactive} OR ${run} OR prev.entity_id IS NOT NULL)
+    AND CASE WHEN n.page=n.person THEN r.application_seq>base.seq AND NOT ${run}
+      ELSE r.application_seq>coalesce(h.application_seq,0) AND
+        (r.application_seq>base.start OR (prev.entity_id IS NOT NULL AND r.uid IN (SELECT value FROM json_each(prev.revisions)))) END
+  ORDER BY own DESC,seq,e.uid`,
     )
     .all(JSON.stringify(pages));
   if (!candidates.length) return [];
   const revisions = [...new Set(candidates.map((c) => c.rev))];
-  const { own, connected } = cache ? cache.read(svc, revisions) : meaningful(svc, revisions);
-  return candidates.filter((c) => (c.own ? own : connected).has(c.rev + ':' + c.person));
+  const { own, connected, prose } = cache ? cache.read(svc, revisions) : meaningful(svc, revisions);
+  return candidates.filter(
+    (c) => c.legacy || (c.own ? own : c.enrichment ? prose : connected).has(c.rev + ':' + c.person),
+  );
+}
+
+function proseChanged(edit: Edit) {
+  if (edit.kind !== 'block') return false;
+  const text = (s: BlockState | null) => (s && !s.deleted ? plainText(s.content) : '');
+  return comparable(text(edit.before as BlockState | null)) !== comparable(text(edit.after as BlockState));
 }
 
 function meaningful(svc: WikiService, revisions: number[]) {
   const own = new Set<string>();
   const connected = new Set<string>();
-  const categories = new Map<number, Set<number>>();
+  const prose = new Set<string>();
   for (const row of journal(svc, revisions)) {
     const key = row.revision + ':' + row.person;
-    const scope = relevance(readEdit(row), row.subjectType);
-    if (scope === 'category') {
-      const events = categories.get(row.revision) ?? new Set<number>();
-      events.add(row.person);
-      categories.set(row.revision, events);
-    }
+    const edit = readEdit(row);
+    const scope = relevance(edit, row.subjectType);
     if (scope === 'own' || scope === 'both') own.add(key);
-    if (scope === 'both') connected.add(key);
+    if (scope === 'both') {
+      connected.add(key);
+      if (proseChanged(edit)) prose.add(key);
+    }
   }
-  // Bulk event categorisation is mechanical. Keep individual owner edits
-  // local to the event. Never suppress other edits in the same revision.
-  for (const [rev, events] of categories) {
-    if (events.size > 1) continue;
-    for (const event of events) own.add(rev + ':' + event);
-  }
-  return { own, connected };
+  return { own, connected, prose };
 }
 
 // Reuse the journal's exact eligibility rule for reverse invalidation. Edits
@@ -358,17 +383,21 @@ export function connectedChange(
   // Pick items from the uncited meaningful edits, then compare the actual
   // endpoints, including intervening repairs, reversions and later moves.
   const ids = svc.db
-    .prepare<[string], { id: number }>(
-      'SELECT id FROM revisions WHERE uid IN (SELECT value FROM json_each(?))',
+    .prepare<[string], { id: number; enrichment: number }>(
+      `SELECT r.id,${run} enrichment FROM revisions r WHERE uid IN (SELECT value FROM json_each(?))`,
     )
-    .all(JSON.stringify(revisions))
-    .map((x) => x.id);
+    .all(JSON.stringify(revisions));
+  const runs = new Set(ids.filter((r) => r.enrichment).map((r) => r.id));
   const endpoints = svc.db.prepare<[ItemKind, number, number], { before: string | null; after: string }>(`
     SELECT c.before,c.after FROM changes c JOIN revisions r ON r.id=c.revision_id
     WHERE c.item_kind=? AND c.item_id=? AND r.application_seq>?
     ORDER BY r.application_seq,c.id`);
   const seen = new Set<string>();
-  for (const item of journal(svc, ids)) {
+  for (const item of journal(
+    svc,
+    ids.map((r) => r.id),
+  )) {
+    if (runs.has(item.revision) && !proseChanged(readEdit(item))) continue;
     if (item.person !== person) continue;
     const key = item.kind + ':' + item.id;
     if (seen.has(key) || relevance(readEdit(item), item.subjectType) !== 'both') continue;
