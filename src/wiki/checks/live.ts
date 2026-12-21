@@ -1509,15 +1509,16 @@ export function checkProse(
         };
         /**
          * The date a claim at `k` is about. W4g (ADR 0136, FB-049): the date of its own clause, the nearest before it in
-         * the clause, else one later in it; a clause with no date of its own takes the sentence's date only when the
+         * the clause, else one later in it. With no local date the caller first checks for a present-day claim, then uses the
+         * sentence's date only when the
          * sentence has just one (“The Kingdom … emerged in 2A 60,000; Tianlong founded the Jade Empire … on Camue 33rd,
          * 2A 63,361” judges each name against its own clause's date, never the other's).
          */
-        const dateFor = (k: number) => {
+        const localDateFor = (k: number) => {
           const [from, to] = clauseAt(k);
           for (let j = k - 1; j >= from; j--) if (dated.has(j)) return dated.get(j)!;
           for (let j = k + 1; j < to; j++) if (dated.has(j)) return dated.get(j)!;
-          return lone;
+          return null;
         };
         /** W4g: a naming clause's date, the one nearest the naming words in their clause (“named Koharu in 4A 175”). */
         const nearestDate = (k: number) => {
@@ -1577,15 +1578,16 @@ export function checkProse(
             // The time the clause is about: its date; else, said of the beginning of a life, its birth; else none (any
             // value it has held agrees).
             const writtenRace = hit.phrase.toLowerCase();
-            const next = at + hit.n < c[1] ? toks[at + hit.n] : undefined;
+            const next = toks[at + hit.n];
             const standalone =
               at > subject &&
               !(t.t === 'word' && t.poss) &&
               (!next ||
-                next.t === 'gap' ||
+                (next.t === 'gap' && (next.p === ',' || next.p === ';')) ||
                 next.t === 'date' ||
-                (next.t === 'word' && (PREPOSITIONS.has(next.norm) || next.norm === 'now')));
-            let date = dateFor(at);
+                (next.t === 'word' &&
+                  (PREPOSITIONS.has(next.norm) || SUBORDINATE.has(next.norm) || next.norm === 'now')));
+            let date = localDateFor(at);
             if (
               !date &&
               !early &&
@@ -1609,6 +1611,7 @@ export function checkProse(
                 if (!date) continue;
               }
             }
+            date ??= lone;
             const birth = identityOf(ref.entity).birth;
             const when = date ? date.range : early ? birth : null;
             if (early && !when) continue;

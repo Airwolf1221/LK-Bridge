@@ -109,6 +109,10 @@ it('FB-097: Dragon agrees with the approved earlier race and still contradicts t
     ]);
   }
   expect(check(passage('In 3A 70, ', 'Dragon', 'is now').id)).toEqual([]);
+  const mixed = passage('In 3A 70, Mera was Dragon; at the present day, ', 'Dragon', 'is now');
+  expect(check(mixed.id).map((f) => f.details)).toEqual([
+    expect.objectContaining({ date: '3A 90', facts: [{ value: 'Vitra', fact: refs.$late }] }),
+  ]);
   expect(check(undated.id)).toEqual([]);
   // Ordered without dates, neither phase is certain in the past. Only Vitra holds at the present.
   w.setPresent(WIKI, d('3A 90') as DatePoint);
@@ -186,6 +190,8 @@ it('FB-097: the approval is specific to the stored race and follows vocabulary r
   change('True Dragon (Lung)');
   expect(claim('Dragon rider')).toEqual([]);
   expect(claim('Dragon historian')).toEqual([]);
+  expect(claim('Dragon/Roc rider')).toEqual([]);
+  expect(claim('Dragon (cavalry) officer')).toEqual([]);
   expect(claim('“Dragon” historian')).toEqual([]);
   expect(claim('Dragon').map((f) => f.details)).toEqual([
     expect.objectContaining({ property: 'species', written: 'Dragon' }),
