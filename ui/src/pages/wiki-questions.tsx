@@ -1,4 +1,5 @@
 import { useState, useLayoutEffect, useMemo } from 'react';
+import { ApiError } from '../api';
 import { Badge, Button, Empty, ErrorNote, Loading, PageHeader, useAction } from '../components';
 import { EntityPicker } from '../reader/facts';
 import { fmtAgo, fmtTime } from '../format';
@@ -162,15 +163,30 @@ export function WikiQuestionsPage() {
   // W5b.3 (ADR 0144): an answer recorded as carried out (or as needing no change) set back, for agents to carry out.
   const setBack = async (q: QuestionView, reason: string) => {
     setStatus({ doing: `Setting ${q.question} back to carry out…` });
-    const r = await run(() =>
-      api.post<{ message: string }>(`/wiki/questions/${q.question}/to-carry-out`, {
-        reason,
-        decisionVersion: q.carryOut?.decisionVersion,
-      }),
-    );
-    setStatus(r ? { done: r.message } : { done: 'It was not set back: see the message.', failed: true });
+    const decisionVersion = q.carryOut?.decisionVersion;
+    if (!decisionVersion) {
+      setStatus({
+        done: 'The decision version is missing. Check the refreshed answer and try again.',
+        failed: true,
+      });
+      answered.reload();
+      return false;
+    }
+    const r = await run(async () => {
+      try {
+        return await api.post<{ message: string }>(`/wiki/questions/${q.question}/to-carry-out`, {
+          reason,
+          decisionVersion,
+        });
+      } catch (e) {
+        if (e instanceof ApiError && e.code === 'CONFLICT') return { message: e.message, conflict: true };
+        throw e;
+      }
+    });
+    const saved = !!r && !('conflict' in r);
+    setStatus({ done: r?.message ?? 'It was not set back: see the message.', failed: !saved });
     answered.reload();
-    return Boolean(r);
+    return saved;
   };
 
   return (
