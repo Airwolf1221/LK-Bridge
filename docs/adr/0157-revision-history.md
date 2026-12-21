@@ -23,3 +23,9 @@ The owner approved consolidating guard images within a revision. Group statement
 Revert compares the current record with those two endpoints once for the whole group. A later edit matching an intermediate value still raises an overlap. Other groups can revert independently. Reverting the revert restores the final values through its own journal.
 
 After migration 0048 and the enrichment checks, the once-only `side-effects-slim` upgrade applies the same representation to existing journals. The rewrite and its completion marker share a transaction so an interrupted pass can retry from the original rows. The report records revisions, groups, slimmed entries, bytes saved and unreadable entries. Expect zero unreadable entries. A malformed statement is left in place and counted.
+
+## Verified authorship of revisions (FB-120)
+
+The owner requires verified provenance for enrichment citations and rejects unverifiable legacy citations. Wiki migration 0049 adds the creating and applying connections and a marker for drafts edited by more than their verified creator. MCP supplies the stable PAT ID or OAuth family ID from the authenticated request. A refreshed credential in the same family retains that identity. The author label remains available for display.
+
+Opening a revision fixes its creator. Adding, removing or replacing operations through another connection, or without a verified connection, permanently marks the draft as having other contributions. Applying a draft records its applier separately in the application transaction. Preview rolls back, and reading or verifying a revision preserves both identities. A revert is a new revision with its own creator and applier. Existing revisions retain unknown provenance. The migration makes no canon edits.

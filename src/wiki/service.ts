@@ -2637,14 +2637,24 @@ export class WikiService {
    * uids chosen now, a name created twice refused, the draft so far tried. A revision applied at once (edit) and the
    * import skip it: applying checks the same things.
    */
-  addOperations(revision: string, ops: readonly unknown[], o: { validate?: boolean } = {}) {
-    return this.revisions.add(revision, ops, { validate: o.validate ?? true });
+  addOperations(
+    revision: string,
+    ops: readonly unknown[],
+    o: { validate?: boolean; principalId?: string | undefined } = {},
+  ) {
+    return this.revisions.add(revision, ops, { ...o, validate: o.validate ?? true });
   }
 
   /** W3b amendment: takes operation `index` (from 1) out of a draft, or replaces it with others. */
-  changeOperation(wiki: string, revision: string, index: number, replacement: readonly unknown[] | null) {
+  changeOperation(
+    wiki: string,
+    revision: string,
+    index: number,
+    replacement: readonly unknown[] | null,
+    principalId?: string,
+  ) {
     this.revisionOf(wiki, revision);
-    return this.revisions.change(revision, index, replacement);
+    return this.revisions.change(revision, index, replacement, principalId);
   }
 
   /**
@@ -3447,9 +3457,9 @@ export class WikiService {
     };
   }
 
-  apply(revision: string): ApplyResult {
+  apply(revision: string, principalId?: string): ApplyResult {
     try {
-      return this.revisions.apply(revision);
+      return this.revisions.apply(revision, principalId);
     } catch (e) {
       throw this.explainConflict(e);
     }
@@ -3505,8 +3515,8 @@ export class WikiService {
     // A single edit announces its applied revision, without a separate draft event.
     const rev = this.revisions.open(this.wiki(wiki).id, o);
     try {
-      this.addOperations(rev, ops, { validate: false });
-      return this.apply(rev);
+      this.addOperations(rev, ops, { validate: false, principalId: o.principalId });
+      return this.apply(rev, o.principalId);
     } catch (e) {
       this.db.prepare("UPDATE revisions SET state = 'abandoned' WHERE uid = ? AND state = 'draft'").run(rev);
       throw e;

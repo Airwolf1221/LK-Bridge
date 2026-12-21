@@ -966,6 +966,9 @@ export interface RevisionRow {
   readonly wiki_id: number;
   readonly workstream_id: number | null;
   readonly author: string;
+  readonly creator_principal: string | null;
+  readonly applying_principal: string | null;
+  readonly mixed_authorship: number;
   readonly summary: string;
   readonly state: 'draft' | 'applied' | 'verified' | 'abandoned';
   readonly housekeeping: number;
@@ -990,6 +993,8 @@ export interface RevisionRow {
 /** W4c.5 (ADR 0126): who made a revision and with what, as a write gives it. */
 export interface Authorship {
   readonly author: string;
+  /** Stable connection identity supplied by the authenticated tool context. */
+  readonly principalId?: string | undefined;
   readonly summary?: string;
   readonly workstream?: string;
   readonly housekeeping?: boolean;
@@ -1101,7 +1106,8 @@ export class Revisions {
     const tool = o.tool ?? (own === 'own' ? 'reader' : own === 'import' ? 'import' : null);
     this.db
       .prepare(
-        'INSERT INTO revisions (uid, wiki_id, workstream_id, author, summary, housekeeping, created_at, tool, reviewed_at, reviewed_via) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        `INSERT INTO revisions (uid, wiki_id, workstream_id, author, summary, housekeeping, created_at, tool, reviewed_at, reviewed_via${o.principalId ? ', creator_principal' : ''})
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?${o.principalId ? ', ?' : ''})`,
       )
       .run(
         uid,
@@ -1114,6 +1120,7 @@ export class Revisions {
         tool,
         own ? now : null,
         own,
+        ...(o.principalId ? [o.principalId] : []),
       );
     return uid;
   }
@@ -1125,7 +1132,7 @@ export class Revisions {
   add(
     uid: string,
     ops: readonly unknown[],
-    o: { validate?: boolean } = {},
+    o: { validate?: boolean; principalId?: string | undefined } = {},
   ): { operations: number; refs: Record<string, string>; newTags?: string[] } {
     const rev = this.revision(uid);
     if (rev.state !== 'draft')
@@ -1168,10 +1175,17 @@ export class Revisions {
       this.refuseDraftDuplicates(before, added);
       newTags = this.tryOut(rev, all, before.length);
     }
-    this.db
-      .prepare('UPDATE revisions SET ops = ?, bases = ? WHERE id = ?')
-      .run(JSON.stringify(all), JSON.stringify(bases), rev.id);
+    this.saveDraft(rev, all, bases, o.principalId);
     return { operations: all.length, refs: localRefs(all), ...(newTags.length ? { newTags } : {}) };
+  }
+
+  private saveDraft(rev: RevisionRow, ops: Op[], bases: Record<string, number>, principalId?: string) {
+    // Shared drafts remain editable. A contribution from another or unknown
+    // writer prevents the whole revision being credited as one grant’s work.
+    const mixed = rev.creator_principal && rev.creator_principal !== principalId;
+    this.db
+      .prepare(`UPDATE revisions SET ops=?, bases=?${mixed ? ', mixed_authorship=1' : ''} WHERE id=?`)
+      .run(JSON.stringify(ops), JSON.stringify(bases), rev.id);
   }
 
   /**
@@ -1182,6 +1196,7 @@ export class Revisions {
     uid: string,
     index: number,
     replacement: readonly unknown[] | null,
+    principalId?: string,
   ): { operations: number; refs: Record<string, string>; stillFails?: string } {
     const rev = this.revision(uid);
     if (rev.state !== 'draft')
@@ -1229,9 +1244,7 @@ export class Revisions {
       if (!(e instanceof WikiError) || parsed.length || !this.fails(rev, ops)) throw e;
       stillFails = e.message.replace(/ Nothing was added\.$/, '');
     }
-    this.db
-      .prepare('UPDATE revisions SET ops = ?, bases = ? WHERE id = ?')
-      .run(JSON.stringify(next), JSON.stringify(bases), rev.id);
+    this.saveDraft(rev, next, bases, principalId);
     return { operations: next.length, refs: localRefs(next), ...(stillFails ? { stillFails } : {}) };
   }
 
@@ -1374,8 +1387,10 @@ export class Revisions {
   }
 
   /** Applies a draft as one transaction. Throws `CONFLICT` naming each record changed since it was read. */
-  apply(uid: string): ApplyResult {
-    return this.typesKept(() => this.db.transaction(() => this.applyIn(uid))());
+  apply(uid: string, principalId?: string): ApplyResult {
+    return this.typesKept(() =>
+      this.db.transaction(() => this.applyIn(uid, false, undefined, principalId))(),
+    );
   }
 
   /** What applying would change, without keeping any of it (the transaction is rolled back). */
@@ -1426,17 +1441,17 @@ export class Revisions {
     })();
   }
 
-  private applyIn(uid: string, preview = false, repair?: Repair): ApplyResult {
+  private applyIn(uid: string, preview = false, repair?: Repair, principalId?: string): ApplyResult {
     const previous = this.store.scope;
     this.store.scope = !preview && collecting() ? new RevisionScope(this.store) : undefined;
     try {
-      return this.runApply(uid, preview, repair);
+      return this.runApply(uid, preview, repair, principalId);
     } finally {
       this.store.scope = previous;
     }
   }
 
-  private runApply(uid: string, preview: boolean, repair?: Repair): ApplyResult {
+  private runApply(uid: string, preview: boolean, repair?: Repair, principalId?: string): ApplyResult {
     const rev = this.revision(uid);
     if (rev.state !== 'draft')
       throw new WikiError('REVISION_STATE', `Revision ${uid} is ${rev.state}, not a draft.`);
@@ -1609,8 +1624,17 @@ export class Revisions {
     };
     const state = live && live.raised.length + live.again.length === 0 ? 'verified' : 'applied';
     this.db
-      .prepare('UPDATE revisions SET state = ?, applied_at = ?, result = ?, housekeeping = ? WHERE id = ?')
-      .run(state, this.store.now(), JSON.stringify(result), housekeeping ? 1 : 0, rev.id);
+      .prepare(
+        `UPDATE revisions SET state=?, applied_at=?, result=?, housekeeping=?${principalId ? ', applying_principal=?' : ''} WHERE id=?`,
+      )
+      .run(
+        state,
+        this.store.now(),
+        JSON.stringify(result),
+        housekeeping ? 1 : 0,
+        ...(principalId ? [principalId] : []),
+        rev.id,
+      );
     if (!preview) {
       // W4c.5 (ADR 0126): what it reverted has been seen (reviewed by the revert), and the dashboard is told.
       if (revert)
@@ -2047,7 +2071,7 @@ export class Revisions {
         );
         rows.forEach((r, i) => add.run(id, i, r.id));
       }
-      return this.applyIn(uid);
+      return this.applyIn(uid, false, undefined, o.principalId);
     })();
   }
 
