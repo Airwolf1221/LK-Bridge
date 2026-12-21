@@ -232,7 +232,7 @@ it.each([
   expect(api.find('GET', '/wiki/questions')).toHaveLength(initial + 2);
   if (readsReplaced) {
     await act(async () => {
-      screen.getByRole('button', { name: 'Answer q_open', exact: true }).click();
+      screen.getByRole('button', { name: 'Answer q_open' }).click();
       await vi.advanceTimersByTimeAsync(0);
     });
     expect(api.find('POST', '/wiki/questions/q_open/answer')).toHaveLength(1);
