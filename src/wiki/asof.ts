@@ -13,8 +13,11 @@
  *   before Q begins;
  * - possibly otherwise, naming the imprecise side.
  */
+import type { LifeSpans } from './checks/live.js';
+import { fieldRows, orderOf, type NameOrder } from './name-order.js';
 import { recurringWords, type RecurringSpec } from './recurring.js';
 import {
+  rangeOf,
   spanBounds,
   isSpan,
   describeDate,
@@ -134,6 +137,86 @@ export interface UndatedContext {
    * current value or a former one, and its place in words (“after Faerie”, “before Menkheti”). Null otherwise.
    */
   order?(f: FactRow): { standing: 'current' | 'former'; words: string } | null;
+}
+
+/** The shared date, order and life bounds used to judge undated facts within one read. */
+export function undatedContext(store: WikiStore, wikiId: number, spans: LifeSpans): UndatedContext {
+  const w = store.db
+    .prepare<[number], { present: string | null }>('SELECT present FROM wikis WHERE id = ?')
+    .get(wikiId);
+  let present: Range | null;
+  try {
+    present = w?.present
+      ? rangeOf(store.calendar(wikiId), JSON.parse(w.present) as DateSpec, () => null)
+      : null;
+  } catch {
+    present = null;
+  }
+  const typeOfSubject = new Map<number, string>();
+  const lifelong = new Map<string, boolean>();
+  const lives = store.db.prepare<[number], { id: number }>(
+    'SELECT id FROM entities WHERE person_id = ? AND deleted = 0 ORDER BY ordinal',
+  );
+  const lifeOf = new Map<number, ReturnType<UndatedContext['life']>>();
+  const orders = new Map<string, NameOrder>();
+  return {
+    present,
+    order: (f) => {
+      const k = `${f.subject_id}|${f.property}`;
+      let o = orders.get(k);
+      if (!o) {
+        o = orderOf(fieldRows(store.db, f.subject_id, f.property));
+        orders.set(k, o);
+      }
+      if (!o.ordered || !o.orderOnly.has(f.id)) return null;
+      const i = o.sequence.findIndex((r) => r.id === f.id);
+      const before = o.sequence[i - 1];
+      const after = o.sequence[i + 1];
+      const words = [
+        before ? `after ${before.value_text ?? ''}` : '',
+        after ? `before ${after.value_text ?? ''}` : '',
+      ]
+        .filter(Boolean)
+        .join(', ');
+      return {
+        standing: o.standing.get(f.id) === 'current' ? 'current' : 'former',
+        words: words || 'in order',
+      };
+    },
+    lifelong: (f) => {
+      let type = typeOfSubject.get(f.subject_id);
+      if (type === undefined) {
+        type = store.entity(f.subject_id).type_key;
+        typeOfSubject.set(f.subject_id, type);
+      }
+      const k = `${type}|${f.property}`;
+      let v = lifelong.get(k);
+      if (v === undefined) {
+        v = store.typeDef(wikiId, type)?.fields.find((x) => x.key === f.property)?.lifelong === true;
+        lifelong.set(k, v);
+      }
+      return v;
+    },
+    life: (id) => {
+      if (lifeOf.has(id)) return lifeOf.get(id)!;
+      const range = (b: { range: Range } | null) => b?.range ?? null;
+      const own = spans.existence(id);
+      let out: ReturnType<UndatedContext['life']> = own
+        ? { begin: range(own.begin), end: range(own.end), words: own.words }
+        : null;
+      if (!out) {
+        // A person: from its first life's beginning to its last life's end.
+        const ls = lives.all(id).map((l) => spans.existence(l.id));
+        if (ls.length && ls.every((x) => x !== null)) {
+          const first = ls[0]!;
+          const last = ls[ls.length - 1]!;
+          out = { begin: range(first.begin), end: range(last.end), words: first.words };
+        }
+      }
+      lifeOf.set(id, out);
+      return out;
+    },
+  };
 }
 
 /** Facts whose start is never a period's: names (their own rules), moments, and the parties to a thing. */

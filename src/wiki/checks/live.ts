@@ -20,7 +20,7 @@
  * in W7a.3 (ADR 0145), and the findings it raised stay as they are.
  */
 import { hasPreFoundingStages, PRE_FOUNDING_ROLES } from '../types.js';
-import { judgeInterval } from '../asof.js';
+import { describer, judge, judgeInterval, undatedContext } from '../asof.js';
 import { describeDate, POS_MAX, POS_MIN, type DateSpec, type Range } from '../dates.js';
 import { cleanTextDate } from '../written-dates.js';
 import {
@@ -676,6 +676,9 @@ const PROPERTY_WORDS: Record<string, string> = {
   species: 'race',
   life_state: 'life state',
 };
+/** FB-097: only these precise race facts license a broader word in prose. Keep punctuation in the lookup. */
+const BROADER_RACE_NAMES = new Map([['dragon', 'True Dragon (Lung)']]);
+const APPROVED_PRECISE_RACES = new Set(BROADER_RACE_NAMES.values());
 /** Built-in aliases of life states (the vocabulary's own values come from the facts). */
 const LIFE_ALIASES: Record<string, string[]> = {
   deceased: ['dead', 'deceased'],
@@ -711,6 +714,8 @@ interface Vocabulary {
   /** normalised phrase → the properties and values it stands for. */
   readonly phrases: Map<string, { property: string; value: string }[]>;
   readonly longest: number;
+  /** Race words supplied only by a broader-name approval, with no matching ordinary race value. */
+  readonly impliedRaceWords: ReadonlySet<string>;
   /**
    * W3b.2: entity id → the values it stands for: an entity whose name or alias is a value, in the singular or the plural
    * (“Humans” for Human). A mention of it is that value, not a reference to a subject.
@@ -819,6 +824,7 @@ function buildVocabulary(store: WikiStore, wikiId: number, dict: NameDictionary)
       list.push({ property, value });
     phrases.set(n, list);
   };
+  const approvedRaceWords = new Set<string>();
   const aliasesOf = db.prepare<[number, string], { value_text: string }>(
     `SELECT a.value_text FROM facts n JOIN facts a ON a.subject_id = n.subject_id AND a.property = 'alias' AND a.deleted = 0
        JOIN entities e ON e.id = n.subject_id AND e.deleted = 0
@@ -836,6 +842,11 @@ function buildVocabulary(store: WikiStore, wikiId: number, dict: NameDictionary)
       const property = field === 'naming_culture' ? 'culture' : field;
       const v = value_text.trim();
       if (!v || v.length > 60) continue;
+      if (property === 'species') {
+        for (const [word, race] of BROADER_RACE_NAMES) {
+          if (v === race) approvedRaceWords.add(word);
+        }
+      }
       const byEntity = entity !== null || dict.lookup(v).some((e) => !NOT_VOCABULARY.has(e.type));
       if (!byEntity && !recognisedValue(v)) continue;
       add(v, property, v);
@@ -845,6 +856,13 @@ function buildVocabulary(store: WikiStore, wikiId: number, dict: NameDictionary)
       for (const a of aliasesOf.all(wikiId, v)) add(a.value_text, property, v);
       if (property === 'life_state') for (const a of LIFE_ALIASES[normName(v)] ?? []) add(a, property, v);
     }
+  const impliedRaceWords = new Set<string>();
+  for (const word of approvedRaceWords) {
+    if (phrases.get(word)?.some((entry) => entry.property === 'species' && normName(entry.value) === word))
+      continue;
+    impliedRaceWords.add(word);
+    add(word, 'species', word);
+  }
   let longest = 1;
   for (const k of phrases.keys()) longest = Math.max(longest, k.split(' ').length);
   // W3b.2: the entities that stand for a value, by name or alias, singular or plural.
@@ -859,7 +877,7 @@ function buildVocabulary(store: WikiStore, wikiId: number, dict: NameDictionary)
             had.push({ property, value });
           entities.set(e.id, had);
         }
-  return { phrases, longest, entities };
+  return { phrases, longest, entities, impliedRaceWords };
 }
 
 type Tok =
@@ -975,6 +993,7 @@ function selves(store: WikiStore, id: number): number[] {
 }
 
 interface IdentityFacts {
+  readonly isIncarnation: boolean;
   readonly values: Map<string, { value: string; fact: string; row: FactRow }[]>;
   readonly names: { norm: string; text: string; fact: FactRow }[];
   /**
@@ -1295,6 +1314,34 @@ function predicated(toks: readonly Tok[], subject: number, at: number): boolean 
   );
 }
 
+/** A conjunction can start another predicate (“and lives nearby”) or join modifiers (“Dragon and Roc rider”). */
+function continuesWithPredicate(toks: readonly Tok[], at: number): boolean {
+  const conjunction = toks[at];
+  if (conjunction?.t !== 'word' || !['and', 'but', 'or', 'yet'].includes(conjunction.norm)) return false;
+  // Use the written words: resolving “Roc” to a page does not turn “Roc rider” into a predicate.
+  const written = (token: Tok | undefined) =>
+    token?.t === 'word'
+      ? token.text
+      : token?.t === 'ref'
+        ? token.words
+        : token?.t === 'vocab'
+          ? token.phrase
+          : '';
+  const start = written(toks[at + 1]);
+  const follows = written(toks[at + 2]);
+  if (!start) return false;
+  if (COPULA.has(start.toLowerCase()) || COPULA.has(follows.toLowerCase())) return true;
+  if (/^(?:he|she|they|it|we|I|has|had|can|could|will|would|did|does)$/iu.test(start)) return true;
+  // An inflected verb with an object or adverb (“rides horses”, “lives nearby”).
+  return (
+    /^[a-z].*(?:s|ed)$/u.test(start) &&
+    (!follows ||
+      PREPOSITIONS.has(follows) ||
+      DETERMINERS.has(follows) ||
+      /^(?:[a-z]+(?:s|ly)|here|there|nearby|away|abroad|home)$/u.test(follows))
+  );
+}
+
 /** b. Sentences in changed prose whose vocabulary values contradict the facts of the entity they are said of. */
 export function checkProse(
   store: WikiStore,
@@ -1309,6 +1356,35 @@ export function checkProse(
   const vocab = o.vocabulary ?? vocabulary(store, wikiId, dict);
   const cal = store.calendar(wikiId);
   const lifeSpans = new LifeSpans(store, wikiId);
+  let raceContext: ReturnType<typeof undatedContext> | undefined;
+  let raceDescriber: ReturnType<typeof describer> | undefined;
+  let presentDate: { text: string; range: Range } | null | undefined;
+  const presentForClaim = () => {
+    if (presentDate !== undefined) return presentDate;
+    const ctx = (raceContext ??= undatedContext(store, wikiId, lifeSpans));
+    const stored = ctx.present && store.wikiById(wikiId).present;
+    presentDate =
+      stored && ctx.present
+        ? {
+            range: ctx.present,
+            text: (raceDescriber ??= describer(store, wikiId)).date(JSON.parse(stored) as DateSpec),
+          }
+        : null;
+    return presentDate;
+  };
+  const raceTruthAt = (row: FactRow, when: Range) => {
+    const { truth } = judge(
+      store,
+      row,
+      when,
+      (raceDescriber ??= describer(store, wikiId)),
+      (raceContext ??= undatedContext(store, wikiId, lifeSpans)),
+    );
+    if (truth === 'false') return truth;
+    // Even an explicitly started race with no written end belongs to the life that held it.
+    const life = lifeSpans.existence(row.subject_id);
+    return (life && LifeSpans.judge(when, life)?.truth) ?? truth;
+  };
   const identity = new Map<number, IdentityFacts>();
   const identityOf = (id: number): IdentityFacts => {
     const hit = identity.get(id);
@@ -1317,7 +1393,8 @@ export function checkProse(
     const names: IdentityFacts['names'] = [];
     const held: IdentityFacts['held'] = [];
     let birth: Range | null = null;
-    for (const s of selves(store, id))
+    const subjects = selves(store, id);
+    for (const s of subjects)
       for (let f of store.db
         .prepare<[number], FactRow>(
           "SELECT * FROM facts WHERE subject_id = ? AND deleted = 0 AND property IN ('culture','naming_culture', 'species', 'life_state', 'name', 'alias', 'given_name', 'surname', 'born')",
@@ -1341,12 +1418,16 @@ export function checkProse(
           continue;
         }
         // Free text is never compared mechanically: only a recognised vocabulary value.
-        if (!vocab.phrases.has(normName(f.value_text))) continue;
+        if (
+          !vocab.phrases.has(normName(f.value_text)) &&
+          !(f.property === 'species' && APPROVED_PRECISE_RACES.has(f.value_text.trim()))
+        )
+          continue;
         const list = values.get(f.property) ?? [];
         list.push({ value: f.value_text, fact: f.uid, row: f });
         values.set(f.property, list);
       }
-    const out = { values, names, held, birth };
+    const out = { values, names, held, birth, isIncarnation: subjects[0] !== id };
     identity.set(id, out);
     return out;
   };
@@ -1456,15 +1537,16 @@ export function checkProse(
         };
         /**
          * The date a claim at `k` is about. W4g (ADR 0136, FB-049): the date of its own clause, the nearest before it in
-         * the clause, else one later in it; a clause with no date of its own takes the sentence's date only when the
+         * the clause, else one later in it. With no local date the caller first checks for a present-day claim, then uses the
+         * sentence's date only when the
          * sentence has just one (“The Kingdom … emerged in 2A 60,000; Tianlong founded the Jade Empire … on Camue 33rd,
          * 2A 63,361” judges each name against its own clause's date, never the other's).
          */
-        const dateFor = (k: number) => {
+        const localDateFor = (k: number) => {
           const [from, to] = clauseAt(k);
           for (let j = k - 1; j >= from; j--) if (dated.has(j)) return dated.get(j)!;
           for (let j = k + 1; j < to; j++) if (dated.has(j)) return dated.get(j)!;
-          return lone;
+          return null;
         };
         /** W4g: a naming clause's date, the one nearest the naming words in their clause (“named Koharu in 4A 175”). */
         const nearestDate = (k: number) => {
@@ -1523,7 +1605,42 @@ export function checkProse(
             if (FORM_QUALIFIERS.has(normName(hit.phrase.split(/\s+/u)[0] ?? ''))) continue;
             // The time the clause is about: its date; else, said of the beginning of a life, its birth; else none (any
             // value it has held agrees).
-            const date = dateFor(at);
+            const writtenRace = hit.phrase.toLowerCase();
+            const next = toks[at + hit.n];
+            const standalone =
+              BROADER_RACE_NAMES.has(writtenRace) &&
+              at > subject &&
+              !(t.t === 'word' && t.poss) &&
+              (!next ||
+                (next.t === 'gap' && (next.p === ',' || next.p === ';')) ||
+                next.t === 'date' ||
+                continuesWithPredicate(toks, at + hit.n) ||
+                (next.t === 'word' &&
+                  (PREPOSITIONS.has(next.norm) || SUBORDINATE.has(next.norm) || next.norm === 'now')));
+            let date = localDateFor(at);
+            if (
+              !date &&
+              !early &&
+              standalone &&
+              hit.list.some((v) => v.property === 'species' && v.value.toLowerCase() === writtenRace)
+            ) {
+              const wordRun = (start: number, end: number) =>
+                toks
+                  .slice(start, end)
+                  .map((x) => (x.t === 'word' ? x.norm : x.t === 'gap' ? x.p : '#'))
+                  .join(' ')
+                  .trim();
+              const presentCue = /^(?:now|at (?:the )?present(?: day)?)(?: ,)?$/u;
+              if (
+                presentCue.test(wordRun(c[0], subject)) ||
+                presentCue.test(wordRun(at + hit.n, c[1])) ||
+                toks.slice(subject + 1, at).some((x) => x.t === 'word' && x.norm === 'now')
+              ) {
+                date = presentForClaim();
+                if (!date) continue;
+              }
+            }
+            date ??= lone;
             const birth = identityOf(ref.entity).birth;
             const when = date ? date.range : early ? birth : null;
             if (early && !when) continue;
@@ -1533,13 +1650,30 @@ export function checkProse(
             // values for any of those fields at that date (“her Therian daughter”: Therian is her race, whatever else
             // the word also names), and a field the subject has no value for cannot show it wrong. Only a word that
             // agrees with none, where every field it names has a value, raises.
-            const truth = (r: FactRow) => {
-              const j = judgeInterval(r, when!);
-              return j === 'true' && r.status !== 'established' ? 'possibly' : j;
-            };
-            const judged = hit.list.map(({ property, value }) => {
+            // Dragon must assert identity even if another entity has Dragon as its literal race. A displayed
+            // alias cannot acquire an inferred race meaning from the page it links to.
+            const candidates = hit.list.filter(
+              ({ property, value }) =>
+                property !== 'species' ||
+                (BROADER_RACE_NAMES.has(writtenRace) ? standalone : !vocab.impliedRaceWords.has(value)),
+            );
+            const judged = candidates.map(({ property, value }) => {
               const values = identityOf(ref.entity).values;
               let all = values.get(property) ?? [];
+              // An order-only former race is possible in the past but cannot excuse a mismatch at the present.
+              const hasApprovedRace =
+                property === 'species' && all.some((v) => APPROVED_PRECISE_RACES.has(v.value.trim()));
+              if (hasApprovedRace && identityOf(ref.entity).isIncarnation) {
+                all = all.filter((v) => v.row.subject_id === ref.entity);
+              }
+              const preciseRace =
+                property === 'species' && value.toLowerCase() === writtenRace
+                  ? BROADER_RACE_NAMES.get(writtenRace)
+                  : undefined;
+              const truth = (r: FactRow) => {
+                const j = hasApprovedRace ? raceTruthAt(r, when!) : judgeInterval(r, when!);
+                return j === 'true' && r.status !== 'established' ? 'possibly' : j;
+              };
               if (property === 'culture') {
                 // Only replace belonging for the life and period with naming evidence.
                 const naming = (values.get('naming_culture') ?? []).filter(
@@ -1551,7 +1685,8 @@ export function checkProse(
                     ...all.filter((v) => !naming.some((n) => n.row.subject_id === v.row.subject_id)),
                   ];
               }
-              const same = (v: { value: string }) => sameValue(v.value, value, vocab, property);
+              const same = (v: { value: string }) =>
+                v.value.trim() === preciseRace || sameValue(v.value, value, vocab, property);
               // A fact possibly holding then (or not established) never contradicts; one that may hold then and
               // agrees settles it.
               const agrees = when ? all.some((v) => truth(v.row) !== 'false' && same(v)) : all.some(same);
