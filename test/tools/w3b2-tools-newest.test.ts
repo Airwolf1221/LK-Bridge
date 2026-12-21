@@ -69,10 +69,15 @@ describe('the stage each tool arrived in', () => {
 
   it('E-24 announces options only for visible tools and keeps earlier stages discoverable', () => {
     expect(newestOfAll(everyTool())).toEqual({
+      stage: 'FB-111',
+      words: ['wiki_enrichment release with reason'],
+    });
+    const beforeRelease = LATER_OPTIONS.filter((o) => o.stage !== 'FB-111');
+    expect(newestOfAll(everyTool(), beforeRelease)).toEqual({
       stage: 'Map places',
       words: ['wiki_map places and start with places', 'wiki_create places for maps'],
     });
-    const beforePlaces = LATER_OPTIONS.filter((o) => o.stage !== 'Map places');
+    const beforePlaces = beforeRelease.filter((o) => o.stage !== 'Map places');
     expect(newestOfAll(everyTool(), beforePlaces)).toEqual({
       stage: 'FB-107',
       words: ['wiki_map start with image and optional place', 'wiki_create image and place for maps'],
@@ -122,7 +127,7 @@ describe('the stage each tool arrived in', () => {
      "wiki_create description distinct documents facts image name nameFrom names person place places project revision summary type ",
      "wiki_delete document documentName entity factsTo plainText preview project redirect revision summary ",
      "wiki_edit after before block description document documentOrder entity markdown names project revision section summary tags ",
-     "wiki_enrichment action handout limit note outcome project revisions type workstream {"type":"string","enum":["next","record","status"]}",
+     "wiki_enrichment action handout limit note outcome project reason revisions type workstream {"type":"string","enum":["next","record","release","status"]}",
      "wiki_entity asOf entity project questions ",
      "wiki_feedback action canon confidence did differentFrom entry expected fixedIn happened item items kind limit of offset open ownerWords project severity status text title tool workaround workstream {"type":"string","enum":["report","note","status","edit","list","read"]}",
      "wiki_findings action entity finding group kind limit offset project reason revision revisions state {"description":"list (the default) or resolve (a sweep or same_event finding).","type":"string","enum":["list","resolve"]}",

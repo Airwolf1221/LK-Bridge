@@ -11,7 +11,7 @@ import { SWEEP_HOLD_MS } from './sweep.js';
 import { computePages, priority, summary, type Outcome, type Version, dueIndex } from './enrichment-due.js';
 
 // A handout masks the stored reasons only while it is active.
-const activeHold = 'h.entity_id=d.entity_id AND h.expires>?';
+const activeHold = "h.entity_id=d.entity_id AND h.state='held' AND h.expires>?";
 
 interface Scope {
   type?: string | undefined;
@@ -22,6 +22,8 @@ export class Enrichment {
     readonly svc: WikiService,
     readonly wiki: string,
     readonly author = 'owner',
+    private readonly principal?: string,
+    private readonly log?: { warn(o: object, message: string): void },
   ) {}
   private get db() {
     return this.svc.db;
@@ -206,7 +208,7 @@ export class Enrichment {
           .prepare<[number, number, string | number, number], { id: number }>(
             `
           SELECT d.entity_id id FROM enrichment_due d
-          LEFT JOIN enrichment_handed h ON h.entity_id=d.entity_id AND h.expires>?
+          LEFT JOIN enrichment_handed h ON ${activeHold}
           WHERE d.wiki_id=? AND d.priority IS NOT NULL AND h.entity_id IS NULL
           AND ${
             o.type
@@ -234,15 +236,31 @@ export class Enrichment {
           { workstream: string | null; title: string | null; revisions: string }
         >(`
        SELECT w.uid workstream,w.title,a.revisions FROM enrichments a LEFT JOIN workstreams w ON w.id=a.workstream_id WHERE a.id=?`);
-        const expires = this.svc.store.now() + SWEEP_HOLD_MS;
+        const now = this.svc.store.now();
+        const expires = now + SWEEP_HOLD_MS;
+        const replace = this.db.prepare(`UPDATE enrichment_handed SET state='replaced',replacement=?
+          WHERE entity_id=? AND state='held' AND expires<=?`);
         const insert = this.db
-          .prepare(`INSERT OR REPLACE INTO enrichment_handed(entity_id,token,author,expires,workstream_id,application_seq,type_key,checklist_version,fields_version,flag_id)
-       VALUES (?,?,?,?,?,?,?,?,?,(SELECT COALESCE(MAX(id),0) FROM enrichment_flags WHERE entity_id=?))`);
+          .prepare(`INSERT INTO enrichment_handed(entity_id,token,author,principal_id,expires,workstream_id,application_seq,type_key,checklist_version,fields_version,flag_id)
+       VALUES (?,?,?,?,?,?,?,?,?,?,(SELECT COALESCE(MAX(id),0) FROM enrichment_flags WHERE entity_id=?))`);
         return {
           expires,
           entities: picked.map((p) => {
             const handout = this.svc.store.uid('en');
-            insert.run(p.id, handout, this.author, expires, stream, seq, p.type, p.checklist, p.fields, p.id);
+            replace.run(handout, p.id, now);
+            insert.run(
+              p.id,
+              handout,
+              this.author,
+              this.principal ?? null,
+              expires,
+              stream,
+              seq,
+              p.type,
+              p.checklist,
+              p.fields,
+              p.id,
+            );
             const prior = p.attempt && p.outcome !== 'enriched' ? resume.get(p.attempt) : null;
             const connected = p.reasons.filter((r) => r.kind === 'connected');
             return {
@@ -286,6 +304,88 @@ export class Enrichment {
     return result;
   }
 
+  // Check ownership before disclosing a previous outcome or replacement.
+  // Both callers hold an immediate transaction through the state change.
+  private held(handout: string, now: number) {
+    const h = this.db
+      .prepare<
+        [number, string],
+        {
+          id: number;
+          uid: string;
+          seq: number;
+          stream: number | null;
+          flag: number;
+          author: string;
+          principal_id: string | null;
+          expires: number;
+          state: string;
+          recorded_at: number | null;
+          outcome: Outcome | null;
+          replacement: string | null;
+          deleted: number;
+        }
+      >(
+        `SELECT e.id,e.uid,e.deleted,h.application_seq seq,h.workstream_id stream,h.flag_id flag,
+      h.author,h.principal_id,h.expires,h.state,h.recorded_at,h.outcome,h.replacement
+      FROM enrichment_handed h JOIN entities e ON e.id=h.entity_id WHERE e.wiki_id=? AND h.token=?`,
+      )
+      .get(this.wikiId, handout);
+    const refuse = (state: string, message: string): never => {
+      this.log?.warn({ handout, state, wiki: this.wiki }, 'Enrichment handout refused');
+      throw new WikiError('INVALID', message);
+    };
+    if (!h)
+      return refuse('missing', 'No such handout in this project. Check the token and project from next.');
+    if (h.principal_id === null ? h.author !== this.author : h.principal_id !== this.principal)
+      return refuse(
+        'another_connection',
+        'This handout belongs to another connection. Use the connection that called next.',
+      );
+    switch (h.state) {
+      case 'recorded':
+        return refuse(
+          h.state,
+          `This handout was already recorded at ${new Date(h.recorded_at!).toISOString()} as ${h.outcome}. Do not record it again.`,
+        );
+      case 'replaced':
+        return refuse(
+          h.state,
+          `This handout was replaced by ${h.replacement}. Check the later handout before continuing or call next.`,
+        );
+      case 'released':
+        return refuse(h.state, 'This handout was released. Call next for a new handout.');
+      case 'cancelled':
+        return refuse(
+          h.state,
+          'This handout was cancelled when inferred records were cleared. Call next again.',
+        );
+    }
+    if (h.expires <= now)
+      return refuse(
+        'expired',
+        `This handout expired at ${new Date(h.expires).toISOString()}. Call next again.`,
+      );
+    if (h.deleted)
+      return refuse('deleted', 'The page for this handout was deleted. Call next for another page.');
+    return h;
+  }
+
+  release(handout: string, reason: string) {
+    if (!reason.trim()) throw new WikiError('INVALID', 'Give a reason for releasing this handout.');
+    const result = this.db
+      .transaction(() => {
+        const h = this.held(handout, this.svc.store.now());
+        this.db
+          .prepare("UPDATE enrichment_handed SET state='released',release_reason=? WHERE token=?")
+          .run(reason.trim(), handout);
+        return { released: handout, entity: h.uid };
+      })
+      .immediate();
+    wikiChanged({ wiki: this.wiki, change: 'enrichment', scope: { entities: [result.entity] } });
+    return result;
+  }
+
   record(o: {
     handout: string;
     outcome: Outcome;
@@ -299,17 +399,7 @@ export class Enrichment {
     const result = this.db
       .transaction(() => {
         const now = this.svc.store.now();
-        const h = this.db
-          .prepare<
-            [number, string, string, number],
-            { id: number; uid: string; seq: number; stream: number | null; flag: number }
-          >(
-            `SELECT e.id,e.uid,h.application_seq seq,h.workstream_id stream,h.flag_id flag FROM enrichment_handed h JOIN entities e ON e.id=h.entity_id
-       WHERE e.wiki_id=? AND e.deleted=0 AND h.token=? AND h.author=? AND h.expires>?`,
-          )
-          .get(this.wikiId, o.handout, this.author, now);
-        if (!h)
-          throw new WikiError('INVALID', 'Missing, expired or already recorded handout for this connection.');
+        const h = this.held(o.handout, now);
         let stream = this.stream(o.workstream) ?? h.stream;
         if (h.stream !== null && stream !== h.stream)
           throw new WikiError('INVALID', 'Keep the workstream handed out.');
@@ -335,12 +425,14 @@ export class Enrichment {
         this.db
           .prepare(
             `INSERT INTO enrichments(entity_id,application_seq,type_key,checklist_version,fields_version,author,recorded_at,workstream_id,outcome,note,revisions)
-      SELECT entity_id,application_seq,type_key,checklist_version,fields_version,author,?,?,?,?,? FROM enrichment_handed WHERE entity_id=?`,
+      SELECT entity_id,application_seq,type_key,checklist_version,fields_version,author,?,?,?,?,? FROM enrichment_handed WHERE token=?`,
           )
-          .run(now, stream, o.outcome, note, JSON.stringify(revisions), h.id);
+          .run(now, stream, o.outcome, note, JSON.stringify(revisions), o.handout);
         if (o.outcome === 'enriched')
           this.db.prepare('DELETE FROM enrichment_flags WHERE entity_id=? AND id<=?').run(h.id, h.flag);
-        this.db.prepare('DELETE FROM enrichment_handed WHERE entity_id=?').run(h.id);
+        this.db
+          .prepare("UPDATE enrichment_handed SET state='recorded',recorded_at=?,outcome=? WHERE token=?")
+          .run(now, o.outcome, o.handout);
         return h;
       })
       .immediate();
