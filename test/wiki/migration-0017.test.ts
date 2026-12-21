@@ -196,8 +196,13 @@ it('makes the import’s unresolved material points and keeps the questions for 
   runMigrations(db, wikiMigrationsDir());
   const after = snapshot();
 
+  // The culture fact update triggers one vocabulary version bump under migration 0048.
+  expect(before.vocabulary_versions).toEqual([{ wiki_id: 1, version: 2 }]);
+  expect(after.vocabulary_versions).toEqual([{ wiki_id: 1, version: 3 }]);
   // Every other table comes through untouched.
-  for (const x of tables.filter((x) => !['changes', 'facts', 'questions', 'side_effects'].includes(x)))
+  for (const x of tables.filter(
+    (x) => !['changes', 'facts', 'questions', 'side_effects', 'vocabulary_versions'].includes(x),
+  ))
     expect(after[x], x).toEqual(before[x]);
   const without = (rows: Row[], cols: string[]) =>
     rows.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !cols.includes(k))));

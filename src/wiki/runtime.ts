@@ -17,7 +17,18 @@ import { MapTiler, type TilingProgress } from './maps/tiles.js';
 import { MAP_IMPORT, runMapFindingsPass } from './maps/findings.js';
 import { dueIndex } from './enrichment-due.js';
 import { onWikiChange } from './events.js';
+import type { WikiScope } from './scope-types.js';
 import type { CanonSettings } from './checks/canon.js';
+
+/**
+ * Performance review, finding 7: whether a change's scope could alter the images a live map uses
+ * (a map, an image, or a map's features). A change with no scope recorded - or one too large to
+ * itemise in the keys that matter - syncs the tiles as every change used to; a change whose scope
+ * touches none of them cannot change the tile set, and the sync (a scan of every map's painted
+ * state and of the tiles on disk) is skipped.
+ */
+export const tilesMayConcern = (scope: WikiScope | undefined): boolean =>
+  !scope || scope.maps !== undefined || scope.images !== undefined || scope.features !== undefined;
 import { dirname, join } from 'node:path';
 
 export interface WikiRuntimeOptions {
@@ -41,6 +52,8 @@ export interface WikiRuntimeOptions {
   readonly retiredTrialPath?: string;
   /** W7a.4 (ADR 0145): LEGACY_ERA_MAP and the clean-up patterns, read each time the canon checks run. */
   readonly canon?: CanonSettings;
+  /** Performance review, finding 8: WIKI_RENDER_CACHE_CHARS, read each time the render cache trims itself. */
+  readonly renderCacheChars?: () => number;
   /** W3b (ADR 0114): WIKI_MODE (default shadow). */
   readonly mode?: WikiMode;
   readonly now?: () => number;
@@ -132,6 +145,8 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
       }
       // W7a.4 (ADR 0145): the canon checks read the owner's settings (before the passes, which run them too).
       if (o.canon) svc.store.canon = o.canon;
+      // Performance review, finding 8: the render cache reads its bound from the store.
+      if (o.renderCacheChars) svc.store.renderCacheChars = o.renderCacheChars;
       // W4d.1 (ADR 0128): the upgrades not yet run (once each), and the checks run at every start.
       startupPasses(svc, o.log, o.retiredTrialPath ? { trialPath: o.retiredTrialPath } : {});
       // W4c.6 (ADR 0127): what migration 0017 carried forward, said once at start (the ADR's live counts).
@@ -175,7 +190,13 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
           (c.sweep && c.change === 'finding')
         )
           void index.drain().catch(failed);
-        if (current && c.wiki && (c.change === 'applied' || c.change === 'reverted')) syncTiles('change');
+        if (
+          current &&
+          c.wiki &&
+          (c.change === 'applied' || c.change === 'reverted') &&
+          tilesMayConcern(c.scope)
+        )
+          syncTiles('change');
       });
     },
     imageDir: o.imageDir ?? null,

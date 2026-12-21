@@ -65,6 +65,8 @@ import { byParent } from './reverted.js';
 import { Answers, CARRIES_OUT, TO_CARRY_OUT, type AnswerOutcome, type AnswerReset } from './answers.js';
 import { DIFFERENT_EVENTS, reconcileSameEvents } from './checks/same-event.js';
 import {
+  hasWikiTable,
+  maximumDatedPosition,
   WikiError,
   WikiStore,
   type BlockRow,
@@ -628,6 +630,16 @@ export class WikiService {
         recalculated += changed;
         if (changed === 0) break;
         ids = anchored.all(w.id).map((r) => r.id);
+      }
+      // The ordinary write triggers only raise the maximum. Reset it even if no surviving date moved.
+      if (hasWikiTable(db, 'timeline_maxima')) {
+        const maximum = maximumDatedPosition(db, w.id);
+        if (maximum === null) db.prepare('DELETE FROM timeline_maxima WHERE wiki_id = ?').run(w.id);
+        else
+          db.prepare('INSERT OR REPLACE INTO timeline_maxima (wiki_id, max_pos) VALUES (?, ?)').run(
+            w.id,
+            maximum,
+          );
       }
       return { version, recalculated, questions };
     })();
