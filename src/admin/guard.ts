@@ -76,7 +76,7 @@ export function requireReauth(s: AuthServices, req: FastifyRequest): string {
   return token;
 }
 
-export function adminGuard(s: AuthServices) {
+export function adminGuard(s: AuthServices, build: string) {
   return async (req: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | undefined> => {
     reply
       .header('cache-control', 'no-store')
@@ -132,7 +132,22 @@ export function adminGuard(s: AuthServices) {
           ),
         );
       }
+      // A tab predating the header still sends browser Fetch Metadata. Other admin clients
+      // can omit the build. This check follows authentication, Origin and CSRF, before body parsing.
+      const loaded = req.headers['x-lkb-build'];
+      if (loaded !== build && (loaded !== undefined || req.headers['sec-fetch-dest'] === 'empty')) {
+        reply.header('x-lkb-build', build);
+        return sendError(
+          reply,
+          new AdminHttpError(
+            412,
+            'DASHBOARD_OUTDATED',
+            'The dashboard has changed. Copy any unsaved work, then reload the page before trying again.',
+          ),
+        );
+      }
     }
+    reply.header('x-lkb-build', build);
     sessions.set(req, token);
     return undefined;
   };

@@ -16,6 +16,8 @@ function pause(ms: number) {
 /** A restored tab can start before its network. Bound both the waits and
  * the requests, and leave authentication redirects to the API client. */
 export async function boot(root: HTMLElement, mount: (session: SessionInfo) => void): Promise<void> {
+  apiConfig.build = document.querySelector<HTMLMetaElement>('meta[name="lkb-build"]')?.content ?? '';
+  apiConfig.outdated = false;
   const deadline = Date.now() + 16000;
   root.textContent = 'Connecting to the bridge…';
   let reason = 'no network';
@@ -29,6 +31,10 @@ export async function boot(root: HTMLElement, mount: (session: SessionInfo) => v
     try {
       session = await api.get<SessionInfo>('/session', { signal: controller.signal });
     } catch (e) {
+      if (e instanceof ApiError && e.code === 'DASHBOARD_OUTDATED') {
+        root.replaceChildren();
+        return;
+      }
       if (e instanceof ApiError && e.status === 401) return;
       reason = e instanceof ApiError && e.status ? `${e.status} ${e.code}` : 'no network';
       continue;

@@ -25,7 +25,7 @@ import {
   type MouseEvent,
   type PointerEvent,
 } from 'react';
-import { apiConfig } from '../api';
+import { apiConfig, dashboardWrite } from '../api';
 import { Empty, ErrorNote, Loading } from '../components';
 import type { Resource } from '../hooks';
 import { includes, touches, useLiveApi } from './live';
@@ -193,7 +193,7 @@ function useGalleryApi() {
       post: <T,>(p: string, body: unknown) => api.post<T>(path(p), body),
       /** One file of an art import, streamed as the body (never read into the page first). */
       send: async (p: string, file: Blob): Promise<{ upload: string; files: number; bytes: number }> => {
-        const res = await fetch(`${apiConfig.base}/api/admin${withProject(path(p))}`, {
+        const res = await dashboardWrite(`${apiConfig.base}/api/admin${withProject(path(p))}`, {
           method: 'POST',
           headers: {
             accept: 'application/json',

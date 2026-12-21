@@ -228,7 +228,7 @@ export function LiveReader({
   const control = enabled && pauseControl && (
     <div className="reader-live">
       <span role="status" data-connected={status === 'live'}>
-        {status === 'live' ? 'Live' : 'Reconnecting…'}
+        {status === 'live' ? 'Live' : status === 'outdated' ? 'Reload needed' : 'Reconnecting…'}
       </span>
       <button type="button" className="link-button" aria-pressed={paused} onClick={() => pause(!paused)}>
         {paused

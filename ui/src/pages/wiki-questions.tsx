@@ -1,5 +1,5 @@
 import { useState, useLayoutEffect, useMemo } from 'react';
-import { ApiError } from '../api';
+import { apiConfig, ApiError } from '../api';
 import { Badge, Button, Empty, ErrorNote, Loading, PageHeader, useAction } from '../components';
 import { EntityPicker } from '../reader/facts';
 import { fmtAgo, fmtTime } from '../format';
@@ -89,8 +89,10 @@ export function WikiQuestionsPage() {
   const [until, setUntil] = useListFilter<string>(key + '.until', '');
   const [text, setText] = useListFilter<string>(key + '.text', '');
   const [order, setOrder] = useListFilter<string>(key + '.order', 'answered-desc');
+  const [heldAnswers, holdAnswers] = useState<QuestionsPayload>();
   const [sort, direction] = order.split('-');
   const change = (set: (value: string) => void, value: string) => {
+    if (heldAnswers) return;
     setOffset(0);
     set(value);
   };
@@ -118,10 +120,24 @@ export function WikiQuestionsPage() {
     `/wiki/questions?state=open&limit=${PAGE}&offset=${openOffset}` + (linked ? '&uid=' + linked : ''),
     questionsChanged,
   );
-  const answered = useLiveApi<QuestionsPayload>(
-    `/wiki/questions?state=answered&limit=${PAGE}&offset=${offset}&${params}`,
+  // FB-127: keep the exact rows on screen at the warning. Even a refresh already
+  // in flight could remove the row or change the key of its unfinished reset form.
+  const liveAnswers = useLiveApi<QuestionsPayload>(
+    heldAnswers ? null : `/wiki/questions?state=answered&limit=${PAGE}&offset=${offset}&${params}`,
     (s, d, c) => questionsChanged(s, d, c) || c.change === 'reverted' || !!s.workstreams,
   );
+  useLayoutEffect(() => {
+    const hold = () => holdAnswers(liveAnswers.data);
+    window.addEventListener('dashboard-outdated', hold);
+    return () => window.removeEventListener('dashboard-outdated', hold);
+  }, [liveAnswers.data]);
+  const answered = {
+    ...liveAnswers,
+    data: heldAnswers ?? liveAnswers.data,
+    reload: () => {
+      if (!apiConfig.outdated) liveAnswers.reload();
+    },
+  };
   const facets = answered.data?.facets;
   const api = useProjectApi();
   const { run, busy } = useAction();
@@ -250,7 +266,7 @@ export function WikiQuestionsPage() {
       <section className="card" aria-labelledby="wqa-h">
         <h2 id="wqa-h">Answered</h2>
         {!linked && (
-          <div className="question-filters">
+          <div className="question-filters" inert={!!heldAnswers}>
             <label>
               Carry-out state
               <select value={carry} onChange={(e) => change(setCarry, e.target.value)}>
@@ -288,6 +304,7 @@ export function WikiQuestionsPage() {
                 label="Record"
                 value={entity ? { uid: entity, name } : null}
                 onChange={(v) => {
+                  if (heldAnswers) return;
                   change(setEntity, v?.uid ?? '');
                   setName(v?.name ?? '');
                 }}
@@ -331,7 +348,13 @@ export function WikiQuestionsPage() {
           !answered.error && <Loading />
         ) : (
           <>
-            <Pager label="answered questions" total={answered.data.total} offset={offset} move={setOffset} />
+            <Pager
+              label="answered questions"
+              total={answered.data.total}
+              offset={offset}
+              move={setOffset}
+              disabled={!!heldAnswers}
+            />
             {!answered.data.questions.length ? (
               <Empty>No matching answers.</Empty>
             ) : (
@@ -373,11 +396,13 @@ function Pager({
   total,
   offset,
   move,
+  disabled = false,
 }: {
   label: string;
   total: number;
   offset: number;
   move: (n: number) => void;
+  disabled?: boolean;
 }) {
   return (
     <nav className="question-pages" aria-label={label}>
@@ -386,14 +411,14 @@ function Pager({
       </strong>
       {(offset > 0 || total > PAGE) && (
         <>
-          <Button disabled={!offset} onClick={() => move(offset - PAGE)}>
+          <Button disabled={disabled || !offset} onClick={() => move(offset - PAGE)}>
             Previous
           </Button>
           <span>
             Page {offset / PAGE + 1}
             {offset < total && ' of ' + Math.ceil(total / PAGE)}
           </span>
-          <Button disabled={offset + PAGE >= total} onClick={() => move(offset + PAGE)}>
+          <Button disabled={disabled || offset + PAGE >= total} onClick={() => move(offset + PAGE)}>
             Next
           </Button>
         </>

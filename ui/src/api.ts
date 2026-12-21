@@ -21,6 +21,8 @@ export interface ApiConfig {
   /** Prefix for every request (tests point it at a local server). */
   base: string;
   csrfToken: string;
+  build?: string;
+  outdated?: boolean;
   onUnauthenticated: () => void;
   /**
    * ADR 0062: asks for the step-up (the dialog of `reauth.tsx`, set by its provider); resolves once confirmed, rejects
@@ -188,6 +190,42 @@ function sharedGet<T>(path: string, own: boolean, signal?: AbortSignal, generati
 /** The 401 answers of a check the signed-in owner failed: not a signed-out session. */
 const OWNER_CHECK_FAILED: ReadonlySet<string> = new Set(['REAUTH_FAILED', 'WRONG_PASSWORD']);
 
+const BUILD_HEADER = 'x-lkb-build';
+const reloadMessage =
+  'The dashboard has changed. Copy any unsaved work, then reload the page before trying again.';
+
+/** Once out of date, never adopt a later build or replace the form under the owner's hands. */
+export function checkBuild(served: string | null | undefined): boolean {
+  if (apiConfig.outdated) return false;
+  if (!apiConfig.build || served === apiConfig.build) return true;
+  apiConfig.outdated = true;
+  const notice = document.createElement('div');
+  notice.id = 'dashboard-outdated';
+  notice.setAttribute('role', 'alert');
+  notice.textContent = reloadMessage;
+  document.body.prepend(notice);
+  window.dispatchEvent(new Event('dashboard-outdated'));
+  return false;
+}
+
+const outdated = () => new ApiError(412, 'DASHBOARD_OUTDATED', reloadMessage);
+
+/** Always check afresh, even on a step-up retry. The guard checks again on the actual write. */
+export async function dashboardWrite(url: string, init: RequestInit): Promise<Response> {
+  if (apiConfig.outdated) throw outdated();
+  const build = apiConfig.build;
+  if (build) {
+    await send('GET', '/session', undefined, undefined, true);
+    if (apiConfig.outdated) throw outdated();
+  }
+  const res = await fetch(
+    url,
+    build ? { ...init, headers: { ...init.headers, [BUILD_HEADER]: build } } : init,
+  );
+  if (res.status === 412 && !checkBuild(res.headers.get(BUILD_HEADER))) throw outdated();
+  return res;
+}
+
 async function send<T>(
   method: string,
   path: string,
@@ -205,7 +243,8 @@ async function send<T>(
   }
   let res: Response;
   try {
-    res = await fetch(`${apiConfig.base}/api/admin${path}`, {
+    const dispatch = method === 'GET' ? fetch : dashboardWrite;
+    res = await dispatch(`${apiConfig.base}/api/admin${path}`, {
       method,
       headers,
       credentials: 'same-origin',
@@ -213,7 +252,8 @@ async function send<T>(
       ...(signal ? { signal } : {}),
       ...(method !== 'GET' ? { body: binary ?? JSON.stringify(body ?? {}) } : {}),
     });
-  } catch {
+  } catch (e) {
+    if (e instanceof ApiError) throw e;
     if (signal?.aborted) throw aborted();
     throw new ApiError(0, 'NETWORK', 'The bridge could not be reached. Check your connection.');
   }
@@ -246,6 +286,12 @@ async function send<T>(
       unknown
     >;
     throw new ApiError(res.status, code ?? 'ERROR', message ?? `The request failed (${res.status}).`, extra);
+  }
+  if (method === 'GET' && path === '/session') {
+    const served = res.headers?.get(BUILD_HEADER);
+    // The Vite development server serves the shell without a stamp.
+    if (!apiConfig.build && served) apiConfig.build = served;
+    if (!checkBuild(served)) throw outdated();
   }
   return json as T;
 }
