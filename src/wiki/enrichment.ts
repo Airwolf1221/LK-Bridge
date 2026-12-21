@@ -479,7 +479,10 @@ export class Enrichment {
         `This handout expired at ${new Date(h.expires).toISOString()}. Call next again.`,
       );
     if (action === 'release' && !h.principal_id)
-      return refuse('legacy', 'This handout has no connection id. Ask the owner to release it on Enrichment.');
+      return refuse(
+        'legacy',
+        'This handout has no connection id. Ask the owner to release it on Enrichment.',
+      );
     if (h.deleted && action === 'record')
       return refuse(
         'deleted',
