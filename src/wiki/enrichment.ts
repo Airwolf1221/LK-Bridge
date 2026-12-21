@@ -447,6 +447,11 @@ export class Enrichment {
     };
     if (!h)
       return refuse('missing', 'No such handout in this project. Check the token and project from next.');
+    if (action === 'record' && !h.principal_id)
+      return refuse(
+        'legacy',
+        'This handout has no connection id. Ask the owner to release it on Enrichment.',
+      );
     if (h.principal_id === null ? h.author !== this.author : h.principal_id !== this.principal)
       return refuse(
         'another_connection',
@@ -653,7 +658,6 @@ export class Enrichment {
               token: string | null;
               entity: string | null;
               neighbour: string | null;
-              author: string;
               principal: string | null;
             },
             { id: number; entity: string; neighbour: string; token: string; seq: number }
@@ -662,7 +666,7 @@ export class Enrichment {
          JOIN entities e ON e.id=h.entity_id JOIN entities n ON n.id=h.neighbour
          WHERE e.wiki_id=@wiki AND e.deleted=0 AND h.resolved_at IS NULL AND h.expires>@now
          AND (@token IS NULL OR h.token=@token) AND (@entity IS NULL OR e.uid=@entity) AND (@neighbour IS NULL OR n.uid=@neighbour)
-         AND CASE WHEN h.principal_id IS NULL THEN h.author=@author ELSE h.principal_id=@principal END LIMIT 2`,
+         AND h.principal_id=@principal LIMIT 2`,
           )
           .all({
             wiki: this.wikiId,
@@ -670,8 +674,7 @@ export class Enrichment {
             token: o.handout ?? null,
             entity: o.entity ?? null,
             neighbour: o.neighbour ?? null,
-            author: this.author,
-            principal: this.principal ?? null,
+            principal: this.principal || null,
           });
         if (held.length !== 1)
           throw new WikiError(

@@ -48,7 +48,7 @@ function world() {
     { op: 'insert_block', document: '$bd', ref: '$bb', content: paragraph('It has a lighthouse.') },
     { op: 'set_link', from: '$c', rel: 'depends_on', document: '$bd' },
   ]).refs;
-  const q = new Enrichment(svc, WIKI, AGENT.author);
+  const q = new Enrichment(svc, WIKI, AGENT.author, 'grant_1');
   return { svc, q, a: refs.$a!, b: refs.$b!, c: refs.$c!, bb: refs.$bb! };
 }
 // Compare every stored reason with a full pass over the same fixture.
@@ -381,7 +381,7 @@ it('orders flags, never, own, checklist, scopes by workstream, and validates out
 
 it('infers only workstream subjects, honours ranges, close times and unfinished hand-offs, clears by page or stream once', async () => {
   const w = importTypedWiki(1, { liveChecks: false });
-  const q = new Enrichment(w, WIKI, AGENT.author);
+  const q = new Enrichment(w, WIKI, AGENT.author, 'grant_1');
   const ids = w.edit(WIKI, { ...OWNER, summary: 'Enrichment alone proves nothing' }, [
     make('$a', 'North', 'culture'),
     make('$b', 'South', 'culture'),
@@ -881,8 +881,31 @@ it('FB-122 never reveals a replacement token issued to another principal', async
   expect(first.recover().handouts).toEqual([]);
 });
 
+it('FB-122 requires owner release for legacy page and check handouts with a matching grant label', async () => {
+  const { svc } = await checkWorld();
+  const legacy = new Enrichment(svc, WIKI, AGENT.author);
+  const page = legacy.next({ type: 'place', limit: 1 }).entities[0]!;
+  const check = legacy.checks({ limit: 1 }).checks[0]!;
+  const before = [legacy.detail(page.entity), legacy.detail(check.entity)];
+  const tools = toolsOf(svc);
+  for (const args of [
+    { action: 'record', handout: page.handout, outcome: 'enriched' },
+    { action: 'resolve', entity: check.entity, neighbour: check.neighbour, outcome: 'consistent' },
+    { action: 'resolve', handout: check.handout, outcome: 'consistent' },
+  ])
+    expect((await call(tools, 'wiki_enrichment', args)).isError).toBe(true);
+  expect([legacy.detail(page.entity), legacy.detail(check.entity)]).toEqual(before);
+  const holds = legacy.ownerHolds();
+  expect(holds).toHaveLength(2);
+  for (const h of holds) legacy.releaseByOwner(h.entity, h.reservation);
+  expect(legacy.ownerHolds()).toEqual([]);
+  expect(legacy.detail(page.entity).history).toEqual(before[0]!.history);
+  expect(legacy.detail(check.entity).checks).toEqual(before[1]!.checks);
+});
+
 it('FB-122 refuses a legacy reissue without disclosing the replacement even for a matching label', async () => {
-  const { svc, q } = world();
+  const { svc } = world();
+  const q = new Enrichment(svc, WIKI, AGENT.author);
   await settle(q);
   const now = vi.spyOn(svc.store, 'now').mockReturnValue(Date.UTC(2026, 11, 13));
   const first = q.next({ type: 'place', limit: 1 });
@@ -969,7 +992,8 @@ it('FB-122 recovers and returns only this grant’s checks in this project witho
 });
 
 it('FB-122 never recovers a legacy check by label and refuses an expired check', async () => {
-  const { svc, q } = await checkWorld();
+  const { svc } = await checkWorld();
+  const q = new Enrichment(svc, WIKI, AGENT.author);
   const mine = new Enrichment(svc, WIKI, AGENT.author, 'grant_1');
   const legacy = q.checks({ limit: 1 }).checks[0]!;
   expect(mine.recover().handouts).toEqual([]);
@@ -1034,7 +1058,8 @@ it('FB-119 counts across projects while FB-122 recovery stays in the selected pr
 });
 
 it('FB-122 recovers only active tokens of the same principal, never by label or in status', async () => {
-  const { svc, q } = world();
+  const { svc } = world();
+  const q = new Enrichment(svc, WIKI, AGENT.author);
   await settle(q);
   const tools = toolsOf(svc);
   const ask = (args: Record<string, unknown>) => call(tools, 'wiki_enrichment', args);
@@ -1197,7 +1222,7 @@ it('serves a new page before the first background pass without inventing a missi
 
 it('finishes Polities and Characters across runs, then reopens only Mehrana for an owner edit', async () => {
   const svc = freshWiki();
-  const q = new Enrichment(svc, WIKI, AGENT.author);
+  const q = new Enrichment(svc, WIKI, AGENT.author, 'grant_1');
   const { refs } = svc.edit(WIKI, OWNER, [
     { ...make('$m', 'Mehrana', 'character'), firstLife: '$life' },
     make('$p', 'Empire', 'polity'),
@@ -1244,7 +1269,8 @@ it('reserves checks by connection and resolves only what the handout saw, by ent
   expect(checks).toHaveLength(2);
   expect(q.checks().checks).toEqual([]);
   const [first, second] = checks;
-  expect(() => q.resolve({ handout: first!.handout, outcome: 'consistent' })).toThrow(/connection/);
+  const otherGrant = new Enrichment(svc, WIKI, AGENT.author, 'grant_2');
+  expect(() => otherGrant.resolve({ handout: first!.handout, outcome: 'consistent' })).toThrow(/connection/);
   const later = svc.edit(WIKI, OWNER, [write(bb, 'Second change.')]);
   expect((await ask({ action: 'resolve', entity: first!.entity, outcome: 'consistent' })).isError).toBe(
     false,
@@ -1293,7 +1319,7 @@ it('converts 0046 connected reasons once, retaining a mixed own edit and logging
   set.run(JSON.stringify([{ kind: 'own', revision: run, revisions: [run] }]), b);
   set.run(JSON.stringify([{ kind: 'own', revision: owner, revisions: [run, owner] }]), c);
   db.exec(migrations.find((m) => m.version === '0047')!.sql);
-  const q = new Enrichment(svc, WIKI);
+  const q = new Enrichment(svc, WIKI, 'owner', 'owner-grant');
   const log = { info: vi.fn(), warn: vi.fn() };
   await dueIndex(svc).rebuild(log);
   expect(log.info).toHaveBeenCalledWith(
@@ -1421,7 +1447,7 @@ it('re-derives converted checks under the #231 rules, closing enrichment fact ad
     `INSERT INTO enrichment_check_holds(token,entity_id,neighbour,author,expires,application_seq,resolved_at,revisions)
      VALUES(?,?,?,?,?,?,?,?)`,
   ).run(svc.store.uid('en'), idOf(a[6]!), idOf(b[6]!), OWNER.author, now, maxSeq, now, '[]');
-  const q = new Enrichment(svc, WIKI, AGENT.author);
+  const q = new Enrichment(svc, WIKI, AGENT.author, 'grant_1');
   const log = { info: vi.fn(), warn: vi.fn() };
   await dueIndex(svc).rebuild(log);
   expect(q.openChecks('place').map((c) => c.entity)).toEqual(expect.arrayContaining(a.slice(0, 6)));
@@ -1814,7 +1840,7 @@ it('re-derives open checks under the 21 December rules, closing those no real ch
     `INSERT INTO enrichment_check_holds(token,entity_id,neighbour,author,expires,application_seq,resolved_at,revisions)
      VALUES(?,?,?,?,?,?,?,?)`,
   ).run(svc.store.uid('en'), idOf(a[9]!), idOf(b[8]!), OWNER.author, now, seqOf(rev[8]!), now, '[]');
-  const q = new Enrichment(svc, WIKI, AGENT.author);
+  const q = new Enrichment(svc, WIKI, AGENT.author, 'grant_1');
   expect(q.openChecks('place')).toHaveLength(10);
 
   const reports = runUpgrades(svc, [ENRICHMENT_CHECKS_REAL_CHANGES]);
