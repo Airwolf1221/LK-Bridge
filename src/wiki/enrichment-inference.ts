@@ -285,7 +285,7 @@ export function clearInferences(
       // A handout based on an inference can no longer establish coverage.
       svc.db
         .prepare(
-          `DELETE FROM enrichment_handed WHERE entity_id IN (SELECT entity_id FROM enrichments WHERE inferred=1 AND ${target})`,
+          `UPDATE enrichment_handed SET state='cancelled' WHERE state='held' AND entity_id IN (SELECT entity_id FROM enrichments WHERE inferred=1 AND ${target})`,
         )
         .run(...args);
       return svc.db.prepare(`DELETE FROM enrichments WHERE inferred=1 AND ${target}`).run(...args).changes;

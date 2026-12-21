@@ -624,3 +624,116 @@ it('leaves no preview work, rechecks a pending handout and removes deleted pages
   await settle(q);
   expect(q.detail(extra).state).toBe('never');
 });
+
+it('keeps a batch through a lost next response, a retry, due refresh and start-up rebuild', async () => {
+  const { svc, q, a, b, c } = world();
+  await settle(q);
+  const first = q.next({ type: 'place', limit: 2 }).entities;
+  const retry = q.next({ type: 'place', limit: 2 }).entities;
+  expect(first.map((p) => p.entity)).toEqual([a, b]);
+  expect(retry.map((p) => p.entity)).toEqual([c]);
+  expect(new Set([...first, ...retry].map((p) => p.handout)).size).toBe(3);
+  q.flag({ entity: a }, true);
+  await settle(q);
+  await dueIndex(svc).rebuild();
+  expect(q.status('place').reserved).toBe(3);
+  for (const { handout } of [...retry, ...first]) {
+    const result = await call(toolsOf(svc), 'wiki_enrichment', {
+      action: 'record',
+      type: 'place',
+      project: WIKI,
+      handout,
+      outcome: 'skipped',
+      note: 'Waiting for evidence.',
+    });
+    expect(result.isError).toBe(false);
+  }
+});
+
+it('keeps a handout for the same grant after a change of label and refuses another grant with the same label', async () => {
+  const { svc, q } = world();
+  await settle(q);
+  const tool = toolsOf(svc).get('wiki_enrichment')!;
+  const warn = vi.fn();
+  const invoke = (args: Record<string, unknown>, principalId = 'grant_1', label = 'ChatGPT') =>
+    tool.handler(tool.inputSchema.parse(args), {
+      principal: { principalId, label, profile: 'writer' },
+      log: { warn },
+    } as never);
+  const batch = await invoke({ action: 'next', type: 'place', limit: 2 });
+  const content = batch.content[0]!;
+  if (content.type !== 'text') throw new Error('Expected text');
+  const { entities } = JSON.parse(content.text.split('\n')[0]!) as {
+    entities: [{ handout: string }, { handout: string }];
+  };
+  const [{ handout: first }, { handout: second }] = entities;
+  const record = { action: 'record', outcome: 'skipped', note: 'Waiting for evidence.' };
+  const renamed = await invoke({ ...record, handout: first }, 'grant_1', 'New label');
+  expect(renamed.isError, JSON.stringify(renamed.content)).not.toBe(true);
+  const replay = await invoke({ ...record, handout: first });
+  expect(JSON.stringify(replay.content)).toMatch(/already recorded.*skipped/);
+  const other = await invoke({ ...record, handout: second }, 'grant_2');
+  expect(JSON.stringify(other.content)).toMatch(/another connection/);
+  expect(warn).toHaveBeenCalledWith(
+    expect.objectContaining({ handout: second, state: 'another_connection' }),
+    expect.any(String),
+  );
+});
+
+it('retains the original workstream after refusing a different one', async () => {
+  const { svc, q } = world();
+  await settle(q);
+  const workstream = svc.workstream(WIKI, 'Coast', AGENT.author);
+  const other = svc.workstream(WIKI, 'Hills', AGENT.author);
+  const { handout } = q.next({ type: 'place', workstream }).entities[0]!;
+  const record = { handout, outcome: 'skipped' as const, note: 'Awaiting a ruling.' };
+  expect(() => q.record({ ...record, workstream: other })).toThrow(/workstream/);
+  await q.record({ ...record, workstream });
+});
+
+it('distinguishes missing, expired, replaced and recorded tokens across reissue', async () => {
+  const { svc, q, a } = world();
+  await settle(q);
+  const now = vi.spyOn(svc.store, 'now').mockReturnValue(Date.UTC(2026, 11, 13));
+  const next = () => q.next({ type: 'place', limit: 1 });
+  const { expires, entities } = next();
+  const { handout } = entities[0]!;
+  const record = (token: string) =>
+    q.record({ handout: token, outcome: 'skipped', note: 'Awaiting a ruling.' });
+  expect(() => record('unknown')).toThrow(/No such handout.*project/);
+  now.mockReturnValue(expires);
+  expect(() => record(handout)).toThrow('expired at ' + new Date(expires).toISOString());
+  const later = next().entities[0]!;
+  expect(later.entity).toBe(a);
+  expect(() => record(handout)).toThrow('replaced by ' + later.handout);
+  await record(later.handout);
+  expect(() => record(later.handout)).toThrow(
+    'already recorded at ' + new Date(expires).toISOString() + ' as skipped',
+  );
+  expect(q.detail(a).history).toHaveLength(1);
+});
+
+it('releases only an owned live handout, preserving the page, flags, priority and history', async () => {
+  const { svc, q, a } = world();
+  q.flag({ entity: a }, true, 'Check the map.');
+  await settle(q);
+  const before = q.detail(a);
+  const tools = toolsOf(svc);
+  const ask = (args: Record<string, unknown>) => call(tools, 'wiki_enrichment', args);
+  const result = await ask({ action: 'next', type: 'place', limit: 1 });
+  const { handout } = (result.body as { entities: { handout: string }[] }).entities[0]!;
+  const release = { action: 'release', handout };
+  expect((await ask(release)).isError).toBe(true);
+  expect(() => new Enrichment(svc, WIKI, 'other').release(handout, 'Busy')).toThrow(/another connection/);
+  expect(q.status('place').reserved).toBe(1);
+  expect((await ask({ ...release, reason: 'Out of time.' })).body).toMatchObject({
+    released: handout,
+    entity: a,
+  });
+  expect(q.status('place').reserved).toBe(0);
+  expect(q.detail(a)).toEqual(before);
+  expect((await ask({ action: 'record', handout, outcome: 'enriched' })).text).toContain('released');
+  const fresh = q.next({ type: 'place', limit: 1 }).entities[0]!;
+  expect(fresh.entity).toBe(a);
+  expect(fresh.handout).not.toBe(handout);
+});

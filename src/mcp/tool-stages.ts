@@ -72,6 +72,7 @@ export const STAGES = [
   'ADR 0160',
   'FB-107',
   'Map places',
+  'FB-111',
 ] as const;
 
 export type Stage = (typeof STAGES)[number];
@@ -234,6 +235,7 @@ export const LATER_OPTIONS: readonly {
   { tool: 'wiki_create', words: 'wiki_create image and place for maps', stage: 'FB-107' },
   { tool: 'wiki_map', words: 'wiki_map places and start with places', stage: 'Map places' },
   { tool: 'wiki_create', words: 'wiki_create places for maps', stage: 'Map places' },
+  { tool: 'wiki_enrichment', words: 'wiki_enrichment release with reason', stage: 'FB-111' },
 ];
 
 /** A tool's stage: its own (`since`, for tools made from data), else the table's; undefined when neither has one. */
