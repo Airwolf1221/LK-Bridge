@@ -1683,7 +1683,12 @@ export const SOURCE_BOUNDARY_FINDINGS = recheckPass(
           found?: Parameters<typeof wasSourceExclusion>[0][];
           total?: number;
         };
-        return found?.length && found.length === total && found.every(wasSourceExclusion);
+        return (
+          Array.isArray(found) &&
+          found.length > 0 &&
+          found.length === total &&
+          found.every(wasSourceExclusion)
+        );
       });
     const entities = new Set(rows.map((row) => row.entity_id!));
     const found = new Set(checkCanonDocuments(svc.store, wiki, entities).found.map((f) => f.key));

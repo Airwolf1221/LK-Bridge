@@ -299,6 +299,7 @@ interface Topic {
 
 /** FB-102: recognise a whole, unquoted topic in an explicit source-scope exclusion. */
 function sourceExclusionTopics(sentence: string): Topic[] {
+  if (sentence.endsWith('?')) return [];
   const opening =
     /^This (?:source|document|reference) (?:does not (?:define|cover|include|describe|address)|excludes)\s+/iu.exec(
       sentence,
@@ -309,7 +310,7 @@ function sourceExclusionTopics(sentence: string): Topic[] {
     .slice(index)
     .split(/;|(?:,\s*|\s+)(?:but|yet|whereas|while|although)\s+/iu, 1)[0]!
     .trimEnd()
-    .replace(/[.!?]$/u, '');
+    .replace(/[.!]$/u, '');
   // Only split a plain list, with at most one final “or”. Leave punctuation, quotations and compound clauses alone.
   const parts = list.split(/(,\s*(?:or\s+)?|\s+or\s+)/iu);
   if (parts.length > 1 && !/\bor\b/iu.test(parts.at(-2)!)) return [];
@@ -319,7 +320,7 @@ function sourceExclusionTopics(sentence: string): Topic[] {
     const text = parts[i]!;
     const separator = parts[i + 1] ?? '';
     if (!/^[\p{L}\p{N}]+(?:[\s-]+[\p{L}\p{N}]+)*$/u.test(text)) return [];
-    if (i > 0 && /^\b(?:the|an?|it|they|we|this|these|those)\b/iu.test(text)) return [];
+    if (i > 0 && /^(?:the|an?|it|they|we|this|these|those)\b/iu.test(text)) return [];
     if (/\bor\b/iu.test(separator) && i !== parts.length - 3) return [];
     topics.push({ index, text });
     index += text.length + separator.length;

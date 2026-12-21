@@ -255,6 +255,7 @@ describe('FB-102: configured phrases in source boundaries', () => {
       'This source does not define ranks, and the appendix describes System mechanics.',
       'This source does not define ranks, the appendix might explain units or System mechanics.',
       'This source does not define System mechanics, unless the appendix applies.',
+      'This source does not define System mechanics?',
       'This source does not only describe System mechanics.',
       'Old sketch',
       'The appendix describes Rules v1.2.',
