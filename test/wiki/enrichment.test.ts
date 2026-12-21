@@ -212,6 +212,7 @@ it('does not turn an in-stream retype into a checklist request', async () => {
 
 it('reserves in an immediate transaction and credits only cited edits, even across an older draft applied later', async () => {
   const { svc, q, a, b } = world();
+  const early = svc.edit(WIKI, AGENT, [doc(a, 'Before handout')]);
   const draft = svc.openRevision(WIKI, OWNER);
   svc.addOperations(draft, [doc(a, 'From an earlier draft')]);
   await settle(q);
@@ -223,8 +224,14 @@ it('reserves in an immediate transaction and credits only cited edits, even acro
   const edit = svc.edit(WIKI, AGENT, [doc(a, 'Notes from the agent')]);
   svc.apply(draft);
   const elsewhere = svc.edit(WIKI, AGENT, prose(b, 'Other'));
-  for (const revision of [draft, elsewhere.revision])
-    expect(() => q.record({ ...h, outcome: 'enriched', revisions: [revision] })).toThrow(/own applied/);
+  const pending = svc.openRevision(WIKI, AGENT);
+  for (const [revision, reason] of [
+    [draft, /another author/],
+    [elsewhere.revision, /did not touch/],
+    [pending, /has not been applied/],
+    [early.revision, /before or at handout/],
+  ] as const)
+    expect(() => q.record({ ...h, outcome: 'enriched', revisions: [revision] })).toThrow(reason);
   const result = await q.record({ ...h, outcome: 'enriched', revisions: [edit.revision] });
   expect(result.reasons).toEqual([{ kind: 'own', revision: draft, revisions: [draft] }]);
   expect(q.detail(a).checks).toMatchObject([{ entity: b, revision: elsewhere.revision }]);

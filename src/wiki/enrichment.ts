@@ -397,23 +397,80 @@ export class Enrichment {
     return result;
   }
 
+  // ADR 0157's shared subject index does not cover the map or point journals.
+  // Consult those journals only when validating a citation (ADR 0160).
+  private citationTouchesPage(page: number, revision: number, applied: number) {
+    if (
+      this.db
+        .prepare('SELECT 1 FROM revision_entities WHERE person_id=? AND revision_id=?')
+        .get(page, revision)
+    )
+      return true;
+    const uid = this.svc.store.uidOf('entity', page);
+    if (
+      this.db
+        .prepare(
+          `SELECT 1 FROM map_changes WHERE revision_id=? AND
+       ((kind='map' AND item_id=?) OR (kind='feature' AND ? IN (before ->> '$.map',after ->> '$.map'))) LIMIT 1`,
+        )
+        .get(revision, page, uid)
+    )
+      return true;
+
+    // Guards capture both sides, including a transfer and its inverse. A point
+    // belongs to one entity regardless of how many scope items the guard lists.
+    // For legacy creations, record_point itself names the original entity.
+    const owners = this.db
+      .prepare<[number, number], { owner: number }>(
+        `SELECT owner.value AS owner FROM side_effects s,
+         json_each(json_array(s.do_stmt ->> '$.guard.before[0].entity_id',
+                              s.do_stmt ->> '$.guard.after[0].entity_id')) owner
+       WHERE s.revision_id=? AND owner.type='integer'
+         AND s.do_stmt ->> '$.guard.query.sql' LIKE '%FROM points p LEFT JOIN point_items %'
+       UNION
+       SELECT e.id FROM revisions r, json_each(r.ops) op
+       JOIN entities e ON e.uid=op.value ->> '$.entity' AND e.wiki_id=r.wiki_id
+       WHERE r.id=? AND r.reverts IS NULL AND op.value ->> '$.op'='record_point'`,
+      )
+      .all(revision, revision);
+    // A life may since have moved. Read its last recorded entity image at
+    // application, or its first later before-image when early history is absent.
+    return owners.some(
+      ({ owner }) =>
+        owner === page ||
+        !!this.db
+          .prepare(
+            `SELECT 1 WHERE COALESCE(
+          (SELECT c.after FROM changes c JOIN revisions r ON r.id=c.revision_id
+           WHERE c.item_kind='entity' AND c.item_id=@owner AND r.application_seq<=@applied
+           ORDER BY r.application_seq DESC,c.id DESC LIMIT 1),
+          (SELECT c.before FROM changes c JOIN revisions r ON r.id=c.revision_id
+           WHERE c.item_kind='entity' AND c.item_id=@owner AND r.application_seq>@applied
+           ORDER BY r.application_seq,c.id LIMIT 1)
+        ) ->> '$.person' = @uid`,
+          )
+          .get({ owner, applied, uid }),
+    );
+  }
+
   private validateEdits(page: number, seq: number, revisions: string[]) {
     const streams = new Set<number>();
     for (const uid of revisions) {
       const r = this.svc.revisionOf(this.wiki, uid);
-      if (r.workstream_id !== null) streams.add(r.workstream_id);
-      if (
-        r.author !== this.author ||
-        r.application_seq === null ||
-        r.application_seq <= seq ||
-        !this.db
-          .prepare('SELECT 1 FROM revision_entities WHERE person_id=? AND revision_id=?')
-          .get(page, r.id)
-      )
+      if (r.author !== this.author)
+        throw new WikiError('INVALID', `Revision ${uid} belongs to another author. Cite your own edits.`);
+      if (r.application_seq === null) throw new WikiError('INVALID', `Revision ${uid} has not been applied.`);
+      if (r.application_seq <= seq)
         throw new WikiError(
           'INVALID',
-          `Cite your own applied edits to this page or its lives after handout (${uid}).`,
+          `Revision ${uid} was applied before or at handout. Cite a later edit.`,
         );
+      if (!this.citationTouchesPage(page, r.id, r.application_seq))
+        throw new WikiError(
+          'INVALID',
+          `Revision ${uid} did not touch this page or its lives in the recorded history.`,
+        );
+      if (r.workstream_id !== null) streams.add(r.workstream_id);
     }
     return streams;
   }
