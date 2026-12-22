@@ -62,3 +62,39 @@ it('FB-119 only the owner can release a specific current reservation on the dash
     await stack.close();
   }
 });
+
+it("FB-119 the owner releases all of one connection's handouts from the dashboard", async () => {
+  const stack = await startAdminStack({ env: { WIKI_ENABLED: 'true', WIKI_MODE: 'primary' } });
+  const wiki = stack.runtime.projects.agentDefault().name;
+  const svc = frozenWiki(worldFor('fixture', wiki));
+  stack.runtime.wiki.attach(svc);
+  try {
+    await dueIndex(svc).rebuild();
+    const muse = new Enrichment(svc, wiki, 'Muse', 'grant_a');
+    const other = new Enrichment(svc, wiki, 'ChatGPT', 'grant_b');
+    const mine = muse.next({ type: 'character', limit: 2 }).entities;
+    const theirs = other.next({ type: 'place', limit: 1 }).entities;
+    expect([mine.length, theirs.length]).toEqual([2, 1]);
+    const path = '/api/admin/wiki/enrichment';
+    const body = { action: 'release_connection', connection: 'Muse' };
+    expect((await stack.post(path, body, { cookie: null })).status).toBe(401);
+    expect((await stack.post(path, body, { csrf: null })).status).toBe(403);
+    expect((await inMode(stack, 'shadow', () => stack.post(path, body))).status).toBeGreaterThanOrEqual(400);
+    expect((await stack.post(path, { action: 'release_connection' })).status).toBe(400);
+    expect(muse.recover().handouts).toHaveLength(2);
+    const typed = await stack.post(path, { ...body, type: 'place' });
+    expect(JSON.parse(typed.text)).toEqual({ released: 0, connection: 'Muse', type: 'place' });
+    expect(other.recover().handouts).toHaveLength(1);
+    const res = await stack.post(path, body);
+    expect(res.status).toBe(200);
+    expect(JSON.parse(res.text)).toEqual({ released: 2, connection: 'Muse' });
+    expect(muse.recover().handouts).toEqual([]);
+    expect(other.recover().handouts).toMatchObject([{ handout: theirs[0]!.handout }]);
+    const { holds } = JSON.parse((await stack.get(path)).text) as { holds: { connection: string }[] };
+    expect(holds).toMatchObject([{ connection: 'ChatGPT' }]);
+  } finally {
+    stack.runtime.wiki.attach(null);
+    svc.close();
+    await stack.close();
+  }
+});

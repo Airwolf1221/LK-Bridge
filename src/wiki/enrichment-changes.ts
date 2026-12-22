@@ -232,9 +232,7 @@ export class JournalCache {
   private readonly own = new Set<string>();
   private readonly prose = new Set<string>();
   private readonly connected = new Set<string>();
-  private readonly words = new Set<string>();
   private readonly ordinaryChecks = new Set<string>();
-  private readonly mentions = new Map<string, BlockWords>();
 
   read(svc: WikiService, revisions: number[]) {
     // A hub can share tens of thousands of old revisions with the next page.
@@ -247,9 +245,7 @@ export class JournalCache {
       this.own.clear();
       this.connected.clear();
       this.prose.clear();
-      this.words.clear();
       this.ordinaryChecks.clear();
-      this.mentions.clear();
     }
     const missing = revisions.filter((id) => !this.seen.has(id));
     if (missing.length) {
@@ -258,17 +254,13 @@ export class JournalCache {
       for (const key of fresh.prose) this.prose.add(key);
       for (const key of fresh.own) this.own.add(key);
       for (const key of fresh.connected) this.connected.add(key);
-      for (const key of fresh.words) this.words.add(key);
       for (const key of fresh.ordinaryChecks) this.ordinaryChecks.add(key);
-      for (const [key, w] of fresh.mentions) this.mentions.set(key, w);
     }
     return {
       prose: this.prose,
       own: this.own,
       connected: this.connected,
-      words: this.words,
       ordinaryChecks: this.ordinaryChecks,
-      mentions: this.mentions,
     };
   }
 }
@@ -330,28 +322,22 @@ export function changesSince(
     .all(JSON.stringify(pages));
   if (!candidates.length) return [];
   const revisions = [...new Set(candidates.map((c) => c.rev))];
-  const { own, connected, words, ordinaryChecks, mentions } = cache
-    ? cache.read(svc, revisions)
-    : meaningful(svc, revisions);
+  const { own, connected, ordinaryChecks } = cache ? cache.read(svc, revisions) : meaningful(svc, revisions);
   // ADR 0160, amendment of 21 December 2026 (real changes): a check is for a
   // real change to a passage about the checked page. The owner's own edits
   // keep the rule above (any meaningful neighbour change, one hop). An
   // ordinary chat or an answer carried out keeps that rule for facts, links
   // and participations, but a prose change of theirs counts only when the
-  // block's words changed. An enrichment run needs a word change, and the
-  // changed block, before or after, must mention the checked page or one of
-  // its names.
-  const checker = new MentionChecker(svc);
+  // block's words changed. Amendment of 22 December 2026 (FB-132): an
+  // enrichment run (or a cited check fix) raises no connected check at all;
+  // its own page's due state keeps the `own` rule above.
   return candidates.filter((c) => {
     if (c.legacy) return true;
     const key = c.rev + ':' + c.person;
     if (c.own) return own.has(key);
     if (c.answer) return ordinaryChecks.has(key);
     if (c.author === 'owner') return connected.has(key);
-    if (c.enrichment) {
-      const w = mentions.get(key);
-      return words.has(key) && !!w && checker.mentions(w, c.page);
-    }
+    if (c.enrichment) return false;
     return ordinaryChecks.has(key);
   });
 }
@@ -552,28 +538,10 @@ export function connectedChange(
   // Pick items from the uncited meaningful edits, then compare the actual
   // endpoints, including intervening repairs, reversions and later moves.
   const ids = svc.db
-    .prepare<[string], { id: number; enrichment: number }>(
-      `SELECT r.id,${run} enrichment FROM revisions r WHERE uid IN (SELECT value FROM json_each(?))`,
+    .prepare<[string], { id: number }>(
+      'SELECT r.id FROM revisions r WHERE uid IN (SELECT value FROM json_each(?))',
     )
     .all(JSON.stringify(revisions));
-  const answers = new Set(
-    svc.db
-      .prepare<[string], { revision_id: number }>(
-        'SELECT revision_id FROM answer_outcome_revisions WHERE revision_id IN (SELECT value FROM json_each(?))',
-      )
-      .all(JSON.stringify(ids.map((r) => r.id)))
-      .map((r) => r.revision_id),
-  );
-  const runs = new Set(ids.filter((r) => r.enrichment && !answers.has(r.id)).map((r) => r.id));
-  const summaries = new Map(
-    ids.map((r) => {
-      const row = svc.db
-        .prepare<[number], { summary: string }>('SELECT summary FROM revisions WHERE id=?')
-        .get(r.id);
-      return [r.id, row?.summary] as const;
-    }),
-  );
-  const checker = new MentionChecker(svc);
   const endpoints = svc.db.prepare<[ItemKind, number, number], { before: string | null; after: string }>(`
     SELECT c.before,c.after FROM changes c JOIN revisions r ON r.id=c.revision_id
     WHERE c.item_kind=? AND c.item_id=? AND r.application_seq>?
@@ -583,12 +551,9 @@ export function connectedChange(
     svc,
     ids.map((r) => r.id),
   )) {
-    if (runs.has(item.revision)) {
-      // Real changes only: the diff of an enrichment check shows the blocks
-      // whose words changed and which mention the checked page.
-      const w = blockWords(readEdit(item), isDesignHistory(summaries.get(item.revision)));
-      if (!w.changed || !checker.mentions(w, page)) continue;
-    }
+    // ADR 0160, amendment of 22 December 2026 (FB-132): an enrichment run
+    // raises no check, so a check cites one only as a converted (legacy)
+    // reason; its items are shown like any other source's.
     if (item.person !== person) continue;
     const key = item.kind + ':' + item.id;
     if (seen.has(key) || relevance(readEdit(item), item.subjectType) !== 'both') continue;

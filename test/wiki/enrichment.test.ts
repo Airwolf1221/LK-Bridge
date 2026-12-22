@@ -9,10 +9,12 @@ import { expect, it, vi } from 'vitest';
 import { WIKI_DASHES } from '../../src/wiki/dash-repair.js';
 import { Dashes } from '../../src/wiki/dashes.js';
 import { Enrichment } from '../../src/wiki/enrichment.js';
+import { onWikiChange, type WikiChange } from '../../src/wiki/events.js';
 import { clearInferences, ENRICHMENT_INFERRED, inferences } from '../../src/wiki/enrichment-inference.js';
 import {
   ENRICHMENT_CHECKS_REDERIVED,
   ENRICHMENT_CHECKS_REAL_CHANGES,
+  ENRICHMENT_RUN_CHECKS_CLOSED,
 } from '../../src/wiki/enrichment-rederive.js';
 import { EVENT_CATEGORIES, runUpgrades } from '../../src/wiki/upgrades.js';
 import { ARKONA_CALENDAR, day, freshWiki, importTypedWiki, WIKI } from './helpers.js';
@@ -911,6 +913,79 @@ it('FB-122 requires owner release for legacy page and check handouts with a matc
   expect(legacy.detail(check.entity).checks).toEqual(before[1]!.checks);
 });
 
+async function twoConnections() {
+  const w = world();
+  w.svc.edit(WIKI, OWNER, [make('$d', 'Dune'), make('$e', 'Ember', 'polity')]);
+  await settle(w.q);
+  const a = new Enrichment(w.svc, WIKI, 'Muse', 'grant_a');
+  const b = new Enrichment(w.svc, WIKI, 'ChatGPT', 'grant_b');
+  const owner = new Enrichment(w.svc, WIKI);
+  return { ...w, a, b, owner };
+}
+
+it("FB-119 the owner releases all of one connection's handouts", async () => {
+  const { svc, a, b, owner } = await twoConnections();
+  const mine = a.next({ type: 'place', limit: 3 }).entities;
+  const theirs = b.next({ type: 'place', limit: 1 }).entities;
+  expect(mine).toHaveLength(3);
+  expect(theirs).toHaveLength(1);
+  const changed: WikiChange[] = [];
+  const off = onWikiChange((c) => changed.push(c));
+  try {
+    expect(owner.releaseConnection('Muse')).toEqual({ released: 3, connection: 'Muse' });
+    await Promise.resolve();
+  } finally {
+    off();
+  }
+  expect(changed).toHaveLength(1);
+  expect(changed[0]).toMatchObject({ wiki: WIKI, change: 'enrichment' });
+  expect(new Set(changed[0]!.scope?.entities)).toEqual(new Set(mine.map((h) => h.entity)));
+  expect(owner.ownerHolds()).toMatchObject([{ connection: 'ChatGPT', entity: theirs[0]!.entity }]);
+  expect(a.recover().handouts).toEqual([]);
+  expect(b.recover().handouts).toMatchObject([{ handout: theirs[0]!.handout }]);
+  const reasons = svc.db
+    .prepare<[], { state: string; release_reason: string | null }>(
+      "SELECT state,release_reason FROM enrichment_handed WHERE author='Muse'",
+    )
+    .all();
+  expect(reasons).toEqual(
+    mine.map(() => ({ state: 'released', release_reason: "Owner released all of Muse's handouts" })),
+  );
+  for (const h of mine)
+    expect(() => a.record({ handout: h.handout, outcome: 'enriched' })).toThrow(/released/);
+  await b.record({ handout: theirs[0]!.handout, outcome: 'enriched' });
+});
+
+it("FB-119 releases only one type of a connection's handouts when asked", async () => {
+  const { a, owner } = await twoConnections();
+  const places = a.next({ type: 'place', limit: 2 }).entities;
+  const polity = a.next({ type: 'polity', limit: 1 }).entities;
+  expect(polity).toHaveLength(1);
+  expect(owner.releaseConnection('Muse', 'polity')).toEqual({
+    released: 1,
+    connection: 'Muse',
+    type: 'polity',
+  });
+  expect(
+    a
+      .recover()
+      .handouts.map((h) => h.handout)
+      .sort(),
+  ).toEqual(places.map((h) => h.handout).sort());
+});
+
+it('FB-119 releasing a connection with nothing held is a count of 0, not an error', async () => {
+  const { a, owner } = await twoConnections();
+  a.next({ type: 'place', limit: 1 });
+  expect(owner.releaseConnection('Nobody')).toEqual({ released: 0, connection: 'Nobody' });
+  expect(owner.releaseConnection('Muse', 'polity')).toEqual({
+    released: 0,
+    connection: 'Muse',
+    type: 'polity',
+  });
+  expect(a.recover().handouts).toHaveLength(1);
+});
+
 it('FB-122 refuses a legacy reissue without disclosing the replacement even for a matching label', async () => {
   const { svc } = world();
   const q = new Enrichment(svc, WIKI, AGENT.author);
@@ -1583,7 +1658,13 @@ it('creates no check for a link-only, dash-only or design-history edit (21 Decem
   expect(q.detail(a).checks).toEqual([]);
 });
 
-it('creates an enrichment check only for a changed block mentioning the page (21 December rules)', async () => {
+// Renamed on purpose (FB-132, 22 December rule): an enrichment run no longer
+// creates a check even for a changed block mentioning the page. The original
+// name ("creates an enrichment check only for a changed block mentioning the
+// page") described the abolished rule. The assertions stand, because Arch's
+// check on Port comes from Port's creation (an owner edit); the last one is
+// added, to show the run's revision is no longer cited.
+it('adds no enrichment check for a changed block mentioning the page, nor for its circle (22 December rule)', async () => {
   const { svc, q, a, c } = world();
   const { refs } = svc.edit(WIKI, OWNER, [
     make('$p', 'Port'),
@@ -1611,10 +1692,13 @@ it('creates an enrichment check only for a changed block mentioning the page (21
   const stream = svc.workstream(WIKI, 'Enrichment: Ports', AGENT.author);
   // The new wording names Arch in plain text (no mention markup left), and
   // mentions neither Cape nor its names, though both are linked to Port.
-  svc.edit(WIKI, { ...AGENT, workstream: stream }, [write(refs.$pb!, 'The road reaches Arch by dusk.')]);
+  const runRev = svc.edit(WIKI, { ...AGENT, workstream: stream }, [
+    write(refs.$pb!, 'The road reaches Arch by dusk.'),
+  ]).revision;
   await settle(q);
   expect(q.detail(a).checks).toMatchObject([{ entity: refs.$p }]);
   expect(q.detail(c).checks).toEqual(capeBefore);
+  expect(q.detail(a).checks[0]!.revisions).not.toContain(runRev);
 });
 
 it('creates a check for an ordinary worded change to an unrelated block (21 December rules)', async () => {
@@ -1636,6 +1720,69 @@ it('still checks the whole circle for an owner edit (21 December rules)', async 
   await settle(q);
   expect(q.detail(a).checks).toMatchObject([{ entity: b }]);
   expect(q.detail(d).checks).toMatchObject([{ entity: b }]);
+});
+
+it('FB-132 an enrichment run raises no connected check', async () => {
+  const { svc, q, a, c } = world();
+  const { refs } = svc.edit(WIKI, OWNER, [
+    make('$p', 'Port'),
+    { ...doc('$p'), ref: '$pd' },
+    {
+      op: 'insert_block',
+      document: '$pd',
+      ref: '$pb',
+      content: {
+        type: 'paragraph',
+        content: [
+          { type: 'text', text: 'The road reaches ' },
+          { type: 'mention', entity: a, words: 'Arch' },
+          { type: 'text', text: ' by noon.' },
+        ],
+      },
+    },
+    { op: 'set_link', from: c, rel: 'related', to: '$p' },
+    { op: 'set_link', from: '$p', rel: 'related', to: a },
+  ]);
+  const port = refs.$p!;
+  const linking = (words: string) => ({
+    op: 'edit_block',
+    block: refs.$pb!,
+    content: {
+      type: 'paragraph',
+      content: [
+        { type: 'text', text: 'The road reaches ' },
+        { type: 'mention', entity: a, words: 'Arch' },
+        { type: 'text', text: ` ${words}.` },
+      ],
+    },
+  });
+  await finish(q);
+  const archBefore = q.detail(a).checks;
+  const capeBefore = q.detail(c).checks;
+  const portBefore = q.detail(port);
+  // An enrichment run's worded change to Port's block, which links Arch (and
+  // so mentions it by construction): no check on Arch, nor on Cape.
+  const stream = svc.workstream(WIKI, 'Enrichment: Ports', AGENT.author);
+  const runRev = svc.edit(WIKI, { ...AGENT, workstream: stream }, [linking('by dusk')]).revision;
+  await settle(q);
+  expect(q.detail(a).checks).toEqual(archBefore);
+  expect(q.detail(c).checks).toEqual(capeBefore);
+  // The run's own page is unaffected: no own reason, the same state.
+  expect(q.detail(port).state).toBe(portBefore.state);
+  expect(q.detail(port).reasons).toEqual(portBefore.reasons);
+  // An ordinary chat's worded change to the same block still checks Arch.
+  const ordinary = svc.edit(WIKI, AGENT, [linking('at dawn')]).revision;
+  await settle(q);
+  const archCheck = q.detail(a).checks.find((x) => x.entity === port);
+  expect(archCheck?.revisions).toContain(ordinary);
+  expect(archCheck?.revisions).not.toContain(runRev);
+  // The owner's own edit still checks the whole circle.
+  const owner = svc.edit(WIKI, OWNER, [
+    { op: 'set_fact', subject: port, property: 'name', value: { text: 'Old Port' } },
+  ]).revision;
+  await settle(q);
+  for (const page of [a, c])
+    expect(q.detail(page).checks.find((x) => x.entity === port)?.revisions).toContain(owner);
 });
 
 it('re-derives open checks under the 21 December rules, closing those no real change would now create', async () => {
@@ -1907,6 +2054,246 @@ it('re-derives open checks under the 21 December rules, closing those no real ch
   await dueIndex(svc).rebuild(log);
   expect(holds(a[0]!, b[0]!)).toHaveLength(0);
   expect(q.detail(a[0]!).checks).toMatchObject([{ entity: b[0], revisions: [rev[0]] }]);
+  svc.close();
+});
+
+it('FB-132 closes the open checks raised only by enrichment runs, once, as superseded and revertible', async () => {
+  const db = openDatabase(':memory:');
+  const migrations = loadMigrations(wikiMigrationsDir());
+  for (const m of migrations) if (m.version < '0047') db.exec(m.sql);
+  const svc = new WikiService(db);
+  svc.createWiki(WIKI, 'Arkona', ARKONA_CALENDAR);
+  // Eight pages, each with a neighbour of its own that its prose mentions.
+  const pageNames = ['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo', 'Foxtrot', 'Golf', 'Hotel'];
+  const neighbourNames = ['Kilo', 'Lima', 'Mike', 'November', 'Oscar', 'Papa', 'Quebec', 'Romeo'];
+  const a: string[] = [];
+  const b: string[] = [];
+  const bb: string[] = [];
+  for (let n = 0; n < pageNames.length; n++) {
+    const refs = svc.edit(WIKI, OWNER, [
+      make('$a', pageNames[n]!),
+      make('$b', neighbourNames[n]!),
+      { ...doc('$a'), ref: '$ad' },
+      { ...doc('$b'), ref: '$bd' },
+      {
+        op: 'insert_block',
+        document: '$ad',
+        content: {
+          type: 'paragraph',
+          content: [
+            { type: 'text', text: 'Overlooks ' },
+            { type: 'mention', entity: '$b', words: neighbourNames[n]! },
+          ],
+        },
+      },
+      {
+        op: 'insert_block',
+        document: '$bd',
+        ref: '$bb',
+        content: {
+          type: 'paragraph',
+          content: [
+            { type: 'text', text: 'Ferries reach ' },
+            { type: 'mention', entity: '$a', words: pageNames[n]! },
+            { type: 'text', text: ' by noon.' },
+          ],
+        },
+      },
+    ]).refs;
+    a[n] = refs.$a!;
+    b[n] = refs.$b!;
+    bb[n] = refs.$bb!;
+  }
+  db.exec(`INSERT INTO enrichments(entity_id,application_seq,type_key,checklist_version,fields_version,author,recorded_at,outcome,revisions)
+ SELECT id,(SELECT max(application_seq) FROM revisions),type_key,1,1,'agent',1,'enriched','[]' FROM entities;
+ INSERT INTO enrichment_due(entity_id,wiki_id,type_key,state,reasons,mask,priority,name,uid)
+ SELECT id,wiki_id,type_key,'due','[]',16,4,display_name,uid FROM entities;`);
+  const stream = svc.workstream(WIKI, 'Enrichment: Places', AGENT.author);
+  const run = { ...AGENT, workstream: stream };
+  const reword = (n: number, words: string) => ({
+    op: 'edit_block',
+    block: bb[n]!,
+    content: {
+      type: 'paragraph',
+      content: [
+        { type: 'text', text: 'Ferries reach ' },
+        { type: 'mention', entity: a[n]!, words: pageNames[n]! },
+        { type: 'text', text: ` ${words}.` },
+      ],
+    },
+  });
+  const rename = (n: number) => ({
+    op: 'set_fact',
+    subject: b[n]!,
+    property: 'name',
+    value: { text: `${neighbourNames[n]} Major` },
+  });
+  // Each pair's contributing revisions, oldest first.
+  const pairRevs: string[][] = [
+    // 0: an ordinary chat's worded edit (kept).
+    [svc.edit(WIKI, AGENT, [reword(0, 'at dawn')]).revision],
+    // 1: the owner's fact change (kept).
+    [svc.edit(WIKI, OWNER, [rename(1)]).revision],
+    // 2: a worded edit that carried out an owner's answer (kept; linked below).
+    [svc.edit(WIKI, AGENT, [reword(2, 'in summer')]).revision],
+    // 3: an enrichment run's worded edit (closed, prose).
+    [svc.edit(WIKI, run, [reword(3, 'at dusk')]).revision],
+    // 4: an enrichment run's fact change (closed, facts).
+    [svc.edit(WIKI, run, [rename(4)]).revision],
+    // 5: an enrichment run's worded edit, then an ordinary chat's (kept).
+    [
+      svc.edit(WIKI, run, [reword(5, 'in spring')]).revision,
+      svc.edit(WIKI, AGENT, [reword(5, 'in autumn')]).revision,
+    ],
+    // 6: an enrichment run's worded edit, its check reserved before the pass.
+    [svc.edit(WIKI, run, [reword(6, 'in winter')]).revision],
+    // 7: an enrichment run's worded edit, its check already resolved.
+    [svc.edit(WIKI, run, [reword(7, 'at midnight')]).revision],
+  ];
+  const wikiId = svc.wiki(WIKI).id;
+  const now = svc.store.now();
+  db.prepare('INSERT INTO questions(uid,wiki_id,kind,text,created_at) VALUES(?,?,?,?,?)').run(
+    svc.store.uid('q'),
+    wikiId,
+    'open',
+    'When do the ferries reach Charlie?',
+    now,
+  );
+  const question = db.prepare<[], { id: number }>('SELECT max(id) id FROM questions').get()!;
+  const revId = (uid: string) =>
+    db.prepare<[string], { id: number }>('SELECT id FROM revisions WHERE uid=?').get(uid)!.id;
+  db.prepare('INSERT INTO answer_outcome_revisions(question_id,revision_id) VALUES(?,?)').run(
+    question.id,
+    revId(pairRevs[2]![0]!),
+  );
+  const set = db.prepare('UPDATE enrichment_due SET reasons=? WHERE uid=?');
+  for (let i = 0; i < pageNames.length; i++)
+    set.run(
+      JSON.stringify([
+        {
+          kind: 'connected',
+          entity: b[i]!,
+          name: neighbourNames[i]!,
+          revision: pairRevs[i]!.at(-1)!,
+          revisions: pairRevs[i]!,
+        },
+      ]),
+      a[i]!,
+    );
+  db.exec(migrations.find((m) => m.version === '0047')!.sql);
+  // The stored rows a restart would find, written as the pass sees them.
+  const idOf = (uid: string) =>
+    db.prepare<[string], { id: number }>('SELECT id FROM entities WHERE uid=?').get(uid)!.id;
+  const seqOf = (uid: string) =>
+    db.prepare<[string], { seq: number }>('SELECT application_seq seq FROM revisions WHERE uid=?').get(uid)!
+      .seq;
+  const put = db.prepare('UPDATE enrichment_due SET checks=?,check_count=1 WHERE uid=?');
+  for (let i = 0; i < pageNames.length; i++)
+    put.run(
+      JSON.stringify([
+        {
+          neighbour: idOf(b[i]!),
+          entity: b[i]!,
+          name: neighbourNames[i]!,
+          revision: pairRevs[i]!.at(-1)!,
+          revisions: pairRevs[i]!,
+          oldest: seqOf(pairRevs[i]![0]!),
+          baseline: 0,
+        },
+      ]),
+      a[i]!,
+    );
+  db.prepare(
+    'INSERT INTO enrichment_check_holds(token,entity_id,neighbour,author,expires,application_seq) VALUES(?,?,?,?,?,?)',
+  ).run(
+    svc.store.uid('en'),
+    idOf(a[6]!),
+    idOf(b[6]!),
+    AGENT.author,
+    now + 6 * 3600_000,
+    seqOf(pairRevs[6]![0]!),
+  );
+  db.prepare(
+    `INSERT INTO enrichment_check_holds(token,entity_id,neighbour,author,expires,application_seq,resolved_at,revisions)
+     VALUES(?,?,?,?,?,?,?,?)`,
+  ).run(svc.store.uid('en'), idOf(a[7]!), idOf(b[7]!), OWNER.author, now, seqOf(pairRevs[7]![0]!), now, '[]');
+  const q = new Enrichment(svc, WIKI, AGENT.author, 'grant_1');
+  expect(q.openChecks('place')).toHaveLength(8);
+
+  const reports = runUpgrades(svc, [ENRICHMENT_RUN_CHECKS_CLOSED]);
+  expect(reports).toHaveLength(1);
+  const counts = reports[0]!.counts as Record<string, number | readonly string[]>;
+  const split = Object.fromEntries(
+    ['checked', 'kept', 'closed'].flatMap((fate) =>
+      ['Owner', 'Ordinary', 'Answers', 'EnrichmentProse', 'EnrichmentFacts'].map((s) => [fate + s, 0]),
+    ),
+  );
+  expect(counts).toEqual({
+    ...split,
+    checked: 6,
+    kept: 4,
+    closed: 2,
+    reserved: 1,
+    unexamined: 0,
+    alreadyResolved: 1,
+    checkedOwner: 1,
+    checkedOrdinary: 2,
+    checkedAnswers: 1,
+    checkedEnrichmentProse: 1,
+    checkedEnrichmentFacts: 1,
+    keptOwner: 1,
+    keptOrdinary: 2,
+    keptAnswers: 1,
+    closedEnrichmentProse: 1,
+    closedEnrichmentFacts: 1,
+    revisions: [expect.any(String)],
+  });
+  for (const fate of ['checked', 'kept', 'closed'] as const)
+    expect(
+      ['Owner', 'Ordinary', 'Answers', 'EnrichmentProse', 'EnrichmentFacts'].reduce(
+        (n, s) => n + (counts[fate + s] as number),
+        0,
+      ),
+    ).toBe(counts[fate]);
+  const passRevision = (counts.revisions as string[])[0]!;
+
+  const holds = (i: number) =>
+    db
+      .prepare<[number, number], { seq: number; resolved: number | null; revisions: string }>(
+        'SELECT application_seq seq,resolved_at resolved,revisions FROM enrichment_check_holds WHERE entity_id=? AND neighbour=?',
+      )
+      .all(idOf(a[i]!), idOf(b[i]!));
+  // Only the enrichment-run checks are closed, as superseded by the pass's
+  // one revision (never as consistent), at their latest contributing revision.
+  for (const i of [3, 4]) {
+    expect(holds(i)).toHaveLength(1);
+    expect(holds(i)[0]!.resolved).not.toBeNull();
+    expect(holds(i)[0]).toMatchObject({
+      seq: seqOf(pairRevs[i]![0]!),
+      revisions: JSON.stringify({ superseded: passRevision }),
+    });
+  }
+  for (const i of [0, 1, 2, 5]) expect(holds(i)).toEqual([]);
+  // The reserved check's live hold is untouched; the guard leaves the
+  // genuine resolution alone, with no superseded hold added.
+  expect(holds(6)).toMatchObject([{ resolved: null }]);
+  expect(holds(7)).toEqual([{ seq: seqOf(pairRevs[7]![0]!), resolved: now, revisions: '[]' }]);
+
+  const log = { info: vi.fn(), warn: vi.fn() };
+  await dueIndex(svc).rebuild(log);
+  for (const i of [3, 4, 7]) expect(q.detail(a[i]!).checks).toEqual([]);
+  for (const i of [0, 1, 2, 5, 6]) expect(q.detail(a[i]!).checks).toHaveLength(1);
+
+  // The pass runs once only.
+  expect(runUpgrades(svc, [ENRICHMENT_RUN_CHECKS_CLOSED])).toEqual([]);
+
+  // Reverting the pass's revision restores the closed checks.
+  svc.revert(WIKI, passRevision, OWNER);
+  await dueIndex(svc).rebuild(log);
+  for (const i of [3, 4]) {
+    expect(holds(i)).toEqual([]);
+    expect(q.detail(a[i]!).checks).toMatchObject([{ entity: b[i], revisions: pairRevs[i] }]);
+  }
   svc.close();
 });
 
