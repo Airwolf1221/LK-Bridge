@@ -19,6 +19,7 @@ import { blocksToDoc, docToHtml, escapeAttr, escapeHtml } from './schema.js';
 import type { BlockContent } from './content.js';
 import type { WikiService } from './service.js';
 import { tileInfo } from './maps/tiles.js';
+import { deletedImageName } from './images/bin.js';
 import { WikiError } from './store.js';
 import { describer } from './asof.js';
 import type { DateSpec } from './dates.js';
@@ -173,6 +174,8 @@ const FACT = /<span class="wiki-fact" data-fact="(f_[0-9a-z]+)">[^<]*<\/span>/g;
 const TIMELINE =
   /<div class="wiki-timeline-view"(?: data-timeline="(tl_[0-9a-z]+)")?(?: data-lanes="([^"]*)")?(?: data-from="([^"]*)")?(?: data-to="([^"]*)")?>Timeline<\/div>/g;
 const IMAGE = /<img src="([^"]*)" alt="[^"]*"( loading="lazy" decoding="async") data-image="(e_[0-9a-z]+)">/g;
+/** FB-140 (ADR 0162): any stored image's element, by its file's fingerprint. */
+const ANY_IMAGE = /<img src="\/wiki-images\/[0-9a-f]{2}\/[0-9a-f]{2}\/([0-9a-f]{64})\.webp"[^>]*>/g;
 const MAP =
   /<figure( id="[^"]*")? class="wiki-map" data-map="(e_[0-9a-z]+)"(?: data-view="([^"]*)")?><figcaption>([^<]*)<\/figcaption><\/figure>/g;
 
@@ -230,6 +233,14 @@ export function fill(svc: WikiService, wikiId: number, html: string): string {
   });
 
   out = out.replace(FACT, (_all, uid: string) => factHtml(svc, wikiId, uid));
+
+  // FB-140 (ADR 0162): an image deleted for good is said by its name where it was; nothing asks for its file.
+  out = out.replace(ANY_IMAGE, (all, sha: string) => {
+    const name = deletedImageName(svc.db, sha);
+    return name === null
+      ? all
+      : `<span class="wiki-image-deleted" data-deleted-image="${sha}">Deleted image: ${escapeHtml(name)}</span>`;
+  });
 
   out = out.replace(IMAGE, (all, src: string, rest: string, uid: string) => {
     const e = entityOf(uid);

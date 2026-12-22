@@ -87,7 +87,9 @@ export type WikiErrorCode =
   /** W4g.2 (ADR 0138, FB-053): a write asked of a connection that may only read. */
   | 'READ_ONLY'
   /** W5c (ADR 0142): a change to a map's geometry, style or existence asked by an agent (the owner draws). */
-  | 'OWNER_ONLY';
+  | 'OWNER_ONLY'
+  /** FB-140 (ADR 0162): a revert that would bring back an image deleted for good. */
+  | 'IMAGE_DELETED';
 
 export class WikiError extends Error {
   constructor(
@@ -391,6 +393,11 @@ export interface StoreOptions {
    * absent. The bridge's runtime sets it (`WikiStore.renderCacheChars`).
    */
   readonly renderCacheChars?: () => number;
+  /**
+   * FB-140 (ADR 0162): the days an image waits in the bin before it is deleted for good (WIKI_IMAGE_BIN_DAYS), read
+   * each time an image is put in the bin; 7 where absent. The bridge's runtime sets it (`WikiStore.imageBinDays`).
+   */
+  readonly imageBinDays?: () => number;
 }
 
 /** What one apply touched, for the cascade and the result. */
@@ -416,6 +423,8 @@ export class WikiStore {
   canon: CanonSettings | null;
   /** Performance review, finding 8: the render cache's bound (see StoreOptions), set by the bridge's runtime once attached. */
   renderCacheChars: (() => number) | null;
+  /** FB-140 (ADR 0162): the bin's wait in days (see StoreOptions), set by the bridge's runtime once attached. */
+  imageBinDays: (() => number) | null;
   private readonly random: (() => Buffer) | undefined;
   private readonly calendars = new Map<string, WikiCalendar>();
   private readonly types = new Map<string, TypeDefinition | null>();
@@ -429,6 +438,7 @@ export class WikiStore {
     this.liveChecks = options.liveChecks ?? true;
     this.canon = options.canon ?? null;
     this.renderCacheChars = options.renderCacheChars ?? null;
+    this.imageBinDays = options.imageBinDays ?? null;
     this.random = options.random;
     cacheStatements(db);
     this.stmt = this.prepare();

@@ -1567,7 +1567,7 @@ async function checkWikiCopy(
     ];
     return {
       findings,
-      line: `integrity_check ok, unpacked to wiki.db; ${c.referenced} referenced image${c.referenced === 1 ? '' : 's'}: ${c.missing.length} missing, ${c.corrupt.length} corrupt`,
+      line: `integrity_check ok, unpacked to wiki.db; ${c.referenced} referenced image${c.referenced === 1 ? '' : 's'}: ${c.missing.length} missing, ${c.corrupt.length} corrupt${c.passedOver ? `; ${c.passedOver} deleted for good on purpose passed over` : ''}`,
     };
   } catch (e) {
     return bad(`SQLite cannot open it: ${shortErr(e)}`);
