@@ -86,7 +86,12 @@ beforeAll(() => {
       if (i < PORTRAITS) {
         const who = pick(S.characters);
         ops.push({ op: 'set_fact', subject: img.uid, property: 'depicts', value: { entity: who } });
-        ops.push({ op: 'set_fact', subject: img.uid, property: 'authority', value: { enum: 'approved_reference' } });
+        ops.push({
+          op: 'set_fact',
+          subject: img.uid,
+          property: 'authority',
+          value: { enum: 'approved_reference' },
+        });
         ops.push({ op: 'set_fact', subject: who, property: 'main_portrait', value: { entity: img.uid } });
       }
       placed.push(img.uid);

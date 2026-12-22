@@ -275,7 +275,12 @@ export const registerWikiGallery: Register = (api, ctx) => {
   // ------------------------------------------------------------------------------------------- FB-140: the bin
 
   const imagesBody = z
-    .object({ images: z.array(z.string().regex(/^e_[0-9a-z]{16}$/)).min(1).max(OWNER_BIN_MAX) })
+    .object({
+      images: z
+        .array(z.string().regex(/^e_[0-9a-z]{16}$/))
+        .min(1)
+        .max(OWNER_BIN_MAX),
+    })
     .strict();
   const bins = () => {
     const b = rt.wiki?.bin ?? null;
@@ -308,7 +313,13 @@ export const registerWikiGallery: Register = (api, ctx) => {
     if (b.now) confirmed(b.confirmNow, 'Deleting now');
     const r = run(() => binImages(t.svc, t.slug, b.images, { author: OWNER_AUTHOR, agent: false }));
     if (!b.now) return r;
-    run(() => dueNow(t.svc, t.slug, r.images.map((i) => i.bin)));
+    run(() =>
+      dueNow(
+        t.svc,
+        t.slug,
+        r.images.map((i) => i.bin),
+      ),
+    );
     const done = await bins().run();
     return { ...r, deletedNow: done.deleted };
   });
@@ -325,7 +336,13 @@ export const registerWikiGallery: Register = (api, ctx) => {
     writable();
     const b = body(
       z
-        .object({ bins: z.array(z.string().regex(/^bn_[0-9a-z]{16}$/)).min(1).max(OWNER_BIN_MAX), confirm: z.boolean() })
+        .object({
+          bins: z
+            .array(z.string().regex(/^bn_[0-9a-z]{16}$/))
+            .min(1)
+            .max(OWNER_BIN_MAX),
+          confirm: z.boolean(),
+        })
         .strict(),
       req.body,
     );

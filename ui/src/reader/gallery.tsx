@@ -1438,12 +1438,19 @@ export function DeleteImagesDialog({
             </ul>
             <p className="muted small-text">{DRIVE_NOTE}</p>
             {refused.length > 0 ? (
-              <p className="small-text">Take {refused.length === 1 ? 'it' : 'those'} out of the selection first.</p>
+              <p className="small-text">
+                Take {refused.length === 1 ? 'it' : 'those'} out of the selection first.
+              </p>
             ) : now ? (
-              <div className="note note-bad" role="alertdialog" aria-label="Delete now" data-testid="delete-now-confirm">
+              <div
+                className="note note-bad"
+                role="alertdialog"
+                aria-label="Delete now"
+                data-testid="delete-now-confirm"
+              >
                 <p className="small-text">
-                  <strong>This cannot be undone.</strong> {them} will be deleted for good now, with no time in the bin
-                  and no Revert.
+                  <strong>This cannot be undone.</strong> {them} will be deleted for good now, with no time in
+                  the bin and no Revert.
                 </p>
                 <div className="row">
                   <button type="button" className="danger" disabled={busy} onClick={() => void put(true)}>
@@ -1508,8 +1515,8 @@ export function BinView() {
   return (
     <div className="bin-view" data-testid="bin-view">
       <p className="muted small-text">
-        An image put in the bin waits {daysWords(d.days)}, then its file is deleted for good. While it waits, “Take out
-        of the bin” (or Revert on Review) puts everything back. {DRIVE_NOTE}
+        An image put in the bin waits {daysWords(d.days)}, then its file is deleted for good. While it waits,
+        “Take out of the bin” (or Revert on Review) puts everything back. {DRIVE_NOTE}
       </p>
       {problem && (
         <p className="note note-bad small-text" role="alert">
@@ -1608,8 +1615,8 @@ export function BinView() {
         ) : (
           <>
             <p className="small-text">
-              {d.leftovers.images.length} file{d.leftovers.images.length === 1 ? '' : 's'} whose image was deleted
-              before the bin, and that nothing uses: {sizeOf(d.leftovers.bytes)} in all.
+              {d.leftovers.images.length} file{d.leftovers.images.length === 1 ? '' : 's'} whose image was
+              deleted before the bin, and that nothing uses: {sizeOf(d.leftovers.bytes)} in all.
             </p>
             <ul className="plain-list small-text">
               {d.leftovers.images.slice(0, 50).map((l) => (
@@ -1617,10 +1624,16 @@ export function BinView() {
                   {l.name} <span className="muted">· {sizeOf(l.bytes)}</span>
                 </li>
               ))}
-              {d.leftovers.images.length > 50 && <li className="muted">and {d.leftovers.images.length - 50} more</li>}
+              {d.leftovers.images.length > 50 && (
+                <li className="muted">and {d.leftovers.images.length - 50} more</li>
+              )}
             </ul>
             {writable && (
-              <button type="button" disabled={busy} onClick={() => void act(() => api.post('bin/leftovers', {}))}>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void act(() => api.post('bin/leftovers', {}))}
+              >
                 Put them in the bin
               </button>
             )}
@@ -1637,7 +1650,10 @@ export function BinView() {
           <ul className="plain-list small-text">
             {d.deleted.map((x) => (
               <li key={x.bin}>
-                {x.name} <span className="muted">· {sizeOf(x.bytes)} · {x.deletedAt ? dayOf(x.deletedAt) : ''}</span>
+                {x.name}{' '}
+                <span className="muted">
+                  · {sizeOf(x.bytes)} · {x.deletedAt ? dayOf(x.deletedAt) : ''}
+                </span>
               </li>
             ))}
           </ul>
@@ -2059,8 +2075,8 @@ export function ImportDialog({ onClose, depicting }: { onClose: () => void; depi
                 )}
                 {(s.report.binned?.length ?? 0) > 0 && (
                   <p data-testid="import-in-bin">
-                    In the bin, waiting to be deleted for good (not made again; take it out of the bin to keep it):{' '}
-                    {s.report.binned!.map((d) => `${d.file} (${d.name})`).join(', ')}
+                    In the bin, waiting to be deleted for good (not made again; take it out of the bin to keep
+                    it): {s.report.binned!.map((d) => `${d.file} (${d.name})`).join(', ')}
                   </p>
                 )}
                 {s.report.skipped.length > 0 && (
@@ -2194,176 +2210,180 @@ export function GalleryPage() {
         <BinView />
       ) : (
         <>
-      <form
-        className="row small-text gallery-filters"
-        aria-label="Filters"
-        onSubmit={(e) => e.preventDefault()}
-      >
-        <label>
-          Authority{' '}
-          <select value={shownAuthority} onChange={(e) => set('authority', e.target.value)}>
-            {AUTHORITIES.map((a) => (
-              <option key={a.key} value={a.key}>
-                {a.label}
-              </option>
-            ))}
-            <option value="all">All</option>
-          </select>
-        </label>
-        <span>
-          Depicts{' '}
-          {filter.depicts ? (
-            <span className="picked">
-              <strong>{depName?.uid === filter.depicts ? depName.name : filter.depicts}</strong>{' '}
-              <button type="button" className="link-button" onClick={() => set('depicts', null)}>
-                Clear
-              </button>
+          <form
+            className="row small-text gallery-filters"
+            aria-label="Filters"
+            onSubmit={(e) => e.preventDefault()}
+          >
+            <label>
+              Authority{' '}
+              <select value={shownAuthority} onChange={(e) => set('authority', e.target.value)}>
+                {AUTHORITIES.map((a) => (
+                  <option key={a.key} value={a.key}>
+                    {a.label}
+                  </option>
+                ))}
+                <option value="all">All</option>
+              </select>
+            </label>
+            <span>
+              Depicts{' '}
+              {filter.depicts ? (
+                <span className="picked">
+                  <strong>{depName?.uid === filter.depicts ? depName.name : filter.depicts}</strong>{' '}
+                  <button type="button" className="link-button" onClick={() => set('depicts', null)}>
+                    Clear
+                  </button>
+                </span>
+              ) : (
+                <EntityPicker
+                  label="Filter by what they depict"
+                  value={null}
+                  onChange={(c) => {
+                    if (!c) return;
+                    setDepName(c);
+                    set('depicts', c.uid);
+                  }}
+                />
+              )}
             </span>
+            <span>
+              Outfit{' '}
+              {filter.outfit ? (
+                <span className="picked">
+                  <strong>{outName?.uid === filter.outfit ? outName.name : filter.outfit}</strong>{' '}
+                  <button type="button" className="link-button" onClick={() => set('outfit', null)}>
+                    Clear
+                  </button>
+                </span>
+              ) : (
+                <EntityPicker
+                  label="Filter by outfit"
+                  types={['outfit']}
+                  value={null}
+                  onChange={(c) => {
+                    if (!c) return;
+                    setOutName(c);
+                    set('outfit', c.uid);
+                  }}
+                />
+              )}
+            </span>
+            <label>
+              Period{' '}
+              <input
+                defaultValue={filter.period}
+                key={filter.period}
+                placeholder="any"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') set('period', e.currentTarget.value.trim() || null);
+                }}
+                onBlur={(e) =>
+                  e.currentTarget.value.trim() !== filter.period &&
+                  set('period', e.currentTarget.value.trim() || null)
+                }
+              />
+            </label>
+            <label>
+              Batch{' '}
+              <select value={filter.batch} onChange={(e) => set('batch', e.target.value || null)}>
+                <option value="">Any</option>
+                {(r.data?.batches ?? []).map((b) => (
+                  <option key={b.uid} value={b.uid}>
+                    {b.name} ({b.count}
+                    {b.state === 'running' ? ', importing' : b.state === 'done' ? '' : `, ${b.state}`})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={filter.unidentified}
+                onChange={(e) => set('unidentified', e.target.checked ? '1' : null)}
+              />{' '}
+              Unidentified (depicts nothing)
+            </label>
+          </form>
+          {!importing &&
+            r.data?.batches
+              .filter((b) => b.state === 'running')
+              .map((b) => <BatchProgress key={b.uid} batch={b} />)}
+          {r.error ? (
+            <ErrorNote error={r.error} onRetry={r.reload} />
+          ) : !r.data ? (
+            <Loading />
           ) : (
-            <EntityPicker
-              label="Filter by what they depict"
-              value={null}
-              onChange={(c) => {
-                if (!c) return;
-                setDepName(c);
-                set('depicts', c.uid);
-              }}
-            />
-          )}
-        </span>
-        <span>
-          Outfit{' '}
-          {filter.outfit ? (
-            <span className="picked">
-              <strong>{outName?.uid === filter.outfit ? outName.name : filter.outfit}</strong>{' '}
-              <button type="button" className="link-button" onClick={() => set('outfit', null)}>
-                Clear
-              </button>
-            </span>
-          ) : (
-            <EntityPicker
-              label="Filter by outfit"
-              types={['outfit']}
-              value={null}
-              onChange={(c) => {
-                if (!c) return;
-                setOutName(c);
-                set('outfit', c.uid);
-              }}
-            />
-          )}
-        </span>
-        <label>
-          Period{' '}
-          <input
-            defaultValue={filter.period}
-            key={filter.period}
-            placeholder="any"
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') set('period', e.currentTarget.value.trim() || null);
-            }}
-            onBlur={(e) =>
-              e.currentTarget.value.trim() !== filter.period &&
-              set('period', e.currentTarget.value.trim() || null)
-            }
-          />
-        </label>
-        <label>
-          Batch{' '}
-          <select value={filter.batch} onChange={(e) => set('batch', e.target.value || null)}>
-            <option value="">Any</option>
-            {(r.data?.batches ?? []).map((b) => (
-              <option key={b.uid} value={b.uid}>
-                {b.name} ({b.count}
-                {b.state === 'running' ? ', importing' : b.state === 'done' ? '' : `, ${b.state}`})
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          <input
-            type="checkbox"
-            checked={filter.unidentified}
-            onChange={(e) => set('unidentified', e.target.checked ? '1' : null)}
-          />{' '}
-          Unidentified (depicts nothing)
-        </label>
-      </form>
-      {!importing &&
-        r.data?.batches
-          .filter((b) => b.state === 'running')
-          .map((b) => <BatchProgress key={b.uid} batch={b} />)}
-      {r.error ? (
-        <ErrorNote error={r.error} onRetry={r.reload} />
-      ) : !r.data ? (
-        <Loading />
-      ) : (
-        <>
-          <div className="row small-text">
-            <span className="muted">
-              {r.data.total} image{r.data.total === 1 ? '' : 's'}
-            </span>
-            {writable && images.length > 0 && (
-              <>
-                <button type="button" onClick={() => setSelected(images.map((t) => t.uid))}>
-                  Select all {images.length}
-                </button>
-                {selected.length > 0 && (
-                  <button type="button" onClick={() => setSelected([])}>
-                    Clear the selection
+            <>
+              <div className="row small-text">
+                <span className="muted">
+                  {r.data.total} image{r.data.total === 1 ? '' : 's'}
+                </span>
+                {writable && images.length > 0 && (
+                  <>
+                    <button type="button" onClick={() => setSelected(images.map((t) => t.uid))}>
+                      Select all {images.length}
+                    </button>
+                    {selected.length > 0 && (
+                      <button type="button" onClick={() => setSelected([])}>
+                        Clear the selection
+                      </button>
+                    )}
+                    <span className="muted">
+                      Click to select, shift-click for a range; keys 1–5 set the authority.
+                    </span>
+                  </>
+                )}
+              </div>
+              {writable && selected.length > 0 && (
+                <BulkBar selected={selected} onDone={() => setSelected([])} />
+              )}
+              {images.length === 0 ? (
+                <Empty>
+                  {shownAuthority === 'unreviewed'
+                    ? 'Nothing waits for review.'
+                    : 'No image matches these filters.'}
+                </Empty>
+              ) : (
+                <ul className="gallery-grid" aria-label="Images" aria-multiselectable={writable}>
+                  {images.map((t, i) => (
+                    <li key={t.uid} data-live-row={t.uid}>
+                      <figure className={`gallery-tile ${selected.includes(t.uid) ? 'tile-selected' : ''}`}>
+                        <TileLink
+                          t={t}
+                          label={writable ? `Select ${t.name}` : `View ${t.name}`}
+                          {...(writable ? { pressed: selected.includes(t.uid) } : {})}
+                          onOpen={(e) => (writable ? pick(e, i) : setOpen(i))}
+                        />
+                        <figcaption className="small-text">
+                          <span className="gallery-name">{t.name}</span>{' '}
+                          <span className="muted">
+                            · {AUTHORITIES.find((a) => a.key === t.authority)?.short}
+                          </span>{' '}
+                          <button type="button" className="link-button" onClick={() => setOpen(i)}>
+                            View
+                          </button>{' '}
+                          <WLink href={`${t.href}/image`}>Page</WLink>
+                        </figcaption>
+                      </figure>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <div className="row">
+                {after.length > 0 && (
+                  <button type="button" onClick={() => setAfter(after.slice(0, -1))}>
+                    ← Earlier
                   </button>
                 )}
-                <span className="muted">
-                  Click to select, shift-click for a range; keys 1–5 set the authority.
-                </span>
-              </>
-            )}
-          </div>
-          {writable && selected.length > 0 && <BulkBar selected={selected} onDone={() => setSelected([])} />}
-          {images.length === 0 ? (
-            <Empty>
-              {shownAuthority === 'unreviewed'
-                ? 'Nothing waits for review.'
-                : 'No image matches these filters.'}
-            </Empty>
-          ) : (
-            <ul className="gallery-grid" aria-label="Images" aria-multiselectable={writable}>
-              {images.map((t, i) => (
-                <li key={t.uid} data-live-row={t.uid}>
-                  <figure className={`gallery-tile ${selected.includes(t.uid) ? 'tile-selected' : ''}`}>
-                    <TileLink
-                      t={t}
-                      label={writable ? `Select ${t.name}` : `View ${t.name}`}
-                      {...(writable ? { pressed: selected.includes(t.uid) } : {})}
-                      onOpen={(e) => (writable ? pick(e, i) : setOpen(i))}
-                    />
-                    <figcaption className="small-text">
-                      <span className="gallery-name">{t.name}</span>{' '}
-                      <span className="muted">· {AUTHORITIES.find((a) => a.key === t.authority)?.short}</span>{' '}
-                      <button type="button" className="link-button" onClick={() => setOpen(i)}>
-                        View
-                      </button>{' '}
-                      <WLink href={`${t.href}/image`}>Page</WLink>
-                    </figcaption>
-                  </figure>
-                </li>
-              ))}
-            </ul>
+                {r.data.next !== null && (
+                  <button type="button" onClick={() => setAfter([...after, r.data!.next!])}>
+                    Later →
+                  </button>
+                )}
+              </div>
+            </>
           )}
-          <div className="row">
-            {after.length > 0 && (
-              <button type="button" onClick={() => setAfter(after.slice(0, -1))}>
-                ← Earlier
-              </button>
-            )}
-            {r.data.next !== null && (
-              <button type="button" onClick={() => setAfter([...after, r.data!.next!])}>
-                Later →
-              </button>
-            )}
-          </div>
-        </>
-      )}
         </>
       )}
       {current && images.length > 0 && (

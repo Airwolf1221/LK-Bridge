@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-explicit-any -- tool JSON */
 /**
  * FB-140 (ADR 0162): deleting an image for good, through a seven-day bin. On the frozen map world (its images on disk:
  * A the base image of Ranalore's map, B a painted image of it, C Tidegate's base image) with one more image, D, used
@@ -119,7 +120,10 @@ async function binWorld(o: { file?: boolean } = {}): Promise<World> {
       ref: '$caption',
       document: core,
       after: '$page',
-      content: { type: 'paragraph', content: [{ type: 'text', text: 'Mehrana in green, as she was at court.' }] },
+      content: {
+        type: 'paragraph',
+        content: [{ type: 'text', text: 'Mehrana in green, as she was at court.' }],
+      },
     },
     {
       op: 'insert_block',
@@ -215,7 +219,9 @@ describe('FB-140: deleting an image for good, through a bin', () => {
     const r = binImages(w.svc, WIKI, [w.d.uid], { author: 'owner', agent: false });
     expect(r.images).toHaveLength(1);
     expect(r.revisions).toEqual([r.images[0]!.revision]);
-    expect(r.images[0]!.takenOff).toEqual(expect.arrayContaining([expect.stringMatching(/main portrait of Mehrana/)]));
+    expect(r.images[0]!.takenOff).toEqual(
+      expect.arrayContaining([expect.stringMatching(/main portrait of Mehrana/)]),
+    );
     // Off everything: the blocks, the main portrait, the link, the note, the painted image, the collection, the
     // mention (its words kept); its entity deleted. The caption beside it stays.
     expect(blockDeleted(w, w.blocks.page)).toBe(true);
@@ -227,14 +233,30 @@ describe('FB-140: deleting an image for good, through a bin', () => {
     expect(w.svc.store.entity(w.d.uid).deleted).toBe(1);
     const n = (sql: string, ...p: unknown[]) => (w.svc.db.prepare(sql).get(...p) as { n: number }).n;
     const id = w.svc.store.entity(w.d.uid).id;
-    expect(n("SELECT COUNT(*) AS n FROM facts WHERE property = 'main_portrait' AND deleted = 0 AND value_entity = ?", id)).toBe(0);
+    expect(
+      n(
+        "SELECT COUNT(*) AS n FROM facts WHERE property = 'main_portrait' AND deleted = 0 AND value_entity = ?",
+        id,
+      ),
+    ).toBe(0);
     expect(n('SELECT COUNT(*) AS n FROM image_links WHERE from_image = ? OR to_image = ?', id, id)).toBe(0);
     expect(n('SELECT COUNT(*) AS n FROM image_notes WHERE image_id = ? AND deleted = 0', id)).toBe(0);
-    expect(w.svc.db.prepare('SELECT state FROM maps m JOIN entities e ON e.id = m.entity_id WHERE e.uid = ?').get(w.map)).not.toMatchObject({ state: expect.stringContaining(w.d.uid) });
-    expect(n('SELECT COUNT(*) AS n FROM collections WHERE uid = ? AND items LIKE ?', w.collection, `%${w.d.uid}%`)).toBe(0);
+    expect(
+      w.svc.db
+        .prepare('SELECT state FROM maps m JOIN entities e ON e.id = m.entity_id WHERE e.uid = ?')
+        .get(w.map),
+    ).not.toMatchObject({ state: expect.stringContaining(w.d.uid) });
+    expect(
+      n('SELECT COUNT(*) AS n FROM collections WHERE uid = ? AND items LIKE ?', w.collection, `%${w.d.uid}%`),
+    ).toBe(0);
     // A row waits in the bin; the file stays.
     const row = binRow(w);
-    expect(row).toMatchObject({ state: 'waiting', name: 'Mehrana in green', asked_by: 'owner', owner_words: null });
+    expect(row).toMatchObject({
+      state: 'waiting',
+      name: 'Mehrana in green',
+      asked_by: 'owner',
+      owner_words: null,
+    });
     expect(row.due_at - row.binned_at).toBe(7 * DAY);
     expect(row.binned_at).toBeGreaterThanOrEqual(before);
     expect(existsSync(join(w.dir, relativePathOf(w.d.sha)))).toBe(true);
@@ -264,8 +286,9 @@ describe('FB-140: deleting an image for good, through a bin', () => {
     // The entity page's own Delete never deletes an image.
     const img = w.svc.store.entity(w.b);
     expect(
-      refusal(() => deleteEntityOwner(w.svc, WIKI, { entity: w.b, version: img.version, references: 'plain' }))
-        .message,
+      refusal(() =>
+        deleteEntityOwner(w.svc, WIKI, { entity: w.b, version: img.version, references: 'plain' }),
+      ).message,
     ).toMatch(/Delete for good/);
   });
 
@@ -273,7 +296,11 @@ describe('FB-140: deleting an image for good, through a bin', () => {
     const w = await binWorld();
     const r = binImages(w.svc, WIKI, [w.d.uid, w.b], { author: 'owner', agent: false });
     expect(r.revisions).toHaveLength(2);
-    expect(binView(w.svc, WIKI).waiting.map((x) => x.image).sort()).toEqual([w.d.uid, w.b].sort());
+    expect(
+      binView(w.svc, WIKI)
+        .waiting.map((x) => x.image)
+        .sort(),
+    ).toEqual([w.d.uid, w.b].sort());
     takeOutOfBin(w.svc, WIKI, binRow(w, w.b).uid, 'owner');
     expect(w.svc.store.entity(w.b).deleted).toBe(0);
     expect(binRow(w, w.b).state).toBe('restored');
@@ -392,7 +419,9 @@ describe('FB-140: deleting an image for good, through a bin', () => {
     expect(r).toMatchObject({ deleted: 0, returned: 1 });
     const row = binRow(w);
     expect(row.state).toBe('waiting');
-    expect(row.reason).toMatch(/^Not deleted on .*: it is in use again \(shown in the document .* of Tarek Voss\)\.$/);
+    expect(row.reason).toMatch(
+      /^Not deleted on .*: it is in use again \(shown in the document .* of Tarek Voss\)\.$/,
+    );
     expect(existsSync(join(w.dir, relativePathOf(w.d.sha)))).toBe(true);
     expect(binView(w.svc, WIKI).waiting[0]!.reason).toBe(row.reason);
   });
@@ -421,7 +450,11 @@ describe('FB-140: deleting an image for good, through a bin', () => {
     // Another image's block is drawn as before.
     const b = imageSha(w, w.b);
     expect(
-      fill(w.svc, w.svc.wiki(WIKI).id, renderBlocks([{ uid: 'b_x', content: { type: 'image', state: 'local', file: b } }])),
+      fill(
+        w.svc,
+        w.svc.wiki(WIKI).id,
+        renderBlocks([{ uid: 'b_x', content: { type: 'image', state: 'local', file: b } }]),
+      ),
     ).toContain(relativePathOf(b));
   });
 
@@ -465,7 +498,9 @@ describe('FB-140: deleting an image for good, through a bin', () => {
     ).toEqual({ author: 'bridge (deleted-images)' });
     const r = await new ImageBin({ dir: w.dir, wiki: () => old }).run();
     expect(r.deleted).toBe(1);
-    expect(old.db.prepare('SELECT COUNT(*) AS n FROM image_files WHERE sha256 = ?').get(w.d.sha)).toEqual({ n: 0 });
+    expect(old.db.prepare('SELECT COUNT(*) AS n FROM image_files WHERE sha256 = ?').get(w.d.sha)).toEqual({
+      n: 0,
+    });
     // The block that showed it reads its name.
     const page = old.store.block(w.blocks.page);
     expect(page.deleted).toBe(0);
@@ -519,9 +554,16 @@ describe('FB-140: deleting an image for good, through a bin', () => {
     const waiting = await importAgain();
     expect(waiting.created).toEqual([]);
     expect(waiting.binned).toEqual([
-      expect.objectContaining({ file: 'green.png', image: w.d.uid, name: 'Mehrana in green', goes: binRow(w).due_at }),
+      expect.objectContaining({
+        file: 'green.png',
+        image: w.d.uid,
+        name: 'Mehrana in green',
+        goes: binRow(w).due_at,
+      }),
     ]);
-    expect(w.svc.db.prepare("SELECT COUNT(*) AS n FROM entities WHERE type_key = 'image'").get()).toEqual({ n: 4 });
+    expect(w.svc.db.prepare("SELECT COUNT(*) AS n FROM entities WHERE type_key = 'image'").get()).toEqual({
+      n: 4,
+    });
     // After it was deleted for good: a new image in the ordinary way (a new uid), and off the list.
     await job(w, staging).run();
     expect(readDeletedList(w.dir).has(w.d.sha)).toBe(true);
@@ -536,7 +578,13 @@ describe('FB-140: deleting an image for good, through a bin', () => {
     // The old one stays deleted, and the new one renders as itself.
     expect(w.svc.store.entity(w.d.uid).deleted).toBe(1);
     expect(
-      fill(w.svc, w.svc.wiki(WIKI).id, renderBlocks([{ uid: 'b_x', content: { type: 'image', state: 'local', file: w.d.sha, image: fresh } }])),
+      fill(
+        w.svc,
+        w.svc.wiki(WIKI).id,
+        renderBlocks([
+          { uid: 'b_x', content: { type: 'image', state: 'local', file: w.d.sha, image: fresh } },
+        ]),
+      ),
     ).toContain(relativePathOf(w.d.sha));
   });
 
@@ -553,12 +601,15 @@ describe('FB-140: deleting an image for good, through a bin', () => {
         t,
       ]),
     );
-    const CTX = { principal: { principalId: 'grant_1', profile: 'writer', label: 'Claude desktop' } } as never;
+    const CTX = {
+      principal: { principalId: 'grant_1', profile: 'writer', label: 'Claude desktop' },
+    } as never;
     const call = async (name: string, args: Record<string, unknown>) => {
       const t = tools.get(name)!;
       const r = await t.handler(t.inputSchema.parse(args), CTX);
       const text = (r.content[0] as { text: string }).text;
-      return { body: JSON.parse(text.split('\n')[0]!) as any, text, isError: r.isError === true };
+      const body: any = JSON.parse(text.split('\n')[0]!);
+      return { body, text, isError: r.isError === true };
     };
     const t = tools.get('wiki_delete')!;
     // Nothing in the tool asks for the bin to be skipped, emptied or shortened.
@@ -595,7 +646,11 @@ describe('FB-140: deleting an image for good, through a bin', () => {
         goes: expect.stringMatching(/^\d{1,2} [A-Z][a-z]+ \d{4}$/),
       }),
     ]);
-    expect(binRow(w)).toMatchObject({ state: 'waiting', owner_words: words, asked_by: expect.stringMatching(/^mcp:/) });
+    expect(binRow(w)).toMatchObject({
+      state: 'waiting',
+      owner_words: words,
+      asked_by: expect.stringMatching(/^mcp:/),
+    });
     expect(binRow(w).due_at - binRow(w).binned_at).toBe(7 * DAY);
     // delete_entity on an image, in a revision, is refused and points to wiki_delete.
     const agent = { author: 'mcp:test/writer' };

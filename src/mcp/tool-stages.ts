@@ -75,6 +75,7 @@ export const STAGES = [
   'FB-111',
   'Enrichment checks',
   'FB-122',
+  'FB-140',
 ] as const;
 
 export type Stage = (typeof STAGES)[number];
@@ -240,6 +241,8 @@ export const LATER_OPTIONS: readonly {
   { tool: 'wiki_enrichment', words: 'wiki_enrichment release with reason', stage: 'FB-111' },
   { tool: 'wiki_enrichment', words: 'wiki_enrichment checks and resolve', stage: 'Enrichment checks' },
   { tool: 'wiki_enrichment', words: 'wiki_enrichment recover', stage: 'FB-122' },
+  // FB-140 (ADR 0162): images deleted for good, through the bin, on the owner's words.
+  { tool: 'wiki_delete', words: 'wiki_delete images, into the bin with the owner’s words', stage: 'FB-140' },
 ];
 
 /** A tool's stage: its own (`since`, for tools made from data), else the table's; undefined when neither has one. */

@@ -1209,7 +1209,7 @@ export function wikiWriteTools(
     title: 'Delete an emptied wiki entity, or retire a document',
     access: 'write',
     description:
-      'Only when the owner has said so in this conversation. Delete an entity after rehoming, folding or retiring its documents. Its description, facts and unresolved points go with it. Check other entities’ points with wiki_impact. For incoming references, give redirect to send them and the old uid to another entity, or plainText to keep mentions as plain words. Otherwise deletion is refused. To retire a document, use preview first. It shows the effects and anything reached only through that index. Retirement keeps history but removes the document from tabs, search and dated views. Redirect typed links to another document or the entity. Facts move to factsTo or the entity. Points and questions keep their passages. Findings close. Images (images, or an image as entity) always go to the bin: taken off every page, portrait, link, note and map that uses them, deleted for good when the wait ends; needs ownerWords, the owner’s own words asking for it; a map’s base image is refused. preview first. Retire art that is no longer canon instead. Revertible while it waits. Cost: none (the wiki only).',
+      'Only when the owner has said so in this conversation. Delete an entity after rehoming, folding or retiring its documents; its description, facts and points go with it (check others’ points with wiki_impact). References to it need redirect (to another entity) or plainText (mentions kept as words). Retire a document (preview first: what it changes, what only it reaches); history kept; typed links follow redirect, facts go to factsTo or the entity. Images (images, or an image as entity) go to the bin: taken off everything that uses them, deleted for good when the wait ends; they need ownerWords, the owner’s words asking; preview first; a map’s base image is refused. Retire art no longer canon instead. Revertible (an image until it goes). Cost: none (the wiki only).',
     inputSchema: z.object({
       entity: ref(
         'The entity (uid, address or name); with documentName, the entity whose document is retired.',
@@ -1333,7 +1333,12 @@ export function wikiWriteTools(
           const refs = single !== null ? [single] : (a.images ?? []).map((x) => entityOf(c, x));
           const p = binPreview(c.svc, c.slug, refs);
           const said = (ms: number) =>
-            new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+            new Date(ms).toLocaleDateString('en-GB', {
+              day: 'numeric',
+              month: 'long',
+              year: 'numeric',
+              timeZone: 'UTC',
+            });
           const listed = p.images.map((i) => ({
             image: i.uid,
             name: i.name,
@@ -1352,7 +1357,9 @@ export function wikiWriteTools(
               ...(p.approvedReference ? { approvedReference: p.approvedReference } : {}),
               goes: `${said(p.goes)} (in ${p.days} days), unless reverted before then`,
               drive: 'Its copy on Drive is not removed yet.',
-              ...(a.ownerWords ? {} : { ownerWords: 'Needed to apply: the owner’s own words asking for it.' }),
+              ...(a.ownerWords
+                ? {}
+                : { ownerWords: 'Needed to apply: the owner’s own words asking for it.' }),
             };
           const refused = p.images.filter((i) => i.refused);
           if (refused.length)

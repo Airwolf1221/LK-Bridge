@@ -103,7 +103,14 @@ export function imageUses(db: Db, wikiId: number, images: readonly ImageRef[]): 
     const list = out.get(id)!;
     if (!list.some((x) => x.kind === u.kind && x.item === u.item)) list.push(u);
   };
-  type BlockHit = { buid: string; key: string; dname: string; kind: string; euid: string | null; ename: string | null };
+  type BlockHit = {
+    buid: string;
+    key: string;
+    dname: string;
+    kind: string;
+    euid: string | null;
+    ename: string | null;
+  };
   const blockSql = (path: '$.image' | '$.file', n: number) =>
     `SELECT b.uid AS buid, json_extract(b.content, '${path}') AS key, d.name AS dname, d.kind,
             e.uid AS euid, e.display_name AS ename
@@ -267,14 +274,22 @@ export function imageUses(db: Db, wikiId: number, images: readonly ImageRef[]): 
     "SELECT uid, title, items FROM collections WHERE wiki_id = ? AND deleted = 0 AND kind = 'list'",
   ))
     for (const it of JSON.parse(c.items) as { entity: string }[])
-      add(byUid.get(it.entity), { kind: 'collection', item: c.uid, words: `in the collection ${quote(c.title)}` });
+      add(byUid.get(it.entity), {
+        kind: 'collection',
+        item: c.uid,
+        words: `in the collection ${quote(c.title)}`,
+      });
   for (const t of live<{ uid: string; title: string; lanes: string }>(
     'SELECT uid, title, lanes FROM timelines WHERE wiki_id = ? AND deleted = 0',
   ))
     for (const l of JSON.parse(t.lanes) as { kind: string; entity?: string; participant?: string }[]) {
       const img = byUid.get(l.entity ?? l.participant ?? '');
       if (img !== undefined)
-        add(img, { kind: 'lane', item: t.uid, words: `followed by a lane of the timeline ${quote(t.title)}` });
+        add(img, {
+          kind: 'lane',
+          item: t.uid,
+          words: `followed by a lane of the timeline ${quote(t.title)}`,
+        });
     }
   return out;
 }
@@ -344,7 +359,12 @@ export function deletedRow(db: Db, imageId: number): BinRow | undefined {
 
 /** A date in words, as the bin says it (22 December 2026). */
 export const dayWords = (ms: number): string =>
-  new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+  new Date(ms).toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
 
 export interface BinPreviewImage {
   readonly uid: string;
@@ -362,7 +382,11 @@ export interface BinPreviewImage {
 }
 
 /** What putting these images in the bin would do: each image, its uses, and whether it can go. Changes nothing. */
-export function binPreview(svc: WikiService, slug: string, refs: readonly string[]): {
+export function binPreview(
+  svc: WikiService,
+  slug: string,
+  refs: readonly string[],
+): {
   images: BinPreviewImage[];
   approvedReference: number;
   days: number;
@@ -372,7 +396,10 @@ export function binPreview(svc: WikiService, slug: string, refs: readonly string
   const imgs = imagesOf(svc, w.id, refs);
   const uses = imageUses(svc.db, w.id, imgs);
   const days = binDaysOf(svc);
-  const info = svc.db.prepare<[number], { name: string; deleted: number; bytes: number | null; authority: string | null; lk: number }>(
+  const info = svc.db.prepare<
+    [number],
+    { name: string; deleted: number; bytes: number | null; authority: string | null; lk: number }
+  >(
     `SELECT e.display_name AS name, e.deleted, f.bytes,
             (SELECT a.value_text FROM facts a WHERE a.subject_id = e.id AND a.property = 'authority' AND a.deleted = 0
               ORDER BY a.id DESC LIMIT 1) AS authority,
@@ -395,7 +422,9 @@ export function binPreview(svc: WikiService, slug: string, refs: readonly string
       thumb: i.sha ? thumbUrlOf(i.sha, 320) : null,
       uses: u,
       ...(base.length
-        ? { refused: `${r.name} is the base image of ${base.map((b) => `the map ${b.entity?.name ?? b.item}`).join(' and ')}: give the map another image first.` }
+        ? {
+            refused: `${r.name} is the base image of ${base.map((b) => `the map ${b.entity?.name ?? b.item}`).join(' and ')}: give the map another image first.`,
+          }
         : bin
           ? { refused: `${r.name} is already in the bin.`, inBin: { goes: bin.due_at } }
           : r.deleted
@@ -435,7 +464,14 @@ export function binImages(
   svc: WikiService,
   slug: string,
   refs: readonly string[],
-  o: { author: string; principalId?: string; tool?: string; ownerWords?: string; summary?: string; agent: boolean },
+  o: {
+    author: string;
+    principalId?: string;
+    tool?: string;
+    ownerWords?: string;
+    summary?: string;
+    agent: boolean;
+  },
 ): BinResult {
   const max = o.agent ? AGENT_BIN_MAX : OWNER_BIN_MAX;
   if (!refs.length) throw new WikiError('INVALID', 'Name an image to put in the bin.');
@@ -459,7 +495,13 @@ export function binImages(
           ...(o.tool ? { tool: o.tool } : {}),
           summary: o.summary ?? `Put the image ${name} in the bin`,
         },
-        [{ op: 'bin_image', image: img.uid, ...(o.ownerWords?.trim() ? { ownerWords: o.ownerWords.trim() } : {}) }],
+        [
+          {
+            op: 'bin_image',
+            image: img.uid,
+            ...(o.ownerWords?.trim() ? { ownerWords: o.ownerWords.trim() } : {}),
+          },
+        ],
       );
       const b = svc.db
         .prepare<[string], BinRow>(
@@ -492,7 +534,12 @@ function binRows(db: Db, wikiId: number, uids: readonly string[]): BinRow[] {
  * "Take out of the bin": the revision that put it there is reverted (everything goes back, the row is marked
  * restored); a leftover, which no revision put there, only leaves the bin.
  */
-export function takeOutOfBin(svc: WikiService, slug: string, bin: string, author: string): { revision: string | null } {
+export function takeOutOfBin(
+  svc: WikiService,
+  slug: string,
+  bin: string,
+  author: string,
+): { revision: string | null } {
   const w = svc.wiki(slug);
   const [row] = binRows(svc.db, w.id, [bin]);
   if (row!.state !== 'waiting')
@@ -509,7 +556,9 @@ export function takeOutOfBin(svc: WikiService, slug: string, bin: string, author
     wikiChanged({ change: 'images', wiki: slug });
     return { revision: null };
   }
-  const rev = svc.db.prepare<[number], { uid: string }>('SELECT uid FROM revisions WHERE id = ?').get(row!.revision_id)!;
+  const rev = svc.db
+    .prepare<[number], { uid: string }>('SELECT uid FROM revisions WHERE id = ?')
+    .get(row!.revision_id)!;
   const r = svc.revert(slug, rev.uid, { author, summary: `Take ${row!.name} out of the bin` });
   return { revision: r.revision };
 }
@@ -534,7 +583,10 @@ export function dueNow(svc: WikiService, slug: string, bins: readonly string[] |
  * Leftovers: files whose image entity was deleted before this change (so in no bin) and that nothing uses, with their
  * total size.
  */
-export function leftovers(svc: WikiService, slug: string): {
+export function leftovers(
+  svc: WikiService,
+  slug: string,
+): {
   images: { uid: string; name: string; bytes: number; thumb: string }[];
   bytes: number;
 } {
@@ -548,7 +600,11 @@ export function leftovers(svc: WikiService, slug: string): {
         ORDER BY e.id`,
     )
     .all(w.id);
-  const uses = imageUses(svc.db, w.id, rows.map((r) => ({ id: r.id, uid: r.uid, sha: r.sha })));
+  const uses = imageUses(
+    svc.db,
+    w.id,
+    rows.map((r) => ({ id: r.id, uid: r.uid, sha: r.sha })),
+  );
   const free = rows.filter((r) => (uses.get(r.id) ?? []).length === 0);
   return {
     images: free.map((r) => ({ uid: r.uid, name: r.name, bytes: r.bytes, thumb: thumbUrlOf(r.sha, 320) })),
@@ -645,7 +701,8 @@ export function readDeletedList(dir: string): Map<string, DeletedEntry> {
   if (!existsSync(p)) return out;
   try {
     const j = JSON.parse(readFileSync(p, 'utf8')) as { images?: DeletedEntry[] };
-    for (const e of j.images ?? []) if (typeof e.sha256 === 'string' && FILE_SHA.test(e.sha256)) out.set(e.sha256, e);
+    for (const e of j.images ?? [])
+      if (typeof e.sha256 === 'string' && FILE_SHA.test(e.sha256)) out.set(e.sha256, e);
   } catch {
     // An unreadable list lists nothing: a restore then stops for every missing file, as before this change.
   }
@@ -791,10 +848,16 @@ export class ImageBin {
           report.files += r.files;
           report.bytes += r.bytes;
         }
-        changed.add(svc.db.prepare<[number], { slug: string }>('SELECT slug FROM wikis WHERE id = ?').get(row.wiki_id)!.slug);
+        changed.add(
+          svc.db.prepare<[number], { slug: string }>('SELECT slug FROM wikis WHERE id = ?').get(row.wiki_id)!
+            .slug,
+        );
       } catch (e) {
         report.failed++;
-        this.o.log?.warn({ bin: row.uid, err: e instanceof Error ? e.message : String(e) }, 'wiki images: deleting from the bin failed');
+        this.o.log?.warn(
+          { bin: row.uid, err: e instanceof Error ? e.message : String(e) },
+          'wiki images: deleting from the bin failed',
+        );
       }
     }
     for (const slug of changed) wikiChanged({ change: 'images', wiki: slug });
@@ -812,7 +875,9 @@ export class ImageBin {
     const db = svc.db;
     const sha = checkedSha(row.file_sha256);
     if (row.state === 'waiting') {
-      db.prepare("UPDATE image_bin SET state = 'deleting', reason = NULL WHERE id = ? AND state = 'waiting'").run(row.id);
+      db.prepare(
+        "UPDATE image_bin SET state = 'deleting', reason = NULL WHERE id = ? AND state = 'waiting'",
+      ).run(row.id);
       this.o.afterStep?.('deleting', row.uid);
     }
     // Never remove a file anything live still uses (not for a forced row: deleted on purpose before a restore).
@@ -827,7 +892,10 @@ export class ImageBin {
           .map((u) => u.words)
           .join('; ')}${uses.length > 3 ? `; and ${uses.length - 3} more` : ''}).`;
         db.prepare("UPDATE image_bin SET state = 'waiting', reason = ? WHERE id = ?").run(reason, row.id);
-        this.o.log?.info({ bin: row.uid, uses: uses.length }, 'wiki images: an image in use again was not deleted');
+        this.o.log?.info(
+          { bin: row.uid, uses: uses.length },
+          'wiki images: an image in use again was not deleted',
+        );
         return 'returned';
       }
     }
@@ -867,10 +935,16 @@ export class ImageBin {
         db.prepare('DELETE FROM map_tiles WHERE sha256 = ?').run(sha);
         db.prepare('DELETE FROM image_files WHERE sha256 = ?').run(sha);
       }
-      db.prepare("UPDATE image_bin SET state = 'deleted', deleted_at = ?, reason = NULL WHERE id = ?").run(now(), row.id);
+      db.prepare("UPDATE image_bin SET state = 'deleted', deleted_at = ?, reason = NULL WHERE id = ?").run(
+        now(),
+        row.id,
+      );
     })();
     this.o.afterStep?.('rows', row.uid);
-    this.o.log?.info({ bin: row.uid, files, bytes, shared: shared > 0 }, 'wiki images: an image was deleted for good');
+    this.o.log?.info(
+      { bin: row.uid, files, bytes, shared: shared > 0 },
+      'wiki images: an image was deleted for good',
+    );
     return { files, bytes };
   }
 
@@ -924,7 +998,9 @@ export class ImageBin {
         const size = (await stat(p).catch(() => null))?.size;
         const shas = size === undefined ? undefined : want.get(size);
         if (!shas) continue;
-        const h = createHash('sha256').update(await readFile(p)).digest('hex');
+        const h = createHash('sha256')
+          .update(await readFile(p))
+          .digest('hex');
         if (!shas.has(h)) continue;
         await rm(p, { force: true });
         files++;
@@ -953,12 +1029,24 @@ export function reconcileDeleted(svc: WikiService, dir: string): { again: number
          AND NOT EXISTS (SELECT 1 FROM image_files f WHERE f.sha256 = b.file_sha256)`,
     )
     .all())
-    if (!list.has(r.sha)) add.push({ sha256: r.sha, name: r.name, deletedAt: new Date(r.at ?? 0).toISOString() });
+    if (!list.has(r.sha))
+      add.push({ sha256: r.sha, name: r.name, deletedAt: new Date(r.at ?? 0).toISOString() });
   listDeleted(dir, add);
   let again = 0;
   if (list.size) {
     const held = svc.db
-      .prepare<[], { id: number; uid: string; wiki_id: number; sha: string; name: string; deleted: number; bytes: number | null }>(
+      .prepare<
+        [],
+        {
+          id: number;
+          uid: string;
+          wiki_id: number;
+          sha: string;
+          name: string;
+          deleted: number;
+          bytes: number | null;
+        }
+      >(
         `SELECT e.id, e.uid, e.wiki_id, i.file_sha256 AS sha, e.display_name AS name, e.deleted, f.bytes
            FROM images i JOIN entities e ON e.id = i.entity_id LEFT JOIN image_files f ON f.sha256 = i.file_sha256`,
       )
@@ -966,7 +1054,9 @@ export function reconcileDeleted(svc: WikiService, dir: string): { again: number
       .filter((r) => list.has(r.sha));
     for (const h of held) {
       if (binnedRow(svc.db, h.id)?.forced) continue;
-      const slug = svc.db.prepare<[number], { slug: string }>('SELECT slug FROM wikis WHERE id = ?').get(h.wiki_id)!.slug;
+      const slug = svc.db
+        .prepare<[number], { slug: string }>('SELECT slug FROM wikis WHERE id = ?')
+        .get(h.wiki_id)!.slug;
       const now = svc.store.now();
       let revisionId: number | null = null;
       if (!h.deleted) {
@@ -978,7 +1068,9 @@ export function reconcileDeleted(svc: WikiService, dir: string): { again: number
           },
           [{ op: 'delete_entity', entity: h.uid, plain: true }],
         );
-        revisionId = svc.db.prepare<[string], { id: number }>('SELECT id FROM revisions WHERE uid = ?').get(r.revision)!.id;
+        revisionId = svc.db
+          .prepare<[string], { id: number }>('SELECT id FROM revisions WHERE uid = ?')
+          .get(r.revision)!.id;
       }
       svc.db
         .prepare(
@@ -1014,7 +1106,11 @@ export function reconcileDeleted(svc: WikiService, dir: string): { again: number
  * itself undeleted, an image block showing it, a fact naming it, a map showing it, a note or link of it. The first such
  * image, with when it went; null when the revert brings none back.
  */
-export function bringsBackDeleted(db: Db, wikiId: number, target: number): { name: string; at: number | null } | null {
+export function bringsBackDeleted(
+  db: Db,
+  wikiId: number,
+  target: number,
+): { name: string; at: number | null } | null {
   const gone = db
     .prepare<[number], { id: number; uid: string; sha: string; name: string; at: number | null }>(
       `SELECT b.image_id AS id, e.uid, b.file_sha256 AS sha, b.name, b.deleted_at AS at FROM image_bin b
@@ -1046,12 +1142,18 @@ export function bringsBackDeleted(db: Db, wikiId: number, target: number): { nam
     } else if (c.kind === 'fact') {
       const v = b.value as { entity?: string } | undefined;
       const side = b.side as { entity?: string } | undefined;
-      const h = hit(byUid.get(v?.entity ?? '') ?? byUid.get(side?.entity ?? '') ?? byUid.get(String(b.subject ?? '')));
+      const h = hit(
+        byUid.get(v?.entity ?? '') ??
+          byUid.get(side?.entity ?? '') ??
+          byUid.get(typeof b.subject === 'string' ? b.subject : ''),
+      );
       if (h) return h;
     }
   }
   for (const m of db
-    .prepare<[number], { before: string | null }>("SELECT before FROM map_changes WHERE revision_id = ? AND kind = 'map'")
+    .prepare<[number], { before: string | null }>(
+      "SELECT before FROM map_changes WHERE revision_id = ? AND kind = 'map'",
+    )
     .all(target)) {
     if (m.before === null) continue;
     const st = JSON.parse(m.before) as { image?: string; painted?: { image: string }[]; deleted?: boolean };
@@ -1085,18 +1187,22 @@ export function afterRevert(db: Db, target: number, rev: number, now: number): v
       "SELECT id, image_id FROM image_bin WHERE revision_id = ? AND state = 'waiting'",
     )
     .all(target))
-    if (!(db.prepare<[number], { deleted: number }>('SELECT deleted FROM entities WHERE id = ?').get(r.image_id)?.deleted ?? 1))
-      db.prepare("UPDATE image_bin SET state = 'restored', restored_at = ?, restored_rev = ? WHERE id = ?").run(
-        now,
-        rev,
-        r.id,
-      );
+    if (!(
+      db.prepare<[number], { deleted: number }>('SELECT deleted FROM entities WHERE id = ?').get(r.image_id)
+        ?.deleted ?? 1
+    ))
+      db.prepare(
+        "UPDATE image_bin SET state = 'restored', restored_at = ?, restored_rev = ? WHERE id = ?",
+      ).run(now, rev, r.id);
   for (const r of db
     .prepare<[number], { id: number; image_id: number; due_at: number }>(
       "SELECT id, image_id, due_at FROM image_bin WHERE restored_rev = ? AND state = 'restored'",
     )
     .all(target))
-    if (db.prepare<[number], { deleted: number }>('SELECT deleted FROM entities WHERE id = ?').get(r.image_id)?.deleted)
+    if (
+      db.prepare<[number], { deleted: number }>('SELECT deleted FROM entities WHERE id = ?').get(r.image_id)
+        ?.deleted
+    )
       db.prepare(
         "UPDATE image_bin SET state = 'waiting', restored_at = NULL, restored_rev = NULL, due_at = ? WHERE id = ?",
       ).run(Math.max(r.due_at, now), r.id);
@@ -1114,4 +1220,3 @@ export function deletedImageName(db: Db, sha: string): string | null {
       .get(sha)?.name ?? null
   );
 }
-

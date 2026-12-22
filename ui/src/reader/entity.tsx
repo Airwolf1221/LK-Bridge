@@ -1184,9 +1184,7 @@ const DeleteEntityDialog = lazy(() =>
   import('./owner-dialogs').then((m) => ({ default: m.DeleteEntityDialog })),
 );
 /** FB-140 (ADR 0162): an image is deleted for good through the bin, never by the entity's own Delete. */
-const DeleteImagesDialog = lazy(() =>
-  import('./gallery').then((m) => ({ default: m.DeleteImagesDialog })),
-);
+const DeleteImagesDialog = lazy(() => import('./gallery').then((m) => ({ default: m.DeleteImagesDialog })));
 
 /**
  * R2.1 (ADR 0152, part 1): the header's portrait is a link to the full-size file: a click opens the viewer; a

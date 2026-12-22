@@ -3423,22 +3423,22 @@ export class WikiService {
         c.type === 'image' && c.file && deletedImageName(this.db, c.file) !== null
           ? `Deleted image: ${deletedImageName(this.db, c.file)}`
           : c.type === 'image' || c.type === 'code' || c.type === 'rule' || c.type === 'map'
-          ? plainText(c) || `(${c.type})`
-          : runsOf(c)
-              .map((run) =>
-                run
-                  .map((i) =>
-                    i.type === 'text'
-                      ? i.text
-                      : i.type === 'mention'
-                        ? i.words
-                        : i.type === 'fact'
-                          ? ctx.factText(i.fact)
-                          : ' ',
-                  )
-                  .join(''),
-              )
-              .join(' / '),
+            ? plainText(c) || `(${c.type})`
+            : runsOf(c)
+                .map((run) =>
+                  run
+                    .map((i) =>
+                      i.type === 'text'
+                        ? i.text
+                        : i.type === 'mention'
+                          ? i.words
+                          : i.type === 'fact'
+                            ? ctx.factText(i.fact)
+                            : ' ',
+                    )
+                    .join(''),
+                )
+                .join(' / '),
     };
   }
 

@@ -110,14 +110,20 @@ test('FB-140 the dialog, the bin and Delete now, at a phone’s width', async ({
 
   // The first, from its own page: Delete now in the dialog asks a second time too.
   await page.getByTestId('gallery-bin').click();
-  await page.locator('.gallery-tile').filter({ hasText: 'Spare sketch north' }).getByRole('link', { name: 'Page' }).click();
+  await page
+    .locator('.gallery-tile')
+    .filter({ hasText: 'Spare sketch north' })
+    .getByRole('link', { name: 'Page' })
+    .click();
   await page.getByTestId('image-delete').click();
   const own = page.getByTestId('delete-images-dialog');
   await expect(own.getByRole('heading')).toHaveText('Delete Spare sketch north for good?');
   await own.getByRole('button', { name: 'Delete now' }).click();
   await expect(own.getByTestId('delete-now-confirm')).toContainText('This cannot be undone.');
   await own.getByRole('button', { name: 'Delete for good now' }).click();
-  await expect(own.getByTestId('delete-images-done')).toContainText('Spare sketch north was deleted for good.');
+  await expect(own.getByTestId('delete-images-done')).toContainText(
+    'Spare sketch north was deleted for good.',
+  );
   await own.getByRole('button', { name: 'Close' }).click();
   // Closed, the page it was on is gone: the Gallery's Bin, where it is listed.
   await expect(page).toHaveURL(/\/w\/gallery\?view=bin$/);

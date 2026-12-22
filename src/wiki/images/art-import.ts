@@ -965,7 +965,8 @@ export class ArtImports {
       // FB-140 (ADR 0162): the same picture imported after it was deleted for good is a new image in the ordinary way;
       // a uid is never reused, so its uid is the next of the file's.
       let generation = 1;
-      const uidFor = (n: number) => (n === 1 ? imageEntityUid(slug, sha) : derivedUid('e', `${slug}|image:${sha}|${n}`));
+      const uidFor = (n: number) =>
+        n === 1 ? imageEntityUid(slug, sha) : derivedUid('e', `${slug}|image:${sha}|${n}`);
       while (svc.db.prepare('SELECT 1 FROM entities WHERE uid = ?').get(uidFor(generation))) generation++;
       const entity = uidFor(generation);
       const given = entryOf.get(first)?.imageName?.trim();
@@ -1063,7 +1064,11 @@ export class ArtImports {
       });
     })();
     // FB-140 (ADR 0162): a picture deleted for good and imported again is held again: off the list of deleted images.
-    if (fresh.length) unlistDeleted(this.o.imageDir, fresh.map((f) => f.sha));
+    if (fresh.length)
+      unlistDeleted(
+        this.o.imageDir,
+        fresh.map((f) => f.sha),
+      );
   }
 }
 

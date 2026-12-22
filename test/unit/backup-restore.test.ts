@@ -231,7 +231,12 @@ describe.skipIf(!tools)('restore.sh --wiki and images deleted for good (FB-140, 
     const stopped = join(dir, 'systemctl-stopped');
     writeFileSync(stopped, '#!/usr/bin/env bash\nexit 3\n');
     chmodSync(stopped, 0o755);
-    const env = { DB_PATH: dbPath, BACKUP_DIR: backups, LKB_ENV_FILE: join(dir, 'none.env'), LKB_SYSTEMCTL: stopped };
+    const env = {
+      DB_PATH: dbPath,
+      BACKUP_DIR: backups,
+      LKB_ENV_FILE: join(dir, 'none.env'),
+      LKB_SYSTEMCTL: stopped,
+    };
     const bridge = openDatabase(dbPath);
     runMigrations(bridge);
     bridge.close();
@@ -247,10 +252,15 @@ describe.skipIf(!tools)('restore.sh --wiki and images deleted for good (FB-140, 
     }
     expect(sh('backup.sh', ['nightly'], env).status).toBe(0);
     svc.close();
-    const copy = join(backups, readdirSync(backups).find((n) => n.startsWith('wiki-'))!);
+    const copy = join(
+      backups,
+      readdirSync(backups).find((n) => n.startsWith('wiki-'))!,
+    );
     // The first was deleted for good after the backup: gone from disk, and listed.
     rmSync(join(images, relativePathOf(shas[0]!)));
-    listDeleted(images, [{ sha256: shas[0]!, name: 'Gone on purpose', deletedAt: new Date(0).toISOString() }]);
+    listDeleted(images, [
+      { sha256: shas[0]!, name: 'Gone on purpose', deletedAt: new Date(0).toISOString() },
+    ]);
     // The second goes missing too, unlisted: the restore still stops, naming only it.
     const second = join(images, relativePathOf(shas[1]!));
     const kept = readFileSync(second);

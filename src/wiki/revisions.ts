@@ -119,7 +119,14 @@ import {
   type ImageLinkState,
   type ImageNoteState,
 } from './images/records.js';
-import { afterRevert, binDaysOf, bringsBackDeleted, dayWords, DELETED_IMAGES_AUTHOR, imageUses } from './images/bin.js';
+import {
+  afterRevert,
+  binDaysOf,
+  bringsBackDeleted,
+  dayWords,
+  DELETED_IMAGES_AUTHOR,
+  imageUses,
+} from './images/bin.js';
 import {
   findingsOn,
   linksTo,
@@ -5326,8 +5333,13 @@ class Applier {
         'SELECT i.file_sha256 AS sha, f.bytes FROM images i LEFT JOIN image_files f ON f.sha256 = i.file_sha256 WHERE i.entity_id = ?',
       )
       .get(img.id);
-    if (!file) throw new WikiError('INVALID', `${img.display_name} holds no file: there is nothing to delete for good.`);
-    const uses = imageUses(this.db, this.wiki, [{ id: img.id, uid: img.uid, sha: file.sha }]).get(img.id) ?? [];
+    if (!file)
+      throw new WikiError(
+        'INVALID',
+        `${img.display_name} holds no file: there is nothing to delete for good.`,
+      );
+    const uses =
+      imageUses(this.db, this.wiki, [{ id: img.id, uid: img.uid, sha: file.sha }]).get(img.id) ?? [];
     const bases = uses.filter((u) => u.kind === 'map_base');
     if (bases.length)
       throw new WikiError(
@@ -5352,7 +5364,10 @@ class Applier {
     }
     // 2. Links between images, and notes pinned to it.
     for (const l of this.db
-      .prepare<[number, number, number], { from_image: number; rel: (typeof IMAGE_LINK_RELS)[number]; to_image: number }>(
+      .prepare<
+        [number, number, number],
+        { from_image: number; rel: (typeof IMAGE_LINK_RELS)[number]; to_image: number }
+      >(
         'SELECT from_image, rel, to_image FROM image_links WHERE wiki_id = ? AND (from_image = ? OR to_image = ?)',
       )
       .all(this.wiki, img.id, img.id)) {
@@ -5362,7 +5377,9 @@ class Applier {
       this.imageRecord('link', `${l.from_image}:${l.rel}:${l.to_image}`, l.from_image, cur, null);
     }
     for (const n of this.db
-      .prepare<[number], { uid: string }>('SELECT uid FROM image_notes WHERE image_id = ? AND deleted = 0 ORDER BY id')
+      .prepare<[number], { uid: string }>(
+        'SELECT uid FROM image_notes WHERE image_id = ? AND deleted = 0 ORDER BY id',
+      )
       .all(img.id)) {
       const cur = imageNoteState(this.store, n.uid);
       if (!cur) continue;
@@ -5376,7 +5393,8 @@ class Applier {
       .all(this.wiki)) {
       const st = mapStateOf(m);
       const painted = st.painted.filter((p) => p.image !== img.uid);
-      if (painted.length !== st.painted.length) writeMap(this.store, this.wiki, this.rev, m.entity_id, { ...st, painted });
+      if (painted.length !== st.painted.length)
+        writeMap(this.store, this.wiki, this.rev, m.entity_id, { ...st, painted });
     }
     // 4. Facts naming it (a main portrait), mentions, links, collections and lanes; its own facts; the entity itself.
     // Rulings that name it stay as they were made (an image's authority is often the owner's ruling).
