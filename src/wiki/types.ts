@@ -135,7 +135,9 @@ export const hasPreFoundingStages = (type: string): boolean => type === 'polity'
  * FB-135 (the owner's decisions of 22 December 2026): each entity field's reverse label by its key, in the same plain
  * style. Fields whose reverse has a place of its own on the page are left out: an event's or a relationship's
  * participants (Lived timeline, Relationships), an image's `depicts` and the main portrait (Gallery, the portrait) and
- * an event's `after` (the sidebar's “Followed by”).
+ * an event's `after` (the sidebar's “Followed by”). The owner's follow-up of the same day labels the fields the live
+ * types gained through `add_field` (`practises`, `part_of`, `founder`…) and makes `operator` “Operates”, as it is on
+ * equipment and vehicles too; `religion` depends on who holds it ({@link defaultInverse}).
  */
 export const DEFAULT_INVERSES: Readonly<Record<string, string>> = {
   nationality: 'Nationals',
@@ -154,9 +156,25 @@ export const DEFAULT_INVERSES: Readonly<Record<string, string>> = {
   held_by: 'Holds',
   commander: 'Vessels commanded',
   home_port: 'Home port of',
-  operator: 'Vessels operated',
+  operator: 'Operates',
   outfit: 'Shown in',
   worn_by: 'Outfits',
+  practises: 'Practitioners',
+  part_of: 'Belonging to it',
+  jurisdiction: 'Laws in force here',
+  enacted_by: 'Laws enacted',
+  founder: 'Founded',
+  origin_place: 'Arose here',
+  homeland: 'Cultures from here',
+  peoples: 'Its cultures',
+  derived_from: 'Derived from it',
+  descends_from: 'Descendants',
+  maker: 'Made',
+  commissioned_by: 'Commissioned',
+  made_from: 'Used to make',
+  located_at: 'Kept here',
+  kind_of: 'Kinds of it',
+  naming_culture: 'Named by its customs',
 };
 
 /**
@@ -169,11 +187,18 @@ const SWORN_BY_TYPE: Readonly<Record<string, string>> = {
   institution: 'Sworn institutions',
 };
 
+/**
+ * FB-135 (the owner's follow-up of 22 December 2026): a faith lists who holds it by what they are: people (a type with
+ * lives, or a life) under “Followers”, cultures under “Cultures of this faith”, anything else under “Of this faith”.
+ */
+const RELIGION_BY_TYPE: Readonly<Record<string, string>> = { culture: 'Cultures of this faith' };
+
 /** FB-135: the reverse label an entity field of this type has by default, or undefined (not listed). */
 export function defaultInverse(typeKey: string, def: Pick<TypeDefinition, 'incarnations'>, f: FieldDef) {
   if (f.value !== 'entity') return undefined;
-  if (f.key === 'allegiance' && def.incarnations !== true && typeKey !== 'incarnation')
-    return SWORN_BY_TYPE[typeKey] ?? 'Others sworn to it';
+  const person = def.incarnations === true || typeKey === 'incarnation';
+  if (f.key === 'allegiance' && !person) return SWORN_BY_TYPE[typeKey] ?? 'Others sworn to it';
+  if (f.key === 'religion') return person ? 'Followers' : (RELIGION_BY_TYPE[typeKey] ?? 'Of this faith');
   return DEFAULT_INVERSES[f.key];
 }
 

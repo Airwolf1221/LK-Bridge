@@ -142,3 +142,78 @@ Owner approval, 20 December 2026
 > the owner approved hiding the dead project settings and the LegendKeeper request budgets now. Keep stored values and routes working for bookmarks.
 
 In primary mode omit Limits in the sidebar and the Overview budget card and subscription. Projects links to LegendKeeper diagnostics at `/budgets`. These figures measure LegendKeeper traffic only. Health, security and backup warnings remain.
+
+## Amendment of 22 December 2026 — Reverse labels (FB-135)
+
+The owner's decisions of 22 December 2026, on PR #258.
+
+**`FieldDef.inverse`.** An entity field may carry a reverse label: the heading its facts are listed under on the page they
+point at, in the reader's “Holders and members” tab (`office` lists “Holders”, `member_of` “Members”). A field without one
+is not listed there. Only an entity field has one. `add_field` gives a field with a usual key its label unless one is
+given; `change_field` names one, renames it, or (given empty) takes it away. It is part of the type's definition like any
+other property, so each change is a revision with Revert, and `typeDiffWords` says it.
+
+**The usual labels**, matched by the field's key on any type (`DEFAULT_INVERSES` and `defaultInverse` in
+`src/wiki/types.ts`):
+
+| Key               | Label                                                                                                                          |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `nationality`     | Nationals                                                                                                                      |
+| `residence`       | Residents                                                                                                                      |
+| `allegiance`      | a person's: Sworn to it; a polity's: Sworn polities; an institution's: Sworn institutions; anything else's: Others sworn to it |
+| `office`          | Holders                                                                                                                        |
+| `member_of`       | Members                                                                                                                        |
+| `of`              | Offices                                                                                                                        |
+| `contained_in`    | Within it                                                                                                                      |
+| `controlled_by`   | Under its control                                                                                                              |
+| `sovereign`       | Under its sovereignty                                                                                                          |
+| `claimed_by`      | Claimed by it                                                                                                                  |
+| `capital`         | Capital of                                                                                                                     |
+| `seat`            | Seat of                                                                                                                        |
+| `place`           | Events here                                                                                                                    |
+| `held_by`         | Holds                                                                                                                          |
+| `commander`       | Vessels commanded                                                                                                              |
+| `home_port`       | Home port of                                                                                                                   |
+| `operator`        | Operates                                                                                                                       |
+| `outfit`          | Shown in                                                                                                                       |
+| `worn_by`         | Outfits                                                                                                                        |
+| `practises`       | Practitioners                                                                                                                  |
+| `religion`        | a person's (a type with lives, or a life): Followers; a culture's: Cultures of this faith; anything else's: Of this faith      |
+| `part_of`         | Belonging to it                                                                                                                |
+| `jurisdiction`    | Laws in force here                                                                                                             |
+| `enacted_by`      | Laws enacted                                                                                                                   |
+| `founder`         | Founded                                                                                                                        |
+| `origin_place`    | Arose here                                                                                                                     |
+| `homeland`        | Cultures from here                                                                                                             |
+| `peoples`         | Its cultures                                                                                                                   |
+| `derived_from`    | Derived from it                                                                                                                |
+| `descends_from`   | Descendants                                                                                                                    |
+| `maker`           | Made                                                                                                                           |
+| `commissioned_by` | Commissioned                                                                                                                   |
+| `made_from`       | Used to make                                                                                                                   |
+| `located_at`      | Kept here                                                                                                                      |
+| `kind_of`         | Kinds of it                                                                                                                    |
+| `naming_culture`  | Named by its customs                                                                                                           |
+
+Fields on different types that share a label are one section of the tab, paged and counted together (`operator` on
+vessels, equipment and vehicles is one “Operates”).
+
+**The owner's four exclusions.** These stay without a label, because their reverse has a place of its own on the page:
+an event's or a relationship's `participant` (Lived timeline, Relationships), an image's `depicts` (Gallery), the main
+portrait (the portrait) and an event's `after` (the sidebar's “Followed by”).
+
+**A label asks nothing new of a type's pages.** Neither the pass below nor a later change of label, by the owner or an
+agent, makes an enriched page due: `latestTypeEdit` leaves `inverse` out of the fields it compares. A real change to the
+fields (a new field, a field's kind or types) makes the type's pages due as before.
+
+**The once-only start-up pass `fb-135-inverse-labels`** gives every entity field of a wiki made before FB-135 its usual
+label, as one type-change revision per wiki signed `bridge (fb-135-inverse-labels)`, on Review with Revert. A field that
+has a label already, or whose key has none, is left alone; a life-level field's copy on `incarnation` follows its person
+type. No fact changes. It logs `named` (the changes made), `had` and `unnamed`:
+
+```text
+wiki upgrade: entity fields given the label their facts are listed under on the page they point at {"wikis":1,"named":…,"had":0,"unnamed":…}
+```
+
+On the live wiki `unnamed` is about 30 (the portraits, participants, `depicts` and `after`, with any field whose key has
+no usual label). Showing and editing the labels on the Types page is a separate brief (#261).

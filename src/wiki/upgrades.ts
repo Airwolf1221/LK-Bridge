@@ -1728,10 +1728,12 @@ export const PRE_FOUNDING_FINDINGS: Upgrade = {
  * FB-135 (the owner's decisions of 22 December 2026): each entity field given its reverse label, the one its facts are
  * listed under on the page they point at (the reader's “Holders and members” tab): `office` Holders, `member_of`
  * Members, `allegiance` Sworn to it (a polity's: Sworn polities), and the rest in the same plain style
- * ({@link DEFAULT_INVERSES}). A type change (one revision by the import per wiki, on Review with Revert); a field that has
- * one already, or whose key has no usual reverse, is left alone. A life-level field's copy on `incarnation` follows its
- * person type's change. No fact changes. Logs the fields named (the changes made: a mirrored copy is not counted again),
- * those that had one, and those left without.
+ * ({@link DEFAULT_INVERSES}). A type change (one revision per wiki, signed `bridge (fb-135-inverse-labels)`, on Review
+ * with Revert); a field that has one already, or whose key has no usual reverse, is left alone. A life-level field's
+ * copy on `incarnation` follows its person type's change. No fact changes. Signed by the bridge so that it is
+ * mechanical: a label asks nothing new of a type's pages, so none is made due for enrichment by it (and
+ * `latestTypeEdit` leaves labels out of what it compares, for the owner's later changes). Logs the fields named (the
+ * changes made: a mirrored copy is not counted again), those that had one, and those left without.
  */
 export const INVERSE_LABELS: Upgrade = {
   name: 'fb-135-inverse-labels',
@@ -1777,8 +1779,7 @@ export const INVERSE_LABELS: Upgrade = {
       svc.edit(
         w.slug,
         {
-          author: IMPORTER,
-          tool: 'import',
+          author: 'bridge (fb-135-inverse-labels)',
           summary:
             'Reverse labels (FB-135; the owner’s decisions of 22 December 2026): each entity field names how its facts are listed on the page they point at',
         },
