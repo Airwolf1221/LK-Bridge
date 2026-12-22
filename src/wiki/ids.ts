@@ -13,7 +13,7 @@ const ALPHABET = '0123456789abcdefghjkmnpqrstvwxyz'; // Crockford's base 32, low
 /**
  * W4b.2 (ADR 0121): `sw`, a sweep run. W4c.3 (ADR 0124): `co`, a collection. W4c.6 (ADR 0127): `u`, an unresolved point.
  * W5a (ADR 0133): `in`, a note pinned to an image; `ib`, an image batch. W5b.1 (ADR 0140): `tl`, a saved timeline.
- * W5c (ADR 0142): `mf`, a map feature.
+ * W5c (ADR 0142): `mf`, a map feature. FB-140 (ADR 0162): `bn`, an image put in the bin.
  */
 export type UidKind =
   | 'e'
@@ -34,7 +34,8 @@ export type UidKind =
   | 'in'
   | 'ib'
   | 'tl'
-  | 'mf';
+  | 'mf'
+  | 'bn';
 
 export function newUid(kind: UidKind, random: () => Buffer = () => randomBytes(10)): string {
   const bytes = random();

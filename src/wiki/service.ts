@@ -6,6 +6,7 @@
  * stands, open questions, an institution's lifecycle. Write: open a revision (optionally in a workstream), add
  * operations, preview, apply, revert; `edit` wraps a single change in a revision. Calendars and types are versioned data.
  */
+import { deletedImageName } from './images/bin.js';
 import { replacementWords, type Dashes } from './dashes.js';
 import { REVERTED_BY_SQL } from './reverted.js';
 import {
@@ -3418,23 +3419,26 @@ export class WikiService {
           .prepare<[string], { v: string | null }>('SELECT value_text AS v FROM facts WHERE uid = ?')
           .get(uid)?.v ?? uid,
       blockText: (c) =>
-        c.type === 'image' || c.type === 'code' || c.type === 'rule' || c.type === 'map'
-          ? plainText(c) || `(${c.type})`
-          : runsOf(c)
-              .map((run) =>
-                run
-                  .map((i) =>
-                    i.type === 'text'
-                      ? i.text
-                      : i.type === 'mention'
-                        ? i.words
-                        : i.type === 'fact'
-                          ? ctx.factText(i.fact)
-                          : ' ',
-                  )
-                  .join(''),
-              )
-              .join(' / '),
+        // FB-140 (ADR 0162): an image deleted for good is said by its name, never by its file.
+        c.type === 'image' && c.file && deletedImageName(this.db, c.file) !== null
+          ? `Deleted image: ${deletedImageName(this.db, c.file)}`
+          : c.type === 'image' || c.type === 'code' || c.type === 'rule' || c.type === 'map'
+            ? plainText(c) || `(${c.type})`
+            : runsOf(c)
+                .map((run) =>
+                  run
+                    .map((i) =>
+                      i.type === 'text'
+                        ? i.text
+                        : i.type === 'mention'
+                          ? i.words
+                          : i.type === 'fact'
+                            ? ctx.factText(i.fact)
+                            : ' ',
+                    )
+                    .join(''),
+                )
+                .join(' / '),
     };
   }
 

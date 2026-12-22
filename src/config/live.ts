@@ -153,6 +153,8 @@ export const LIVE_TOOL_SETTINGS: Readonly<Record<string, readonly [Section, stri
   WIKI_SWEEP_NIGHTLY_CAP: [null, 'wikiSweepNightlyCap'],
   // Performance review, finding 8: read by the reader's render cache each time it trims itself.
   WIKI_RENDER_CACHE_CHARS: [null, 'wikiRenderCacheChars'],
+  // FB-140 (ADR 0162): read each time an image is put in the bin.
+  WIKI_IMAGE_BIN_DAYS: [null, 'wikiImageBinDays'],
   // W5a.3 (ADR 0139): read by wiki_image's import on each call.
   WIKI_ART_IMPORT_MAX_IMAGES: [null, 'wikiArtImportMaxImages'],
   WIKI_ART_IMPORT_MAX_BYTES: [null, 'wikiArtImportMaxBytes'],

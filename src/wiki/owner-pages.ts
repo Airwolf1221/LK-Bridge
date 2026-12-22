@@ -566,6 +566,12 @@ export function deleteEntityOwner(
 ): OwnerSaved & { words: string } {
   const p = entityDeletePreview(svc, slug, input.entity, input.to);
   const e = svc.store.entity(p.entity.uid);
+  // FB-140 (ADR 0162): an image is deleted for good through the bin (its page's Delete for good), never here.
+  if (e.type_key === 'image')
+    throw new WikiError(
+      'INVALID',
+      `${e.display_name} is an image: delete it for good from its page or the Gallery (Delete for good), which puts it in the bin first.`,
+    );
   if (p.referred && !input.references)
     throw new WikiError(
       'INVALID',

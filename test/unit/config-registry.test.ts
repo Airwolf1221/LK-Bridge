@@ -206,6 +206,8 @@ describe('the registry agrees with the schemas', () => {
       WIKI_ART_IMPORT_MAX_BYTES: [67108864, 1048576, 1073741824],
       // Performance review, finding 8: the reader's render cache bound, in characters.
       WIKI_RENDER_CACHE_CHARS: [24000000, 1000000, 480000000],
+      // FB-140 (ADR 0162): the bin's wait, in days.
+      WIKI_IMAGE_BIN_DAYS: [7, 1, 90],
     });
   });
 });

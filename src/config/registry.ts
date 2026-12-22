@@ -651,6 +651,16 @@ const SPECS: readonly Spec[] = [
     applies: 'now',
   },
   {
+    key: 'WIKI_IMAGE_BIN_DAYS',
+    schema: 'tools',
+    group: 'wiki',
+    label: 'Days an image waits in the bin',
+    description:
+      'FB-140 (ADR 0162): how long an image put in the bin (Delete for good in the Gallery, or wiki_delete on the owner’s word) waits before its file is deleted for good. While it waits, Revert or “Take out of the bin” puts everything back. A change applies to images put in the bin from then on.',
+    unit: UNITS.days,
+    applies: 'now',
+  },
+  {
     key: 'WIKI_ART_IMPORT_MAX_IMAGES',
     schema: 'tools',
     group: 'wiki',

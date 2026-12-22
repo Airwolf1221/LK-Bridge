@@ -14,6 +14,7 @@ import { Dashes, replaceDashes } from '../../wiki/dashes.js';
 import { refsIn, type SplitFollowUp, type WikiService } from '../../wiki/service.js';
 import { opSchema, type ApplyResult } from '../../wiki/revisions.js';
 import { recurringSpecSchema } from '../../wiki/recurring.js';
+import { AGENT_BIN_MAX, binImages, binPreview } from '../../wiki/images/bin.js';
 import { WikiError } from '../../wiki/store.js';
 import { defineTool } from './define.js';
 import { errorResult, projectArg, render, withProject, type ToolDeps } from './shape.js';
@@ -1208,7 +1209,7 @@ export function wikiWriteTools(
     title: 'Delete an emptied wiki entity, or retire a document',
     access: 'write',
     description:
-      'Only when the owner has said so in this conversation. Delete an entity after rehoming, folding or retiring its documents. Its description, facts and unresolved points go with it. Check other entities’ points with wiki_impact. For incoming references, give redirect to send them and the old uid to another entity, or plainText to keep mentions as plain words. Otherwise deletion is refused. To retire a document, use preview first. It shows the effects and anything reached only through that index. Retirement keeps history but removes the document from tabs, search and dated views. Redirect typed links to another document or the entity. Facts move to factsTo or the entity. Points and questions keep their passages. Findings close. Revertible. Cost: none (the wiki only).',
+      'Only when the owner has said so in this conversation. Delete an entity after rehoming, folding or retiring its documents; its description, facts and points go with it (check others’ points with wiki_impact). References to it need redirect (to another entity) or plainText (mentions kept as words). Retire a document (preview first: what it changes, what only it reaches); history kept; typed links follow redirect, facts go to factsTo or the entity. Images (images, or an image as entity) go to the bin: taken off everything that uses them, deleted for good when the wait ends; they need ownerWords, the owner’s words asking; preview first; a map’s base image is refused. Retire art no longer canon instead. Revertible (an image until it goes). Cost: none (the wiki only).',
     inputSchema: z.object({
       entity: ref(
         'The entity (uid, address or name); with documentName, the entity whose document is retired.',
@@ -1232,10 +1233,29 @@ export function wikiWriteTools(
         .describe(
           'For an entity, instead of redirect: delete it although things refer to it, keeping their words as plain text (mentions unlinked; facts and open questions naming it withdrawn; links, collection entries and lanes removed). Only when the owner said so in this conversation.',
         ),
+      images: z
+        .array(ref('An image (uid, address or name).'))
+        .min(1)
+        .max(AGENT_BIN_MAX)
+        .optional()
+        .describe(
+          'FB-140: images to put in the bin (1 to 50), each taken off everything that uses it and deleted for good when its wait ends. Needs ownerWords.',
+        ),
+      ownerWords: z
+        .string()
+        .trim()
+        .min(1)
+        .max(2000)
+        .optional()
+        .describe(
+          'For images: the owner’s own words in this conversation asking for them to be deleted (quoted exactly). Without them nothing is deleted.',
+        ),
       preview: z
         .boolean()
         .optional()
-        .describe('For a document: say what retiring it would do, changing nothing.'),
+        .describe(
+          'For a document: say what retiring it would do; for images: what each is used by and when it would go. Changes nothing.',
+        ),
       summary: summaryArg,
       revision: revisionArg,
       project: projectArg,
@@ -1287,6 +1307,85 @@ export function wikiWriteTools(
             ],
             a,
           );
+        }
+        // FB-140 (ADR 0162): an image goes to the bin, always (never delete_entity, which would keep its file for ever).
+        const imageUid = (x: string): string | null => {
+          if (x.startsWith('$')) return null;
+          try {
+            const e = c.svc.store.follow(c.svc.store.entity(entityOf(c, x)));
+            return e.type_key === 'image' ? e.uid : null;
+          } catch {
+            return null;
+          }
+        };
+        const single = a.images === undefined && a.entity !== undefined ? imageUid(a.entity) : null;
+        if (a.images !== undefined || single !== null) {
+          if (a.revision !== undefined)
+            throw new WikiError(
+              'INVALID',
+              'Images go to the bin in a revision of their own: call wiki_delete with images, without revision.',
+            );
+          if (a.redirect !== undefined || a.plainText || a.factsTo !== undefined || a.document !== undefined)
+            throw new WikiError(
+              'INVALID',
+              'An image in the bin is taken off everything that uses it: redirect, plainText, factsTo and document do not apply.',
+            );
+          const refs = single !== null ? [single] : (a.images ?? []).map((x) => entityOf(c, x));
+          const p = binPreview(c.svc, c.slug, refs);
+          const said = (ms: number) =>
+            new Date(ms).toLocaleDateString('en-GB', {
+              day: 'numeric',
+              month: 'long',
+              year: 'numeric',
+              timeZone: 'UTC',
+            });
+          const listed = p.images.map((i) => ({
+            image: i.uid,
+            name: i.name,
+            ...(i.approvedReference ? { approvedReference: true } : {}),
+            usedBy: i.uses.map((u) => u.words),
+            ...(i.refused ? { refused: i.refused } : {}),
+            ...(i.fromLegendKeeper
+              ? { legendKeeper: 'The frozen LegendKeeper snapshot may still hold the original.' }
+              : {}),
+          }));
+          if (a.preview)
+            return {
+              preview: true,
+              applied: false,
+              images: listed,
+              ...(p.approvedReference ? { approvedReference: p.approvedReference } : {}),
+              goes: `${said(p.goes)} (in ${p.days} days), unless reverted before then`,
+              drive: 'Its copy on Drive is not removed yet.',
+              ...(a.ownerWords
+                ? {}
+                : { ownerWords: 'Needed to apply: the owner’s own words asking for it.' }),
+            };
+          const refused = p.images.filter((i) => i.refused);
+          if (refused.length)
+            throw new WikiError('IN_USE', `Nothing was deleted: ${refused.map((i) => i.refused).join(' ')}`, {
+              refused: refused.map((i) => ({ image: i.uid, why: i.refused })),
+            });
+          const r = binImages(c.svc, c.slug, refs, {
+            ...authorshipOf(ctx),
+            agent: true,
+            ...(a.ownerWords !== undefined ? { ownerWords: a.ownerWords } : {}),
+            ...(a.summary ? { summary: a.summary } : {}),
+          });
+          return {
+            applied: true,
+            ...(r.revisions.length === 1 ? { revision: r.revisions[0] } : { revisions: r.revisions }),
+            inBin: r.images.map((i) => ({
+              image: i.uid,
+              name: i.name,
+              revision: i.revision,
+              takenOff: i.takenOff,
+              goes: said(i.goes),
+            })),
+            revert:
+              'Each image is a revision of its own: wiki_revert it to take that image out of the bin while it waits. Once deleted for good, nothing brings it back.',
+            drive: 'Its copy on Drive is not removed yet.',
+          };
         }
         if (a.entity === undefined)
           throw new WikiError('INVALID', 'Name an entity to delete, or a document to retire.');
@@ -1680,7 +1779,7 @@ export const WIKI_GUIDE: Record<string, string> = {
     'Images are entities: what each depicts, its outfits and periods are facts; its authority says what it establishes. Authority: approved_reference (the owner’s canon for appearance: describe from it literally), alternative (an approved variant), mood (atmosphere only), unreviewed (no ruling yet: it establishes nothing), retired (no longer canon). Bringing art in and placing it: topic art. Work through wiki_image’s queues, oldest first: queue unidentified (depicting nothing) or unreviewed, optionally one batch. For each image you can see, suggest what it shows as facts (wiki_set_facts: they land at once; the owner can revert them): depicts each person, place or thing shown (couple art depicts both people and their relationship); outfit, an outfit entity worn_by its wearer (a new one made as a stub: names {name, stub: outfit}); period, the time or form shown, with start and end where known (a dated period makes the image apply only then; a form such as vampiric is undated). Never set authority to anything but unreviewed, nor mark a note canon or not canon, without the owner’s ruling in this conversation: record it (wiki_ruling, its scope naming the image or what it depicts) and cite it (rulings); without one it is refused. Set a main portrait (main_portrait on the depicted entity, an approved reference) only when the owner asked in this conversation. Plain notes (add_image_note: a region and words) need no ruling. Link images with link_images: variant, same_outfit or sequence (ordered). The owner’s step: the Gallery page’s Unreviewed queue; point them to it.',
   // W5c.2 (ADR 0143).
   maps: 'Facts are canon. Maps illustrate them. Use wiki_map with optional asOf. Read a summary and features by type or group (read), find maps showing an entity (where), inspect a point or pin (at), or list a polity’s regions and places inside (held). Use distance between points or along a path for travel times at the owner’s speeds. For a “no map yet” finding, use wiki_map action start with map and image (an approved_reference depicting it or its main portrait). For a new map, wiki_create type map with image also records depicts. Both take optional places in order, main place first. Each place lists the map. Use wiki_map action places to replace or reorder the list, or [] to clear it. Legacy place means a list of one. Regions show undated geography (containment), control, sovereignty or claims. Political regions are certain at their moment and possibly until the next (at_start). The polity’s dated facts take precedence. Update a feature’s link (link), period or meaning (date), or name (rename). Only the owner draws, moves, styles, hides or deletes features, replaces images or sets scale, speeds and painted images. Map findings flag anachronistic polities or control that conflicts with dated facts. Fix clear link, period or meaning errors. Otherwise ask the owner (wiki_ask). Never change facts to match a map. Embed ::map {"map":"e_…"} on its own line with optional caption, date, centre, zoom and layers (topic markdown).',
-  art: 'Bringing art in: wiki_image import, one batch and one revision, on the owner’s Wiki review page and revertible. Each image as base64 (a data: URI is fine) or a public https url; in ChatGPT, an attached file (wiki_image file); from your sandbox, prepare (sha256, bytes, type, name) gives a link and a script: run it, then import images: [{ upload }]. Never give a local path as url. A file or upload may be a ZIP: each image is named from its file name and its folder listed; a folder matching an outfit of what the images depict is only suggested (suggestedOutfit): set it yourself where it fits. Give the credit whenever you know it (the artist or where it came from: kept with the image, as is the url’s host, never the whole url); for the batch: depicts, outfit, period. A file the wiki already holds makes no new image: the answer names it, and the choices apply to it only with alsoHeld: true. The answer gives each image’s uid and thumbnail: look before you identify it (topic gallery). Authority stays unreviewed: never set it unless the owner ruled in this conversation (wiki_ruling, its scope naming what is depicted) and you cite the ruling (rulings). Limits per call: WIKI_ART_IMPORT_MAX_IMAGES and WIKI_ART_IMPORT_MAX_BYTES. A running import answers with a jobId: bridge_job_status with wait_seconds. Placing art: wiki_edit ![caption words](the image’s e_ uid), a paragraph of its own. Point the owner to the Gallery page’s Unreviewed queue.',
+  art: 'Bringing art in: wiki_image import, one batch and one revision, on the owner’s Wiki review page and revertible. Each image as base64 (a data: URI is fine) or a public https url; in ChatGPT, an attached file (wiki_image file); from your sandbox, prepare (sha256, bytes, type, name) gives a link and a script: run it, then import images: [{ upload }]. Never give a local path as url. A file or upload may be a ZIP: each image is named from its file name and its folder listed; a folder matching an outfit of what the images depict is only suggested (suggestedOutfit): set it yourself where it fits. Give the credit whenever you know it (the artist or where it came from: kept with the image, as is the url’s host, never the whole url); for the batch: depicts, outfit, period. A file the wiki already holds makes no new image: the answer names it, and the choices apply to it only with alsoHeld: true. The answer gives each image’s uid and thumbnail: look before you identify it (topic gallery). Authority stays unreviewed: never set it unless the owner ruled in this conversation (wiki_ruling, its scope naming what is depicted) and you cite the ruling (rulings). Limits per call: WIKI_ART_IMPORT_MAX_IMAGES and WIKI_ART_IMPORT_MAX_BYTES. A running import answers with a jobId: bridge_job_status with wait_seconds. Placing art: wiki_edit ![caption words](the image’s e_ uid), a paragraph of its own. Point the owner to the Gallery page’s Unreviewed queue. Art no longer canon: retire it (authority retired); delete it (wiki_delete) only when the owner says delete.',
   // W5b.2 (ADR 0141): likely duplicate events, for the sweep.
   'same-event':
     'Likely duplicate events: findings of kind same_event, for the nightly sweep or any agent. A pair: two events whose dates can coincide and whose names are similar, or a point on a span’s first or last date with a similar name (its likely start or end). An occasion: a day’s events joined by a participant in common, names unalike (a coronation’s receptions and pledges, a treaty’s partition and vassalages): one finding listing every event, its date and participants (wiki_findings group occasions). Never merged automatically. A pair: read both (wiki_entity, wiki_read); one event told twice: merge the lesser into the fuller (wiki_merge, after wiki_impact) and it closes; a span’s start or end: merge it in, or keep it if it records something of its own. An occasion: read the day’s events together, with the page that tells the day (the coronation, the treaty: what refers to them); merge any duplicates among them (each merge updates the occasion); then resolve the rest at once: wiki_findings resolve, the reason “different events: …” saying in one sentence what the occasion was and why its events differ. Every pair left in it is remembered, so a later event that day raises only its own pairs; the owner can reopen it on Review. Pairs with similar names inside an occasion stay pairs: settle them first. Cannot tell: ask the owner (wiki_ask about the events) and leave it open. Never merge on names alone, never redate or rename to make a finding go away.',
