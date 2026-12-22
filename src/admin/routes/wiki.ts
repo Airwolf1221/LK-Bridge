@@ -100,6 +100,12 @@ export const registerWikiReview: Register = (api, ctx) => {
       entity: ref,
       reservation: z.string().regex(/^[a-f0-9]{64}$/),
     }),
+    // FB-119: the connection is the handout's author label, matched exactly (never trimmed).
+    z.strictObject({
+      action: z.literal('release_connection'),
+      connection: z.string().min(1).max(200),
+      type: ref.optional(),
+    }),
     z.strictObject({
       action: z.literal('flag'),
       entity: ref.optional(),
@@ -117,6 +123,8 @@ export const registerWikiReview: Register = (api, ctx) => {
     const b = input.data;
     try {
       if (b.action === 'release') return new Enrichment(svc, slug).releaseByOwner(b.entity, b.reservation);
+      if (b.action === 'release_connection')
+        return new Enrichment(svc, slug).releaseConnection(b.connection, b.type);
       return b.action === 'flag'
         ? new Enrichment(svc, slug).flag(b, b.on, b.note)
         : clearInferences(svc, slug, b);

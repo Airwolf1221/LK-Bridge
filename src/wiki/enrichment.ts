@@ -278,6 +278,23 @@ export class Enrichment {
     return { released: true, entity };
   }
 
+  // FB-119: every current page and check handout of one connection (the author label), optionally of one type.
+  releaseConnection(connection: string, type?: string) {
+    const entities = this.db
+      .transaction(() => {
+        const holds = this.reservations({ owner: true }).filter(
+          (h) => h.connection === connection && (type === undefined || h.type === type),
+        );
+        const reason = `Owner released all of ${connection}'s handouts`;
+        for (const h of holds) this.returnHold(h.kind, h.handout, reason);
+        return holds.map((h) => h.entity);
+      })
+      .immediate();
+    if (entities.length)
+      wikiChanged({ wiki: this.wiki, change: 'enrichment', scope: { entities: [...new Set(entities)] } });
+    return { released: entities.length, connection, ...(type === undefined ? {} : { type }) };
+  }
+
   // Called only inside the immediate transaction that established ownership and liveness.
   private returnHold(kind: 'page' | 'check', handout: string, reason: string) {
     if (kind === 'page') {

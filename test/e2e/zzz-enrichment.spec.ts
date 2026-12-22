@@ -61,7 +61,7 @@ test('Browse, history, live owner flags and inferred workstreams', async ({ page
   await button('Release handout').click();
   await expect(check).toHaveCount(0);
   await expect(holds).toContainText('Coast writer');
-  await holds.getByRole('button', { name: 'Release' }).click();
+  await holds.getByRole('button', { name: 'Release', exact: true }).click();
   await button('Release handout').click();
   await expect(holds).toHaveCount(0);
   await page.goto('/ui/');

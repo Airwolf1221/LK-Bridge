@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Badge, Button, Empty, ErrorNote, Loading, PageHeader, useAction, useConfirm } from '../components';
 import { fmtTime } from '../format';
 import { useProject, useProjectApi } from '../project';
@@ -76,9 +77,73 @@ interface Hold {
   changed: string | null;
   entity: string;
   name: string;
+  type: string;
   connection: string;
   expires: number;
   deleted: number;
+}
+
+// FB-119: one connection's open handouts, with Release all (optionally of one type) beside its heading.
+function ConnectionHolds(props: {
+  connection: string;
+  holds: Hold[];
+  writable: boolean;
+  busy: boolean;
+  release: (h: Hold) => void;
+  releaseAll: (connection: string, type: string, count: number) => void;
+}) {
+  const { connection, holds, writable, busy } = props;
+  const [type, setType] = useState('');
+  const types = Array.from(new Set(holds.map((h) => h.type))).sort();
+  const chosen = types.includes(type) ? type : '';
+  const count = chosen ? holds.filter((h) => h.type === chosen).length : holds.length;
+  return (
+    <section aria-label={`Handouts of ${connection}`}>
+      <div className="row row-between">
+        <h3>
+          {connection} ({holds.length})
+        </h3>
+        {writable && (
+          <span className="row">
+            {types.length > 1 && (
+              <select
+                aria-label={`Type to release for ${connection}`}
+                value={chosen}
+                disabled={busy}
+                onChange={(e) => setType(e.target.value)}
+              >
+                <option value="">All types</option>
+                {types.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+            )}
+            <Button busy={busy} onClick={() => props.releaseAll(connection, chosen, count)}>
+              Release all ({count})
+            </Button>
+          </span>
+        )}
+      </div>
+      <ul className="plain stack">
+        {holds.map((h) => (
+          <li key={h.reservation} className="row row-between">
+            <div>
+              {h.deleted ? <strong>{h.name} (removed)</strong> : <Link to={'/w/' + h.entity}>{h.name}</Link>}
+              {h.kind === 'check' && <> · Check against {h.changed}</>}
+              <div className="small-text">until {fmtTime(h.expires)}</div>
+            </div>
+            {writable && (
+              <Button busy={busy} onClick={() => props.release(h)}>
+                Release
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
 }
 
 function Inferred() {
@@ -119,6 +184,34 @@ function Inferred() {
     )
       result.reload();
   }
+  async function releaseAll(connection: string, type: string, count: number) {
+    if (
+      !(await confirm({
+        title: `Release all of ${connection}'s handouts?`,
+        message: (
+          <p>
+            End {count === 1 ? 'the 1 reservation' : `all ${count} reservations`}
+            {type && ' of type ' + type} held by {connection}? Their tokens will stop working. This records no
+            outcome.
+          </p>
+        ),
+        confirmLabel: `Release ${count}`,
+      }))
+    )
+      return;
+    if (
+      await run(() =>
+        api.post('/wiki/enrichment', {
+          action: 'release_connection',
+          connection,
+          ...(type ? { type } : {}),
+        }),
+      )
+    )
+      result.reload();
+  }
+  const connections = new Map<string, Hold[]>();
+  for (const h of holds) connections.set(h.connection, [...(connections.get(h.connection) ?? []), h]);
   const groups = new Map<string, Row[]>();
   for (const r of rows) {
     const group = groups.get(r.workstream) ?? [];
@@ -159,30 +252,20 @@ function Inferred() {
         <section className="card" aria-label="Open handouts">
           <h2>Open handouts ({holds.length})</h2>
           <p>
-            Release a handout if the connection has stopped working on the page. Its history stays unchanged.
+            Release a handout if the connection has stopped working on the page, or all of a connection's
+            handouts at once. Their history stays unchanged.
           </p>
-          <ul className="plain stack">
-            {holds.map((h) => (
-              <li key={h.reservation} className="row row-between">
-                <div>
-                  {h.deleted ? (
-                    <strong>{h.name} (removed)</strong>
-                  ) : (
-                    <Link to={'/w/' + h.entity}>{h.name}</Link>
-                  )}
-                  {h.kind === 'check' && <> · Check against {h.changed}</>}
-                  <div className="small-text">
-                    {h.connection} · until {fmtTime(h.expires)}
-                  </div>
-                </div>
-                {writable && (
-                  <Button busy={busy} onClick={() => void release(h)}>
-                    Release
-                  </Button>
-                )}
-              </li>
-            ))}
-          </ul>
+          {[...connections].map(([connection, own]) => (
+            <ConnectionHolds
+              key={connection}
+              connection={connection}
+              holds={own}
+              writable={writable}
+              busy={busy}
+              release={(h) => void release(h)}
+              releaseAll={(c, type, count) => void releaseAll(c, type, count)}
+            />
+          ))}
         </section>
       )}
       <section className="card">
