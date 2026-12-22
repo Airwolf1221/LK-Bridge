@@ -182,6 +182,13 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/wiki/gallery/import/file': { kind: 'no' },
   'POST /api/admin/wiki/gallery/import/discard': { kind: 'no' },
   'POST /api/admin/wiki/gallery/import/start': { kind: 'no' },
+  // FB-140 (ADR 0162): the bin: images put in it, taken out, deleted now, the bin emptied, leftovers put in it.
+  'POST /api/admin/wiki/gallery/bin/preview': { kind: 'no' },
+  'POST /api/admin/wiki/gallery/bin': { kind: 'no' },
+  'POST /api/admin/wiki/gallery/bin/restore': { kind: 'no' },
+  'POST /api/admin/wiki/gallery/bin/delete-now': { kind: 'no' },
+  'POST /api/admin/wiki/gallery/bin/empty': { kind: 'no' },
+  'POST /api/admin/wiki/gallery/bin/leftovers': { kind: 'no' },
   // ---- the off-site copy (ADR 0081: its credentials ask; its settings and folders do not)
   'PUT /api/admin/offsite/client': { kind: 'asks', body: { clientId: 'x', clientSecret: 'y' } },
   'POST /api/admin/offsite/connect': { kind: 'asks' },

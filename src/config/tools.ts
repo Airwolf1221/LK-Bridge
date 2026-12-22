@@ -99,6 +99,8 @@ export const TOOLS_ENV_SCHEMA = z.object({
   WIKI_SWEEP_NIGHTLY_CAP: intFrom(50, 1, 1000),
   /** Performance review, finding 8: the most rendered HTML the wiki reader's cache holds, in characters. */
   WIKI_RENDER_CACHE_CHARS: intFrom(24_000_000, 1_000_000, 480_000_000),
+  /** FB-140 (ADR 0162): the days an image waits in the bin before it is deleted for good. */
+  WIKI_IMAGE_BIN_DAYS: intFrom(7, 1, 90),
   /** W5a.3 (ADR 0139): the most images one call of wiki_image's import brings in. */
   WIKI_ART_IMPORT_MAX_IMAGES: intFrom(20, 1, 100),
   /** W5a.3 (ADR 0139): the most bytes (decoded) one call of wiki_image's import brings in, all its images together. */
@@ -178,6 +180,8 @@ export interface ToolsSettings {
   readonly wikiImageConcurrency?: number;
   readonly wikiSweepNightlyCap?: number;
   readonly wikiRenderCacheChars?: number;
+  /** FB-140 (ADR 0162): WIKI_IMAGE_BIN_DAYS. Optional: the default applies. */
+  readonly wikiImageBinDays?: number;
   /** W5a.3 (ADR 0139): WIKI_ART_IMPORT_MAX_IMAGES and WIKI_ART_IMPORT_MAX_BYTES. Optional: the defaults apply. */
   readonly wikiArtImportMaxImages?: number;
   /** OPS5 (ADR 0148): FEEDBACK_DRIVE_EXPORT and FEEDBACK_DRIVE_FOLDER. Optional: the defaults (on, "LK-Bridge feedback") apply. */
@@ -246,6 +250,7 @@ export const DEFAULT_TOOLS_SETTINGS: ToolsSettings = {
   wikiImageConcurrency: 2,
   wikiSweepNightlyCap: 50,
   wikiRenderCacheChars: 24_000_000,
+  wikiImageBinDays: 7,
   wikiArtImportMaxImages: 20,
   wikiArtImportMaxBytes: 64 * 1024 * 1024,
   feedbackDriveExport: true,
@@ -301,6 +306,7 @@ export function loadToolsConfig(env: NodeJS.ProcessEnv = process.env): ToolsSett
     wikiImageConcurrency: e.WIKI_IMAGE_CONCURRENCY,
     wikiSweepNightlyCap: e.WIKI_SWEEP_NIGHTLY_CAP,
     wikiRenderCacheChars: e.WIKI_RENDER_CACHE_CHARS,
+    wikiImageBinDays: e.WIKI_IMAGE_BIN_DAYS,
     wikiArtImportMaxImages: e.WIKI_ART_IMPORT_MAX_IMAGES,
     wikiArtImportMaxBytes: e.WIKI_ART_IMPORT_MAX_BYTES,
     feedbackDriveExport: e.FEEDBACK_DRIVE_EXPORT,

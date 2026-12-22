@@ -81,6 +81,8 @@ export function operationWords(op: Op, say: OpNamer): string {
         : op.plain
           ? `deletes ${say.entity(op.entity)}; what referred to it keeps its words, unlinked (facts naming it withdrawn, links and entries removed)`
           : `deletes ${say.entity(op.entity)} (it has no documents and nothing refers to it)`;
+    case 'bin_image':
+      return `puts the image ${say.entity(op.image)} in the bin (taken off everything that uses it; deleted for good when its wait ends unless reverted)`;
     case 'set_fact': {
       const kind = op.nameKind === undefined ? '' : ` (name kind: ${op.nameKind ?? 'unset'})`;
       return op.fact

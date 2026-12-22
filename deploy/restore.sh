@@ -69,15 +69,27 @@ if [[ -n "$wiki_mode" ]]; then
   # The wiki's stamp: application_id 0x574b4931 ("WKI1").
   [[ "$(sqlite3 "$tmp" 'PRAGMA application_id;')" == "1464551729" ]] \
     || die "The backup is not the wiki's database (its application_id is not the wiki's). Nothing was changed."
-  # Every image it refers to, present and whole, before anything is touched.
+  # Every image it refers to, present and whole, before anything is touched. FB-140 (ADR 0162): an image deleted for
+  # good on purpose is listed in deleted-images.json in the image directory (one fingerprint to a line); a backup older
+  # than the deletion still records it, so a listed image that is missing is passed over and counted.
   missing=0
   corrupt=0
   total=0
+  passed=0
+  deleted_list="${images}/deleted-images.json"
+  declare -A deleted_on_purpose=()
+  if [[ -f "$deleted_list" ]]; then
+    while IFS= read -r sha; do
+      deleted_on_purpose["$sha"]=1
+    done < <(grep -oE '"sha256": *"[0-9a-f]{64}"' -- "$deleted_list" | grep -oE '[0-9a-f]{64}')
+  fi
   while IFS= read -r sha; do
     [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || continue
     total=$((total + 1))
     f="${images}/${sha:0:2}/${sha:2:2}/${sha}.webp"
-    if [[ ! -f "$f" ]]; then
+    if [[ ! -f "$f" && -n "${deleted_on_purpose[$sha]:-}" ]]; then
+      passed=$((passed + 1))
+    elif [[ ! -f "$f" ]]; then
       missing=$((missing + 1))
       ((missing <= 20)) && echo "missing: ${f}" >&2
     elif [[ "$(sha256sum -- "$f" | cut -d' ' -f1)" != "$sha" ]]; then
@@ -87,7 +99,11 @@ if [[ -n "$wiki_mode" ]]; then
   done < <(sqlite3 "$tmp" "SELECT sha256 FROM image_files UNION SELECT json_extract(content, '\$.file') FROM blocks WHERE deleted = 0 AND json_extract(content, '\$.type') = 'image' AND json_extract(content, '\$.state') = 'local';")
   ((missing == 0 && corrupt == 0)) \
     || die "${missing} of the wiki's ${total} images are missing and ${corrupt} damaged in ${images}. Nothing was changed."
-  log "All ${total} images the wiki refers to are in ${images} and whole."
+  if ((passed > 0)); then
+    log "All $((total - passed)) images the wiki refers to are in ${images} and whole; ${passed} deleted for good on purpose (deleted-images.json) passed over."
+  else
+    log "All ${total} images the wiki refers to are in ${images} and whole."
+  fi
 else
   sqlite3 "$tmp" 'SELECT count(*) FROM schema_migrations;' >/dev/null 2>&1 \
     || die "The backup is not an LK-Bridge database (no schema_migrations table). Nothing was changed."

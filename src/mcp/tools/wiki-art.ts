@@ -679,17 +679,22 @@ async function batchAnswer(
     const first = r.skipped[0] ?? null;
     return errorResult(
       {
-        code: first?.code ?? (r.removed.length ? 'IMAGE_REMOVED' : 'NOTHING_IMPORTED'),
+        code:
+          first?.code ??
+          (r.binned?.length ? 'IMAGE_IN_BIN' : r.removed.length ? 'IMAGE_REMOVED' : 'NOTHING_IMPORTED'),
         message: first
           ? `Nothing was imported: ${first.file}: ${first.reason}`
-          : r.removed.length
-            ? 'Nothing was imported: these images were imported once and since removed (a revert); they are not made again.'
-            : 'Nothing was imported.',
+          : r.binned?.length
+            ? `Nothing was imported: ${r.binned.map((b) => b.name).join(', ')} ${r.binned.length === 1 ? 'is' : 'are'} in the bin, waiting to be deleted for good; no second image is made. Only the owner takes an image out of the bin.`
+            : r.removed.length
+              ? 'Nothing was imported: these images were imported once and since removed (a revert); they are not made again.'
+              : 'Nothing was imported.',
         jobId: b.uid,
         batch: b.uid,
         done: true,
         ...(r.skipped.length ? { skipped: r.skipped } : {}),
         ...(r.removed.length ? { removed: r.removed } : {}),
+        ...(r.binned?.length ? { inBin: r.binned } : {}),
       },
       pd,
     );
@@ -722,6 +727,7 @@ async function batchAnswer(
     ...(r.duplicates.length ? { duplicates: r.duplicates } : {}),
     ...(r.skipped.length ? { skipped: r.skipped } : {}),
     ...(r.removed.length ? { removed: r.removed } : {}),
+    ...(r.binned?.length ? { inBin: r.binned } : {}),
     authority:
       'Imported images are unreviewed unless a cited ruling set otherwise: they establish nothing until the owner rules (the Gallery’s Unreviewed queue).',
     next: 'Their thumbnails follow, in order. Identify what each shows (depicts, outfit, period: wiki_guide topic gallery); place one in a document with ![words](its uid) in wiki_edit.',

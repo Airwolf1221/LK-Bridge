@@ -69,10 +69,15 @@ describe('the stage each tool arrived in', () => {
 
   it('E-24 announces options only for visible tools and keeps earlier stages discoverable', () => {
     expect(newestOfAll(everyTool())).toEqual({
+      stage: 'FB-140',
+      words: ['wiki_delete images, into the bin with the owner’s words'],
+    });
+    const beforeBin = LATER_OPTIONS.filter((o) => o.stage !== 'FB-140');
+    expect(newestOfAll(everyTool(), beforeBin)).toEqual({
       stage: 'FB-122',
       words: ['wiki_enrichment recover'],
     });
-    const beforeRecover = LATER_OPTIONS.filter((o) => o.stage !== 'FB-122');
+    const beforeRecover = beforeBin.filter((o) => o.stage !== 'FB-122');
     expect(newestOfAll(everyTool(), beforeRecover)).toEqual({
       stage: 'Enrichment checks',
       words: ['wiki_enrichment checks and resolve'],
@@ -135,7 +140,7 @@ describe('the stage each tool arrived in', () => {
      "wiki_chapter_save act chapter charactersPresent continuity inWorldDate locations markdown number overrideGate place pov project status story summary title ",
      "wiki_collection action add asOf collection delete description entity list offset project query remove summary title {"type":"string","enum":["list","read","make","change"]}",
      "wiki_create description distinct documents facts image name nameFrom names person place places project revision summary type ",
-     "wiki_delete document documentName entity factsTo plainText preview project redirect revision summary ",
+     "wiki_delete document documentName entity factsTo images ownerWords plainText preview project redirect revision summary ",
      "wiki_edit after before block description document documentOrder entity markdown names project revision section summary tags ",
      "wiki_enrichment action entity handout limit neighbour note outcome project reason revisions type workstream {"type":"string","enum":["next","record","release","status","checks","resolve","recover"]}",
      "wiki_entity asOf entity project questions ",

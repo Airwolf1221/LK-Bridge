@@ -120,6 +120,14 @@ import {
   type ImageNoteState,
 } from './images/records.js';
 import {
+  afterRevert,
+  binDaysOf,
+  bringsBackDeleted,
+  dayWords,
+  DELETED_IMAGES_AUTHOR,
+  imageUses,
+} from './images/bin.js';
+import {
   findingsOn,
   linksTo,
   ownedFacts,
@@ -345,6 +353,21 @@ export const opSchema = z.discriminatedUnion('op', [
     })
     .strict()
     .refine((o) => !(o.redirect && o.plain), { message: 'redirect or plain, not both' }),
+  /**
+   * FB-140 (ADR 0162): puts an image in the bin. It is taken off everything that uses it (its image blocks in every
+   * document, facts naming it such as a main portrait, links between images, notes pinned to it, painted images of
+   * maps, mentions, collections and timeline lanes), its entity is deleted, and a row in `image_bin` waits
+   * WIKI_IMAGE_BIN_DAYS before the file is deleted for good. A map's base image is refused, naming the map. An agent
+   * gives the owner's own words asking for it (`ownerWords`). Revert puts it all back while it waits; after it was
+   * deleted for good, a revert that would bring it back is refused.
+   */
+  z
+    .object({
+      op: z.literal('bin_image'),
+      image: ref,
+      ownerWords: z.string().trim().min(1).max(2000).optional(),
+    })
+    .strict(),
   /**
    * W4d.3 (ADR 0130): an entity becomes another type (an artefact or equipment that is a ship becomes a vessel). Each of
    * its facts keeps its field where the new type has it, or moves to the field `fields` names ({old: new}); one that fits
@@ -2162,6 +2185,8 @@ function touchedBy(op: Op): [ItemKind, string][] {
             ['entity', op.redirect],
           ]
         : [['entity', op.entity]];
+    case 'bin_image':
+      return [['entity', op.image]];
     case 'set_fact':
       return op.fact ? [['fact', op.fact]] : [];
     case 'retract_fact':
@@ -2553,11 +2578,14 @@ class Applier {
       case 'retype':
         return this.retype(o);
       case 'delete_entity':
+        this.refuseImageDelete(o.entity);
         return o.redirect
           ? this.mergeEntities(this.u(o.entity), this.u(o.redirect), true, 'redirect')
           : o.plain
             ? this.deleteEntityPlain(o.entity)
             : this.deleteEntity(o.entity);
+      case 'bin_image':
+        return this.binImage(o);
       case 'set_fact':
         return this.setFact(o);
       case 'retract_fact': {
@@ -5284,8 +5312,124 @@ class Applier {
     this.store.writeEntity(this.wiki, this.rev, e.id, { ...this.store.entityState(e), deleted: true });
   }
 
+  /**
+   * FB-140 (ADR 0162): an image is deleted through the bin (wiki_delete with images, or the Gallery's Delete for good),
+   * never by delete_entity, which would leave its file for ever. Only the bridge's own pass for an image a restored
+   * older database still held after it was deleted for good (src/wiki/images/bin.ts, reconcileDeleted) deletes one so.
+   */
+  private refuseImageDelete(ref: string): void {
+    const e = this.store.entity(this.u(ref));
+    if (e.type_key !== 'image' || this.row.author === DELETED_IMAGES_AUTHOR) return;
+    throw new WikiError(
+      'INVALID',
+      `${e.display_name} is an image: an image is deleted through the bin, not by delete_entity. Use wiki_delete with images (and the owner's own words asking for it), or Delete for good on its page. To say it is no longer canon, retire it (authority retired).`,
+    );
+  }
+
+  /** FB-140 (ADR 0162): puts an image in the bin (see the operation). */
+  private binImage(o: Extract<Op, { op: 'bin_image' }>): void {
+    const img = this.liveImage(o.image);
+    if (this.byAgent && !o.ownerWords)
+      throw new WikiError(
+        'OWNER_WORDS_REQUIRED',
+        `Not deleted: deleting ${img.display_name} needs the owner's own words asking for it in this conversation (ownerWords).`,
+      );
+    const file = this.db
+      .prepare<[number], { sha: string; bytes: number | null }>(
+        'SELECT i.file_sha256 AS sha, f.bytes FROM images i LEFT JOIN image_files f ON f.sha256 = i.file_sha256 WHERE i.entity_id = ?',
+      )
+      .get(img.id);
+    if (!file)
+      throw new WikiError(
+        'INVALID',
+        `${img.display_name} holds no file: there is nothing to delete for good.`,
+      );
+    const uses =
+      imageUses(this.db, this.wiki, [{ id: img.id, uid: img.uid, sha: file.sha }]).get(img.id) ?? [];
+    const bases = uses.filter((u) => u.kind === 'map_base');
+    if (bases.length)
+      throw new WikiError(
+        'IN_USE',
+        `${img.display_name} is the base image of ${bases.map((b) => `the map ${b.entity?.name ?? b.item}`).join(' and ')}: give the map another image first.`,
+        { maps: bases.map((b) => b.item) },
+      );
+    // 1. Its image blocks, in every document (a caption or a paragraph beside it stays as it is).
+    for (const h of this.db
+      .prepare<[string, number, string, number], { id: number }>(
+        `SELECT b.id FROM blocks b JOIN documents d ON d.id = b.document_id
+          WHERE json_extract(b.content, '$.type') = 'image' AND json_extract(b.content, '$.image') = ?
+            AND b.deleted = 0 AND d.wiki_id = ?
+         UNION
+         SELECT b.id FROM blocks b JOIN documents d ON d.id = b.document_id
+          WHERE json_extract(b.content, '$.type') = 'image' AND json_extract(b.content, '$.file') = ?
+            AND b.deleted = 0 AND d.wiki_id = ?`,
+      )
+      .all(img.uid, this.wiki, file.sha, this.wiki)) {
+      const b = this.store.block(h.id);
+      this.store.writeBlock(this.wiki, this.rev, b.id, { ...this.store.blockState(b), deleted: true });
+    }
+    // 2. Links between images, and notes pinned to it.
+    for (const l of this.db
+      .prepare<
+        [number, number, number],
+        { from_image: number; rel: (typeof IMAGE_LINK_RELS)[number]; to_image: number }
+      >(
+        'SELECT from_image, rel, to_image FROM image_links WHERE wiki_id = ? AND (from_image = ? OR to_image = ?)',
+      )
+      .all(this.wiki, img.id, img.id)) {
+      const cur = imageLinkState(this.store, this.wiki, l.from_image, l.rel, l.to_image);
+      if (!cur) continue;
+      writeImageLink(this.store, this.wiki, l.from_image, l.rel, l.to_image, null);
+      this.imageRecord('link', `${l.from_image}:${l.rel}:${l.to_image}`, l.from_image, cur, null);
+    }
+    for (const n of this.db
+      .prepare<[number], { uid: string }>(
+        'SELECT uid FROM image_notes WHERE image_id = ? AND deleted = 0 ORDER BY id',
+      )
+      .all(img.id)) {
+      const cur = imageNoteState(this.store, n.uid);
+      if (!cur) continue;
+      const next: ImageNoteState = { ...cur.state, deleted: true };
+      writeImageNote(this.store, this.wiki, n.uid, next, this.row.author);
+      this.imageRecord('note', n.uid, img.id, cur.state, next);
+    }
+    // 3. Painted images of maps.
+    for (const m of this.db
+      .prepare<[number], MapRow>('SELECT * FROM maps WHERE wiki_id = ? AND deleted = 0')
+      .all(this.wiki)) {
+      const st = mapStateOf(m);
+      const painted = st.painted.filter((p) => p.image !== img.uid);
+      if (painted.length !== st.painted.length)
+        writeMap(this.store, this.wiki, this.rev, m.entity_id, { ...st, painted });
+    }
+    // 4. Facts naming it (a main portrait), mentions, links, collections and lanes; its own facts; the entity itself.
+    // Rulings that name it stay as they were made (an image's authority is often the owner's ruling).
+    this.deleteEntityPlain(img.uid, { keepRulings: true });
+    // 5. The bin's row: Revert marks it restored (see revert); the job deletes it for good when it is due.
+    const now = this.store.now();
+    const days = binDaysOf({ store: this.store });
+    this.db
+      .prepare(
+        `INSERT INTO image_bin (uid, wiki_id, image_id, file_sha256, name, bytes, asked_by, owner_words, revision_id,
+           binned_at, due_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        this.store.uid('bn'),
+        this.wiki,
+        img.id,
+        file.sha,
+        img.display_name,
+        file.bytes ?? 0,
+        this.row.author,
+        o.ownerWords ?? null,
+        this.rev,
+        now,
+        now + days * 86_400_000,
+      );
+  }
+
   /** R2.1 (ADR 0152, part 4): deletes an entity, leaving what referred to it as plain words (see the operation). */
-  private deleteEntityPlain(entity: string): void {
+  private deleteEntityPlain(entity: string, o: { keepRulings?: boolean } = {}): void {
     const e = this.store.entity(this.u(entity));
     if (e.wiki_id !== this.wiki || e.deleted) throw new WikiError('NOT_FOUND', `No entity ${e.uid}.`);
     this.checkExternalPoints(e.id);
@@ -5308,10 +5452,9 @@ class Applier {
         'IN_USE',
         `${e.display_name} still has ${lives} li${lives === 1 ? 'fe' : 'ves'}: delete them first, in the same revision.`,
       );
-    const rulings = count(
-      "SELECT COUNT(*) AS n FROM ruling_scope WHERE item_kind = 'entity' AND item_id = ?",
-      e.id,
-    );
+    const rulings = o.keepRulings
+      ? 0
+      : count("SELECT COUNT(*) AS n FROM ruling_scope WHERE item_kind = 'entity' AND item_id = ?", e.id);
     if (rulings)
       throw new WikiError(
         'IN_USE',
@@ -5765,6 +5908,13 @@ class Applier {
     const target = this.db
       .prepare<[number], RevisionRow>('SELECT * FROM revisions WHERE id = ?')
       .get(targetId)!;
+    // FB-140 (ADR 0162): an image deleted for good does not come back.
+    const gone = hasWikiTable(this.db, 'image_bin') ? bringsBackDeleted(this.db, this.wiki, targetId) : null;
+    if (gone)
+      throw new WikiError(
+        'IMAGE_DELETED',
+        `${gone.name} was deleted for good${gone.at ? ` on ${dayWords(gone.at)}` : ''}: reverting ${target.uid} would bring it back, so it is refused.`,
+      );
     const rows = this.db
       .prepare<
         [number],
@@ -5943,6 +6093,8 @@ class Applier {
       );
       questions.push({ question, kind, uid, why });
     });
+    // FB-140 (ADR 0162): an image taken out of the bin leaves it; one binned again by reverting that waits again.
+    if (hasWikiTable(this.db, 'image_bin')) afterRevert(this.db, targetId, this.rev, this.store.now());
     // Withdraw last so the guard on a question’s point link sees the state
     // before this revert. Undoing the revert then reopens it before relinking.
     const asked = this.withdrawAsked(targetId);
