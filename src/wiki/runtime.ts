@@ -202,7 +202,7 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
       if (o.imageDir)
         try {
           const r = reconcileDeleted(svc, o.imageDir);
-          if (r.again || r.listed)
+          if (r.again || r.listed || r.unlisted)
             o.log?.info({ ...r }, 'wiki images: images deleted for good, put right after a restore');
         } catch (e) {
           o.log?.warn(

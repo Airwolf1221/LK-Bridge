@@ -48,9 +48,13 @@ left its file, its `image_files` row and its thumbnails for ever, and said nothi
    `checkImageDir` pass over a listed image that is missing and say how many; an unlisted missing image still stops the
    restore. At start-up, an image on the list that the database still holds is deleted again: one revision by
    `bridge (deleted-images)` deletes its entity (`delete_entity`, plain), a `forced` row is made due at once, and the
-   job deletes it without the use check (it went on purpose); its blocks read “Deleted image: <name>”. The start-up also
-   lists any `deleted` row missing from the list. Both are logged with their counts (“wiki images: images deleted for
-   good, put right after a restore”), and only when there is something to do.
+   job deletes it without the use check (it went on purpose); its blocks read “Deleted image: <name>”. An image whose
+   entity was made after its list entry's deletion is never one a restored database held: it is the same picture
+   imported again, so it stays and its fingerprint comes off the list. (An import takes the fingerprint off the list
+   before it records the new image: a failure between the two records nothing, and the start-up lists it again.) The
+   start-up also lists any `deleted` row missing from the list. All three are logged with their counts (“wiki images:
+   images deleted for good, put right after a restore”: `again`, `listed`, `unlisted`), and only when there is
+   something to do.
 
 6. **The dashboard**: “Delete for good” on an image's page (its header menu and its Image tab) and for a Gallery
    selection (at most 200). The dialog lists each image's uses, says how many are approved reference art, offers “Put

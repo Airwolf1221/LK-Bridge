@@ -311,8 +311,10 @@ export const registerWikiGallery: Register = (api, ctx) => {
       req.body,
     );
     if (b.now) confirmed(b.confirmNow, 'Deleting now');
+    // With no image directory, "Delete now" is refused before anything goes in the bin.
+    const job = b.now ? bins() : null;
     const r = run(() => binImages(t.svc, t.slug, b.images, { author: OWNER_AUTHOR, agent: false }));
-    if (!b.now) return r;
+    if (!job) return r;
     run(() =>
       dueNow(
         t.svc,
@@ -320,7 +322,7 @@ export const registerWikiGallery: Register = (api, ctx) => {
         r.images.map((i) => i.bin),
       ),
     );
-    const done = await bins().run();
+    const done = await job.run();
     return { ...r, deletedNow: done.deleted };
   });
 

@@ -1017,12 +1017,18 @@ export class ImageBin {
  * the bin again as `forced`, its entity deleted by one revision of the bridge's (blocks that show it read "Deleted
  * image"), so the job deletes it again; and every image the database records as deleted for good is on the list (the
  * list is written before the rows, so a stop between them leaves nothing unlisted, but a list restored from an older
- * copy may lack some). Returns the counts.
+ * copy may lack some). An image whose entity was made after its list entry's deletion is the same picture imported
+ * again, never one a restored database held: it stays, and its fingerprint comes off the list (`unlisted`). Returns
+ * the counts.
  */
-export function reconcileDeleted(svc: WikiService, dir: string): { again: number; listed: number } {
-  if (!existsSync(dir)) return { again: 0, listed: 0 };
+export function reconcileDeleted(
+  svc: WikiService,
+  dir: string,
+): { again: number; listed: number; unlisted: number } {
+  if (!existsSync(dir)) return { again: 0, listed: 0, unlisted: 0 };
   const list = readDeletedList(dir);
   const add: DeletedEntry[] = [];
+  let unlisted = 0;
   for (const r of svc.db
     .prepare<[], { sha: string; name: string; at: number | null }>(
       `SELECT b.file_sha256 AS sha, b.name, b.deleted_at AS at FROM image_bin b WHERE b.state = 'deleted'
@@ -1045,14 +1051,28 @@ export function reconcileDeleted(svc: WikiService, dir: string): { again: number
           name: string;
           deleted: number;
           bytes: number | null;
+          made: number | null;
         }
       >(
-        `SELECT e.id, e.uid, e.wiki_id, i.file_sha256 AS sha, e.display_name AS name, e.deleted, f.bytes
-           FROM images i JOIN entities e ON e.id = i.entity_id LEFT JOIN image_files f ON f.sha256 = i.file_sha256`,
+        `SELECT e.id, e.uid, e.wiki_id, i.file_sha256 AS sha, e.display_name AS name, e.deleted, f.bytes,
+                COALESCE(cr.applied_at, cr.created_at) AS made
+           FROM images i JOIN entities e ON e.id = i.entity_id LEFT JOIN image_files f ON f.sha256 = i.file_sha256
+           LEFT JOIN revisions cr ON cr.id = e.created_rev`,
       )
       .all()
       .filter((r) => list.has(r.sha));
+    const madeAfter = new Set<string>();
+    const deletedAgain = new Set<string>();
     for (const h of held) {
+      // A restored older database cannot hold an image made after the deletion: that is the same picture imported
+      // again, whose fingerprint was left on the list (a stop between the import and taking it off). It is live and
+      // stays; its fingerprint comes off the list instead.
+      const gone = Date.parse(list.get(h.sha)!.deletedAt);
+      if (h.made !== null && Number.isFinite(gone) && h.made > gone) {
+        madeAfter.add(h.sha);
+        continue;
+      }
+      deletedAgain.add(h.sha);
       if (binnedRow(svc.db, h.id)?.forced) continue;
       const slug = svc.db
         .prepare<[number], { slug: string }>('SELECT slug FROM wikis WHERE id = ?')
@@ -1097,8 +1117,12 @@ export function reconcileDeleted(svc: WikiService, dir: string): { again: number
         );
       again++;
     }
+    unlisted = unlistDeleted(
+      dir,
+      [...madeAfter].filter((s) => !deletedAgain.has(s)),
+    );
   }
-  return { again, listed: add.length };
+  return { again, listed: add.length, unlisted };
 }
 
 /**

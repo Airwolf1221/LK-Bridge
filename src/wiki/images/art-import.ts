@@ -1011,6 +1011,15 @@ export class ArtImports {
       );
     let revision: string | null = null;
     const now = this.now();
+    // FB-140 (ADR 0162): a picture deleted for good and imported again is held again: off the list of deleted images,
+    // before the new images are recorded. A failure here records nothing; a failure after it leaves a `deleted` row
+    // whose file has no record, which the next start puts back on the list (reconcileDeleted). Never the other way
+    // round, where a live image would stand on the list and the next start would delete it.
+    if (fresh.length)
+      unlistDeleted(
+        this.o.imageDir,
+        fresh.map((f) => f.sha),
+      );
     svc.db.transaction(() => {
       if (ops.length) {
         const parts = [
@@ -1063,12 +1072,6 @@ export class ArtImports {
         ms: now - started,
       });
     })();
-    // FB-140 (ADR 0162): a picture deleted for good and imported again is held again: off the list of deleted images.
-    if (fresh.length)
-      unlistDeleted(
-        this.o.imageDir,
-        fresh.map((f) => f.sha),
-      );
   }
 }
 

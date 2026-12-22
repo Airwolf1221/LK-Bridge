@@ -39,7 +39,8 @@ import { PROJECT } from './frozen/worlds.js';
 import { WikiService } from '../../src/wiki/service.js';
 import { WikiError } from '../../src/wiki/store.js';
 import { mapWorld, WIKI } from './maps/map-world.js';
-import { png } from './w5a-world.js';
+import { imageWorld, png } from './w5a-world.js';
+import { startAdminStack } from '../admin/helpers.js';
 
 const OWNER = { author: 'owner' } as const;
 const DAY = 86_400_000;
@@ -491,7 +492,7 @@ describe('FB-140: deleting an image for good, through a bin', () => {
     worlds.push({ ...w, svc: old, dir: join(w.dir, '..') });
     expect(old.store.entity(w.d.uid).deleted).toBe(0);
     const again = reconcileDeleted(old, w.dir);
-    expect(again).toEqual({ again: 1, listed: 0 });
+    expect(again).toEqual({ again: 1, listed: 0, unlisted: 0 });
     expect(old.store.entity(w.d.uid).deleted).toBe(1);
     expect(
       old.db.prepare<[], { author: string }>('SELECT author FROM revisions ORDER BY id DESC LIMIT 1').get(),
@@ -511,7 +512,7 @@ describe('FB-140: deleting an image for good, through a bin', () => {
     );
     expect(html).toContain('Deleted image: Mehrana in green');
     // A second start finds nothing more to do.
-    expect(reconcileDeleted(old, w.dir)).toEqual({ again: 0, listed: 0 });
+    expect(reconcileDeleted(old, w.dir)).toEqual({ again: 0, listed: 0, unlisted: 0 });
   });
 
   it('FB-140 a fingerprint that is not 64 hex characters never reaches the disk', async () => {
@@ -588,6 +589,86 @@ describe('FB-140: deleting an image for good, through a bin', () => {
     ).toContain(relativePathOf(w.d.sha));
   });
 
+  const importer = (w: World) => {
+    const jobs: Promise<unknown>[] = [];
+    const art = new ArtImports({
+      uploadDir: join(w.dir, '..', 'uploads'),
+      imageDir: w.dir,
+      concurrency: () => 1,
+      limits: () => DEFAULT_ART_LIMITS,
+      track: (_l, p) => jobs.push(p),
+    });
+    return async () => {
+      const { upload } = await art.receive(undefined, 'green.png', Readable.from([w.d.source]));
+      const { batch } = await art.start(w.svc, WIKI, upload, { authority: 'unreviewed' });
+      await Promise.all(jobs.splice(0));
+      return art.status(w.svc, WIKI, batch).report!;
+    };
+  };
+  /** The wiki's clock set past the deletion, as it is when the owner imports the picture again. */
+  const pastTheDeletion = (w: World) => {
+    const at = Date.parse(readDeletedList(w.dir).get(w.d.sha)!.deletedAt) + DAY;
+    (w.svc.store as unknown as { now: () => number }).now = () => at;
+  };
+  const heldOf = (w: World) =>
+    w.svc.db
+      .prepare<[string], { n: number }>('SELECT COUNT(*) AS n FROM images WHERE file_sha256 = ?')
+      .get(w.d.sha)!.n;
+
+  it('FB-140 a picture imported again is never deleted at start-up, even if the list still names it', async () => {
+    const { w, staging } = await binnedWithDerived();
+    await job(w, staging).run();
+    const entry = readDeletedList(w.dir).get(w.d.sha)!;
+    expect(entry).toBeDefined();
+    pastTheDeletion(w);
+    const after = await importer(w)();
+    expect(after.created).toHaveLength(1);
+    const fresh = after.created[0]!.image;
+    expect(readDeletedList(w.dir).has(w.d.sha)).toBe(false);
+    // A stop between the import and taking the fingerprint off the list: the list still names it.
+    writeFileSync(
+      join(w.dir, DELETED_LIST),
+      JSON.stringify({ images: [{ sha256: entry.sha256, name: entry.name, deletedAt: entry.deletedAt }] }),
+    );
+    const revisions = w.svc.db.prepare('SELECT COUNT(*) AS n FROM revisions').get();
+    expect(reconcileDeleted(w.svc, w.dir)).toEqual({ again: 0, listed: 0, unlisted: 1 });
+    expect(w.svc.db.prepare('SELECT COUNT(*) AS n FROM revisions').get()).toEqual(revisions);
+    expect(readDeletedList(w.dir).has(w.d.sha)).toBe(false);
+    expect(await job(w, staging, { days: 0 }).run()).toMatchObject({ deleted: 0, failed: 0 });
+    // The new image, its entity and its file all stay.
+    expect(w.svc.store.entity(fresh).deleted).toBe(0);
+    expect(imageUid(w.svc, w.d.sha)).toBe(fresh);
+    expect(existsSync(join(w.dir, relativePathOf(w.d.sha)))).toBe(true);
+    expect(
+      w.svc.db
+        .prepare<[number], { n: number }>('SELECT COUNT(*) AS n FROM image_bin WHERE image_id = ?')
+        .get(w.svc.store.entity(fresh).id)!.n,
+    ).toBe(0);
+    // A second start finds nothing to do.
+    expect(reconcileDeleted(w.svc, w.dir)).toEqual({ again: 0, listed: 0, unlisted: 0 });
+  });
+
+  it('FB-140 an import that cannot take the picture off the list records nothing, and the list keeps it', async () => {
+    const { w, staging } = await binnedWithDerived();
+    await job(w, staging).run();
+    pastTheDeletion(w);
+    // The list cannot be written: its temporary file's name is taken by a folder.
+    const blocked = `${join(w.dir, DELETED_LIST)}.${process.pid}.tmp`;
+    mkdirSync(blocked);
+    const failed = await importer(w)();
+    expect(failed.error).toBeTruthy();
+    expect(failed.created).toEqual([]);
+    expect(heldOf(w)).toBe(0);
+    expect(readDeletedList(w.dir).has(w.d.sha)).toBe(true);
+    expect(reconcileDeleted(w.svc, w.dir)).toEqual({ again: 0, listed: 0, unlisted: 0 });
+    // Once the list can be written, the same import goes through.
+    rmSync(blocked, { recursive: true });
+    const again = await importer(w)();
+    expect(again.created).toHaveLength(1);
+    expect(heldOf(w)).toBe(1);
+    expect(readDeletedList(w.dir).has(w.d.sha)).toBe(false);
+  });
+
   it('FB-140 wiki_delete on an image needs the owner’s words, and an agent cannot skip the bin', async () => {
     const w = await binWorld();
     const deps = {
@@ -661,5 +742,35 @@ describe('FB-140: deleting an image for good, through a bin', () => {
       'OWNER_WORDS_REQUIRED',
     );
     expect(w.svc.store.entity(w.b).deleted).toBe(0);
+  });
+});
+
+describe('FB-140: “Delete now” with no image directory', () => {
+  it('FB-140 “Delete now” with no image directory is refused before anything goes in the bin', async () => {
+    const x = await imageWorld();
+    const stack = await startAdminStack({ env: { WIKI_ENABLED: 'true', WIKI_MODE: 'primary' } });
+    // A wiki runtime made without an image directory has no bin job.
+    const rt = stack.runtime.wiki as unknown as { bin: unknown };
+    const bin = rt.bin;
+    rt.bin = null;
+    try {
+      x.svc.db.prepare('UPDATE wikis SET slug = ?').run(stack.runtime.projects.agentDefault().name);
+      stack.runtime.wiki.attach(x.svc);
+      const art = x.imageOf('as_art1');
+      const r = await stack.post('/api/admin/wiki/gallery/bin', {
+        images: [art],
+        now: true,
+        confirmNow: true,
+      });
+      expect(r.status, r.text).toBe(503);
+      expect((r.json as { error: { code: string } }).error.code).toBe('IMAGES_UNAVAILABLE');
+      expect(x.svc.db.prepare('SELECT COUNT(*) AS n FROM image_bin').get()).toEqual({ n: 0 });
+      expect(x.svc.store.entity(art).deleted).toBe(0);
+    } finally {
+      rt.bin = bin;
+      stack.runtime.wiki.attach(null);
+      x.close();
+      await stack.close();
+    }
   });
 });
