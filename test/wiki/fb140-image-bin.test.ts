@@ -7,7 +7,9 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
+import { ArtImports, DEFAULT_ART_LIMITS } from '../../src/wiki/images/art-import.js';
 import {
   binImages,
   binPreview,
@@ -28,6 +30,10 @@ import { THUMB_SIZES, thumbPathOf } from '../../src/wiki/images/thumbs.js';
 import { tileDirOf } from '../../src/wiki/maps/tiles.js';
 import { makeMainPortrait } from '../../src/wiki/gallery-page.js';
 import { fill, renderBlocks } from '../../src/wiki/render.js';
+import type { ToolDeps } from '../../src/mcp/tools/shape.js';
+import { wikiTools } from '../../src/mcp/tools/wiki.js';
+import { wikiWriteTools } from '../../src/mcp/tools/wiki-write.js';
+import { PROJECT } from './frozen/worlds.js';
 import { WikiService } from '../../src/wiki/service.js';
 import { WikiError } from '../../src/wiki/store.js';
 import { mapWorld, WIKI } from './maps/map-world.js';
@@ -461,5 +467,114 @@ describe('FB-140: deleting an image for good, through a bin', () => {
     expect(existsSync(canary)).toBe(true);
     expect(existsSync(join(w.dir, relativePathOf(w.d.sha)))).toBe(true);
     expect(() => relativePathOf(bad)).toThrow(/Not an image fingerprint/);
+  });
+
+  it('FB-140 the same picture imported again: in the bin, and after it was deleted', async () => {
+    const { w, staging } = await binnedWithDerived();
+    const jobs: Promise<unknown>[] = [];
+    const art = new ArtImports({
+      uploadDir: join(w.dir, '..', 'uploads'),
+      imageDir: w.dir,
+      concurrency: () => 1,
+      limits: () => DEFAULT_ART_LIMITS,
+      track: (_l, p) => jobs.push(p),
+    });
+    const importAgain = async () => {
+      const { upload } = await art.receive(undefined, 'green.png', Readable.from([w.d.source]));
+      const { batch } = await art.start(w.svc, WIKI, upload, { authority: 'unreviewed' });
+      await Promise.all(jobs.splice(0));
+      return art.status(w.svc, WIKI, batch).report!;
+    };
+    // While it waits: the import says it is in the bin, and makes no second image.
+    const waiting = await importAgain();
+    expect(waiting.created).toEqual([]);
+    expect(waiting.binned).toEqual([
+      expect.objectContaining({ file: 'green.png', image: w.d.uid, name: 'Mehrana in green', goes: binRow(w).due_at }),
+    ]);
+    expect(w.svc.db.prepare("SELECT COUNT(*) AS n FROM entities WHERE type_key = 'image'").get()).toEqual({ n: 4 });
+    // After it was deleted for good: a new image in the ordinary way (a new uid), and off the list.
+    await job(w, staging).run();
+    expect(readDeletedList(w.dir).has(w.d.sha)).toBe(true);
+    const after = await importAgain();
+    expect(after.created).toHaveLength(1);
+    const fresh = after.created[0]!.image;
+    expect(fresh).not.toBe(w.d.uid);
+    expect(w.svc.store.entity(fresh).deleted).toBe(0);
+    expect(imageUid(w.svc, w.d.sha)).toBe(fresh);
+    expect(existsSync(join(w.dir, relativePathOf(w.d.sha)))).toBe(true);
+    expect(readDeletedList(w.dir).has(w.d.sha)).toBe(false);
+    // The old one stays deleted, and the new one renders as itself.
+    expect(w.svc.store.entity(w.d.uid).deleted).toBe(1);
+    expect(
+      fill(w.svc, w.svc.wiki(WIKI).id, renderBlocks([{ uid: 'b_x', content: { type: 'image', state: 'local', file: w.d.sha, image: fresh } }])),
+    ).toContain(relativePathOf(w.d.sha));
+  });
+
+  it('FB-140 wiki_delete on an image needs the owner’s words, and an agent cannot skip the bin', async () => {
+    const w = await binWorld();
+    const deps = {
+      selector: { select: () => ({ ok: true, project: { id: PROJECT, name: WIKI, isDefault: true } }) },
+      projects: { anyClient: () => undefined, agentDefault: () => ({ id: PROJECT, name: WIKI }) },
+    } as unknown as ToolDeps;
+    const primary = { mode: 'primary' as const };
+    const tools = new Map(
+      [...wikiTools(deps, () => w.svc, primary), ...wikiWriteTools(deps, () => w.svc, primary)].map((t) => [
+        t.name,
+        t,
+      ]),
+    );
+    const CTX = { principal: { principalId: 'grant_1', profile: 'writer', label: 'Claude desktop' } } as never;
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const t = tools.get(name)!;
+      const r = await t.handler(t.inputSchema.parse(args), CTX);
+      const text = (r.content[0] as { text: string }).text;
+      return { body: JSON.parse(text.split('\n')[0]!) as any, text, isError: r.isError === true };
+    };
+    const t = tools.get('wiki_delete')!;
+    // Nothing in the tool asks for the bin to be skipped, emptied or shortened.
+    const keys = Object.keys((t.inputSchema as unknown as { shape: Record<string, unknown> }).shape);
+    expect(keys).toEqual(expect.arrayContaining(['images', 'ownerWords', 'preview']));
+    expect(keys.filter((k) => /now|days|wait|empty/i.test(k))).toEqual([]);
+    // Without the owner's words: refused, nothing changed.
+    const bare = await call('wiki_delete', { images: [w.d.uid] });
+    expect(bare.isError).toBe(true);
+    expect(bare.body.error.code).toBe('OWNER_WORDS_REQUIRED');
+    expect(w.svc.store.entity(w.d.uid).deleted).toBe(0);
+    // A preview: what uses it, that it is approved reference art, when it would go; nothing changed.
+    const p = await call('wiki_delete', { images: [w.d.uid], preview: true });
+    expect(p.isError, p.text).toBe(false);
+    expect(p.body).toMatchObject({ preview: true, applied: false, approvedReference: 1 });
+    expect(p.body.images[0].usedBy).toEqual(
+      expect.arrayContaining(['the main portrait of Mehrana al-Khalid', 'in the collection “Favourite art”']),
+    );
+    expect(p.body.goes).toMatch(/\(in 7 days\), unless reverted/);
+    expect(w.svc.store.entity(w.d.uid).deleted).toBe(0);
+    // A map's base image is refused, naming the map.
+    const base = await call('wiki_delete', { images: [w.a], ownerWords: 'Delete the old map art.' });
+    expect(base.isError).toBe(true);
+    expect(base.body.error.message).toMatch(/base image of the map/);
+    // With them: it goes in the bin (by name, as entity), the answer naming what it was taken off and when it goes.
+    const words = 'Please delete the green portrait of Mehrana, I never want it again.';
+    const r = await call('wiki_delete', { entity: 'Mehrana in green', ownerWords: words });
+    expect(r.isError, r.text).toBe(false);
+    expect(r.body.inBin).toEqual([
+      expect.objectContaining({
+        image: w.d.uid,
+        name: 'Mehrana in green',
+        takenOff: expect.arrayContaining(['the main portrait of Mehrana al-Khalid']),
+        goes: expect.stringMatching(/^\d{1,2} [A-Z][a-z]+ \d{4}$/),
+      }),
+    ]);
+    expect(binRow(w)).toMatchObject({ state: 'waiting', owner_words: words, asked_by: expect.stringMatching(/^mcp:/) });
+    expect(binRow(w).due_at - binRow(w).binned_at).toBe(7 * DAY);
+    // delete_entity on an image, in a revision, is refused and points to wiki_delete.
+    const agent = { author: 'mcp:test/writer' };
+    const e = refusal(() => w.svc.edit(WIKI, agent, [{ op: 'delete_entity', entity: w.b, plain: true }]));
+    expect(e.message).toMatch(/Use wiki_delete with images/);
+    // So is bin_image without the owner's words.
+    expect(refusal(() => w.svc.edit(WIKI, agent, [{ op: 'bin_image', image: w.b }])).code).toBe(
+      'OWNER_WORDS_REQUIRED',
+    );
+    expect(w.svc.store.entity(w.b).deleted).toBe(0);
   });
 });

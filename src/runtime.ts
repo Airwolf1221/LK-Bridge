@@ -339,6 +339,8 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     imageConcurrency: () => toolsSettings.wikiImageConcurrency ?? 2,
     // Performance review, finding 8: the reader's render cache keeps to its setting's bound.
     renderCacheChars: () => toolsSettings.wikiRenderCacheChars ?? 24_000_000,
+    // FB-140 (ADR 0162): the days an image waits in the bin.
+    imageBinDays: () => toolsSettings.wikiImageBinDays ?? 7,
     // W7a.4 (ADR 0145): the canon checks' settings (the effective lists: the defaults, less the owner's removals, then
     // their additions).
     canon: {

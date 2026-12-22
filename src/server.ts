@@ -708,6 +708,8 @@ async function main(): Promise<void> {
   process.once('SIGINT', () => shutdown('SIGINT'));
   await app.listen({ host: config.server.host, port: config.server.port });
   app.log.info({ mcp: authConfig.mcpUrl }, 'LK-Bridge listening');
+  // FB-140 (ADR 0162): images whose wait in the bin is over are deleted for good once now, then hourly.
+  if (wiki) runtime.wiki.listening();
 }
 
 /**

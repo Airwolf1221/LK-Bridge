@@ -217,6 +217,57 @@ describe.skipIf(!tools)('backup.sh and restore.sh --wiki (W2b, ADR 0108)', () =>
   });
 });
 
+describe.skipIf(!tools)('restore.sh --wiki and images deleted for good (FB-140, ADR 0162)', () => {
+  it('FB-140 a restore passes over an image deleted on purpose, and still stops for one that is missing', async () => {
+    const { WikiService } = await import('../../src/wiki/service.js');
+    const { WikiImageFiles, relativePathOf } = await import('../../src/wiki/images/store.js');
+    const { listDeleted } = await import('../../src/wiki/images/bin.js');
+    const { ARKONA_CALENDAR } = await import('../wiki/helpers.js');
+    const sharp = (await import('sharp')).default;
+    dir = mkdtempSync(join(tmpdir(), 'lkb-restore-fb140-'));
+    const dbPath = join(dir, 'bridge.db');
+    const images = join(dir, 'wiki-images');
+    const backups = join(dir, 'backups');
+    const stopped = join(dir, 'systemctl-stopped');
+    writeFileSync(stopped, '#!/usr/bin/env bash\nexit 3\n');
+    chmodSync(stopped, 0o755);
+    const env = { DB_PATH: dbPath, BACKUP_DIR: backups, LKB_ENV_FILE: join(dir, 'none.env'), LKB_SYSTEMCTL: stopped };
+    const bridge = openDatabase(dbPath);
+    runMigrations(bridge);
+    bridge.close();
+    const svc = WikiService.open(join(dir, 'wiki.db'));
+    svc.createWiki('arkona', 'Arkona', ARKONA_CALENDAR);
+    const files = new WikiImageFiles(svc.db, images);
+    const shas: string[] = [];
+    for (const r of [20, 200]) {
+      const png = await sharp({ create: { width: 4, height: 4, channels: 3, background: { r, g: 0, b: 0 } } })
+        .png()
+        .toBuffer();
+      shas.push((await files.put(png)).sha256);
+    }
+    expect(sh('backup.sh', ['nightly'], env).status).toBe(0);
+    svc.close();
+    const copy = join(backups, readdirSync(backups).find((n) => n.startsWith('wiki-'))!);
+    // The first was deleted for good after the backup: gone from disk, and listed.
+    rmSync(join(images, relativePathOf(shas[0]!)));
+    listDeleted(images, [{ sha256: shas[0]!, name: 'Gone on purpose', deletedAt: new Date(0).toISOString() }]);
+    // The second goes missing too, unlisted: the restore still stops, naming only it.
+    const second = join(images, relativePathOf(shas[1]!));
+    const kept = readFileSync(second);
+    rmSync(second);
+    const refused = sh('restore.sh', ['--wiki', copy], env);
+    expect(refused.status).not.toBe(0);
+    expect(refused.err).toMatch(/1 of the wiki's 2 images are missing and 0 damaged/);
+    expect(refused.err).not.toContain(shas[0]!);
+    writeFileSync(second, kept);
+    const r = sh('restore.sh', ['--wiki', copy], env);
+    expect(r.status, r.err).toBe(0);
+    expect(r.err + r.out).toMatch(
+      /All 1 images the wiki refers to are in .* and whole; 1 deleted for good on purpose \(deleted-images\.json\) passed over\./,
+    );
+  });
+});
+
 describe.skipIf(!tools)('backup.sh is faster and says where the time goes (OPS4, ADR 0137)', () => {
   /** A bridge database with a few rows, closed. */
   function bridgeDb(): { dbPath: string; backups: string } {

@@ -14,6 +14,7 @@ import { startupPasses } from './startup.js';
 import { Thumbnails } from './images/thumbs.js';
 import { ArtImports, DEFAULT_ART_LIMITS, type ArtImportLimits } from './images/art-import.js';
 import { MapTiler, type TilingProgress } from './maps/tiles.js';
+import { ImageBin, reconcileDeleted } from './images/bin.js';
 import { MAP_IMPORT, runMapFindingsPass } from './maps/findings.js';
 import { dueIndex } from './enrichment-due.js';
 import { onWikiChange } from './events.js';
@@ -54,6 +55,8 @@ export interface WikiRuntimeOptions {
   readonly canon?: CanonSettings;
   /** Performance review, finding 8: WIKI_RENDER_CACHE_CHARS, read each time the render cache trims itself. */
   readonly renderCacheChars?: () => number;
+  /** FB-140 (ADR 0162): WIKI_IMAGE_BIN_DAYS, read each time an image is put in the bin. */
+  readonly imageBinDays?: () => number;
   /** W3b (ADR 0114): WIKI_MODE (default shadow). */
   readonly mode?: WikiMode;
   readonly now?: () => number;
@@ -74,6 +77,10 @@ export interface WikiRuntime {
   readonly art: ArtImports | null;
   /** W5c.1 (ADR 0142): the maps' tile cutter, when there is an image directory. */
   readonly tiles: MapTiler | null;
+  /** FB-140 (ADR 0162): the bin's job, which deletes images for good when they are due, when there is an image directory. */
+  readonly bin: ImageBin | null;
+  /** FB-140: the server is listening: the bin's job runs once now, then hourly. */
+  listening(): void;
   readonly assetHosts: readonly string[] | null;
   /** W3b (ADR 0114): who holds the canon (WIKI_MODE, read at start). */
   readonly mode: WikiMode;
@@ -104,6 +111,16 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
         dir: o.imageDir,
         db: () => current?.db ?? null,
         ...(o.now ? { now: o.now } : {}),
+        ...(o.log ? { log: o.log } : {}),
+      })
+    : null;
+  // FB-140 (ADR 0162): images deleted for good when their wait in the bin is over (once after the server is listening,
+  // then hourly). The art import's received files are its staged originals.
+  const bin = o.imageDir
+    ? new ImageBin({
+        dir: o.imageDir,
+        stagingDir: join(dirname(o.imageDir), 'wiki-art-uploads'),
+        wiki: () => current,
         ...(o.log ? { log: o.log } : {}),
       })
     : null;
@@ -147,6 +164,8 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
       if (o.canon) svc.store.canon = o.canon;
       // Performance review, finding 8: the render cache reads its bound from the store.
       if (o.renderCacheChars) svc.store.renderCacheChars = o.renderCacheChars;
+      // FB-140 (ADR 0162): the bin's wait reads its setting.
+      if (o.imageBinDays) svc.store.imageBinDays = o.imageBinDays;
       // W4d.1 (ADR 0128): the upgrades not yet run (once each), and the checks run at every start.
       startupPasses(svc, o.log, o.retiredTrialPath ? { trialPath: o.retiredTrialPath } : {});
       // W4c.6 (ADR 0127): what migration 0017 carried forward, said once at start (the ADR's live counts).
@@ -178,6 +197,19 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
           'wiki: the map findings pass failed',
         );
       }
+      // FB-140 (ADR 0162): an image deleted for good that a restored older database still holds is deleted again (the
+      // job does it once the server is listening); every image deleted for good is on the list kept beside the images.
+      if (o.imageDir)
+        try {
+          const r = reconcileDeleted(svc, o.imageDir);
+          if (r.again || r.listed)
+            o.log?.info({ ...r }, 'wiki images: images deleted for good, put right after a restore');
+        } catch (e) {
+          o.log?.warn(
+            { err: e instanceof Error ? e.message : String(e) },
+            'wiki images: checking the images deleted for good failed',
+          );
+        }
       const index = dueIndex(svc);
       const failed = (err: unknown) => o.log?.warn({ err }, 'wiki: enrichment update failed');
       void index.rebuild(o.log).catch(failed);
@@ -205,12 +237,15 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
     imageConcurrency,
     art,
     tiles,
+    bin,
+    listening: () => bin?.start(),
     assetHosts: o.assetHosts ?? null,
     mode: o.mode ?? 'shadow',
     close: async () => {
       unlisten?.();
       tiles?.stop();
       await tiles?.idle();
+      await bin?.stop();
     },
   };
 }

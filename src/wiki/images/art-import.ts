@@ -39,6 +39,7 @@ import { wikiChanged } from '../events.js';
 import { AUTHORITY_ORDER } from '../gallery.js';
 import { choiceOps, periodFact } from '../gallery-page.js';
 import { derivedUid, imageEntityUid } from '../ids.js';
+import { binnedRow, unlistDeleted } from './bin.js';
 import { OWNER_AUTHOR } from '../revisions.js';
 import type { WikiService } from '../service.js';
 import { WikiError } from '../store.js';
@@ -174,6 +175,11 @@ export interface ArtReport {
   readonly skipped: { file: string; reason: string; code?: string }[];
   /** Files the wiki held once, whose image was since removed (a revert): not made again. */
   readonly removed: { file: string; image: string }[];
+  /**
+   * FB-140 (ADR 0162): files whose image waits in the bin: not made again (take it out of the bin instead). Absent in
+   * reports made before.
+   */
+  readonly binned?: { file: string; image: string; name: string; goes: number }[];
   readonly revision: string | null;
   readonly convertMs: number;
   /** The batch's revision (phase 3: deduplication, the operations and the one owner revision), conversion excluded. */
@@ -921,6 +927,7 @@ export class ArtImports {
     const held: ArtReport['held'] = [];
     const duplicates: ArtReport['duplicates'] = [];
     const removed: ArtReport['removed'] = [];
+    const binned: NonNullable<ArtReport['binned']> = [];
     const ops: unknown[] = [];
     const fresh: { sha: string; uid: string; file: string }[] = [];
     const heldIds: { id: number; file: string }[] = [];
@@ -936,7 +943,10 @@ export class ArtImports {
         )
         .get(w.id, sha);
       if (had && had.deleted) {
-        removed.push({ file: first, image: had.uid });
+        // FB-140 (ADR 0162): an image waiting in the bin is said to be there, and no second image is made.
+        const bin = binnedRow(svc.db, had.id);
+        if (bin) binned.push({ file: first, image: had.uid, name: had.name, goes: bin.due_at });
+        else removed.push({ file: first, image: had.uid });
         continue;
       }
       if (had) {
@@ -952,7 +962,12 @@ export class ArtImports {
         continue;
       }
       const ref = `$img${k++}`;
-      const entity = imageEntityUid(slug, sha);
+      // FB-140 (ADR 0162): the same picture imported after it was deleted for good is a new image in the ordinary way;
+      // a uid is never reused, so its uid is the next of the file's.
+      let generation = 1;
+      const uidFor = (n: number) => (n === 1 ? imageEntityUid(slug, sha) : derivedUid('e', `${slug}|image:${sha}|${n}`));
+      while (svc.db.prepare('SELECT 1 FROM entities WHERE uid = ?').get(uidFor(generation))) generation++;
+      const entity = uidFor(generation);
       const given = entryOf.get(first)?.imageName?.trim();
       const imageName = given ? given.slice(0, 200) : fileTitle(first.split(' › ').pop() ?? first);
       ops.push({
@@ -961,7 +976,7 @@ export class ArtImports {
         type: 'image',
         name: imageName,
         uid: entity,
-        nameUid: derivedUid('f', `${slug}|name:image:${sha}`),
+        nameUid: derivedUid('f', `${slug}|name:image:${sha}${generation === 1 ? '' : `|${generation}`}`),
         // A picture's name is a caption, not an identity: “Elsa 01” and “Elsa 02”, or two “portrait.png” in different
         // folders, are different images, so the near-duplicate name check (meant for people and places) stands aside.
         distinct: true,
@@ -1040,12 +1055,15 @@ export class ArtImports {
         duplicates,
         skipped,
         removed,
+        ...(binned.length ? { binned } : {}),
         revision,
         convertMs,
         recordMs: Math.round(performance.now() - recording),
         ms: now - started,
       });
     })();
+    // FB-140 (ADR 0162): a picture deleted for good and imported again is held again: off the list of deleted images.
+    if (fresh.length) unlistDeleted(this.o.imageDir, fresh.map((f) => f.sha));
   }
 }
 

@@ -1383,6 +1383,7 @@ export function ImportDialog({ onClose, depicting }: { onClose: () => void; depi
       duplicates: { file: string; sameAs: string }[];
       skipped: { file: string; reason: string }[];
       removed: { file: string; image: string }[];
+      binned?: { file: string; image: string; name: string; goes: number }[];
       revision: string | null;
       error?: string;
     } | null;
@@ -1605,6 +1606,12 @@ export function ImportDialog({ onClose, depicting }: { onClose: () => void; depi
                   <p>
                     Held once, since removed (not made again):{' '}
                     {s.report.removed.map((d) => d.file).join(', ')}
+                  </p>
+                )}
+                {(s.report.binned?.length ?? 0) > 0 && (
+                  <p data-testid="import-in-bin">
+                    In the bin, waiting to be deleted for good (not made again; take it out of the bin to keep it):{' '}
+                    {s.report.binned!.map((d) => `${d.file} (${d.name})`).join(', ')}
                   </p>
                 )}
                 {s.report.skipped.length > 0 && (
