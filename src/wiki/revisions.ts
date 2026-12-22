@@ -1857,6 +1857,12 @@ export class Revisions {
     });
     // W7a.4 (ADR 0145, gaps 3 and 4): dates the calendar cannot read and design history, over every document of each
     // entity whose prose changed (one finding per document, on the entity).
+    // FB-136: only blocks whose own prose changed or came back. The passages proseRecheck and again(…) bring back are
+    // checked by checkProse alone: both canon checks read only a page's own words, so a fact change cannot alter them,
+    // and reading every document of every page mentioning a much-mentioned person blocked the process for seconds.
+    const ownProse = [...proseChanged(changed), ...restored]
+      .map((c) => c.id)
+      .filter((id) => !inNarrative.get(id));
     const movedBlocks = changed.filter(
       (c) => c.kind === 'block' && c.before && c.before.position !== c.after.position,
     );
@@ -1870,7 +1876,7 @@ export class Revisions {
       // A deleted block has no prose left for proseChanged. Its document still
       // needs checking, including any other passages in a grouped finding.
       ...entitiesOfBlocks(this.store, [
-        ...blocks,
+        ...ownProse,
         ...changed.filter((c) => c.kind === 'block' && c.after.deleted).map((c) => c.id),
         ...movedBlocks.filter((c) => approvedMove?.get(rev.wiki_id, c.id)).map((c) => c.id),
       ]),
