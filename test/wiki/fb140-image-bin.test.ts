@@ -213,6 +213,7 @@ describe('FB-140: deleting an image for good, through a bin', () => {
     const before = w.svc.store.now();
     const r = binImages(w.svc, WIKI, [w.d.uid], { author: 'owner', agent: false });
     expect(r.images).toHaveLength(1);
+    expect(r.revisions).toEqual([r.images[0]!.revision]);
     expect(r.images[0]!.takenOff).toEqual(expect.arrayContaining([expect.stringMatching(/main portrait of Mehrana/)]));
     // Off everything: the blocks, the main portrait, the link, the note, the painted image, the collection, the
     // mention (its words kept); its entity deleted. The caption beside it stays.
@@ -240,7 +241,7 @@ describe('FB-140: deleting an image for good, through a bin', () => {
       expect.objectContaining({ name: 'Mehrana in green', image: w.d.uid, state: 'waiting' }),
     ]);
     // Revert puts everything back, and the row is marked restored.
-    w.svc.revert(WIKI, r.revision, OWNER);
+    w.svc.revert(WIKI, r.revisions[0]!, OWNER);
     expect(w.svc.store.entity(w.d.uid).deleted).toBe(0);
     expect(blockDeleted(w, w.blocks.page)).toBe(false);
     expect(blockDeleted(w, w.blocks.chapter)).toBe(false);
@@ -252,6 +253,21 @@ describe('FB-140: deleting an image for good, through a bin', () => {
     ).toEqual(kinds);
     expect(binRow(w).state).toBe('restored');
     expect(binView(w.svc, WIKI).waiting).toEqual([]);
+  });
+
+  it('FB-140 images put in the bin together leave it one at a time', async () => {
+    const w = await binWorld();
+    const r = binImages(w.svc, WIKI, [w.d.uid, w.b], { author: 'owner', agent: false });
+    expect(r.revisions).toHaveLength(2);
+    expect(binView(w.svc, WIKI).waiting.map((x) => x.image).sort()).toEqual([w.d.uid, w.b].sort());
+    takeOutOfBin(w.svc, WIKI, binRow(w, w.b).uid, 'owner');
+    expect(w.svc.store.entity(w.b).deleted).toBe(0);
+    expect(binRow(w, w.b).state).toBe('restored');
+    expect(w.svc.store.entity(w.d.uid).deleted).toBe(1);
+    expect(binRow(w).state).toBe('waiting');
+    // Making it due now (the owner's Delete now) leaves the other waiting.
+    expect(dueNow(w.svc, WIKI, [binRow(w).uid])).toBe(1);
+    expect(binRow(w).due_at).toBeLessThanOrEqual(w.svc.store.now());
   });
 
   it('FB-140 the base image of a map is not binned', async () => {
@@ -370,7 +386,7 @@ describe('FB-140: deleting an image for good, through a bin', () => {
   it('FB-140 a revert after the deletion is refused in plain words, and history shows the name', async () => {
     const { w, r, staging } = await binnedWithDerived();
     await job(w, staging).run();
-    const e = refusal(() => w.svc.revert(WIKI, r.revision, OWNER));
+    const e = refusal(() => w.svc.revert(WIKI, r.revisions[0]!, OWNER));
     expect(e.code).toBe('IMAGE_DELETED');
     expect(e.message).toMatch(/^Mehrana in green was deleted for good on \d{1,2} [A-Z][a-z]+ \d{4}/);
     expect(w.svc.store.entity(w.d.uid).deleted).toBe(1);

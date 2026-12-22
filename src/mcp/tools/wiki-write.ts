@@ -1367,14 +1367,16 @@ export function wikiWriteTools(
           });
           return {
             applied: true,
-            revision: r.revision,
+            ...(r.revisions.length === 1 ? { revision: r.revisions[0] } : { revisions: r.revisions }),
             inBin: r.images.map((i) => ({
               image: i.uid,
               name: i.name,
+              revision: i.revision,
               takenOff: i.takenOff,
               goes: said(i.goes),
             })),
-            revert: `wiki_revert ${r.revision} takes ${r.images.length === 1 ? 'it' : 'them'} out of the bin while ${r.images.length === 1 ? 'it waits' : 'they wait'}; once deleted for good, nothing brings ${r.images.length === 1 ? 'it' : 'them'} back.`,
+            revert:
+              'Each image is a revision of its own: wiki_revert it to take that image out of the bin while it waits. Once deleted for good, nothing brings it back.',
             drive: 'Its copy on Drive is not removed yet.',
           };
         }

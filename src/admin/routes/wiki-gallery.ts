@@ -25,6 +25,16 @@
  * - `POST gallery/import/discard` `{upload}`: the received files removed.
  * - `POST gallery/import/start` `{upload, choices, name?}`: the batch imported in the background; returns its uid.
  * - `GET gallery/import/batch?uid=`: a batch's state, progress and report.
+ *
+ * FB-140 (ADR 0162): deleting images for good, through the bin (src/wiki/images/bin.ts):
+ *
+ * - `POST gallery/bin/preview` `{images}`: each image's uses, how many are approved reference art, when they would go.
+ * - `POST gallery/bin` `{images, now?, confirmNow?}`: into the bin, one owner revision (at most 200 at once); with
+ *   `now` and the second confirmation `confirmNow`, deleted for good at once.
+ * - `GET gallery/bin`: the Bin view: what waits, what was deleted (by name and date) and the leftovers.
+ * - `POST gallery/bin/restore` `{bin}`: "Take out of the bin" (its revision reverted).
+ * - `POST gallery/bin/delete-now` `{bins, confirm}` and `POST gallery/bin/empty` `{confirm}`: deleted for good now.
+ * - `POST gallery/bin/leftovers`: files whose image was deleted before the bin, and that nothing uses, put in it.
  */
 import type { Readable } from 'node:stream';
 import * as z from 'zod';
@@ -45,6 +55,16 @@ import {
 import { dress } from '../../wiki/dress.js';
 import type { Moment } from '../../wiki/gallery.js';
 import { ArtImportError, artChoicesSchema, UPLOAD_ID } from '../../wiki/images/art-import.js';
+import {
+  binImages,
+  binLeftovers,
+  binPreview,
+  binView,
+  dueNow,
+  OWNER_BIN_MAX,
+  takeOutOfBin,
+} from '../../wiki/images/bin.js';
+import { OWNER_AUTHOR } from '../../wiki/revisions.js';
 import { FactConflictError } from '../../wiki/owner-facts.js';
 import { readDate } from '../../wiki/reader.js';
 import type { WikiService } from '../../wiki/service.js';
@@ -250,6 +270,86 @@ export const registerWikiGallery: Register = (api, ctx) => {
       req.body,
     );
     return runAsync(() => art().start(t.svc, t.slug, b.upload, b.choices, b.name));
+  });
+
+  // ------------------------------------------------------------------------------------------- FB-140: the bin
+
+  const imagesBody = z
+    .object({ images: z.array(z.string().regex(/^e_[0-9a-z]{16}$/)).min(1).max(OWNER_BIN_MAX) })
+    .strict();
+  const bins = () => {
+    const b = rt.wiki?.bin ?? null;
+    if (!b) throw new AdminHttpError(503, 'IMAGES_UNAVAILABLE', 'The wiki has no image directory.');
+    return b;
+  };
+  const confirmed = (yes: boolean | undefined, what: string) => {
+    if (yes !== true)
+      throw new AdminHttpError(400, 'CONFIRM', `${what} cannot be undone: confirm it (confirm: true).`);
+  };
+
+  api.post('/wiki/gallery/bin/preview', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    const b = body(imagesBody, req.body);
+    return run(() => binPreview(t.svc, t.slug, b.images));
+  });
+
+  api.get('/wiki/gallery/bin', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    return run(() => ({ writable: ownerWritable(rt.wiki?.mode), ...binView(t.svc, t.slug) }));
+  });
+
+  api.post('/wiki/gallery/bin', async (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable();
+    const b = body(
+      imagesBody.extend({ now: z.boolean().optional(), confirmNow: z.boolean().optional() }).strict(),
+      req.body,
+    );
+    if (b.now) confirmed(b.confirmNow, 'Deleting now');
+    const r = run(() => binImages(t.svc, t.slug, b.images, { author: OWNER_AUTHOR, agent: false }));
+    if (!b.now) return r;
+    run(() => dueNow(t.svc, t.slug, r.images.map((i) => i.bin)));
+    const done = await bins().run();
+    return { ...r, deletedNow: done.deleted };
+  });
+
+  api.post('/wiki/gallery/bin/restore', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable();
+    const b = body(z.object({ bin: z.string().regex(/^bn_[0-9a-z]{16}$/) }).strict(), req.body);
+    return run(() => takeOutOfBin(t.svc, t.slug, b.bin, OWNER_AUTHOR));
+  });
+
+  api.post('/wiki/gallery/bin/delete-now', async (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable();
+    const b = body(
+      z
+        .object({ bins: z.array(z.string().regex(/^bn_[0-9a-z]{16}$/)).min(1).max(OWNER_BIN_MAX), confirm: z.boolean() })
+        .strict(),
+      req.body,
+    );
+    confirmed(b.confirm, 'Deleting now');
+    run(() => dueNow(t.svc, t.slug, b.bins));
+    const done = await bins().run();
+    return { deleted: done.deleted, returned: done.returned, failed: done.failed };
+  });
+
+  api.post('/wiki/gallery/bin/empty', async (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable();
+    const b = body(z.object({ confirm: z.boolean() }).strict(), req.body);
+    confirmed(b.confirm, 'Emptying the bin');
+    run(() => dueNow(t.svc, t.slug, 'all'));
+    const done = await bins().run();
+    return { deleted: done.deleted, returned: done.returned, failed: done.failed };
+  });
+
+  api.post('/wiki/gallery/bin/leftovers', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable();
+    body(z.object({}).strict(), req.body);
+    return run(() => ({ binned: binLeftovers(t.svc, t.slug, OWNER_AUTHOR) }));
   });
 
   api.get('/wiki/gallery/import/batch', (req) => {

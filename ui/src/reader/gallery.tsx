@@ -12,6 +12,9 @@
  * - `GalleryPage` (`/w/gallery`): every image, filtered (authority, depicts, outfit, period, batch, unidentified),
  *   opening on the Unreviewed queue; select by click, shift-click and select all; a bulk change is one owner revision;
  *   keys 1 to 5 set the selection's authority; Import takes files or a ZIP.
+ * - FB-140 (ADR 0162): `DeleteImagesDialog`, "Delete for good" on an image's page and for a selection: the uses of
+ *   each image, how many are approved reference art, "Put in the bin (seven days)" or "Delete now" (confirmed twice);
+ *   and `BinView`, the Gallery's Bin (`?view=bin`): what waits, what was deleted, and the leftovers.
  *
  * Every change is one owner revision (revertible on Review); every view reloads on the live `wiki` event.
  */
@@ -34,7 +37,7 @@ import { useProject, useProjectApi } from '../project';
 import { useRoute } from '../router';
 import { useReaderInfo, useReaderParams, useTabTitle, WLink } from './common';
 import { EntityPicker } from './facts';
-import { useHeldFocus } from './owner';
+import { Dialog, useHeldFocus } from './owner';
 
 // ------------------------------------------------------------------------------------------- shapes
 
@@ -1201,6 +1204,7 @@ export function ImageTab({ uid }: { uid: string }) {
   const writable = page.writable && info?.writable !== false;
   return (
     <div className="image-page" data-testid="image-tab">
+      {writable && <DeleteForGood image={page.uid} />}
       <NoteEditor page={page} writable={writable} />
       <p className="small-text">
         <a href={page.src} target="_blank" rel="noopener">
@@ -1248,6 +1252,423 @@ export function ImageTab({ uid }: { uid: string }) {
   );
 }
 
+// ------------------------------------------------------------------------------------------- FB-140: the bin
+
+interface ImageUseView {
+  kind: string;
+  words: string;
+  item: string;
+  entity?: { uid: string; name: string };
+}
+
+interface BinPreview {
+  images: {
+    uid: string;
+    name: string;
+    bytes: number;
+    authority: string | null;
+    approvedReference: boolean;
+    fromLegendKeeper: boolean;
+    thumb: string | null;
+    uses: ImageUseView[];
+    refused?: string;
+  }[];
+  approvedReference: number;
+  days: number;
+  goes: number;
+}
+
+interface BinData {
+  writable: boolean;
+  days: number;
+  waiting: {
+    bin: string;
+    image: string;
+    name: string;
+    bytes: number;
+    thumb: string;
+    askedBy: string;
+    ownerWords: string | null;
+    binnedAt: number;
+    goes: number;
+    state: 'waiting' | 'deleting';
+    reason: string | null;
+    fromLegendKeeper: boolean;
+  }[];
+  deleted: { bin: string; name: string; bytes: number; deletedAt: number | null }[];
+  leftovers: { images: { uid: string; name: string; bytes: number; thumb: string }[]; bytes: number };
+}
+
+const DAY_WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+const daysWords = (d: number) => `${DAY_WORDS[d] ?? d} day${d === 1 ? '' : 's'}`;
+export const dayOf = (ms: number) =>
+  new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+export function sizeOf(b: number): string {
+  if (b < 1000) return `${b} bytes`;
+  const units = ['kB', 'MB', 'GB'];
+  let v = b;
+  let u = -1;
+  while (v >= 1000 && u < units.length - 1) {
+    v /= 1000;
+    u++;
+  }
+  return `${v.toFixed(v < 10 ? 1 : 0)} ${units[u]}`;
+}
+const LK_NOTE = 'The frozen LegendKeeper snapshot may still hold the original.';
+const DRIVE_NOTE = 'Its copy on Drive is not removed yet.';
+
+/**
+ * "Delete for good" on an image's page and for a selection in the Gallery (at most 200 at once): each image's uses, how
+ * many are approved reference art, then "Put in the bin" (it waits, and Revert or "Take out of the bin" puts it all
+ * back) or "Delete now", which asks a second time because it cannot be undone.
+ */
+export function DeleteImagesDialog({
+  images,
+  onClose,
+  onDone,
+  leave,
+}: {
+  images: string[];
+  onClose: () => void;
+  onDone?: () => void;
+  /** Where to go once closed after the images went (an image's own page: it has gone with them). */
+  leave?: string;
+}) {
+  const { navigate } = useRoute();
+  const api = useGalleryApi();
+  const [preview, setPreview] = useState<BinPreview | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [now, setNow] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
+  const key = images.join(',');
+  useEffect(() => {
+    let live = true;
+    api.post<BinPreview>('bin/preview', { images }).then(
+      (p) => live && (setPreview(p), setProblem(null)),
+      (e: unknown) => live && setProblem(said(e)),
+    );
+    return () => {
+      live = false;
+    };
+    // The API object is rebuilt each render; the preview depends only on the images.
+  }, [key]);
+  const n = images.length;
+  const them = n === 1 ? (preview?.images[0]?.name ?? 'this image') : `${n} images`;
+  const refused = preview?.images.filter((i) => i.refused) ?? [];
+  const put = async (deleteNow: boolean) => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      const r = await api.post<{ revision: string; images: { goes: number }[]; deletedNow?: number }>('bin', {
+        images,
+        ...(deleteNow ? { now: true, confirmNow: true } : {}),
+      });
+      setDone(
+        deleteNow
+          ? `${them} ${n === 1 ? 'was' : 'were'} deleted for good.`
+          : `${them} ${n === 1 ? 'is' : 'are'} in the bin until ${dayOf(r.images[0]?.goes ?? Date.now())}. One revision, on Review: Revert puts ${n === 1 ? 'it' : 'them'} back.`,
+      );
+      onDone?.();
+    } catch (e) {
+      setProblem(said(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog label={`Delete ${them} for good`} onClose={onClose} testid="delete-images-dialog" wide>
+      <h3>Delete {them} for good?</h3>
+      {!preview && !problem && <p className="muted small-text">Working out where it is used…</p>}
+      {problem && (
+        <p className="note note-bad small-text" role="alert">
+          {problem}
+        </p>
+      )}
+      {done ? (
+        <>
+          <p className="small-text" role="status" data-testid="delete-images-done">
+            {done}
+          </p>
+          <div className="row">
+            <button
+              type="button"
+              className="primary"
+              onClick={() => {
+                onClose();
+                if (leave) navigate(leave);
+              }}
+            >
+              Close
+            </button>
+          </div>
+        </>
+      ) : (
+        preview && (
+          <>
+            {preview.approvedReference > 0 && (
+              <p className="note small-text" data-testid="delete-images-approved">
+                {preview.approvedReference === n && n === 1
+                  ? 'It is approved reference art: canon for how its subject looks.'
+                  : `${preview.approvedReference} of them ${preview.approvedReference === 1 ? 'is' : 'are'} approved reference art: canon for how ${preview.approvedReference === 1 ? 'its subject looks' : 'their subjects look'}.`}{' '}
+                To say it is no longer canon, retire it instead.
+              </p>
+            )}
+            <ul className="plain-list delete-images-list" data-testid="delete-images-uses">
+              {preview.images.map((i) => (
+                <li key={i.uid}>
+                  <strong>{i.name}</strong> <span className="muted small-text">· {sizeOf(i.bytes)}</span>
+                  {i.refused ? (
+                    <p className="note note-bad small-text">{i.refused}</p>
+                  ) : i.uses.length === 0 ? (
+                    <p className="muted small-text">Nothing uses it.</p>
+                  ) : (
+                    <>
+                      <p className="small-text">Taken off:</p>
+                      <ul className="small-text">
+                        {i.uses.map((u) => (
+                          <li key={`${u.kind}:${u.item}`}>{u.words}</li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
+                  {i.fromLegendKeeper && <p className="muted small-text">{LK_NOTE}</p>}
+                </li>
+              ))}
+            </ul>
+            <p className="muted small-text">{DRIVE_NOTE}</p>
+            {refused.length > 0 ? (
+              <p className="small-text">Take {refused.length === 1 ? 'it' : 'those'} out of the selection first.</p>
+            ) : now ? (
+              <div className="note note-bad" role="alertdialog" aria-label="Delete now" data-testid="delete-now-confirm">
+                <p className="small-text">
+                  <strong>This cannot be undone.</strong> {them} will be deleted for good now, with no time in the bin
+                  and no Revert.
+                </p>
+                <div className="row">
+                  <button type="button" className="danger" disabled={busy} onClick={() => void put(true)}>
+                    Delete for good now
+                  </button>
+                  <button type="button" disabled={busy} onClick={() => setNow(false)}>
+                    Back
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="row">
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={busy}
+                  onClick={() => void put(false)}
+                  data-testid="put-in-bin"
+                >
+                  Put in the bin ({daysWords(preview.days)})
+                </button>
+                <button type="button" className="danger" disabled={busy} onClick={() => setNow(true)}>
+                  Delete now
+                </button>
+                <button type="button" disabled={busy} onClick={onClose}>
+                  Cancel
+                </button>
+              </div>
+            )}
+          </>
+        )
+      )}
+    </Dialog>
+  );
+}
+
+/** The Gallery's Bin: what waits (with what it will take), what was deleted (by name and date), and the leftovers. */
+export function BinView() {
+  const r = useLiveApi<BinData>('/wiki/gallery/bin', (_scope, _d, c) => c.change === 'images' || !!c.scope);
+  const api = useGalleryApi();
+  const info = useReaderInfo();
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState<{ what: string; run: () => Promise<unknown> } | null>(null);
+  const act = async (f: () => Promise<unknown>) => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      await f();
+      r.reload();
+    } catch (e) {
+      setProblem(said(e));
+    } finally {
+      setBusy(false);
+      setConfirm(null);
+    }
+  };
+  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (!r.data) return <Loading />;
+  const d = r.data;
+  const writable = d.writable && info?.writable !== false;
+  return (
+    <div className="bin-view" data-testid="bin-view">
+      <p className="muted small-text">
+        An image put in the bin waits {daysWords(d.days)}, then its file is deleted for good. While it waits, “Take out
+        of the bin” (or Revert on Review) puts everything back. {DRIVE_NOTE}
+      </p>
+      {problem && (
+        <p className="note note-bad small-text" role="alert">
+          {problem}
+        </p>
+      )}
+      {confirm && (
+        <div className="note note-bad" role="alertdialog" aria-label={confirm.what} data-testid="bin-confirm">
+          <p className="small-text">
+            <strong>This cannot be undone.</strong> {confirm.what}?
+          </p>
+          <div className="row">
+            <button type="button" className="danger" disabled={busy} onClick={() => void act(confirm.run)}>
+              {confirm.what}
+            </button>
+            <button type="button" disabled={busy} onClick={() => setConfirm(null)}>
+              Back
+            </button>
+          </div>
+        </div>
+      )}
+      <section aria-label="Waiting in the bin">
+        <div className="row">
+          <h2>
+            In the bin <span className="muted">({d.waiting.length})</span>
+          </h2>
+          {writable && d.waiting.length > 0 && (
+            <button
+              type="button"
+              className="danger"
+              disabled={busy}
+              onClick={() =>
+                setConfirm({
+                  what: `Empty the bin: delete ${d.waiting.length} image${d.waiting.length === 1 ? '' : 's'} for good now`,
+                  run: () => api.post('bin/empty', { confirm: true }),
+                })
+              }
+            >
+              Empty the bin
+            </button>
+          )}
+        </div>
+        {d.waiting.length === 0 ? (
+          <Empty>Nothing is in the bin.</Empty>
+        ) : (
+          <ul className="bin-list" aria-label="Images in the bin">
+            {d.waiting.map((b) => (
+              <li key={b.bin} className="bin-item" data-live-row={b.bin}>
+                <img src={b.thumb} alt="" loading="lazy" decoding="async" className="bin-thumb" />
+                <div className="bin-text small-text">
+                  <strong>{b.name}</strong> <span className="muted">· {sizeOf(b.bytes)}</span>
+                  <br />
+                  <span className="muted">
+                    Asked by {b.askedBy === 'owner' ? 'you' : b.askedBy}
+                    {b.ownerWords && <> (your words: “{b.ownerWords}”)</>} on {dayOf(b.binnedAt)} ·{' '}
+                    {b.state === 'deleting' ? 'being deleted now' : `goes on ${dayOf(b.goes)}`}
+                  </span>
+                  {b.reason && <p className="note small-text">{b.reason}</p>}
+                  {b.fromLegendKeeper && <p className="muted small-text">{LK_NOTE}</p>}
+                </div>
+                {writable && b.state === 'waiting' && (
+                  <div className="row bin-actions">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void act(() => api.post('bin/restore', { bin: b.bin }))}
+                    >
+                      Take out of the bin
+                    </button>
+                    <button
+                      type="button"
+                      className="danger"
+                      disabled={busy}
+                      onClick={() =>
+                        setConfirm({
+                          what: `Delete ${b.name} for good now`,
+                          run: () => api.post('bin/delete-now', { bins: [b.bin], confirm: true }),
+                        })
+                      }
+                    >
+                      Delete now
+                    </button>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      <section aria-label="Left over">
+        <h2>
+          Left over <span className="muted">({d.leftovers.images.length})</span>
+        </h2>
+        {d.leftovers.images.length === 0 ? (
+          <p className="muted small-text">No file is left over from an image deleted before the bin.</p>
+        ) : (
+          <>
+            <p className="small-text">
+              {d.leftovers.images.length} file{d.leftovers.images.length === 1 ? '' : 's'} whose image was deleted
+              before the bin, and that nothing uses: {sizeOf(d.leftovers.bytes)} in all.
+            </p>
+            <ul className="plain-list small-text">
+              {d.leftovers.images.slice(0, 50).map((l) => (
+                <li key={l.uid}>
+                  {l.name} <span className="muted">· {sizeOf(l.bytes)}</span>
+                </li>
+              ))}
+              {d.leftovers.images.length > 50 && <li className="muted">and {d.leftovers.images.length - 50} more</li>}
+            </ul>
+            {writable && (
+              <button type="button" disabled={busy} onClick={() => void act(() => api.post('bin/leftovers', {}))}>
+                Put them in the bin
+              </button>
+            )}
+          </>
+        )}
+      </section>
+      <section aria-label="Deleted for good">
+        <h2>
+          Deleted for good <span className="muted">({d.deleted.length})</span>
+        </h2>
+        {d.deleted.length === 0 ? (
+          <p className="muted small-text">No image has been deleted for good.</p>
+        ) : (
+          <ul className="plain-list small-text">
+            {d.deleted.map((x) => (
+              <li key={x.bin}>
+                {x.name} <span className="muted">· {sizeOf(x.bytes)} · {x.deletedAt ? dayOf(x.deletedAt) : ''}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}
+
+/** FB-140: "Delete for good…" on an image's page. */
+export function DeleteForGood({ image, onDone }: { image: string; onDone?: () => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <p className="row small-text image-delete">
+        <button type="button" className="danger" onClick={() => setOpen(true)} data-testid="image-delete">
+          Delete for good…
+        </button>
+      </p>
+      {open && (
+        <DeleteImagesDialog
+          images={[image]}
+          onClose={() => setOpen(false)}
+          leave="/w/gallery?view=bin"
+          {...(onDone ? { onDone } : {})}
+        />
+      )}
+    </>
+  );
+}
+
 // ------------------------------------------------------------------------------------------- the Gallery page
 
 const KEYS: Record<string, Authority> = {
@@ -1267,6 +1688,8 @@ function BulkBar({ selected, onDone }: { selected: string[]; onDone: () => void 
   const api = useGalleryApi();
   const out = useOutcome();
   const [period, setPeriod] = useState('');
+  const [deleting, setDeleting] = useState(false);
+  const gone = useRef(false);
   const n = selected.length;
   const change = useCallback(
     (body: Record<string, unknown>, done: string) =>
@@ -1346,7 +1769,33 @@ function BulkBar({ selected, onDone }: { selected: string[]; onDone: () => void 
           </button>
         </form>
       </div>
+      <div className="row small-text">
+        <button
+          type="button"
+          className="danger"
+          disabled={out.busy || !n || n > 200}
+          title={n > 200 ? 'At most 200 at once' : undefined}
+          onClick={() => setDeleting(true)}
+          data-testid="bulk-delete"
+        >
+          Delete for good…
+        </button>
+        {n > 200 && <span className="muted">At most 200 at once.</span>}
+      </div>
       {out.view}
+      {deleting && (
+        <DeleteImagesDialog
+          images={selected}
+          onClose={() => {
+            setDeleting(false);
+            // The selection is cleared once the dialog closes (clearing it unmounts this bar, and the dialog with it).
+            if (gone.current) onDone();
+          }}
+          onDone={() => {
+            gone.current = true;
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -1708,6 +2157,7 @@ export function GalleryPage() {
     last.current = i;
   };
   const writable = (r.data?.writable ?? false) && info?.writable !== false;
+  const inBin = query.get('view') === 'bin';
   const shownAuthority =
     filter.authority ||
     (filter.unidentified || filter.batch || filter.depicts || filter.outfit ? 'all' : 'unreviewed');
@@ -1730,7 +2180,20 @@ export function GalleryPage() {
             Import
           </button>
         )}
+        <button
+          type="button"
+          className={inBin ? 'on' : ''}
+          aria-pressed={inBin}
+          onClick={() => navigate(inBin ? path : `${path}?view=bin`)}
+          data-testid="gallery-bin"
+        >
+          Bin
+        </button>
       </div>
+      {inBin ? (
+        <BinView />
+      ) : (
+        <>
       <form
         className="row small-text gallery-filters"
         aria-label="Filters"
@@ -1899,6 +2362,8 @@ export function GalleryPage() {
               </button>
             )}
           </div>
+        </>
+      )}
         </>
       )}
       {current && images.length > 0 && (

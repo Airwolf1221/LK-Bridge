@@ -414,14 +414,22 @@ export function binPreview(svc: WikiService, slug: string, refs: readonly string
 }
 
 export interface BinResult {
-  readonly revision: string;
-  readonly images: { uid: string; name: string; bin: string; goes: number; takenOff: string[] }[];
+  /** The revisions, one per image, in the order asked. */
+  readonly revisions: readonly string[];
+  readonly images: {
+    uid: string;
+    name: string;
+    bin: string;
+    revision: string;
+    goes: number;
+    takenOff: string[];
+  }[];
 }
 
 /**
- * Puts images in the bin: one revision of `bin_image` operations (one per image), which Review shows with Revert. An
- * agent's call needs the owner's words asking for it (`ownerWords`); an agent never deletes now, empties the bin or
- * shortens the wait.
+ * Puts images in the bin: one revision per image (a `bin_image` operation), all or none, each on Review with Revert,
+ * so each can be taken out of the bin on its own. An agent's call needs the owner's words asking for it
+ * (`ownerWords`); an agent never deletes now, empties the bin or shortens the wait.
  */
 export function binImages(
   svc: WikiService,
@@ -438,38 +446,37 @@ export function binImages(
       'Not deleted: deleting an image needs the owner’s own words asking for it in this conversation (ownerWords). Retire an image that is no longer canon instead (authority retired).',
     );
   const w = svc.wiki(slug);
-  const imgs = imagesOf(svc, w.id, refs);
+  const imgs = imagesOf(svc, w.id, refs).filter((x, i, all) => all.findIndex((y) => y.id === x.id) === i);
   const before = imageUses(svc.db, w.id, imgs);
-  const r = svc.edit(
-    slug,
-    {
-      author: o.author,
-      ...(o.principalId ? { principalId: o.principalId } : {}),
-      ...(o.tool ? { tool: o.tool } : {}),
-      summary:
-        o.summary ??
-        `Put ${imgs.length === 1 ? `the image ${svc.store.entity(imgs[0]!.uid).display_name}` : `${imgs.length} images`} in the bin`,
-    },
-    imgs.map((i) => ({
-      op: 'bin_image',
-      image: i.uid,
-      ...(o.ownerWords?.trim() ? { ownerWords: o.ownerWords.trim() } : {}),
-    })),
-  );
-  const rev = svc.db.prepare<[string], { id: number }>('SELECT id FROM revisions WHERE uid = ?').get(r.revision)!;
-  const rows = svc.db
-    .prepare<[number], BinRow>('SELECT * FROM image_bin WHERE revision_id = ? ORDER BY id')
-    .all(rev.id);
-  return {
-    revision: r.revision,
-    images: rows.map((b) => ({
-      uid: svc.store.uidOf('entity', b.image_id),
-      name: b.name,
-      bin: b.uid,
-      goes: b.due_at,
-      takenOff: (before.get(b.image_id) ?? []).map((u) => u.words),
-    })),
-  };
+  const done = svc.db.transaction(() =>
+    imgs.map((img) => {
+      const name = svc.store.entity(img.uid).display_name;
+      const r = svc.edit(
+        slug,
+        {
+          author: o.author,
+          ...(o.principalId ? { principalId: o.principalId } : {}),
+          ...(o.tool ? { tool: o.tool } : {}),
+          summary: o.summary ?? `Put the image ${name} in the bin`,
+        },
+        [{ op: 'bin_image', image: img.uid, ...(o.ownerWords?.trim() ? { ownerWords: o.ownerWords.trim() } : {}) }],
+      );
+      const b = svc.db
+        .prepare<[string], BinRow>(
+          'SELECT b.* FROM image_bin b JOIN revisions r ON r.id = b.revision_id WHERE r.uid = ? ORDER BY b.id DESC LIMIT 1',
+        )
+        .get(r.revision)!;
+      return {
+        uid: img.uid,
+        name: b.name,
+        bin: b.uid,
+        revision: r.revision,
+        goes: b.due_at,
+        takenOff: (before.get(img.id) ?? []).map((u) => u.words),
+      };
+    }),
+  )();
+  return { revisions: done.map((d) => d.revision), images: done };
 }
 
 /** The bin's rows asked for by uid, of this wiki. */

@@ -1788,6 +1788,14 @@ mark {
   padding: 1rem;
   color: var(--muted);
 }
+/* FB-140 (ADR 0162): an image deleted for good, said by its name where it was. */
+.wiki-image-deleted {
+  display: block;
+  border: 1px dashed var(--line);
+  padding: 1rem;
+  color: var(--muted);
+  font-style: italic;
+}
 .wiki-callout,
 .wiki-secret {
   border: 1px solid var(--line);
@@ -2761,6 +2769,59 @@ img.ProseMirror-separator {
   display: flex;
   gap: 0.5rem;
   align-items: center;
+}
+
+/* FB-140 (ADR 0162): Delete for good, and the Gallery's Bin. */
+.delete-images-list > li {
+  padding: 0.4rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.delete-images-list > li:last-child {
+  border-bottom: 0;
+}
+.bin-view h2 {
+  font-size: 1.1rem;
+  margin: 1rem 0 0.4rem;
+}
+.bin-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.bin-item {
+  display: grid;
+  grid-template-columns: 4.5rem minmax(0, 1fr) auto;
+  gap: 0.75rem;
+  align-items: start;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.bin-thumb {
+  width: 4.5rem;
+  height: 4.5rem;
+  object-fit: cover;
+  border-radius: calc(var(--radius) / 2);
+  background: var(--panel-2);
+}
+.bin-text {
+  overflow-wrap: anywhere;
+}
+.bin-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+@media (max-width: 600px) {
+  .bin-item {
+    grid-template-columns: 3.5rem minmax(0, 1fr);
+  }
+  .bin-thumb {
+    width: 3.5rem;
+    height: 3.5rem;
+  }
+  .bin-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
 }
 
 /* W5a.2 (ADR 0134): the gallery: tiles, an image with its notes, the lightbox, the Gallery page and Import. */
