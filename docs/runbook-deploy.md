@@ -1116,6 +1116,12 @@ The alternative is a full snapshot (`POST /api/admin/snapshots/full`, which down
   wiki's T images are missing and C damaged … Nothing was changed."). Pull the images from Drive first in that case
   (below). Then `wiki.db` and its `-wal` and `-shm` move to `restore-aside-<UTC time>/` and the copy goes in place.
 
+  FB-140 (ADR 0162): an image deleted for good on purpose is listed in `deleted-images.json` in the image folder. A copy
+  older than the deletion still records it: the restore passes over it and says so ("… and whole; N deleted for good
+  on purpose (deleted-images.json) passed over."). At the next start the bridge deletes it again (logged as "wiki
+  images: images deleted for good, put right after a restore"), and the pages that showed it read "Deleted image:
+  <name>". An image that is missing and not listed still stops the restore.
+
 ### The restore rehearsal (scratch, touches nothing live)
 
 Do it once after W2b is deployed and the first off-site run with the wiki has finished, and again whenever the backup

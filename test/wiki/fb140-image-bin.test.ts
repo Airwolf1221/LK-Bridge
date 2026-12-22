@@ -29,6 +29,7 @@ import { relativePathOf, WikiImageFiles } from '../../src/wiki/images/store.js';
 import { THUMB_SIZES, thumbPathOf } from '../../src/wiki/images/thumbs.js';
 import { tileDirOf } from '../../src/wiki/maps/tiles.js';
 import { makeMainPortrait } from '../../src/wiki/gallery-page.js';
+import { deleteEntityOwner } from '../../src/wiki/owner-pages.js';
 import { fill, renderBlocks } from '../../src/wiki/render.js';
 import type { ToolDeps } from '../../src/mcp/tools/shape.js';
 import { wikiTools } from '../../src/mcp/tools/wiki.js';
@@ -253,6 +254,19 @@ describe('FB-140: deleting an image for good, through a bin', () => {
     ).toEqual(kinds);
     expect(binRow(w).state).toBe('restored');
     expect(binView(w.svc, WIKI).waiting).toEqual([]);
+    // Reverting that revert puts it back in the bin to wait.
+    const back = w.svc.db
+      .prepare<[], { uid: string }>('SELECT uid FROM revisions ORDER BY id DESC LIMIT 1')
+      .get()!.uid;
+    w.svc.revert(WIKI, back, OWNER);
+    expect(w.svc.store.entity(w.d.uid).deleted).toBe(1);
+    expect(binRow(w)).toMatchObject({ state: 'waiting', restored_rev: null });
+    // The entity page's own Delete never deletes an image.
+    const img = w.svc.store.entity(w.b);
+    expect(
+      refusal(() => deleteEntityOwner(w.svc, WIKI, { entity: w.b, version: img.version, references: 'plain' }))
+        .message,
+    ).toMatch(/Delete for good/);
   });
 
   it('FB-140 images put in the bin together leave it one at a time', async () => {

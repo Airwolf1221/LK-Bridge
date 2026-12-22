@@ -633,3 +633,5 @@ Effort levels are `low`, `medium`, `high`, `xhigh` and `max`. The default for Op
 61. (20 December 2026) [Workstreams for the owner](adr/0155-owner-workstreams.md). Share decisions and hand-offs between the dashboard and agents. Refresh Review counts, separate fixes from retests and allow starts and event dates after a calendar date. Wiki migration 0039 and two once-only repairs to findings.
 
 62. (20 December 2026, P-14 and P-15) In primary mode §8 now places LegendKeeper request diagnostics behind a link from Projects. Overview and the sidebar omit budgets. The bookmarked route and stored project values remain available. See the 20 December amendments to ADRs 0135 and 0145.
+
+63. (22 December 2026, FB-140 part 1) [Deleting an image for good](adr/0162-deleting-images-for-good.md). Delete for good puts an image in a bin for `WIKI_IMAGE_BIN_DAYS` (seven), taken off everything that uses it in one revision per image, with Revert; a background job then removes its file, thumbnails, tiles and rows. A map's base image is refused. Agents need the owner's words. `deleted-images.json` lets a restore pass over images deleted on purpose. Wiki migration 0051.
