@@ -120,6 +120,13 @@ describe('the read endpoints', () => {
     expect(qs.json.questions).toHaveLength(1);
     const mn = await stack.get(`${R}/mentions?ref=${x.tarek}`);
     expect(mn.json.total).toBe(1);
+    // FB-135: Holders and members, and a section's next page by itself.
+    const hd = await stack.get(`${R}/holders?ref=${x.ashar}`);
+    expect(hd.json.sections.map((s: any) => [s.label, s.total])).toEqual([['Members', 1]]);
+    expect(hd.json.sections[0].entries[0]).toMatchObject({ name: 'Mehrana the Twice-Born', current: true });
+    const more = await stack.get(`${R}/holders?ref=${x.ashar}&section=members&offset=1`);
+    expect(more.json.sections).toEqual([]);
+    expect((await stack.get(`${R}/holders?ref=${x.ashar}&section=nothing`)).status).toBe(400);
     const s = await stack.get(`${R}/search?q=${encodeURIComponent('Mehrana al-Khalid')}`);
     expect(s.json.names[0]).toMatchObject({ uid: x.mehrana, formerly: true });
     expect((await stack.get(`${R}/search?q=`)).json).toEqual({ names: [], passages: [], facts: [] });
