@@ -9,6 +9,7 @@ import { expect, it, vi } from 'vitest';
 import { WIKI_DASHES } from '../../src/wiki/dash-repair.js';
 import { Dashes } from '../../src/wiki/dashes.js';
 import { Enrichment } from '../../src/wiki/enrichment.js';
+import { onWikiChange, type WikiChange } from '../../src/wiki/events.js';
 import { clearInferences, ENRICHMENT_INFERRED, inferences } from '../../src/wiki/enrichment-inference.js';
 import {
   ENRICHMENT_CHECKS_REDERIVED,
@@ -910,6 +911,79 @@ it('FB-122 requires owner release for legacy page and check handouts with a matc
   expect(legacy.ownerHolds()).toEqual([]);
   expect(legacy.detail(page.entity).history).toEqual(before[0]!.history);
   expect(legacy.detail(check.entity).checks).toEqual(before[1]!.checks);
+});
+
+async function twoConnections() {
+  const w = world();
+  w.svc.edit(WIKI, OWNER, [make('$d', 'Dune'), make('$e', 'Ember', 'polity')]);
+  await settle(w.q);
+  const a = new Enrichment(w.svc, WIKI, 'Muse', 'grant_a');
+  const b = new Enrichment(w.svc, WIKI, 'ChatGPT', 'grant_b');
+  const owner = new Enrichment(w.svc, WIKI);
+  return { ...w, a, b, owner };
+}
+
+it("FB-119 the owner releases all of one connection's handouts", async () => {
+  const { svc, a, b, owner } = await twoConnections();
+  const mine = a.next({ type: 'place', limit: 3 }).entities;
+  const theirs = b.next({ type: 'place', limit: 1 }).entities;
+  expect(mine).toHaveLength(3);
+  expect(theirs).toHaveLength(1);
+  const changed: WikiChange[] = [];
+  const off = onWikiChange((c) => changed.push(c));
+  try {
+    expect(owner.releaseConnection('Muse')).toEqual({ released: 3, connection: 'Muse' });
+    await Promise.resolve();
+  } finally {
+    off();
+  }
+  expect(changed).toHaveLength(1);
+  expect(changed[0]).toMatchObject({ wiki: WIKI, change: 'enrichment' });
+  expect(new Set(changed[0]!.scope?.entities)).toEqual(new Set(mine.map((h) => h.entity)));
+  expect(owner.ownerHolds()).toMatchObject([{ connection: 'ChatGPT', entity: theirs[0]!.entity }]);
+  expect(a.recover().handouts).toEqual([]);
+  expect(b.recover().handouts).toMatchObject([{ handout: theirs[0]!.handout }]);
+  const reasons = svc.db
+    .prepare<[], { state: string; release_reason: string | null }>(
+      "SELECT state,release_reason FROM enrichment_handed WHERE author='Muse'",
+    )
+    .all();
+  expect(reasons).toEqual(
+    mine.map(() => ({ state: 'released', release_reason: "Owner released all of Muse's handouts" })),
+  );
+  for (const h of mine)
+    expect(() => a.record({ handout: h.handout, outcome: 'enriched' })).toThrow(/released/);
+  await b.record({ handout: theirs[0]!.handout, outcome: 'enriched' });
+});
+
+it("FB-119 releases only one type of a connection's handouts when asked", async () => {
+  const { a, owner } = await twoConnections();
+  const places = a.next({ type: 'place', limit: 2 }).entities;
+  const polity = a.next({ type: 'polity', limit: 1 }).entities;
+  expect(polity).toHaveLength(1);
+  expect(owner.releaseConnection('Muse', 'polity')).toEqual({
+    released: 1,
+    connection: 'Muse',
+    type: 'polity',
+  });
+  expect(
+    a
+      .recover()
+      .handouts.map((h) => h.handout)
+      .sort(),
+  ).toEqual(places.map((h) => h.handout).sort());
+});
+
+it('FB-119 releasing a connection with nothing held is a count of 0, not an error', async () => {
+  const { a, owner } = await twoConnections();
+  a.next({ type: 'place', limit: 1 });
+  expect(owner.releaseConnection('Nobody')).toEqual({ released: 0, connection: 'Nobody' });
+  expect(owner.releaseConnection('Muse', 'polity')).toEqual({
+    released: 0,
+    connection: 'Muse',
+    type: 'polity',
+  });
+  expect(a.recover().handouts).toHaveLength(1);
 });
 
 it('FB-122 refuses a legacy reissue without disclosing the replacement even for a matching label', async () => {
