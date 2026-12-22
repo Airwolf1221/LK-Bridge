@@ -44,6 +44,8 @@ describe('tools configuration', () => {
       wikiArtImportMaxImages: 20,
       wikiEnrichmentCap: 100,
       wikiImageConcurrency: 2,
+      // FB-140 (ADR 0162): the days an image waits in the bin.
+      wikiImageBinDays: 7,
       // W4b.2 (ADR 0121): the nightly sweep's cap.
       wikiSweepNightlyCap: 50,
       wikiRenderCacheChars: 24_000_000,
