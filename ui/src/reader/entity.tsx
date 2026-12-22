@@ -1057,7 +1057,15 @@ function HolderLine({ e }: { e: HolderEntry }) {
 }
 
 /** FB-135: a list of entries, those holding at the date first, then the earlier ones folded under “Former”. */
-function HolderList({ entries, label }: { entries: HolderEntry[]; label: string }) {
+function HolderList({
+  entries,
+  label,
+  formerTotal,
+}: {
+  entries: HolderEntry[];
+  label: string;
+  formerTotal: number;
+}) {
   const now = entries.filter((e) => e.current);
   const before = entries.filter((e) => !e.current);
   const item = (e: HolderEntry) => (
@@ -1101,7 +1109,7 @@ function HolderList({ entries, label }: { entries: HolderEntry[]; label: string 
       )}
       {before.length > 0 && (
         <details data-testid={`holders-former-${label}`}>
-          <summary>Former ({before.length})</summary>
+          <summary>Former ({Math.max(formerTotal, before.length)})</summary>
           <ul className="plain-list">{before.map(item)}</ul>
         </details>
       )}
@@ -1109,22 +1117,49 @@ function HolderList({ entries, label }: { entries: HolderEntry[]; label: string 
   );
 }
 
-/** FB-135: a section, its first page from the tab's read; “Show more” reads it alone with a longer page. */
+/** FB-135 (the owner's decision 6): entries a “Show more” adds (the server's `HOLDERS_PAGE`). */
+const HOLDERS_PAGE = 50;
+
+/**
+ * FB-135: a section, its first page from the tab's read; “Show more” reads the next page alone (`offset` past the
+ * entries loaded, 50 at a time) and appends it, so a section of any size keeps loading (the server caps one read).
+ */
 function HolderSection({ uid, first }: { uid: string; first: HolderSectionData }) {
-  const [limit, setLimit] = useState(first.entries.length);
+  const [extra, setExtra] = useState<HolderEntry[]>([]);
+  const [next, setNext] = useState<number | null>(null);
+  // A fresh first page (the page changed) starts the section again.
+  useEffect(() => {
+    setExtra([]);
+    setNext(null);
+  }, [first]);
   const more = useCachedRead<Holders>(
-    limit > first.entries.length ? `holders?ref=${uid}&section=${first.key}&limit=${limit}` : null,
+    next === null ? null : `holders?ref=${uid}&section=${first.key}&offset=${next}&limit=${HOLDERS_PAGE}`,
   );
-  const shown = more.data?.sections[0] ?? first;
+  useEffect(() => {
+    if (next === null || !more.data || more.loading) return;
+    const got = more.data.sections[0];
+    if (got && got.offset !== next) return;
+    setExtra((xs) => {
+      const seen = new Set([...first.entries, ...xs].map((e) => e.fact));
+      return [...xs, ...(got?.entries ?? []).filter((e) => !seen.has(e.fact))];
+    });
+    setNext(null);
+  }, [next, more.data, more.loading, first]);
+  const entries = [...first.entries, ...extra];
   return (
     <section className="card-lite" data-testid={`holders-${first.key}`}>
       <h3>
         {first.label} <span className="muted small-text">({first.total})</span>
       </h3>
-      <HolderList entries={shown.entries} label={first.key} />
+      <HolderList entries={entries} label={first.key} formerTotal={first.total - first.currentTotal} />
       {more.error && <ErrorNote error={more.error} onRetry={more.reload} />}
-      {shown.entries.length < first.total && (
-        <button type="button" className="small" onClick={() => setLimit(shown.entries.length + 50)}>
+      {entries.length < first.total && (
+        <button
+          type="button"
+          className="small"
+          disabled={next !== null}
+          onClick={() => setNext(entries.length)}
+        >
           Show more
         </button>
       )}

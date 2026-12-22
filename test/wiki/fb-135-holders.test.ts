@@ -275,6 +275,15 @@ describe('FB-135: reverse labels on the types', () => {
     expect(report!.counts).toMatchObject({ wikis: 1, had: 0, unnamed: 4 });
     expect(report!.counts.named).toBeGreaterThan(10);
     expect(revisions().n).toBe(before + 1);
+    // FB-135 `named` counts the changes made: a life-level field mirrored on `incarnation` is not counted twice.
+    const pass = svc.db.prepare('SELECT ops FROM revisions ORDER BY id DESC LIMIT 1').get() as {
+      ops: string;
+    };
+    const issued = (JSON.parse(pass.ops) as { op: string; type: string }[]).filter(
+      (o) => o.op === 'change_field',
+    );
+    expect(issued.some((o) => o.type === 'incarnation')).toBe(false);
+    expect(report!.counts.named).toBe(issued.length);
     expect(svc.store.typeDef(wid, 'character')!.fields.find((f) => f.key === 'office')!.inverse).toBe(
       'Holders',
     );

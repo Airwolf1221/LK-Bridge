@@ -1726,7 +1726,8 @@ export const PRE_FOUNDING_FINDINGS: Upgrade = {
  * Members, `allegiance` Sworn to it (a polity's: Sworn polities), and the rest in the same plain style
  * ({@link DEFAULT_INVERSES}). A type change (one revision by the import per wiki, on Review with Revert); a field that has
  * one already, or whose key has no usual reverse, is left alone. A life-level field's copy on `incarnation` follows its
- * person type's change. No fact changes. Logs the fields named, those that had one, and those left without.
+ * person type's change. No fact changes. Logs the fields named (the changes made: a mirrored copy is not counted again),
+ * those that had one, and those left without.
  */
 export const INVERSE_LABELS: Upgrade = {
   name: 'fb-135-inverse-labels',
@@ -1762,8 +1763,9 @@ export const INVERSE_LABELS: Upgrade = {
             unnamed++;
             continue;
           }
-          named++;
+          // Counted on its person type, whose change it follows; `named` counts the changes made.
           if (type === 'incarnation' && mirrored.has(f.key)) continue;
+          named++;
           ops.push({ op: 'change_field', type, field: f.key, inverse });
         }
       }
