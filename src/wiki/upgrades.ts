@@ -7,7 +7,11 @@
 import { WIKI_DASHES } from './dash-repair.js';
 import { SideEffects } from './side-effects.js';
 import { ENRICHMENT_INFERRED } from './enrichment-inference.js';
-import { ENRICHMENT_CHECKS_REDERIVED, ENRICHMENT_CHECKS_REAL_CHANGES } from './enrichment-rederive.js';
+import {
+  ENRICHMENT_CHECKS_REDERIVED,
+  ENRICHMENT_CHECKS_REAL_CHANGES,
+  ENRICHMENT_RUN_CHECKS_CLOSED,
+} from './enrichment-rederive.js';
 import { SIDE_EFFECTS_SLIMMED } from './side-effects-slim.js';
 import { checkNameParts } from './checks/name-parts.js';
 import { eventFolds } from './event-facts.js';
@@ -1772,6 +1776,7 @@ export const UPGRADES: Upgrade[] = [
   SIDE_EFFECTS_SLIMMED,
   PRE_FOUNDING_FINDINGS,
   SOURCE_BOUNDARY_FINDINGS,
+  ENRICHMENT_RUN_CHECKS_CLOSED,
 ];
 
 /** Runs each upgrade the file has not had yet, in order, each in its own transaction; returns those run now. */
