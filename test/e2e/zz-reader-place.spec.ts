@@ -10,7 +10,7 @@
  * - A small real scroll is still remembered: 3 px and 300 px each become the new place.
  *
  * They use Fangyi's page from the live reader's world (`/wiki-live-reader`), after `zz-live-reader.spec.ts` may have
- * renamed its first document and its title fact, so they find both by what doesn't change.
+ * renamed its Biography and its title fact, so they find both by what doesn't change.
  */
 import { expect, test, type Page } from '@playwright/test';
 
@@ -27,6 +27,8 @@ async function open(page: Page) {
   await page.getByLabel('Username').fill('owner');
   await page.getByLabel('Password').fill('e2e-password-not-a-secret');
   await page.getByRole('button', { name: 'Sign in' }).click();
+  // Biography, or Sea journals once renamed (then after Notes, in the automatic order).
+  await page.getByRole('tab', { name: /Biography|Sea journals/ }).click();
   await expect(page.getByTestId('wiki-document')).toContainText('Entry 6.4.');
 }
 
