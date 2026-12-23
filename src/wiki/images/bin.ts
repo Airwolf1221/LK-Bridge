@@ -17,6 +17,9 @@
  * 4. The deleted fingerprints are also kept in `deleted-images.json` in the image directory (written whole to a
  *    temporary file and renamed), so a restore of an older database knows a missing file was deleted on purpose
  *    (src/wiki/images/verify.ts, deploy/restore.sh), and the next start deletes it again ({@link reconcileDeleted}).
+ * 5. FB-140 part 2 (ADR 0162 amendment 1): the off-site copy on Drive. Once a run of the job has deleted files, it hands
+ *    their fingerprints to `onDeleted` (the bridge leaves the off-site runner a `delete_images` request); the runner
+ *    checks each against the list and the directory, and deletes it from Drive. Never while an image waits in the bin.
  */
 import { existsSync, readFileSync, renameSync, writeFileSync, chmodSync } from 'node:fs';
 import { readdir, rm, stat, readFile } from 'node:fs/promises';
@@ -647,7 +650,8 @@ export interface BinView {
     reason: string | null;
     fromLegendKeeper: boolean;
   }[];
-  readonly deleted: { bin: string; name: string; bytes: number; deletedAt: number | null }[];
+  /** `file`: the fingerprint (FB-140 part 2: what the off-site copy did with it is looked up by it). */
+  readonly deleted: { bin: string; name: string; bytes: number; deletedAt: number | null; file: string }[];
   readonly leftovers: ReturnType<typeof leftovers>;
 }
 
@@ -681,7 +685,13 @@ export function binView(svc: WikiService, slug: string, o: { deletedLimit?: numb
       reason: b.reason,
       fromLegendKeeper: b.lk === 1,
     })),
-    deleted: deleted.map((b) => ({ bin: b.uid, name: b.name, bytes: b.bytes, deletedAt: b.deleted_at })),
+    deleted: deleted.map((b) => ({
+      bin: b.uid,
+      name: b.name,
+      bytes: b.bytes,
+      deletedAt: b.deleted_at,
+      file: b.file_sha256,
+    })),
     leftovers: leftovers(svc, slug),
   };
 }
@@ -790,6 +800,12 @@ export interface ImageBinOptions {
   readonly now?: () => number;
   /** Seam for the tests: called after each step of a row (`files`, then `rows`), to stop the job there. */
   readonly afterStep?: (step: 'deleting' | 'files' | 'rows', bin: string) => void;
+  /**
+   * FB-140 part 2 (ADR 0162 amendment 1): the fingerprints whose files a run deleted for good and listed (never one
+   * another wiki still uses), for the off-site copy to remove them from Drive. A failure is logged, never thrown: the
+   * runner also finds them on the list.
+   */
+  readonly onDeleted?: (shas: readonly string[]) => Promise<unknown> | void;
 }
 
 /** The background job of step 3: see the module comment. */
@@ -838,6 +854,7 @@ export class ImageBin {
       )
       .all(now());
     const changed = new Set<string>();
+    const gone: string[] = [];
     for (const row of due) {
       if (this.stopped) break;
       try {
@@ -847,6 +864,7 @@ export class ImageBin {
           report.deleted++;
           report.files += r.files;
           report.bytes += r.bytes;
+          if (r.listed) gone.push(row.file_sha256);
         }
         changed.add(
           svc.db.prepare<[number], { slug: string }>('SELECT slug FROM wikis WHERE id = ?').get(row.wiki_id)!
@@ -861,6 +879,15 @@ export class ImageBin {
       }
     }
     for (const slug of changed) wikiChanged({ change: 'images', wiki: slug });
+    if (gone.length && this.o.onDeleted)
+      try {
+        await this.o.onDeleted(gone);
+      } catch (e) {
+        this.o.log?.warn(
+          { images: gone.length, err: e instanceof Error ? e.message : String(e) },
+          'wiki images: the off-site copy was not asked to remove the deleted images (its next copy finds them)',
+        );
+      }
     if (report.deleted || report.returned || report.failed)
       this.o.log?.info({ ...report }, 'wiki images: the bin was emptied of what was due');
     return report;
@@ -871,7 +898,7 @@ export class ImageBin {
     svc: WikiService,
     row: BinRow,
     now: () => number,
-  ): Promise<'returned' | { files: number; bytes: number }> {
+  ): Promise<'returned' | { files: number; bytes: number; listed: boolean }> {
     const db = svc.db;
     const sha = checkedSha(row.file_sha256);
     if (row.state === 'waiting') {
@@ -945,7 +972,7 @@ export class ImageBin {
       { bin: row.uid, files, bytes, shared: shared > 0 },
       'wiki images: an image was deleted for good',
     );
-    return { files, bytes };
+    return { files, bytes, listed: !shared };
   }
 
   /** Removes a file (or a directory, recursively) off the event loop; one already gone is no error. */

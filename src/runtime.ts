@@ -341,6 +341,9 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     renderCacheChars: () => toolsSettings.wikiRenderCacheChars ?? 24_000_000,
     // FB-140 (ADR 0162): the days an image waits in the bin.
     imageBinDays: () => toolsSettings.wikiImageBinDays ?? 7,
+    // FB-140 part 2 (ADR 0162 amendment 1): an image deleted for good goes from the off-site copy on Drive too: its
+    // fingerprint is left for the off-site runner in a `delete_images` request.
+    onImagesDeleted: (shas) => offsite.requestImageDeletions(shas),
     // W7a.4 (ADR 0145): the canon checks' settings (the effective lists: the defaults, less the owner's removals, then
     // their additions).
     canon: {

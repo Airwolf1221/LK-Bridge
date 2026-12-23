@@ -41,6 +41,7 @@ import { WikiError } from '../../src/wiki/store.js';
 import { mapWorld, WIKI } from './maps/map-world.js';
 import { imageWorld, png } from './w5a-world.js';
 import { startAdminStack } from '../admin/helpers.js';
+import { DriveDeletionsDb } from '../../src/offsite/image-deletions.js';
 
 const OWNER = { author: 'owner' } as const;
 const DAY = 86_400_000;
@@ -768,6 +769,69 @@ describe('FB-140: “Delete now” with no image directory', () => {
       expect(x.svc.store.entity(art).deleted).toBe(0);
     } finally {
       rt.bin = bin;
+      stack.runtime.wiki.attach(null);
+      x.close();
+      await stack.close();
+    }
+  });
+});
+
+describe('FB-140 part 2: the Bin says what became of each copy on Drive', () => {
+  it('FB-140 the Bin shows each deleted image as removed from Drive, waiting, or the error', async () => {
+    const x = await imageWorld();
+    const stack = await startAdminStack({ env: { WIKI_ENABLED: 'true', WIKI_MODE: 'primary' } });
+    try {
+      x.svc.db.prepare('UPDATE wikis SET slug = ?').run(stack.runtime.projects.agentDefault().name);
+      stack.runtime.wiki.attach(x.svc);
+      const slug = stack.runtime.projects.agentDefault().name;
+      const art = x.imageOf('as_art1');
+      binImages(x.svc, slug, [art], { author: 'owner', agent: false });
+      // As the bin's job leaves it once the file has gone.
+      x.svc.db
+        .prepare("UPDATE image_bin SET state = 'deleted', deleted_at = ?")
+        .run(Date.parse('2026-12-20T10:00:00Z'));
+      const sha = x.svc.db.prepare<[], { file_sha256: string }>('SELECT file_sha256 FROM image_bin').get()!
+        .file_sha256;
+      const read = async () => {
+        const r = await stack.get('/api/admin/wiki/gallery/bin');
+        expect(r.status, r.text).toBe(200);
+        return r.json as {
+          deleted: { name: string; drive: unknown; file?: string }[];
+          olderDriveFolders: string[];
+        };
+      };
+      // Off-site copies are not set up here: waiting, and no fingerprint in the answer.
+      let v = await read();
+      expect(v.deleted).toHaveLength(1);
+      expect(v.deleted[0]!.drive).toEqual({ state: 'waiting', at: null, error: null });
+      expect(v.deleted[0]!.file).toBeUndefined();
+      expect(v.olderDriveFolders).toEqual([]);
+      // What the runner records, as the runner would (it is a separate process on the same database).
+      const offsite = stack.runtime.offsite;
+      for (const [k, val] of [
+        ['drive_client_id', 'id'],
+        ['drive_client_secret', 'secret'],
+        ['drive_refresh_token', 'refresh'],
+        ['drive_crypt_password', 'TESTCRYPTPASSWORD-0123456789abcdef'],
+        ['drive_crypt_salt', 'TESTCRYPTSALT-fedcba9876543210'],
+      ] as const)
+        offsite.o.secrets.write('offsite', k, val, { source: 'dashboard' });
+      const rows = new DriveDeletionsDb(offsite.o.db, () => Date.parse('2026-12-21T05:00:00Z'));
+      rows.want([{ sha256: sha }]);
+      rows.failed(sha, 'Drive did not delete it (rclone exit 1): quota exceeded.');
+      v = await read();
+      expect(v.deleted[0]!.drive).toMatchObject({
+        state: 'failed',
+        error: 'Drive did not delete it (rclone exit 1): quota exceeded.',
+      });
+      rows.removed(sha);
+      v = await read();
+      expect(v.deleted[0]!.drive).toEqual({
+        state: 'removed',
+        at: Date.parse('2026-12-21T05:00:00Z'),
+        error: null,
+      });
+    } finally {
       stack.runtime.wiki.attach(null);
       x.close();
       await stack.close();

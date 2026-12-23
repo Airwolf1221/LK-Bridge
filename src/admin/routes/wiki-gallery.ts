@@ -300,7 +300,21 @@ export const registerWikiGallery: Register = (api, ctx) => {
 
   api.get('/wiki/gallery/bin', (req) => {
     const t = target((req.query ?? {}) as Q);
-    return run(() => ({ writable: ownerWritable(rt.wiki?.mode), ...binView(t.svc, t.slug) }));
+    return run(() => {
+      const v = binView(t.svc, t.slug);
+      // FB-140 part 2 (ADR 0162 amendment 1): what the off-site copy did with each image deleted for good. Waiting when
+      // the copy is not set up (or this bridge has none), and until its runner has removed it from Drive.
+      const drive = rt.offsite?.imagesOnDrive(v.deleted.map((d) => d.file)) ?? null;
+      return {
+        writable: ownerWritable(rt.wiki?.mode),
+        ...v,
+        deleted: v.deleted.map(({ file, ...d }) => ({
+          ...d,
+          drive: drive?.images.get(file) ?? { state: 'waiting' as const, at: null, error: null },
+        })),
+        olderDriveFolders: drive?.olderFolders ?? [],
+      };
+    });
   });
 
   api.post('/wiki/gallery/bin', async (req) => {

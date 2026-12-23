@@ -7,17 +7,27 @@
  *
  * Kinds: `copy` ("Copy now", or after a nightly full snapshot), `verify` ("Verify now"), `delete_folder` (an old Drive
  * folder the owner chose to delete), `feedback_upload` (OPS5, ADR 0148: "Upload now" on the Feedback page, the feedback
- * log's export uploaded at once). No request ever carries a secret.
+ * log's export uploaded at once), `delete_images` (FB-140 part 2, ADR 0162 amendment 1: images the wiki deleted for good,
+ * by fingerprint only, at most {@link DELETE_IMAGES_MAX} a request; the runner checks each again before it deletes
+ * anything). No request ever carries a secret, or an image's name.
  */
 import { randomBytes } from 'node:crypto';
 import { chmod, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import * as z from 'zod';
 
+/** The most fingerprints one `delete_images` request carries (more go in further requests). */
+export const DELETE_IMAGES_MAX = 500;
+
 export const requestSchema = z.object({
-  kind: z.enum(['copy', 'verify', 'delete_folder', 'feedback_upload']),
+  kind: z.enum(['copy', 'verify', 'delete_folder', 'feedback_upload', 'delete_images']),
   trigger: z.enum(['request', 'after_full']).default('request'),
   generation: z.number().int().min(1).optional(),
+  /**
+   * `delete_images`: the fingerprints. Each is checked again by the runner (a bad one is refused there, on its own), so
+   * a string of any form is read here, up to a length that no fingerprint exceeds by much.
+   */
+  images: z.array(z.string().max(200)).max(DELETE_IMAGES_MAX).optional(),
   at: z.number().int(),
 });
 export type OffsiteRequest = z.output<typeof requestSchema>;
@@ -40,6 +50,29 @@ export async function writeRequest(
   await writeFile(tmp, `${JSON.stringify({ ...req, at })}\n`, { mode: 0o600 });
   await rename(tmp, join(dir, name));
   return name;
+}
+
+/**
+ * FB-140 part 2: requests that the runner remove these images from Drive, {@link DELETE_IMAGES_MAX} to a request.
+ * Fingerprints only. Returns the files written.
+ */
+export async function writeDeleteImages(
+  dir: string,
+  shas: readonly string[],
+  at?: number,
+): Promise<string[]> {
+  const names: string[] = [];
+  const unique = [...new Set(shas)];
+  for (let i = 0; i < unique.length; i += DELETE_IMAGES_MAX)
+    names.push(
+      await writeRequest(dir, {
+        kind: 'delete_images',
+        trigger: 'request',
+        images: unique.slice(i, i + DELETE_IMAGES_MAX),
+        ...(at !== undefined ? { at } : {}),
+      }),
+    );
+  return names;
 }
 
 /** Reads and deletes every request (the runner, at its start). A file that does not parse is deleted and reported. */
