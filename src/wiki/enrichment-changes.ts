@@ -313,7 +313,7 @@ export function changesSince(
         legacy: number;
       }
     >(
-      `${graph}
+      `${graph}, found AS MATERIALIZED (
   SELECT DISTINCT r.id rev,n.person,n.page,e.uid entity,e.display_name name,r.uid revision,n.page=n.person own,
     r.application_seq seq, ${run} enrichment, r.author author,
     EXISTS (SELECT 1 FROM answer_outcome_revisions WHERE revision_id=r.id) answer,
@@ -333,7 +333,12 @@ export function changesSince(
     AND CASE WHEN n.page=n.person THEN ${interactive} AND NOT ${run}
       WHEN r.application_seq>base.start THEN ${interactive} OR ${run}
       ELSE prev.entity_id IS NOT NULL AND r.uid IN (SELECT value FROM json_each(prev.revisions)) END
-  ORDER BY own DESC,seq,e.uid`,
+  )
+  -- PERF-2: a neighbour's enrichment revision never leaves the query, to be classified (meaningful, below) only to be
+  -- dropped by the filter. Keep the filter's precedence exactly: legacy (whoever made it), an answer carried out, the
+  -- owner's, else not a run. The flags are worked out once, above, and only tested here.
+  SELECT * FROM found WHERE own OR legacy OR answer OR author='owner' OR NOT enrichment
+  ORDER BY own DESC,seq,entity`,
     )
     .all(JSON.stringify(pages));
   if (!candidates.length) return [];
@@ -346,7 +351,8 @@ export function changesSince(
   // and participations, but a prose change of theirs counts only when the
   // block's words changed. Amendment of 22 December 2026 (FB-132): an
   // enrichment run (or a cited check fix) raises no connected check at all;
-  // its own page's due state keeps the `own` rule above.
+  // its own page's due state keeps the `own` rule above. PERF-2: the SQL
+  // already leaves those rows out; the line below stays as a guard.
   return candidates.filter((c) => {
     if (c.legacy) return true;
     const key = c.rev + ':' + c.person;
@@ -503,11 +509,34 @@ export function meaningful(svc: WikiService, revisions: number[]) {
 // Reuse the journal's exact eligibility rule for reverse invalidation. Edits
 // to a document's owner or the membership of a life change the graph even
 // when the author is a mechanical pass.
-export function* affectedNeighbours(svc: WikiService, revision: number) {
-  const eligible = svc.db
-    .prepare("SELECT 1 FROM revisions WHERE id=? AND housekeeping=0 AND author NOT GLOB 'bridge (*)'")
+//
+// PERF-2 (ADR 0160, amendment of 23 December 2026): an enrichment run's
+// revision, its first time through the queue (`whole` false), changes no
+// neighbour's checks (changesSince drops it for every neighbour), only the
+// graph. So it queues its own page (invalidate's subjects) and the ends of
+// the edges it changed. Mentions, fact references and typed links are marked
+// by migration 0044's triggers (`enrichment_reference`, `_unreference`,
+// `_link`, `_unlink`, which fire on every rewrite of a block's or fact's
+// references, a retired document's lifted references and re-pointed links
+// included). Two edges of `neighbourhood` are not: a shared event's or
+// relationship's co-participants, queued here, and a fact that changed its
+// subject (whatever refers to it now reaches another page), which takes the
+// whole circle. An entity change (a retype, a life's membership), a moved
+// document, an answer carried out, the owner's edit and a reclassified
+// revision (`whole` true) take the whole circle, as before.
+const narrowable = `${run} AND r.author<>'owner'
+  AND NOT EXISTS (SELECT 1 FROM answer_outcome_revisions WHERE revision_id=r.id)`;
+export function* affectedNeighbours(svc: WikiService, revision: number, whole = true) {
+  const meta = svc.db
+    .prepare<[number], { eligible: number; narrow: number }>(
+      `SELECT r.housekeeping=0 AND r.author NOT GLOB 'bridge (*)' eligible, ${narrowable} narrow
+       FROM revisions r WHERE r.id=?`,
+    )
     .get(revision);
+  const eligible = !!meta?.eligible;
+  const narrow = !whole && !!meta?.narrow;
   const people = new Set<number>();
+  const events = new Set<number>();
   // Only the dedicated reader may keep a cursor between turns. In-memory
   // fixtures share their connection with callers (including handouts).
   const rows = journal(svc, [revision]);
@@ -516,9 +545,28 @@ export function* affectedNeighbours(svc: WikiService, revision: number) {
     const moved =
       row.kind === 'document' &&
       (edit.before as DocumentState | null)?.entity !== (edit.after as DocumentState).entity;
-    if (row.kind === 'entity' || moved || (eligible && relevance(edit, row.subjectType) === 'both'))
-      people.add(row.person);
+    if (row.kind === 'entity' || moved) people.add(row.person);
+    else if (narrow) {
+      if (row.kind === 'fact') {
+        const before = edit.before as FactState | null;
+        const after = edit.after as FactState;
+        if (before && before.subject !== after.subject) people.add(row.person);
+        else if (
+          (row.subjectType === 'event' || row.subjectType === 'relationship') &&
+          (before?.property === 'participant' || after.property === 'participant')
+        )
+          events.add(row.person);
+      }
+    } else if (eligible && relevance(edit, row.subjectType) === 'both') people.add(row.person);
     yield;
+  }
+  if (events.size) {
+    const participants = svc.db.prepare<[number, number], { id: number }>(
+      `SELECT DISTINCT coalesce(e.person_id,e.id) id FROM facts f JOIN entities e ON e.id=f.value_entity
+       WHERE f.subject_id IN (SELECT id FROM entities WHERE id=? OR person_id=?)
+         AND f.property='participant' AND f.deleted=0`,
+    );
+    for (const event of events) for (const { id } of participants.all(event, event)) yield id;
   }
   // Bound the materialised graph to a few seeds. A single hub can still
   // reach thousands of pages, so also stop between individual neighbours.

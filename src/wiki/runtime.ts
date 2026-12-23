@@ -154,6 +154,8 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
     attach: (svc) => {
       unlisten?.();
       unlisten = null;
+      // PERF-2: the enrichment queue's kept reader holds the old file open; end it before another takes its place.
+      if (current && current !== svc) void dueIndex(current).close();
       current = svc;
       if (!svc) return;
       // W3b (ADR 0114): the first start in primary is recorded. W4f (ADR 0135): a start in shadow after primary is
@@ -249,6 +251,8 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
     mode: o.mode ?? 'shadow',
     close: async () => {
       unlisten?.();
+      // PERF-2: the enrichment queue's kept reader, ended at shutdown.
+      if (current) await dueIndex(current).close();
       tiles?.stop();
       await tiles?.idle();
       await bin?.stop();

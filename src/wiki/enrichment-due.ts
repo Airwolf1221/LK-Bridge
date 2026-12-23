@@ -169,7 +169,9 @@ export function computePages(
 
 // Only the worker keeps a read cursor across turns. No writer transaction
 // spans a yield. Replay after a failure is harmless (INSERT OR IGNORE).
-function* invalidate(svc: WikiService, revision: number) {
+// PERF-2: `whole` is false only for a revision's first time through the queue;
+// see affectedNeighbours for what an enrichment run's revision then queues.
+function* invalidate(svc: WikiService, revision: number, whole: boolean) {
   const subjects = svc.db.prepare<[number, number], { id: number }>(`
     SELECT person_id id FROM revision_entities WHERE revision_id=?
     UNION ALL
@@ -179,22 +181,31 @@ function* invalidate(svc: WikiService, revision: number) {
       IS NOT json_extract(t.after,'$.checklist','$.fields','$.lifecycle','$.incarnations')`);
   const rows = subjects.iterate(revision, revision);
   for (const { id } of svc.db.readonly ? rows : [...rows]) yield id;
-  yield* affectedNeighbours(svc, revision);
+  yield* affectedNeighbours(svc, revision, whole);
 }
 
 // The same reader runs inline for in-memory fixtures, which have no second
 // connection. Return only the columns to write, even for a very large history.
-export type DueRequest = { revision: number } | { wiki: number; ids: number[] };
+// A revision without `whole` takes its whole circle.
+export type DueRequest = { revision: number; whole?: boolean } | { wiki: number; ids: number[] };
 export function dueReader(svc: WikiService) {
   const cache = new JournalCache();
-  let walk: ReturnType<typeof invalidate> | undefined;
+  let walk: { key: string; steps: ReturnType<typeof invalidate> } | undefined;
   return (request: DueRequest) => {
     if ('revision' in request) {
-      walk ??= invalidate(svc, request.revision);
+      const whole = request.whole ?? true;
+      const key = request.revision + ':' + whole;
+      // The reader can outlive a drain (PERF-2): a walk left by a failed one
+      // is closed, never continued for another revision.
+      if (walk && walk.key !== key) {
+        walk.steps.return(undefined);
+        walk = undefined;
+      }
+      walk ??= { key, steps: invalidate(svc, request.revision, whole) };
       const slice = new Slicer();
       const ids: number[] = [];
       do {
-        const step = walk.next();
+        const step = walk.steps.next();
         if (step.done) {
           walk = undefined;
           return { ids, done: true };
@@ -234,13 +245,49 @@ interface Progress {
   count: number;
 }
 
+/** PERF-2: how long the kept reader waits idle before its worker is ended. */
+const READER_IDLE_MS = 60_000;
+
 class DueIndex {
   private seed: Generator<void> | undefined;
   private running: Promise<void> | undefined;
   private rebuildStart: number | undefined;
   private log: StartupLog | undefined;
   private readonly urgent = new Map<number, (() => void)[]>();
+  // PERF-2: one reader (and its worker) kept between drains, so a record with
+  // an empty queue does not wait for a worker to start. It is closed after a
+  // minute idle, after a failed drain (no cursor is ever left open in it), once
+  // the database has closed, and on close(). Its JournalCache empties itself
+  // whenever a revision is applied, so only the start-up is saved.
+  private reader: Reader | undefined;
+  private idle: ReturnType<typeof setTimeout> | undefined;
   constructor(private readonly svc: WikiService) {}
+
+  private openReader() {
+    clearTimeout(this.idle);
+    this.idle = undefined;
+    return (this.reader ??= new Reader(this.svc));
+  }
+  private releaseReader(failed: boolean) {
+    if (failed || !this.svc.db.open) {
+      void this.closeReader();
+      return;
+    }
+    clearTimeout(this.idle);
+    this.idle = setTimeout(() => void this.closeReader(), READER_IDLE_MS);
+    this.idle.unref();
+  }
+  private closeReader() {
+    clearTimeout(this.idle);
+    this.idle = undefined;
+    const reader = this.reader;
+    this.reader = undefined;
+    return reader?.close() ?? Promise.resolve();
+  }
+  /** Ends the kept reader: at shutdown, and before anything replaces the database file. */
+  async close() {
+    await this.closeReader();
+  }
 
   rebuild(log?: StartupLog) {
     this.log = log;
@@ -256,7 +303,7 @@ class DueIndex {
       const result = db
         .prepare(
           `DELETE FROM enrichment_pending WHERE revision_id IN (
-        SELECT p.revision_id FROM enrichment_pending p JOIN revisions r ON r.id=p.revision_id
+        SELECT p.revision_id FROM enrichment_pending p JOIN revisions r ON r.id=abs(p.revision_id)
         WHERE r.application_seq<=? LIMIT 512)`,
         )
         .run(seq);
@@ -313,19 +360,28 @@ class DueIndex {
     this.running ??= this.run();
     return this.running;
   }
-  private async expand(reader: Reader, revision: number) {
+  // PERF-2 (migration 0052): a revision's first time through waits as its id
+  // negated; a plain id (every reclassification) takes the whole circle.
+  private async expand(reader: Reader, pending: number) {
     const { db } = this.svc;
+    const revision = Math.abs(pending);
+    const whole = pending > 0;
     const end = processActivities.begin('task', 'wiki:enrichment-due', { phase: 'invalidate', revision });
     try {
       // Keep this revision pending until the last slice has committed. Finish
       // its cursor before lending the reader to any page computation.
       while (db.open) {
-        const result = await reader.read({ revision });
+        const result = await reader.read({ revision, whole });
         if (!db.open) return;
         if (!result.ids) throw new Error('Expected enrichment invalidation');
         this.mark(result.ids);
         if (result.done) {
-          db.prepare('DELETE FROM enrichment_pending WHERE revision_id=?').run(revision);
+          // The whole circle covers a first pass still waiting. A revision
+          // reclassified during a first pass keeps its plain id, for next.
+          db.prepare('DELETE FROM enrichment_pending WHERE revision_id IN (?,?)').run(
+            pending,
+            whole ? -revision : pending,
+          );
           return;
         }
         await yieldToLoop();
@@ -418,7 +474,8 @@ class DueIndex {
   private async run() {
     const { db } = this.svc;
     const progress: Progress = { changed: new Set(), settled: new Set(), count: 0 };
-    const reader = new Reader(this.svc);
+    const reader = this.openReader();
+    let failed = false;
     let width = 1;
     const slice = new Slicer();
     try {
@@ -443,8 +500,11 @@ class DueIndex {
           continue;
         }
         if (!this.urgent.size) {
+          // A plain id before its negated one: the whole circle wins.
           const pending = db
-            .prepare<[], { id: number }>('SELECT revision_id id FROM enrichment_pending LIMIT 1')
+            .prepare<[], { id: number }>(
+              'SELECT revision_id id FROM enrichment_pending ORDER BY abs(revision_id),revision_id DESC LIMIT 1',
+            )
             .get();
           if (pending) {
             await this.expand(reader, pending.id);
@@ -480,13 +540,14 @@ class DueIndex {
           break;
       }
     } catch (error) {
+      failed = true;
       this.urgent.clear();
       throw error;
     } finally {
       // Release the drain in the same turn as the empty-queue check. A
       // record continuation can enqueue its next page in the next microtask.
       this.running = undefined;
-      reader.close();
+      this.releaseReader(failed);
     }
     if (this.rebuildStart !== undefined) {
       const conversion = db
@@ -517,18 +578,31 @@ class Reader {
   constructor(private readonly svc: WikiService) {
     this.local = dueReader(svc);
   }
+  private closed = false;
   async read(job: DueRequest): Promise<Reply> {
+    // A drain still running when the queue is closed fails, rather than start a worker nothing would end.
+    if (this.closed) throw new Error('Enrichment reader closed');
     if (this.file === undefined) this.file = databaseFile(this.svc.db);
     const file = this.file;
     if (!file) return this.local(job);
     if (!this.worker) {
       const source = import.meta.url.endsWith('.ts');
       const entry = new URL(source ? './enrichment-worker.ts' : './enrichment-worker.js', import.meta.url);
-      this.worker = new Worker(entry, { workerData: file, execArgv: source ? ['--import', 'tsx'] : [] });
+      const started = new Worker(entry, { workerData: file, execArgv: source ? ['--import', 'tsx'] : [] });
+      // PERF-2: kept between drains, it never holds up a shutdown; one that
+      // stops or fails while idle is dropped (and a read waiting on it fails).
+      started.unref();
+      const drop = () => {
+        if (this.worker === started) this.worker = undefined;
+      };
+      started.on('error', drop);
+      started.on('exit', drop);
+      this.worker = started;
     }
     const worker = this.worker;
     return new Promise<Reply>((resolve, reject) => {
       const cleanup = () => {
+        worker.unref();
         worker.off('message', message);
         worker.off('error', failed);
         worker.off('exit', exit);
@@ -545,11 +619,16 @@ class Reader {
       worker.once('message', message);
       worker.once('error', failed);
       worker.once('exit', exit);
+      // Referenced only while a read is waiting, so a script awaiting it runs on.
+      worker.ref();
       worker.postMessage(job);
     });
   }
-  close() {
-    void this.worker?.terminate();
+  async close() {
+    this.closed = true;
+    const worker = this.worker;
+    this.worker = undefined;
+    await worker?.terminate();
   }
 }
 const workers = new WeakMap<WikiService, DueIndex>();
