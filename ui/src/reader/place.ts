@@ -13,6 +13,13 @@ export const Places = createContext(new Map<string, Place>());
 const blocks = '[id^="b_"]';
 const headings = 'h1[id],h2[id],h3[id],h4[id],h5[id],h6[id]';
 
+/** FLAKE-1: the owner's forms and gestures on an entity's page that the page must not move under: while one is open,
+ * the form is what the owner is reading, so place-keeping leaves the page alone. The entity's live view holds back its
+ * refresh for these and for a few passing hovers and drags of its own (`entity.tsx`). Left out here: the owner's
+ * dialogs, which are fixed to the window, so holding the passage still behind one moves nothing the owner is reading. */
+export const OWNER_FORMS =
+  '.fact-editor,.tab-rename,.image-editor .note-form,.image-drawing,.image-dragging,.doc-editor,.section-editor,[role="menu"]';
+
 function anchors(root: HTMLElement) {
   const used = new Set<string>();
   for (const h of root.querySelectorAll<HTMLElement>(headings)) {
@@ -183,7 +190,21 @@ export function usePlace(root: RefObject<HTMLElement | null>, key: string, ready
       if (!moved || path !== location.pathname + location.search || !el.isConnected) return;
       moved = false;
       last = Date.now();
-      anchor = nearest(el, key);
+      const seen = nearest(el, key);
+      // FLAKE-1: a scroll within a rounding of the place already held (the browser's own scroll anchoring, rounded to
+      // a whole pixel, when an image above loads) is put back rather than learnt, so a place never creeps. The put-back
+      // scroll then finds the same place to within half a pixel and settles here; a reader's real scroll moves further.
+      if (
+        anchor &&
+        seen &&
+        seen.block === anchor.block &&
+        Math.abs(seen.offset - anchor.offset) <= 2 &&
+        !formOpen()
+      ) {
+        restore(el, anchor);
+        return;
+      }
+      anchor = seen;
       if (anchor) {
         places.set(key, anchor);
         remember(anchor);
@@ -196,12 +217,17 @@ export function usePlace(root: RefObject<HTMLElement | null>, key: string, ready
       moved = true;
       if (timer === undefined) timer = window.setTimeout(record, Math.max(0, 500 - (Date.now() - last)));
     };
+    const layout = el.closest('.entity-layout');
+    const formOpen = () => !!(layout ?? el).querySelector(OWNER_FORMS);
     const correct = () => {
-      if (anchor && !moved && path === location.pathname + location.search) restore(el, anchor);
+      if (!anchor || moved || path !== location.pathname + location.search) return;
+      // FLAKE-1: an open form stays where it is. The passage now at the reading line becomes the place, so closing
+      // the form doesn't jump the page back to the one held before.
+      if (formOpen()) anchor = nearest(el, key);
+      else restore(el, anchor);
     };
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(correct) : null;
     observer?.observe(el);
-    const layout = el.closest('.entity-layout');
     if (layout) observer?.observe(layout);
     const header = document.querySelector('.reader-header');
     if (header) observer?.observe(header);

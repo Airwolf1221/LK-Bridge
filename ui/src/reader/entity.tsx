@@ -18,7 +18,7 @@ import {
   type MouseEvent,
 } from 'react';
 import { useLiveRead, affectsDocument, affectsPage, includes, useLiveView } from './live';
-import { draw, reuseParagraphHeights, Places, usePlace, type Place } from './place';
+import { draw, reuseParagraphHeights, OWNER_FORMS, Places, usePlace, type Place } from './place';
 import { createPortal } from 'react-dom';
 import { laneFromParam, type LaneSpec } from '../../../src/wiki/timeline-lanes';
 import { Badge, Empty, ErrorNote, Loading } from '../components';
@@ -1258,7 +1258,7 @@ function EntityAtAddress({ address, tab, renamed }: EntityRoute & { renamed: (ad
     match: (s) => !page || affectsPage(page, s),
     blocked: () =>
       !!document.querySelector(
-        '.entity-layout :is(.fact-editor,.tab-rename,.owner-dialog,.image-editor .note-form,.image-drawing,.image-dragging,.doc-editor,.section-editor,[role="menu"],[draggable="true"]:active,[role="tablist"]:hover,.life-switcher:hover,.entity-side:hover,.tab-dragged)',
+        `.entity-layout :is(${OWNER_FORMS},.owner-dialog,[draggable="true"]:active,[role="tablist"]:hover,.life-switcher:hover,.entity-side:hover,.tab-dragged)`,
       ),
     refresh: (change) => {
       const ids = change?.scope?.gone;
