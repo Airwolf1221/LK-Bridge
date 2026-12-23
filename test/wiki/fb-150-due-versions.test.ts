@@ -154,6 +154,47 @@ describe('FB-150 a type makes a page due only for an edit its recorded version d
     expect(await w.reasons()).toEqual([again, again]);
   });
 
+  it('FB-150 a page retyped by a pass is compared by sequence, as before', async () => {
+    const w = open();
+    // The old type has several approved versions, so its recorded versions are higher than the new type's.
+    w.svc.edit(W, OWNER, [{ op: 'change_type', type: 'place', checklist: CHECKLIST }]);
+    w.svc.edit(W, OWNER, [{ op: 'add_field', type: 'place', field: port }]);
+    w.svc.edit(W, OWNER, [{ op: 'change_type', type: 'place', checklist: `${CHECKLIST}\n- Its tides.` }]);
+    w.svc.edit(W, OWNER, [
+      { op: 'change_type', type: 'place', checklist: `${CHECKLIST}\n- Its tides.\n- Its lights.` },
+    ]);
+    await dueIndex(w.svc).drain();
+    for (const h of w.q.next({ type: 'place', limit: 20 }).entities)
+      await w.q.record({ handout: h.handout, outcome: 'enriched' });
+    expect(await w.reasons()).toEqual([[], []]);
+
+    // The owner's ordinary edit to the new type's fields, after the record.
+    const edit = w.svc.edit(W, OWNER, [
+      {
+        op: 'add_field',
+        type: 'polity',
+        field: { key: 'seat', label: 'Seat', value: 'text', about: 'Where the polity is ruled from.' },
+      },
+    ]);
+    const versions = (type: string) =>
+      w.svc.db
+        .prepare<[string], { checklist: number; fields: number }>(
+          'SELECT checklist_version checklist,fields_version fields FROM enrichment_types WHERE type_key=?',
+        )
+        .get(type)!;
+    const old = versions('place');
+    const now = versions('polity');
+    expect(Math.max(now.checklist, now.fields)).toBeLessThan(Math.max(old.checklist, old.fields));
+
+    // A pass retypes Arch: no ordinary retype, so the type edit after its record is what makes it due.
+    w.svc.edit(W, { author: 'bridge (fb-150-retype)' }, [
+      { op: 'retype', entity: w.pages[0]!, type: 'polity' },
+    ]);
+    const due = [[{ kind: 'checklist', revision: edit.revision }], []];
+    expect(await w.reasons()).toEqual(due);
+    expect((await w.rebuilt()).reasons).toEqual(due);
+  });
+
   it('FB-150 a rebuild gives the same answer as the live update', async () => {
     const w = open();
     w.svc.edit(W, OWNER, [{ op: 'add_field', type: 'place', field: port }]);
