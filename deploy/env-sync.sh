@@ -193,7 +193,8 @@ if ((retire_default)); then
   src=$?
   set -e
   ((src == 0)) || die "The bridge could not read its stored default project. Nothing was changed."
-  stored_default="$(sed -n 's/^stored-default=\([a-z][a-z0-9_]*\)$/\1/p' <<<"$stored_out" | head -n1)"
+  # The first match only, ended by sed itself: no early-closing pipe under pipefail (FB-131).
+  stored_default="$(sed -n '/^stored-default=[a-z][a-z0-9_]*$/{s/^stored-default=//p;q;}' <<<"$stored_out")"
   core_args+=(--retire-default-project "${stored_default:--}")
 fi
 
