@@ -368,6 +368,18 @@ switch (cmd) {
     process.exit(0);
     break;
   }
+  // FB-140 part 2: one file, never a directory, and no filter (as rclone's deletefile: it ignores filters). A file that
+  // is not there is exit 4 (rclone's "file not found"); a directory, exit 1.
+  case 'deletefile': {
+    if (filters.length || includes.length || excludes.length || flags['--files-from'])
+      die(2, 'fake rclone: deletefile takes no filter');
+    const p = resolve(rest[0], false);
+    if (!existsSync(p)) die(4, `object not found: ${rest[0]}`);
+    if (statSync(p).isDirectory()) die(1, `is a directory not a file: ${rest[0]}`);
+    rmSync(p);
+    process.exit(0);
+    break;
+  }
   case 'purge': {
     const dir = resolve(rest[0], false);
     if (!existsSync(dir)) die(3, `directory not found: ${rest[0]}`);

@@ -44,6 +44,7 @@ it.each(['undated_events', 'narrative_kind'])('upgrades a database that used 550
       '5790_process_start_times.sql', // OPS3 (ADR 0115): each off-site run's process start time
       '5800_lk_archive.sql', // OPS4 (ADR 0137): the record of LegendKeeper's archived history
       '5890_feedback_drive_export.sql', // OPS5 (ADR 0148): the feedback log's export on Google Drive
+      '5900_offsite_image_deletions.sql', // FB-140 part 2 (ADR 0162): images deleted for good, removed from Drive
     ]);
     if (undated) {
       expect(db.prepare('SELECT * FROM undated_decisions').get()).toMatchObject({

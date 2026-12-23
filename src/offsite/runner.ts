@@ -18,7 +18,7 @@
  * It also verifies the copy (monthly and on request) and pulls it back for a disaster recovery (`restore`).
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { rmSync, type Dirent } from 'node:fs';
+import { existsSync, rmSync, type Dirent } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
@@ -51,6 +51,15 @@ import {
   type RcloneRunner,
 } from './rclone.js';
 import { takeRequests, type OffsiteRequest } from './requests.js';
+import {
+  deletable,
+  drivePathOf,
+  DriveDeletionsDb,
+  IMAGE_SHA,
+  leaveOutRule,
+  type DriveDeletionRow,
+} from './image-deletions.js';
+import { DELETED_LIST, readDeletedList, type DeletedEntry } from '../wiki/images/bin.js';
 import {
   FEEDBACK_EXPORT_FILE,
   FeedbackExportDb,
@@ -101,7 +110,8 @@ export interface RunnerOptions {
   readonly wikiDbPath?: string;
   /**
    * W2b (ADR 0108): the wiki's images (WIKI_IMAGE_DIR). Each file is named by its fingerprint and never changes, so it is
-   * copied with `--ignore-existing`: sent once, never again, and never deleted from Drive.
+   * copied with `--ignore-existing`: sent once, never again. FB-140 part 2 (ADR 0162 amendment 1): an image deleted for
+   * good (listed in its `deleted-images.json`) is left out of every copy and deleted from Drive, one file at a time.
    */
   readonly wikiImageDir?: string;
   /**
@@ -111,6 +121,24 @@ export interface RunnerOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly feedbackExportPath?: string;
   readonly feedbackSettings?: () => FeedbackExportSettings;
+}
+
+/** FB-140 part 2 (ADR 0162 amendment 1): what one pass of deleting images from Drive did (counts only, never a name). */
+export interface DriveDeletionPass {
+  /** Deleted from Drive now. */
+  readonly removed: number;
+  /** Not on Drive to delete (counted as done). */
+  readonly gone: number;
+  /** Tried and failed (each tried again at the next run). */
+  readonly failed: number;
+  /** Their file is still in the image directory: not deleted (they wait). */
+  readonly kept: number;
+  /** No longer on the list (the same picture is in the wiki again): forgotten, not deleted. */
+  readonly unlisted: number;
+  /** Still waiting for a later pass (more than one pass takes). */
+  readonly left: number;
+  /** Why nothing was tried, when nothing could be. */
+  readonly problem: string | null;
 }
 
 /** OPS5 (ADR 0148): what one feedback upload did. */
@@ -310,6 +338,8 @@ export class OffsiteRunner {
   readonly store: OffsiteDb;
   /** OPS5 (ADR 0148): the feedback export's row (migration 5890). */
   readonly feedback: FeedbackExportDb;
+  /** FB-140 part 2 (ADR 0162 amendment 1): what the runner did with each image deleted for good (migration 5900). */
+  readonly driveDeletions: DriveDeletionsDb;
   private readonly now: () => number;
   private readonly log: (line: string) => void;
   private readonly google: GoogleOAuth;
@@ -319,6 +349,7 @@ export class OffsiteRunner {
     this.now = o.now ?? Date.now;
     this.store = new OffsiteDb(o.db, this.now);
     this.feedback = new FeedbackExportDb(o.db, this.now);
+    this.driveDeletions = new DriveDeletionsDb(o.db, this.now);
     this.log = o.log ?? ((l) => process.stdout.write(`${l}\n`));
     this.google = new GoogleOAuth({ ...o.google, now: this.now });
     this.serverName = serverNameOf(o.publicUrl, hostname());
@@ -354,6 +385,9 @@ export class OffsiteRunner {
     const { requests, bad } = await takeRequests(this.o.requestDir);
     if (bad.length) this.log(`Ignored ${bad.length} unreadable request file(s).`);
     const did: string[] = [];
+    // FB-140 part 2: images deleted for good, recorded at once (so the Bin shows them waiting until they go).
+    const deleteImages = requests.filter((x) => x.kind === 'delete_images');
+    if (deleteImages.length) this.takeImageDeletions(deleteImages);
     for (const r of requests.filter((x) => x.kind === 'delete_folder')) {
       if (r.generation !== undefined) {
         await this.deleteFolder(r.generation);
@@ -373,8 +407,12 @@ export class OffsiteRunner {
     const lastCopy = this.store.lastRun('copy');
     const copyDue = isDue(latestDailySlot(now, settings.copyTime), lastCopy?.startedAt);
     if (copyReq || copyDue) {
+      // The copy also deletes from Drive what is outstanding (FB-140 part 2).
       await this.copy(copyReq ? triggerOf(copyReq) : 'schedule');
       did.push('copy');
+    } else if (deleteImages.length) {
+      await this.deleteImagesFromDrive();
+      did.push('delete_images');
     }
     const verifyReq = requests.find((r) => r.kind === 'verify');
     const lastVerify = this.store.lastRun('verify');
@@ -475,6 +513,136 @@ export class OffsiteRunner {
       this.log(`Feedback log: the upload failed: ${message}`);
       return 'failed';
     }
+  }
+
+  // ============================================================================================ images deleted for good
+
+  /**
+   * FB-140 part 2 (ADR 0162 amendment 1): the fingerprints of `delete_images` requests, each checked to be a fingerprint
+   * (a bad one is refused on its own, and said), recorded as waiting. Nothing is deleted here.
+   */
+  private takeImageDeletions(requests: readonly OffsiteRequest[]): void {
+    let refused = 0;
+    const items: { sha256: string; since: number }[] = [];
+    for (const r of requests)
+      for (const sha of r.images ?? []) {
+        if (IMAGE_SHA.test(sha)) items.push({ sha256: sha, since: r.at });
+        else refused++;
+      }
+    const n = this.driveDeletions.want(items);
+    this.log(
+      `Images deleted for good: ${n} to remove from Drive${refused ? `; refused ${refused} entr${refused === 1 ? 'y' : 'ies'} that ${refused === 1 ? 'is' : 'are'} not an image fingerprint (64 hex characters)` : ''}.`,
+    );
+  }
+
+  /**
+   * FB-140 part 2: a pass of its own, after a `delete_images` request when no copy is due: the folder checked as every
+   * step checks it (a folder this database never copied into is refused), then {@link removeDeletedImages}. Never
+   * throws: a failure is logged and every fingerprint stays for the next run.
+   */
+  async deleteImagesFromDrive(): Promise<DriveDeletionPass | null> {
+    try {
+      const folder = this.store.currentFolder(this.settings().folder);
+      return await this.session(folder.path, async (s) => {
+        await this.refuseForeign(s, folder);
+        return this.removeDeletedImages(s, { listSent: false });
+      });
+    } catch (e) {
+      this.log(
+        `Images deleted for good: nothing was removed from Drive: ${redactSecrets(e instanceof Error ? e.message : String(e))}`,
+      );
+      return null;
+    }
+  }
+
+  /**
+   * FB-140 part 2: removes from the current folder on Drive what is outstanding. Every fingerprint on the image
+   * directory's list whose file has gone is outstanding unless already removed (so one deleted before this change, or
+   * whose request was never written, is not missed). Each is checked again ({@link deletable}); the list itself is sent
+   * first (unless the copy just sent it), so a restore always knows what went on purpose; then each file goes with
+   * `rclone deletefile <crypt>:wiki-images/<aa>/<bb>/<sha>.webp --drive-use-trash=false`: one file, its path built here
+   * from the checked fingerprint, never a pattern, folder or prefix. A file not there counts as done. Counts only are
+   * logged, never a name.
+   */
+  private async removeDeletedImages(s: Session, o: { listSent: boolean }): Promise<DriveDeletionPass> {
+    const none = { removed: 0, gone: 0, failed: 0, kept: 0, unlisted: 0, left: 0 };
+    const dir = this.o.wikiImageDir;
+    if (!dir || !(await exists(dir)))
+      return { ...none, problem: 'there is no image directory to check against' };
+    const list = readDeletedList(dir);
+    const here = (sha: string) => existsSync(join(dir, drivePathOf(sha).slice('wiki-images/'.length)));
+    this.driveDeletions.want(
+      [...list.values()]
+        .filter((e) => !here(e.sha256))
+        .map((e) => ({ sha256: e.sha256, since: listedAt(e) })),
+    );
+    const todo = this.driveDeletions.outstanding();
+    if (!todo.length) return { ...none, problem: null };
+    if (!o.listSent) {
+      const sent = await this.sendDeletedList(s);
+      if (sent !== null) {
+        const why = `The list of deleted images could not be sent to Drive first, so nothing was deleted (${sent}); the next run tries again.`;
+        for (const r of todo) this.driveDeletions.failed(r.sha256, why);
+        this.log(`Images deleted for good: ${why}`);
+        return { ...none, failed: todo.length, problem: why };
+      }
+    }
+    const counts = { ...none };
+    for (const r of todo) await this.removeOne(s, r, list, here, counts);
+    const left = Math.max(0, this.driveDeletions.outstandingCount() - counts.failed - counts.kept);
+    const pass = { ...counts, left, problem: null };
+    this.log(
+      `Images deleted for good: ${pass.removed} removed from Drive, ${pass.gone} already gone, ${pass.failed} failed (tried again at the next run)${pass.kept ? `, ${pass.kept} kept (their file is still here)` : ''}${pass.unlisted ? `, ${pass.unlisted} no longer deleted (in the wiki again)` : ''}${pass.left ? `, ${pass.left} for later runs` : ''}.`,
+    );
+    return pass;
+  }
+
+  private async removeOne(
+    s: Session,
+    r: DriveDeletionRow,
+    list: ReadonlyMap<string, DeletedEntry>,
+    here: (sha: string) => boolean,
+    counts: { removed: number; gone: number; failed: number; kept: number; unlisted: number },
+  ): Promise<void> {
+    const why = deletable(r.sha256, list, here);
+    if (why === 'not_a_fingerprint' || why === 'not_listed') {
+      this.driveDeletions.forget(r.sha256);
+      counts.unlisted++;
+      return;
+    }
+    if (why === 'still_here') {
+      counts.kept++;
+      return;
+    }
+    const d = await s.rc([
+      'deletefile',
+      `${CRYPT_REMOTE}:${drivePathOf(r.sha256)}`,
+      '--drive-use-trash=false',
+      ...s.common,
+    ]);
+    // rclone's exit codes: 3 a directory not found, 4 a file not found. Either way it is not on Drive: done.
+    if (d.code === 0 || d.code === 3 || d.code === 4) {
+      this.driveDeletions.removed(r.sha256);
+      if (d.code === 0) counts.removed++;
+      else counts.gone++;
+      return;
+    }
+    const tail = d.logTail.slice(-1).join(' ').trim();
+    this.driveDeletions.failed(
+      r.sha256,
+      `Drive did not delete it (rclone ${d.code !== null ? `exit ${d.code}` : `stopped by ${d.signal ?? 'a signal'}`})${tail ? `: ${tail}` : ''}.`,
+    );
+    counts.failed++;
+  }
+
+  /** FB-140 part 2: the image directory's list of deleted images, sent to `<crypt>:wiki-images/`. Null when sent. */
+  private async sendDeletedList(s: Session): Promise<string | null> {
+    const dir = this.o.wikiImageDir;
+    if (!dir) return null;
+    const file = join(dir, DELETED_LIST);
+    if (!(await exists(file))) return null;
+    const r = await s.rc(['copyto', file, `${CRYPT_REMOTE}:wiki-images/${DELETED_LIST}`, ...s.common]);
+    return r.code === 0 ? null : `rclone exit ${r.code ?? r.signal}`;
   }
 
   /**
@@ -822,7 +990,14 @@ export class OffsiteRunner {
         // no --include or --exclude beside them: rclone takes every --include before any --exclude whatever their
         // order on the command line, so `--exclude thumbs/** --include *.webp` would send the thumbnails.
         const images = this.o.wikiImageDir;
-        if (images && (await exists(images))) {
+        const hasImages = !!images && (await exists(images));
+        if (images && hasImages) {
+          // FB-140 part 2 (ADR 0162 amendment 1): an image deleted for good is never sent again. Its file has normally
+          // gone already; one listed and still here (a restored older database, deleted again at the next start) is
+          // left out by an anchored rule of its own, before the rest (the first rule that matches decides).
+          const leaveOut = [...readDeletedList(images).keys()]
+            .filter((sha) => existsSync(join(images, drivePathOf(sha).slice('wiki-images/'.length))))
+            .map(leaveOutRule);
           plan.push({
             name: 'wiki-images',
             args: () => [
@@ -830,9 +1005,20 @@ export class OffsiteRunner {
               images,
               `${CRYPT_REMOTE}:wiki-images`,
               '--ignore-existing',
-              ...WIKI_IMAGE_FILTERS.flatMap((rule) => ['--filter', rule]),
+              ...[...leaveOut, ...WIKI_IMAGE_FILTERS].flatMap((rule) => ['--filter', rule]),
             ],
           });
+          // The list itself goes with every copy (replaced when it changes), so a restore onto a new server knows what
+          // was deleted on purpose. WIKI_IMAGE_FILTERS lets only *.webp through, so it is a step of its own.
+          if (await exists(join(images, DELETED_LIST)))
+            plan.push({
+              name: 'deleted-images-list',
+              args: () => [
+                'copyto',
+                join(images, DELETED_LIST),
+                `${CRYPT_REMOTE}:wiki-images/${DELETED_LIST}`,
+              ],
+            });
         }
         const archives = this.o.archiveDir;
         if (archives && (await exists(archives))) {
@@ -852,11 +1038,28 @@ export class OffsiteRunner {
             };
           }
         }
+        // FB-140 part 2: what is outstanding of the images deleted for good goes from Drive (the list was just sent).
+        let removedNote: string | null = null;
+        if (hasImages) {
+          const started = this.now();
+          const pass = await this.removeDeletedImages(s, { listSent: true });
+          if (pass.removed + pass.gone + pass.failed > 0) {
+            steps.push({
+              name: 'wiki-images-deleted',
+              code: pass.failed ? 1 : 0,
+              bytes: 0,
+              files: pass.removed,
+              errors: pass.failed,
+              ms: this.now() - started,
+            });
+            removedNote = `Removed ${pass.removed + pass.gone} image(s) deleted for good from Drive${pass.failed ? `; ${pass.failed} could not be (the next run tries again)` : ''}.`;
+          }
+        }
         const purge = await this.purgeDeleted(s, settings.deletedRetentionDays, t0);
         return {
           ok: true,
           exitCode: 0,
-          message: purge.message,
+          message: [removedNote, purge.message].filter(Boolean).join(' ') || null,
           purged: purge.purged,
           purgeErrors: purge.errors,
         };
@@ -1160,6 +1363,15 @@ export class OffsiteRunner {
           ]);
           if (r.code !== 0) throw new Error(`rclone wiki-images failed: ${r.logTail.slice(-2).join(' | ')}`);
           wikiImages = true;
+          // FB-140 part 2 (ADR 0162 amendment 1): the list of images deleted for good comes with them, and the check
+          // below passes over a listed image that is missing (it went on purpose).
+          const listed = readDeletedList(join(o.dest, 'wiki-images')).size;
+          if (listed) {
+            report.push(`the list of images deleted for good came with them: ${listed}`);
+            this.log(
+              `Step done: the list of images deleted for good came with them (${fmtCount(listed)}); the check passes over those.`,
+            );
+          }
         }
         this.log('Step: finding the wiki’s newest database copy ...');
         const wikiDb = await newestDatabase(s, WIKI_COPY);
@@ -1719,4 +1931,10 @@ async function hasLkArchive(dir: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** The time an entry of the deleted list was deleted, or null when its date does not read. */
+function listedAt(e: DeletedEntry): number | null {
+  const t = Date.parse(e.deletedAt);
+  return Number.isFinite(t) ? t : null;
 }

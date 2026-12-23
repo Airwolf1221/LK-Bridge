@@ -1356,7 +1356,7 @@ export function wikiWriteTools(
               images: listed,
               ...(p.approvedReference ? { approvedReference: p.approvedReference } : {}),
               goes: `${said(p.goes)} (in ${p.days} days), unless reverted before then`,
-              drive: 'Its copy on Drive is not removed yet.',
+              drive: 'Once it is deleted for good, its copy on Drive goes too, at the next off-site run.',
               ...(a.ownerWords
                 ? {}
                 : { ownerWords: 'Needed to apply: the owner’s own words asking for it.' }),
@@ -1384,7 +1384,7 @@ export function wikiWriteTools(
             })),
             revert:
               'Each image is a revision of its own: wiki_revert it to take that image out of the bin while it waits. Once deleted for good, nothing brings it back.',
-            drive: 'Its copy on Drive is not removed yet.',
+            drive: 'Once it is deleted for good, its copy on Drive goes too, at the next off-site run.',
           };
         }
         if (a.entity === undefined)

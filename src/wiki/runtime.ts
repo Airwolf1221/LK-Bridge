@@ -57,6 +57,11 @@ export interface WikiRuntimeOptions {
   readonly renderCacheChars?: () => number;
   /** FB-140 (ADR 0162): WIKI_IMAGE_BIN_DAYS, read each time an image is put in the bin. */
   readonly imageBinDays?: () => number;
+  /**
+   * FB-140 part 2 (ADR 0162 amendment 1): told the fingerprints of images the bin's job deleted for good, so the off-site
+   * copy removes them from Drive (the bridge leaves its runner a request).
+   */
+  readonly onImagesDeleted?: (shas: readonly string[]) => Promise<unknown> | void;
   /** W3b (ADR 0114): WIKI_MODE (default shadow). */
   readonly mode?: WikiMode;
   readonly now?: () => number;
@@ -122,6 +127,7 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
         stagingDir: join(dirname(o.imageDir), 'wiki-art-uploads'),
         wiki: () => current,
         ...(o.log ? { log: o.log } : {}),
+        ...(o.onImagesDeleted ? { onDeleted: o.onImagesDeleted } : {}),
       })
     : null;
   let unlisten: (() => void) | null = null;

@@ -31,7 +31,8 @@ import {
   redactSecrets,
   type GoogleOAuthOptions,
 } from './google.js';
-import { pendingRequests, writeRequest, type OffsiteRequest } from './requests.js';
+import { pendingRequests, writeDeleteImages, writeRequest, type OffsiteRequest } from './requests.js';
+import { DriveDeletionsDb, type DriveDeletionRow } from './image-deletions.js';
 import { isDue, latestDailySlot, nextDailyRun, nextMonthlySlot, TIMER_TICK_MS } from './schedule.js';
 import {
   offsiteSettingsSchema,
@@ -556,6 +557,48 @@ export class OffsiteService {
     const f = this.store.currentFolder(this.settings().settings.folder);
     this.store.markAdopted(f.generation);
     return this.store.folder(f.generation)!;
+  }
+
+  // ============================================================================================ images deleted for good
+
+  /**
+   * FB-140 part 2 (ADR 0162 amendment 1): asks the runner to remove these images (deleted for good) from Drive: a
+   * `delete_images` request of fingerprints only, written whether or not the copy is set up (the runner records them
+   * and deletes them once it can; until then the Bin shows them waiting).
+   */
+  requestImageDeletions(shas: readonly string[]): Promise<string[]> {
+    return writeDeleteImages(this.o.requestDir, shas, this.now());
+  }
+
+  /**
+   * FB-140 part 2: what the off-site copy did with these images, for the Gallery's Bin. Each is `removed` (with when),
+   * `failed` (with the error) or `waiting`: also when the copy is not set up, and when the runner has no record of it
+   * yet. `olderFolders`: the older Drive folders kept (never touched by a deletion), by path.
+   */
+  imagesOnDrive(shas: readonly string[]): {
+    setUp: boolean;
+    images: Map<string, { state: 'removed' | 'waiting' | 'failed'; at: number | null; error: string | null }>;
+    olderFolders: string[];
+  } {
+    const setUp = this.configured().ready;
+    const rows = new DriveDeletionsDb(this.o.db, this.now).of(shas);
+    const images = new Map<
+      string,
+      { state: 'removed' | 'waiting' | 'failed'; at: number | null; error: string | null }
+    >();
+    const view = (r: DriveDeletionRow | undefined) =>
+      !r || r.state === 'waiting' || (!setUp && r.state === 'failed')
+        ? { state: 'waiting' as const, at: null, error: null }
+        : r.state === 'removed'
+          ? { state: 'removed' as const, at: r.removedAt, error: null }
+          : { state: 'failed' as const, at: r.triedAt, error: r.error };
+    for (const s of shas) images.set(s, view(rows.get(s)));
+    const current = this.store.state().generation;
+    const olderFolders = this.store
+      .folders()
+      .filter((f) => f.generation !== current && f.firstCopyAt !== null && f.deletedAt === null)
+      .map((f) => f.path);
+    return { setUp, images, olderFolders };
   }
 
   // ============================================================================================ status
