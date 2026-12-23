@@ -193,8 +193,10 @@ function readEdit(row: Row): Edit {
 
 // Keep the seed on the left of each indexed lookup. Otherwise SQLite can
 // scan the whole references index for each batch, even for a single page.
-const neighbourhood = `WITH base AS MATERIALIZED (
-    SELECT value ->> 'id' AS page, value ->> 'seq' AS seq, value ->> 'start' AS start FROM json_each(?)
+// `want` (PERF-3) is set only for a check handout: the neighbours asked for.
+const circleEdges = `WITH base AS MATERIALIZED (
+    SELECT value ->> 'id' AS page, value ->> 'seq' AS seq, value ->> 'start' AS start, value -> 'want' AS want
+    FROM json_each(?)
   ), members AS MATERIALIZED (
     SELECT page, page AS id FROM base UNION ALL
     SELECT page,e.id FROM base JOIN entities e ON e.person_id=page WHERE e.deleted=0
@@ -225,9 +227,19 @@ const neighbourhood = `WITH base AS MATERIALIZED (
       JOIN facts a ON a.value_entity=m.id AND a.property='participant' AND a.deleted=0
       JOIN entities ev ON ev.id=a.subject_id AND ev.type_key IN ('event','relationship') AND ev.deleted=0
       CROSS JOIN facts b INDEXED BY facts_subject ON b.subject_id=ev.id AND b.property='participant' AND b.deleted=0
-  ), neighbours AS MATERIALIZED (
+  )`;
+const neighbourhood = `${circleEdges}, neighbours AS MATERIALIZED (
     SELECT page,page AS person FROM base
     UNION SELECT page,COALESCE(e.person_id,e.id) FROM edges JOIN entities e ON e.id=edges.id
+  )
+`;
+// PERF-3: only the neighbours asked for, and each only while it is still one
+// (the same edges as above). The page itself is not asked for: a check is never
+// the page's own change.
+const wanted = `${circleEdges}, neighbours AS MATERIALIZED (
+    SELECT DISTINCT edges.page,COALESCE(e.person_id,e.id) AS person FROM edges JOIN entities e ON e.id=edges.id
+    JOIN base ON base.page=edges.page JOIN json_each(base.want) w ON w.value=COALESCE(e.person_id,e.id)
+    WHERE COALESCE(e.person_id,e.id)<>edges.page
   )
 `;
 
@@ -281,19 +293,33 @@ export class JournalCache {
   }
 }
 
+/**
+ * `scope`: the whole circle (the default); `own`, the page alone (a due handout); or, for a check handout (PERF-3),
+ * for each page the neighbours wanted, and only those still in its circle. A pair's rows do not depend on which other
+ * pairs are read with it, so each comes out as it would from the whole circle.
+ */
+export type ChangeScope = 'circle' | 'own' | ReadonlyMap<number, readonly number[]>;
 export function changesSince(
   svc: WikiService,
   pages: { id: number; seq: number | null; start: number }[],
   cache?: JournalCache,
-  ownOnly = false,
+  scope: ChangeScope = 'circle',
 ) {
   if (!pages.length) return [];
   // A due handout has no reason to walk (or read the history of) the circle.
-  const graph = ownOnly
-    ? `WITH base AS (
+  const graph =
+    scope === 'own'
+      ? `WITH base AS (
     SELECT value ->> 'id' AS page,value ->> 'seq' AS seq,value ->> 'start' AS start FROM json_each(?)
   ), neighbours AS (SELECT page,page person FROM base)`
-    : neighbourhood;
+      : scope === 'circle'
+        ? neighbourhood
+        : wanted;
+  const seeds =
+    typeof scope === 'string'
+      ? pages
+      : pages.flatMap((p) => (scope.get(p.id)?.length ? [{ ...p, want: scope.get(p.id) }] : []));
+  if (!seeds.length) return [];
   const candidates = svc.db
     .prepare<
       [string],
@@ -340,7 +366,7 @@ export function changesSince(
   SELECT * FROM found WHERE own OR legacy OR answer OR author='owner' OR NOT enrichment
   ORDER BY own DESC,seq,entity`,
     )
-    .all(JSON.stringify(pages));
+    .all(JSON.stringify(seeds));
   if (!candidates.length) return [];
   const revisions = [...new Set(candidates.map((c) => c.rev))];
   const { own, connected, ordinaryChecks } = cache ? cache.read(svc, revisions) : meaningful(svc, revisions);

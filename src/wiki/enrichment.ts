@@ -674,12 +674,11 @@ export class Enrichment {
          ORDER BY j.value ->> 'oldest',d.uid,j.value ->> 'entity' LIMIT ?`,
           )
           .all(this.wikiId, o.type ?? null, o.type ?? null, now, this.batchSize(now, o.limit));
+        // PERF-3: work out only the pairs handed out, never each page's whole circle. Two checks of one page share it.
+        const pairs = new Map<number, number[]>();
+        for (const { id, neighbour } of rows) pairs.set(id, [...(pairs.get(id) ?? []), neighbour]);
         const pages = new Map(
-          computePages(
-            this.svc,
-            this.wikiId,
-            rows.map((r) => r.id),
-          ).map((p) => [p.id, p]),
+          computePages(this.svc, this.wikiId, [...pairs.keys()], { pairs }).map((p) => [p.id, p]),
         );
         const seq = this.db
           .prepare<[number], { seq: number }>(

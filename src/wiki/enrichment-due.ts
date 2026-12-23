@@ -54,12 +54,18 @@ export function summary(p: Page) {
   return { entity: p.entity, name: p.name, type: p.type, state, last: p.last, reasons: p.reasons };
 }
 
+/**
+ * `ownOnly`: the page's own changes, for a due handout. `pairs` (PERF-3), for a check handout: for each page, the
+ * neighbours whose checks are wanted; a page then carries only those checks (each exactly as the whole circle gives
+ * it, or none if that neighbour has left the circle) and no reasons at all.
+ */
 export function computePages(
   svc: WikiService,
   wikiId: number,
   ids: number[],
-  options: { cache?: JournalCache; ownOnly?: boolean } = {},
+  options: { cache?: JournalCache; ownOnly?: boolean; pairs?: ReadonlyMap<number, readonly number[]> } = {},
 ) {
+  const { pairs } = options;
   const rows = svc.db
     .prepare<[string, number], Candidate>(
       `SELECT e.id,e.uid entity,e.display_name name,e.type_key type,v.checklist_version checklist,v.fields_version fields,
@@ -96,6 +102,10 @@ export function computePages(
       row.seq === null
         ? null
         : { type: row.previousType!, checklist: row.oldChecklist!, fields: row.oldFields! };
+    if (pairs) {
+      pages.set(row.id, { ...row, previous, reasons, checks: [] });
+      continue;
+    }
     if (!row.completed) reasons.push({ kind: 'never' });
     if (previous) {
       if (row.type !== previous.type || row.checklist > previous.checklist || row.fields > previous.fields) {
@@ -111,13 +121,14 @@ export function computePages(
     }
     pages.set(row.id, { ...row, previous, reasons, checks: [] });
   }
-  for (const f of svc.db
-    .prepare<[string], { id: number; origin: string; note: string | null; at: number }>(
-      'SELECT entity_id id,origin,note,flagged_at at FROM enrichment_flags f WHERE entity_id IN (SELECT value FROM json_each(?)) ORDER BY f.id',
-    )
-    .all(JSON.stringify(ids)))
-    pages.get(f.id)?.reasons.push({ kind: 'owner', origin: f.origin, note: f.note, at: f.at });
-  const changes = changesSince(svc, rows, options.cache, options.ownOnly);
+  if (!pairs)
+    for (const f of svc.db
+      .prepare<[string], { id: number; origin: string; note: string | null; at: number }>(
+        'SELECT entity_id id,origin,note,flagged_at at FROM enrichment_flags f WHERE entity_id IN (SELECT value FROM json_each(?)) ORDER BY f.id',
+      )
+      .all(JSON.stringify(ids)))
+      pages.get(f.id)?.reasons.push({ kind: 'owner', origin: f.origin, note: f.note, at: f.at });
+  const changes = changesSince(svc, rows, options.cache, pairs ?? (options.ownOnly ? 'own' : 'circle'));
   if (changes.length) {
     const cited = new Set(
       svc.db
