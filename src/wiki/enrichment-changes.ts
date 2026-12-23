@@ -107,6 +107,21 @@ interface TypeEdit {
   after: string;
   mechanical: number;
 }
+// FB-135: a field's reverse label says how the page it names lists it. It
+// asks nothing new of the type's own pages, so a change to it alone (the
+// owner's or an agent's) is not a change to the fields here. The state is
+// [checklist, fields, lifecycle, incarnations], or null before the type.
+function withoutInverses(state: string) {
+  const parsed = JSON.parse(state) as unknown;
+  if (!Array.isArray(parsed) || !Array.isArray(parsed[1])) return parsed;
+  const [checklist, fields, ...rest] = parsed as [unknown, unknown[], ...unknown[]];
+  const bare = fields.map((f) => {
+    if (!f || typeof f !== 'object') return f;
+    const { inverse: _i, ...field } = f as Record<string, unknown>;
+    return field;
+  });
+  return [checklist, bare, ...rest];
+}
 // A start-up pass can add a field. Keep its version for the next handout,
 // but never let that revision alone put the whole type back on the queue.
 export function latestTypeEdit(svc: WikiService, wiki: number, type: string) {
@@ -123,8 +138,9 @@ export function latestTypeEdit(svc: WikiService, wiki: number, type: string) {
     .all({ wiki, type });
   if (!rows.length) return undefined; // An imported definition without a revision.
   return (
-    rows.find((r) => !r.mechanical && comparable(JSON.parse(r.before)) !== comparable(JSON.parse(r.after))) ??
-    null
+    rows.find(
+      (r) => !r.mechanical && comparable(withoutInverses(r.before)) !== comparable(withoutInverses(r.after)),
+    ) ?? null
   );
 }
 function factContent(f: FactState | null) {

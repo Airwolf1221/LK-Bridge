@@ -119,8 +119,12 @@ const draftKeys = () => Object.keys(window.localStorage).filter((k) => k.startsW
 /** Opens Arka's history and clicks the passage holding `text`. */
 async function openSectionAt(text: RegExp) {
   renderApp('/ui/w/Arka');
-  // R2.2 (ADR 0152): Arka's one document is a headed section, with no tab bar.
-  expect(await screen.findByTestId('single-section')).toHaveTextContent('A history of Arka');
+  // R2.2 (ADR 0152): Arka's one document opens first. FB-135: the Salahad Desert lies within Arka, so a Holders and
+  // members tab stands beside it.
+  expect(await screen.findByRole('tab', { name: /A history of Arka/ })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
   const doc = await screen.findByTestId('wiki-document');
   await waitFor(() => expect(doc).toHaveTextContent('Arka in the present'));
   fireEvent.click(within(doc).getByText(text));
@@ -300,7 +304,10 @@ describe('a section edited where it stands', () => {
     cleanup();
     installApi(routes());
     renderApp('/ui/w/Arka');
-    expect(await screen.findByTestId('single-section')).toHaveTextContent('A history of Arka');
+    expect(await screen.findByRole('tab', { name: /A history of Arka/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
     const note = await screen.findByText(/You have an unsaved edit of a section of this document/);
     fireEvent.click(within(note).getByRole('button', { name: 'Go back to it' }));
     const again = editorOf(await screen.findByRole('textbox', { name: 'Document text' }, { timeout: 5000 }))!;

@@ -32,7 +32,7 @@ import { NAME_FIELDS, namesOneAtATime } from './names-one-at-a-time.js';
 import { yearDate } from './written-dates.js';
 import { anchorTextIn, withoutAnchorText } from './content.js';
 import { timelineView, type LaneSpec } from './timeline.js';
-import { AFTER_FIELD, MAP, PRE_FOUNDING_ROLES, VESSEL } from './types.js';
+import { AFTER_FIELD, defaultInverse, MAP, PRE_FOUNDING_ROLES, VESSEL } from './types.js';
 import { PRONOUNS_FIELD } from './pronouns.js';
 import { convertTextOutfits } from './outfits.js';
 import { SEED_CHECKLISTS } from './checklists.js';
@@ -1724,6 +1724,72 @@ export const PRE_FOUNDING_FINDINGS: Upgrade = {
   },
 };
 
+/**
+ * FB-135 (the owner's decisions of 22 December 2026): each entity field given its reverse label, the one its facts are
+ * listed under on the page they point at (the reader's “Holders and members” tab): `office` Holders, `member_of`
+ * Members, `allegiance` Sworn to it (a polity's: Sworn polities), and the rest in the same plain style
+ * ({@link DEFAULT_INVERSES}). A type change (one revision per wiki, signed `bridge (fb-135-inverse-labels)`, on Review
+ * with Revert); a field that has one already, or whose key has no usual reverse, is left alone. A life-level field's
+ * copy on `incarnation` follows its person type's change. No fact changes. Signed by the bridge so that it is
+ * mechanical: a label asks nothing new of a type's pages, so none is made due for enrichment by it (and
+ * `latestTypeEdit` leaves labels out of what it compares, for the owner's later changes). Logs the fields named (the
+ * changes made: a mirrored copy is not counted again), those that had one, and those left without.
+ */
+export const INVERSE_LABELS: Upgrade = {
+  name: 'fb-135-inverse-labels',
+  words: 'entity fields given the label their facts are listed under on the page they point at',
+  run(svc) {
+    const wikis = svc.db
+      .prepare<[], { id: number; slug: string }>('SELECT id, slug FROM wikis ORDER BY id')
+      .all();
+    let named = 0;
+    let had = 0;
+    let unnamed = 0;
+    for (const w of wikis) {
+      const types = svc.store.typeKeys(w.id);
+      // A life-level field changed on its person type is changed on `incarnation` with it.
+      const mirrored = new Set(
+        types.flatMap((t) => {
+          const d = t === 'incarnation' ? null : svc.store.typeDef(w.id, t);
+          return d?.incarnations ? d.fields.filter((f) => f.level === 'incarnation').map((f) => f.key) : [];
+        }),
+      );
+      const ops: { op: 'change_field'; type: string; field: string; inverse: string }[] = [];
+      for (const type of types) {
+        const def = svc.store.typeDef(w.id, type);
+        if (!def) continue;
+        for (const f of def.fields) {
+          if (f.value !== 'entity') continue;
+          if (f.inverse) {
+            had++;
+            continue;
+          }
+          const inverse = defaultInverse(type, def, f);
+          if (!inverse) {
+            unnamed++;
+            continue;
+          }
+          // Counted on its person type, whose change it follows; `named` counts the changes made.
+          if (type === 'incarnation' && mirrored.has(f.key)) continue;
+          named++;
+          ops.push({ op: 'change_field', type, field: f.key, inverse });
+        }
+      }
+      if (!ops.length) continue;
+      svc.edit(
+        w.slug,
+        {
+          author: 'bridge (fb-135-inverse-labels)',
+          summary:
+            'Reverse labels (FB-135; the owner’s decisions of 22 December 2026): each entity field names how its facts are listed on the page they point at',
+        },
+        ops,
+      );
+    }
+    return { wikis: wikis.length, named, had, unnamed };
+  },
+};
+
 export const UPGRADES: Upgrade[] = [
   SPANS_FROM_TIMELINE_RANGES,
   CONTESTS_RECALCULATED,
@@ -1777,6 +1843,7 @@ export const UPGRADES: Upgrade[] = [
   PRE_FOUNDING_FINDINGS,
   SOURCE_BOUNDARY_FINDINGS,
   ENRICHMENT_RUN_CHECKS_CLOSED,
+  INVERSE_LABELS,
 ];
 
 /** Runs each upgrade the file has not had yet, in order, each in its own transaction; returns those run now. */

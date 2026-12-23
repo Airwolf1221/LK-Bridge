@@ -27,6 +27,7 @@ import { canonical, WikiError, type WikiStore } from './store.js';
 import {
   CHECKLIST_MAX,
   commonFields,
+  defaultInverse,
   fieldSchema,
   typeDefinitionSchema,
   type FieldDef,
@@ -64,6 +65,11 @@ export const typeFieldInputSchema = z
     single: z.boolean().optional(),
     /** W4g (ADR 0138): it holds for the subject's whole life (an undated fact of it is true across the life). */
     lifelong: z.boolean().optional(),
+    /**
+     * FB-135: an entity field's reverse, the label its facts are listed under on the page they point at (“Holders”,
+     * “Members”). A key with a usual one (office, member_of, allegiance…) gets it when none is given.
+     */
+    inverse: label.optional(),
     /** A line for agents: what the field holds and when to record it. */
     about,
   })
@@ -103,6 +109,8 @@ export const changeFieldSchema = z
     single: z.boolean().optional(),
     /** W4g (ADR 0138): it holds for the subject's whole life, or (false) no longer. */
     lifelong: z.boolean().optional(),
+    /** FB-135: the label its facts are listed under on the page they point at; empty: not listed there. */
+    inverse: z.string().max(80).optional(),
   })
   .strict();
 export const removeFieldSchema = z
@@ -376,6 +384,8 @@ function fieldFrom(
   if (f.colours) checkColours(f.key, f.values ?? [], f.colours);
   if (f.value !== 'entity' && f.types)
     throw new WikiError('INVALID', `Only an entity field names types; ${f.key} holds ${f.value}.`);
+  if (f.value !== 'entity' && f.inverse)
+    throw new WikiError('INVALID', `Only an entity field has a reverse label; ${f.key} holds ${f.value}.`);
   if (lives && !f.level)
     throw new WikiError(
       'INVALID',
@@ -386,6 +396,12 @@ function fieldFrom(
   if (f.types) checkTypes(store, wikiId, f.types);
   if (fieldOfAny(def, f.key))
     throw new WikiError('INVALID', `The type ${type} already has a field ${f.key}.`);
+  // FB-135: a field with a usual reverse label (office: Holders) gets it unless one is given.
+  const inverse =
+    f.inverse ??
+    (f.value === 'entity'
+      ? defaultInverse(type, def, { key: f.key, label: f.label, value: 'entity' })
+      : undefined);
   return fieldSchema.parse({
     key: f.key,
     label: f.label,
@@ -396,6 +412,7 @@ function fieldFrom(
     ...(f.level ? { level: f.level === 'life' ? 'incarnation' : 'person' } : {}),
     ...(f.single !== undefined ? { single: f.single } : {}),
     ...(f.lifelong ? { lifelong: true } : {}),
+    ...(inverse ? { inverse } : {}),
     about: f.about,
   });
 }
@@ -581,6 +598,11 @@ function changed(
   }
   if ((op.addTypes || op.removeTypes) && value !== 'entity')
     throw new WikiError('INVALID', `Only an entity field names types; ${old.key} holds ${kindWords(value)}.`);
+  if (op.inverse?.trim() && value !== 'entity')
+    throw new WikiError(
+      'INVALID',
+      `Only an entity field has a reverse label; ${old.key} holds ${kindWords(value)}.`,
+    );
   if (op.addTypes) checkTypes(store, wikiId, op.addTypes);
   let values = value === 'enum' ? (old.values ?? []) : undefined;
   if (values) {
@@ -617,12 +639,15 @@ function changed(
     if (entityTypes.length === 0)
       throw new WikiError('INVALID', `${old.key} must still name at least one type.`);
   }
-  const { values: _v, entityTypes: _t, lifelong: _l, colours: _c, ...rest } = old;
+  const { values: _v, entityTypes: _t, lifelong: _l, colours: _c, inverse: _i, ...rest } = old;
   const lifelong = op.lifelong ?? old.lifelong;
+  // FB-135: the reverse label, kept while it holds entities; given empty, taken away.
+  const inverse = value !== 'entity' ? undefined : op.inverse !== undefined ? op.inverse.trim() : old.inverse;
   return fieldSchema.parse({
     ...rest,
     value,
     ...(lifelong ? { lifelong: true } : {}),
+    ...(inverse ? { inverse } : {}),
     ...(op.label ? { label: op.label } : {}),
     ...(op.about ? { about: op.about } : {}),
     ...(op.single !== undefined ? { single: op.single } : {}),
@@ -788,6 +813,12 @@ export function typeDiffWords(
     if (goneT.length || (!b.entityTypes && f.entityTypes))
       parts.push(`names only ${(f.entityTypes ?? []).join(', ')}`);
     if (b.single !== f.single) parts.push(f.single ? 'one value at a time' : 'many values');
+    if (b.inverse !== f.inverse)
+      parts.push(
+        f.inverse
+          ? `listed on the page it names as “${f.inverse}”${b.inverse ? ` (was “${b.inverse}”)` : ''}`
+          : 'no longer listed on the page it names',
+      );
     out.push(`changed the field ${type}.${f.key}: ${parts.join('; ') || 'reworded'}`);
   }
   for (const b of before.fields)
@@ -824,7 +855,13 @@ export function typeOpWords(op: TypeOp): string {
               .map(([v, c]) => `${v} ${c}`)
               .join(', ')}`
           : ''
-      }${op.addTypes ? `: may name ${op.addTypes.join(', ')}` : ''}${op.label ? `: “${op.label}”` : ''}${op.lifelong === true ? ': lifelong' : op.lifelong === false ? ': no longer lifelong' : ''}`;
+      }${op.addTypes ? `: may name ${op.addTypes.join(', ')}` : ''}${op.label ? `: “${op.label}”` : ''}${op.lifelong === true ? ': lifelong' : op.lifelong === false ? ': no longer lifelong' : ''}${
+        op.inverse === undefined
+          ? ''
+          : op.inverse.trim()
+            ? `: listed on the page it names as “${op.inverse.trim()}”`
+            : ': no longer listed on the page it names'
+      }`;
     case 'remove_field':
       return `removes the field ${op.field} from ${op.type}`;
     case 'change_type':

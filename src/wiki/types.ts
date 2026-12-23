@@ -38,6 +38,12 @@ export const fieldSchema = z
      * undated fact of any other field reads "possibly" before the present (not dated: known only by the present).
      */
     lifelong: z.boolean().optional(),
+    /**
+     * FB-135 (the owner's decisions of 22 December 2026): an entity field's reverse, the label its facts are listed
+     * under on the page they point at (the reader's “Holders and members” tab): `office` lists “Holders”, `member_of`
+     * “Members”. A field without one is not listed there.
+     */
+    inverse: z.string().min(1).max(80).optional(),
   })
   .strict();
 export type FieldDef = z.infer<typeof fieldSchema>;
@@ -126,10 +132,96 @@ export const PRE_FOUNDING_ROLES: readonly string[] = ['conceived', 'planned'];
 export const hasPreFoundingStages = (type: string): boolean => type === 'polity' || type === 'institution';
 
 /**
+ * FB-135 (the owner's decisions of 22 December 2026): each entity field's reverse label by its key, in the same plain
+ * style. Fields whose reverse has a place of its own on the page are left out: an event's or a relationship's
+ * participants (Lived timeline, Relationships), an image's `depicts` and the main portrait (Gallery, the portrait) and
+ * an event's `after` (the sidebar's “Followed by”). The owner's follow-up of the same day labels the fields the live
+ * types gained through `add_field` (`practises`, `part_of`, `founder`…) and makes `operator` “Operates”, as it is on
+ * equipment and vehicles too; `religion` depends on who holds it ({@link defaultInverse}).
+ */
+export const DEFAULT_INVERSES: Readonly<Record<string, string>> = {
+  nationality: 'Nationals',
+  residence: 'Residents',
+  allegiance: 'Sworn to it',
+  office: 'Holders',
+  member_of: 'Members',
+  of: 'Offices',
+  contained_in: 'Within it',
+  controlled_by: 'Under its control',
+  sovereign: 'Under its sovereignty',
+  claimed_by: 'Claimed by it',
+  capital: 'Capital of',
+  seat: 'Seat of',
+  place: 'Events here',
+  held_by: 'Holds',
+  commander: 'Vessels commanded',
+  home_port: 'Home port of',
+  operator: 'Operates',
+  outfit: 'Shown in',
+  worn_by: 'Outfits',
+  practises: 'Practitioners',
+  part_of: 'Belonging to it',
+  jurisdiction: 'Laws in force here',
+  enacted_by: 'Laws enacted',
+  founder: 'Founded',
+  origin_place: 'Arose here',
+  homeland: 'Cultures from here',
+  peoples: 'Its cultures',
+  derived_from: 'Derived from it',
+  descends_from: 'Descendants',
+  maker: 'Made',
+  commissioned_by: 'Commissioned',
+  made_from: 'Used to make',
+  located_at: 'Kept here',
+  kind_of: 'Kinds of it',
+  naming_culture: 'Named by its customs',
+};
+
+/**
+ * FB-135 (decision 3): allegiance is listed by who swore it: people under “Sworn to it”; a polity sworn to another under
+ * “Sworn polities” (an institution under “Sworn institutions”, anything else under “Others sworn to it”), so a vassal's
+ * own people stay on its own page.
+ */
+const SWORN_BY_TYPE: Readonly<Record<string, string>> = {
+  polity: 'Sworn polities',
+  institution: 'Sworn institutions',
+};
+
+/**
+ * FB-135 (the owner's follow-up of 22 December 2026): a faith lists who holds it by what they are: people (a type with
+ * lives, or a life) under “Followers”, cultures under “Cultures of this faith”, anything else under “Of this faith”.
+ */
+const RELIGION_BY_TYPE: Readonly<Record<string, string>> = { culture: 'Cultures of this faith' };
+
+/** FB-135: the reverse label an entity field of this type has by default, or undefined (not listed). */
+export function defaultInverse(typeKey: string, def: Pick<TypeDefinition, 'incarnations'>, f: FieldDef) {
+  if (f.value !== 'entity') return undefined;
+  const person = def.incarnations === true || typeKey === 'incarnation';
+  if (f.key === 'allegiance' && !person) return SWORN_BY_TYPE[typeKey] ?? 'Others sworn to it';
+  if (f.key === 'religion') return person ? 'Followers' : (RELIGION_BY_TYPE[typeKey] ?? 'Of this faith');
+  return DEFAULT_INVERSES[f.key];
+}
+
+/** FB-135: a type with every entity field that has a default reverse label given it (one it has already is kept). */
+export function withDefaultInverses(typeKey: string, def: TypeDefinition): TypeDefinition {
+  return {
+    ...def,
+    fields: def.fields.map((f) => {
+      if (f.inverse) return f;
+      const inverse = defaultInverse(typeKey, def, f);
+      return inverse ? { ...f, inverse } : f;
+    }),
+  };
+}
+
+const withInverses = (types: Record<string, TypeDefinition>): Record<string, TypeDefinition> =>
+  Object.fromEntries(Object.entries(types).map(([k, d]) => [k, withDefaultInverses(k, d)]));
+
+/**
  * The starting types of a new wiki: a draft for the owner to approve and change, never fixed in code. Everything about
  * Arkona specifically arrives with the structural import (W2).
  */
-export const STARTER_TYPES: Readonly<Record<string, TypeDefinition>> = {
+export const STARTER_TYPES: Readonly<Record<string, TypeDefinition>> = withInverses({
   character: { label: 'Character', incarnations: true, fields: personFields },
   incarnation: { label: 'Incarnation', fields: personFields },
   polity: {
@@ -161,7 +253,7 @@ export const STARTER_TYPES: Readonly<Record<string, TypeDefinition>> = {
     lifecycle: [...PRE_FOUNDING_ROLES, 'established', 'activated', 'relocated', 'reformed', 'dissolved'],
   },
   artefact: { label: 'Artefact', fields: [{ key: 'held_by', label: 'Held by', value: 'entity' }] },
-};
+});
 
 /**
  * W5a (ADR 0133; design 4D): the main portrait, a field every type but `image` has: the approved reference the owner
@@ -306,7 +398,7 @@ const withFields = (def: TypeDefinition, extra: FieldDef[]): TypeDefinition => (
  * surname and life state), and the types the vocabulary's other categories need. `unclassified` holds a page whose
  * type cannot be determined (listed in the report).
  */
-export const IMPORT_TYPES: Readonly<Record<string, TypeDefinition>> = {
+export const IMPORT_TYPES: Readonly<Record<string, TypeDefinition>> = withInverses({
   character: withFields(STARTER_TYPES.character!, personExtras),
   incarnation: withFields(STARTER_TYPES.incarnation!, personExtras),
   polity: withFields(STARTER_TYPES.polity!, [alias]),
@@ -336,4 +428,4 @@ export const IMPORT_TYPES: Readonly<Record<string, TypeDefinition>> = {
   image: IMAGE,
   // W5a (ADR 0133; design topic 7): outfits are entities, with the dates they were worn.
   outfit: OUTFIT,
-};
+});
