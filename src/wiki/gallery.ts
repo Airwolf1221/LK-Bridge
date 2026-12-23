@@ -134,6 +134,10 @@ export interface GalleryImage {
   /** It applies as of the date asked (always, when none was). */
   readonly applies: boolean;
   readonly createdAt: number;
+  /** FB-148: its credits (src/wiki/images/credits.ts). */
+  readonly artists: readonly string[];
+  readonly source: string | null;
+  readonly creditNote: string | null;
 }
 
 interface Row {
@@ -177,6 +181,14 @@ function enrich(svc: WikiService, r: Row, ids: readonly number[], q: Moment | nu
     .all(r.id)
     .filter((p) => p.value_text !== null)
     .map((p) => ({ text: p.value_text!, dated: p.dated === 1 }));
+  // FB-148: its credits, in one query.
+  const credits = svc.db
+    .prepare<[number], { property: string; value_text: string | null }>(
+      `SELECT property, value_text FROM facts WHERE subject_id = ? AND deleted = 0
+        AND property IN ('artist', 'source', 'credit_note') AND value_text IS NOT NULL ORDER BY id`,
+    )
+    .all(r.id);
+  const credit = (p: string) => credits.find((c) => c.property === p)?.value_text ?? null;
   return {
     id: r.id,
     uid: r.uid,
@@ -191,6 +203,9 @@ function enrich(svc: WikiService, r: Row, ids: readonly number[], q: Moment | nu
     periods,
     applies: imageApplies(svc.db, r.id, q),
     createdAt: r.created_at,
+    artists: credits.filter((c) => c.property === 'artist').map((c) => c.value_text!),
+    source: credit('source'),
+    creditNote: credit('credit_note'),
   };
 }
 

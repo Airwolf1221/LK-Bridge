@@ -89,7 +89,9 @@ export type WikiErrorCode =
   /** W5c (ADR 0142): a change to a map's geometry, style or existence asked by an agent (the owner draws). */
   | 'OWNER_ONLY'
   /** FB-140 (ADR 0162): a revert that would bring back an image deleted for good. */
-  | 'IMAGE_DELETED';
+  | 'IMAGE_DELETED'
+  /** FB-148: an image's title that holds the artist (the artist goes in its credits). */
+  | 'ARTIST_IN_TITLE';
 
 export class WikiError extends Error {
   constructor(

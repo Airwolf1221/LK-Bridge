@@ -110,6 +110,13 @@ function describe(svc: WikiService, p: Picked, asOf: boolean) {
     ...(depicts.length ? { depicts } : {}),
     ...(texts('outfit').length ? { outfit: texts('outfit').join('; ') } : {}),
     ...(texts('period').length ? { period: texts('period').join('; ') } : {}),
+    // FB-148: who made it, as its credits say (never in its title; never an entity).
+    credits: {
+      artists: p.artists,
+      ...(p.source ? { source: p.source } : {}),
+      ...(p.creditNote ? { note: p.creditNote } : {}),
+      ...(p.artists.length ? {} : { none: 'No artist recorded: never guess one.' }),
+    },
     ...(notes.length ? { notes } : {}),
     stored: { width: p.width, height: p.height },
     shownAtMost: shown,
@@ -128,7 +135,7 @@ export function wikiImageTool(
     title: 'See the wiki’s images, or import art',
     access: 'write',
     description:
-      'SEE images from the wiki’s store, as image content after the JSON. Call it before describing appearance: approved reference art is literal canon. entity (any name): images depicting it or its lives, approved first; unreviewed and retired only when asked. An image entity: that image. queue unidentified or unreviewed, oldest first, optionally one batch. asOf: dated periods apply only then. nextCursor for more. import: art from base64, a public https url, file (ChatGPT’s attachment) or an upload (prepare gives a link and script for a file in your sandbox); a file or upload may be a ZIP. With credit, depicts, outfit, period; one revision, revertible; unreviewed unless rulings; each image’s uid and thumbnail, or a jobId for bridge_job_status. Never a local path as url. Topics gallery, art. Never describe an image you could not see. Cost: none.',
+      'SEE images from the wiki’s store, as image content after the JSON. Call it before describing appearance: approved reference art is literal canon. entity (any name): images depicting it or its lives, approved first; unreviewed and retired only when asked. An image entity: that image. queue unidentified or unreviewed, oldest first, optionally one batch. asOf: dated periods apply only then. nextCursor for more. import: art from base64, a public https url, file (ChatGPT’s attachment) or an upload (prepare gives a link and script for a file in your sandbox); a file or upload may be a ZIP. With artist, source, creditNote (never in the name), depicts, outfit, period; one revision, revertible; unreviewed unless rulings; each image’s uid and thumbnail, or a jobId for bridge_job_status. Never a local path as url. Topics gallery, art. Never describe an image you could not see. Cost: none.',
     inputSchema: z.object({
       entity: z
         .string()
@@ -170,7 +177,7 @@ export function wikiImageTool(
       import: importArg
         .optional()
         .describe(
-          'Import instead of reading: {images: [{base64 | url | upload, name, credit}], credit, depicts, outfit, period, alsoHeld, waitSeconds}.',
+          'Import instead of reading: {images: [{base64 | url | upload, name, artist, source, creditNote}], artist, source, creditNote, depicts, outfit, period, alsoHeld, waitSeconds}.',
         ),
       file: fileArg
         .optional()

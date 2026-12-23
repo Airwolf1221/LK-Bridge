@@ -1432,25 +1432,37 @@ export function RenameForm({
   });
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!next.trim()) return setProblem('Give the new name.');
-    if (!undated && !from.input) return setProblem('Say from when it is so called.');
+  /** FB-148: a title refused for holding the artist: the title without it, and the artist for the credits. */
+  const [move, setMove] = useState<{ title: string; artist?: string } | null>(null);
+  const send = async (name: string, artist?: string) => {
     setBusy(true);
+    setMove(null);
     try {
       onDone(
         await api.post<Saved>('rename', {
           entity,
-          name: next.trim(),
+          name,
           ...(nameKind ? { nameKind } : {}),
           ...(undated ? {} : { from: from.input }),
+          ...(artist ? { artist } : {}),
         }),
       );
     } catch (err) {
       setProblem(said(err));
+      const d =
+        err instanceof ApiError && err.code === 'ARTIST_IN_TITLE'
+          ? (err.extra.details as { suggestedTitle?: string; artist?: string } | undefined)
+          : undefined;
+      if (d?.suggestedTitle) setMove({ title: d.suggestedTitle, ...(d.artist ? { artist: d.artist } : {}) });
     } finally {
       setBusy(false);
     }
+  };
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!next.trim()) return setProblem('Give the new name.');
+    if (!undated && !from.input) return setProblem('Say from when it is so called.');
+    await send(next.trim());
   };
   return (
     <form
@@ -1482,6 +1494,23 @@ export function RenameForm({
       {problem && (
         <p className="note note-bad" role="alert">
           {problem}
+        </p>
+      )}
+      {move && (
+        <p className="row small-text" data-testid="move-to-credits">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setNext(move.title);
+              void send(move.title, move.artist);
+            }}
+          >
+            {move.artist ? 'Move it to the credits' : 'Leave it out'}
+          </button>
+          <span className="muted">
+            Titled “{move.title}”{move.artist ? `, with ${move.artist} in its credits` : ''}.
+          </span>
         </p>
       )}
       <p className="row fact-actions">

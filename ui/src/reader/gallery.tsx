@@ -65,6 +65,34 @@ export interface Tile {
   outfits: { uid: string; name: string }[];
   periods: { text: string; dated: boolean }[];
   applies: boolean;
+  /** FB-148: its credits (“Unknown” is the owner's “Artist unknown”). Absent from a tile made on the page. */
+  artists?: string[];
+  source?: string | null;
+  creditNote?: string | null;
+}
+
+/** FB-148: the value “Artist unknown” records. */
+const ARTIST_UNKNOWN = 'Unknown';
+const isUnknown = (a: string) => a.trim().toLowerCase() === ARTIST_UNKNOWN.toLowerCase();
+
+/** FB-148: the muted line under an image: “Art by Tam (pixiv12345678)”, “Artist unknown”, or nothing. */
+export function artLine(artists: readonly string[] | undefined): string | null {
+  if (!artists?.length) return null;
+  const known = artists.filter((a) => !isUnknown(a));
+  if (!known.length) return 'Artist unknown';
+  const list =
+    known.length === 1 ? known[0]! : `${known.slice(0, -1).join(', ')} and ${known[known.length - 1]!}`;
+  return `Art by ${list}`;
+}
+
+/** FB-148: the credit line, small and muted, when an artist is recorded. */
+function ArtCredit({ artists }: { artists: readonly string[] | undefined }) {
+  const line = artLine(artists);
+  return line ? (
+    <span className="art-credit" data-testid="art-credit">
+      {line}
+    </span>
+  ) : null;
 }
 
 export type Region =
@@ -120,6 +148,8 @@ interface ListData {
   images: (Tile & { id: number })[];
   next: number | null;
   batches: Batch[];
+  /** FB-148: the artists recorded on the wiki's images, for the filter. */
+  artists?: { name: string; count: number }[];
 }
 
 interface Revised {
@@ -338,6 +368,7 @@ function TileCaption({ t, life = true }: { t: Tile; life?: boolean }) {
       <span className="gallery-name">{t.name}</span>
       {life && t.life && <span className="muted"> · {t.life.name}</span>}
       {!t.applies && <span className="muted"> · another period</span>}
+      <ArtCredit artists={t.artists} />
     </figcaption>
   );
 }
@@ -453,6 +484,8 @@ export function Lightbox({
   }, [index, images.length, onIndex, onClose]);
   if (!img) return null;
   const notes = page.data?.uid === img.uid ? page.data.notes : [];
+  // FB-148: the credits as the image's page has them (a portrait's tile is made without them).
+  const artists = page.data?.uid === img.uid ? page.data.artists : img.artists;
   return (
     <div
       ref={box}
@@ -483,6 +516,7 @@ export function Lightbox({
           <a href={img.src} target="_blank" rel="noopener" data-testid="lightbox-full-size">
             Full size
           </a>
+          <ArtCredit artists={artists} />
           {notes.length > 0 && (
             <ul className="plain-list small-text lightbox-notes">
               {notes.map((n) => (
@@ -1097,6 +1131,175 @@ function ImageFacts({ page, writable }: { page: ImageData; writable: boolean }) 
   );
 }
 
+/** FB-148: an https source is a link (a new tab, no referrer); anything else is words. */
+function SourceText({ source }: { source: string }) {
+  return /^https:\/\/\S+$/i.test(source) ? (
+    <a href={source} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
+      {source}
+    </a>
+  ) : (
+    <>{source}</>
+  );
+}
+
+/**
+ * FB-148 (the owner's decision of 22 December 2026): who made it, edited in place: its artists (“Artist unknown” a
+ * quick choice), its source and a note. The artist goes here, never in the title.
+ */
+function ImageCredits({ page, writable }: { page: ImageData; writable: boolean }) {
+  const api = useGalleryApi();
+  const out = useOutcome();
+  const [artist, setArtist] = useState('');
+  const [source, setSource] = useState('');
+  const [note, setNote] = useState('');
+  const artists = page.artists ?? [];
+  const known = artists.filter((a) => !isUnknown(a));
+  const change = (body: Record<string, unknown>, done: string) =>
+    out.run(() => api.post<Revised>('bulk', { images: [page.uid], ...body }), done);
+  return (
+    <section className="image-credits" data-testid="image-credits">
+      <h3>Credits</h3>
+      <p className="small-text">
+        <span className="muted">Artist: </span>
+        {artists.length === 0 && <span className="muted">No artist recorded</span>}
+        {artists.length > 0 && known.length === 0 && <span>Artist unknown</span>}
+        {known.map((a, i) => (
+          <span key={a}>
+            {i > 0 && ', '}
+            {a}
+            {writable && (
+              <button
+                type="button"
+                className="link-button"
+                aria-label={`${a} is not its artist`}
+                onClick={() => void change({ artist: { remove: [a] } }, `${a} was taken off.`)}
+              >
+                {' '}
+                ×
+              </button>
+            )}
+          </span>
+        ))}
+      </p>
+      {writable && (
+        <form
+          className="row small-text"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const a = artist.trim();
+            if (a)
+              void change({ artist: { add: [a] } }, `${a} is recorded as its artist.`).then(
+                (ok) => ok && setArtist(''),
+              );
+          }}
+        >
+          <input
+            aria-label="Add an artist"
+            placeholder="As the artist gives it, e.g. Tam (pixiv12345678)"
+            value={artist}
+            onChange={(e) => setArtist(e.target.value)}
+          />
+          <button type="submit" disabled={out.busy || !artist.trim()}>
+            Add
+          </button>
+          {known.length === 0 && artists.length === 0 && (
+            <button
+              type="button"
+              disabled={out.busy}
+              onClick={() => void change({ artist: { add: [ARTIST_UNKNOWN] } }, 'Recorded: artist unknown.')}
+            >
+              Artist unknown
+            </button>
+          )}
+          {artists.length > 0 && known.length === 0 && (
+            <button
+              type="button"
+              className="link-button"
+              disabled={out.busy}
+              onClick={() => void change({ artist: { remove: [ARTIST_UNKNOWN] } }, 'No artist recorded now.')}
+            >
+              Clear “Artist unknown”
+            </button>
+          )}
+        </form>
+      )}
+      {(
+        [
+          [
+            'source',
+            'Source',
+            page.source ?? null,
+            source,
+            setSource,
+            'A public link to the work, or where it came from',
+          ],
+          [
+            'creditNote',
+            'Note',
+            page.creditNote ?? null,
+            note,
+            setNote,
+            'e.g. Commissioned, or recoloured from the original',
+          ],
+        ] as const
+      ).map(([key, label, value, draft, setDraft, hint]) => (
+        <div key={key}>
+          <p className="small-text">
+            <span className="muted">{label}: </span>
+            {value === null ? (
+              <span className="muted">none</span>
+            ) : key === 'source' ? (
+              <SourceText source={value} />
+            ) : (
+              value
+            )}
+            {writable && value !== null && (
+              <button
+                type="button"
+                className="link-button"
+                aria-label={`Take the ${label.toLowerCase()} away`}
+                onClick={() => void change({ [key]: null }, `The ${label.toLowerCase()} was taken away.`)}
+              >
+                {' '}
+                ×
+              </button>
+            )}
+          </p>
+          {writable && (
+            <form
+              className="row small-text"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (draft.trim())
+                  void change({ [key]: draft.trim() }, `The ${label.toLowerCase()} was saved.`).then(
+                    (ok) => ok && setDraft(''),
+                  );
+              }}
+            >
+              <input
+                aria-label={
+                  value === null ? `Add a ${label.toLowerCase()}` : `Change the ${label.toLowerCase()}`
+                }
+                placeholder={hint}
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+              />
+              <button
+                type="submit"
+                aria-label={`Save the ${label.toLowerCase()}`}
+                disabled={out.busy || !draft.trim()}
+              >
+                Save
+              </button>
+            </form>
+          )}
+        </div>
+      ))}
+      {out.view}
+    </section>
+  );
+}
+
 const REL_WORDS: Record<string, string> = {
   variant: 'Variant',
   same_outfit: 'Same outfit',
@@ -1215,6 +1418,7 @@ export function ImageTab({ uid }: { uid: string }) {
         </span>
       </p>
       <ImageFacts page={page} writable={writable} />
+      <ImageCredits page={page} writable={writable} />
       {writable && <MainPortraitForm page={page} />}
       <ImageLinks page={page} writable={writable} />
       <section data-testid="image-documents">
@@ -1740,6 +1944,10 @@ function BulkBar({ selected, onDone }: { selected: string[]; onDone: () => void 
   const api = useGalleryApi();
   const out = useOutcome();
   const [period, setPeriod] = useState('');
+  const [credit, setCredit] = useState<{ kind: 'artist' | 'source' | 'creditNote'; text: string }>({
+    kind: 'artist',
+    text: '',
+  });
   const [deleting, setDeleting] = useState(false);
   const gone = useRef(false);
   const n = selected.length;
@@ -1821,6 +2029,53 @@ function BulkBar({ selected, onDone }: { selected: string[]; onDone: () => void 
           </button>
         </form>
       </div>
+      {/* FB-148: their credits: an artist added, or the source or note set, for the whole selection. */}
+      <form
+        className="row small-text"
+        data-testid="bulk-credits"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const t = credit.text.trim();
+          if (!t || !n) return;
+          const body = credit.kind === 'artist' ? { artist: { add: [t] } } : { [credit.kind]: t };
+          void change(
+            body,
+            credit.kind === 'artist' ? `${t} is recorded as their artist.` : 'Their credits were saved.',
+          ).then(() => setCredit((c) => ({ ...c, text: '' })));
+        }}
+      >
+        <select
+          aria-label="Which credit"
+          value={credit.kind}
+          onChange={(e) => setCredit({ kind: e.target.value as typeof credit.kind, text: credit.text })}
+        >
+          <option value="artist">Artist</option>
+          <option value="source">Source</option>
+          <option value="creditNote">Credit note</option>
+        </select>
+        <input
+          aria-label="Their credit"
+          placeholder={
+            credit.kind === 'artist'
+              ? 'As the artist gives it'
+              : credit.kind === 'source'
+                ? 'A public link, or where they came from'
+                : 'e.g. Commissioned'
+          }
+          value={credit.text}
+          onChange={(e) => setCredit({ kind: credit.kind, text: e.target.value })}
+        />
+        <button type="submit" disabled={out.busy || !n || !credit.text.trim()}>
+          Set
+        </button>
+        <button
+          type="button"
+          disabled={out.busy || !n}
+          onClick={() => void change({ artist: { add: [ARTIST_UNKNOWN] } }, 'Recorded: artist unknown.')}
+        >
+          Artist unknown
+        </button>
+      </form>
       <div className="row small-text">
         <button
           type="button"
@@ -1866,6 +2121,9 @@ export function ImportDialog({ onClose, depicting }: { onClose: () => void; depi
   const [period, setPeriod] = useState('');
   const [authority, setAuthority] = useState<Authority>('unreviewed');
   const [alsoHeld, setAlsoHeld] = useState(false);
+  // FB-148: the batch's credits (a file's own “drawn by …” is sorted out by the import).
+  const [artist, setArtist] = useState('');
+  const [source, setSource] = useState('');
   const [name, setName] = useState('');
   const [sending, setSending] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -1915,6 +2173,8 @@ export function ImportDialog({ onClose, depicting }: { onClose: () => void; depi
           ...(period.trim() ? { period: period.trim() } : {}),
           authority,
           ...(alsoHeld ? { alsoHeld: true } : {}),
+          ...(artist.trim() ? { artist: [artist.trim()] } : {}),
+          ...(source.trim() ? { source: source.trim() } : {}),
         },
       });
       setBatch(r.batch);
@@ -2024,6 +2284,22 @@ export function ImportDialog({ onClose, depicting }: { onClose: () => void; depi
                     </option>
                   ))}
                 </select>
+              </label>
+              <label className="small-text">
+                Artist{' '}
+                <input
+                  value={artist}
+                  onChange={(e) => setArtist(e.target.value)}
+                  placeholder="optional, as the artist gives it"
+                />
+              </label>
+              <label className="small-text">
+                Source{' '}
+                <input
+                  value={source}
+                  onChange={(e) => setSource(e.target.value)}
+                  placeholder="optional, a public link or where they came from"
+                />
               </label>
               <label className="small-text">
                 <input type="checkbox" checked={alsoHeld} onChange={(e) => setAlsoHeld(e.target.checked)} />{' '}
@@ -2171,6 +2447,9 @@ export function GalleryPage() {
     period: query.get('period') ?? '',
     batch: query.get('batch') ?? '',
     unidentified: query.get('unidentified') === '1',
+    // FB-148: by artist, or those with no artist recorded.
+    artist: query.get('artist') ?? '',
+    noArtist: query.get('noArtist') === '1',
   };
   const qs = new URLSearchParams();
   for (const [k, v] of Object.entries(filter)) if (v) qs.set(k, v === true ? '1' : String(v));
@@ -2212,7 +2491,14 @@ export function GalleryPage() {
   const inBin = query.get('view') === 'bin';
   const shownAuthority =
     filter.authority ||
-    (filter.unidentified || filter.batch || filter.depicts || filter.outfit ? 'all' : 'unreviewed');
+    (filter.unidentified ||
+    filter.batch ||
+    filter.depicts ||
+    filter.outfit ||
+    filter.artist ||
+    filter.noArtist
+      ? 'all'
+      : 'unreviewed');
   return (
     <div ref={root} className="gallery-page" data-testid="gallery-page">
       <div className="row gallery-head">
@@ -2340,6 +2626,35 @@ export function GalleryPage() {
               />{' '}
               Unidentified (depicts nothing)
             </label>
+            <label>
+              Artist{' '}
+              <select
+                value={filter.noArtist ? '\u0000none' : filter.artist}
+                data-testid="artist-filter"
+                onChange={(e) => {
+                  const v = e.target.value;
+                  const q = new URLSearchParams(window.location.search);
+                  q.delete('artist');
+                  q.delete('noArtist');
+                  if (v === '\u0000none') q.set('noArtist', '1');
+                  else if (v) q.set('artist', v);
+                  setAfter([]);
+                  const s = q.toString();
+                  navigate(`${path}${s ? `?${s}` : ''}`);
+                }}
+              >
+                <option value="">Any</option>
+                <option value={'\u0000none'}>No artist recorded</option>
+                {filter.artist && !(r.data?.artists ?? []).some((a) => a.name === filter.artist) && (
+                  <option value={filter.artist}>{filter.artist}</option>
+                )}
+                {(r.data?.artists ?? []).map((a) => (
+                  <option key={a.name} value={a.name}>
+                    {isUnknown(a.name) ? 'Artist unknown' : a.name} ({a.count})
+                  </option>
+                ))}
+              </select>
+            </label>
           </form>
           {!importing &&
             r.data?.batches
@@ -2400,6 +2715,7 @@ export function GalleryPage() {
                             View
                           </button>{' '}
                           <WLink href={`${t.href}/image`}>Page</WLink>
+                          <ArtCredit artists={t.artists} />
                         </figcaption>
                       </figure>
                     </li>

@@ -36,6 +36,7 @@ import { CAPABILITY_SCHEME, ZIP_CONTENT_TYPE } from '../../images/slots.js';
 import { uploadScripts } from '../../images/upload-script.js';
 import type { ArtImports, AgentSource, ArtReport, BatchChoices } from '../../wiki/images/art-import.js';
 import { ArtImportError } from '../../wiki/images/art-import.js';
+import { artistInTitle, creditsOf, sourceProblem, type Credits } from '../../wiki/images/credits.js';
 import type { Thumbnails } from '../../wiki/images/thumbs.js';
 import { AUTHORITY_ORDER } from '../../wiki/gallery.js';
 import type { WikiService } from '../../wiki/service.js';
@@ -58,6 +59,38 @@ export interface WikiArtRuntime {
 }
 
 const uidOrName = z.string().min(1).max(300);
+
+/** FB-148: the credits an import takes, for each image and for the batch. */
+const artistArg = z.union([
+  z.string().trim().min(1).max(200),
+  z.array(z.string().trim().min(1).max(200)).min(1).max(10),
+]);
+const sourceArg = z.string().trim().min(1).max(500);
+const creditNoteArg = z.string().trim().min(1).max(500);
+
+/** An image's credits: its own, else the batch's (W5a.3's `credit` read into them, the image's before the batch's). */
+const creditsFor = (
+  img: {
+    artist?: string | string[] | undefined;
+    source?: string | undefined;
+    creditNote?: string | undefined;
+    credit?: string | undefined;
+  },
+  a: ImportArg,
+): Credits => {
+  const own = creditsOf({
+    artist: img.artist,
+    source: img.source,
+    creditNote: img.creditNote,
+    credit: img.credit,
+  });
+  const batch = creditsOf({ artist: a.artist, source: a.source, creditNote: a.creditNote, credit: a.credit });
+  return {
+    artists: own.artists.length ? own.artists : batch.artists,
+    source: own.source ?? batch.source,
+    creditNote: own.creditNote ?? batch.creditNote,
+  };
+};
 
 export const importArg = z
   .object({
@@ -86,7 +119,12 @@ export const importArg = z
               .min(1)
               .max(500)
               .optional()
-              .describe('The artist and source, as you were given them (never guessed).'),
+              .describe(
+                'Older form of the credits: a name or handle becomes the artist, anything more the note.',
+              ),
+            artist: artistArg.optional().describe('Who made it, as the artist gives it (never guessed).'),
+            source: sourceArg.optional().describe('A public link to the work, or where it came from.'),
+            creditNote: creditNoteArg.optional().describe('“Commissioned”, “recoloured from the original”…'),
           })
           .strict(),
       )
@@ -101,6 +139,9 @@ export const importArg = z
       .max(500)
       .optional()
       .describe('The credit of every image without its own (a ZIP’s images and the file’s included).'),
+    artist: artistArg.optional().describe('The artist of every image without its own.'),
+    source: sourceArg.optional().describe('The source of every image without its own.'),
+    creditNote: creditNoteArg.optional().describe('The credit note of every image without its own.'),
     depicts: z
       .array(uidOrName)
       .max(50)
@@ -249,6 +290,21 @@ function checkRulings(
   }
 }
 
+/** FB-148: the batch's own credits as the import's choices (each image's are on its source). */
+function batchCreditChoices(a: ImportArg): { artist?: string[]; source?: string; creditNote?: string } {
+  const c = creditsOf({
+    artist: a.artist ?? null,
+    source: a.source ?? null,
+    creditNote: a.creditNote ?? null,
+    credit: a.credit ?? null,
+  });
+  return {
+    ...(c.artists.length ? { artist: [...c.artists] } : {}),
+    ...(c.source ? { source: c.source } : {}),
+    ...(c.creditNote ? { creditNote: c.creditNote } : {}),
+  };
+}
+
 /** Reads the call into the batch's sources and choices, refusing (before anything is fetched or stored) what it can. */
 function prepare(
   svc: WikiService,
@@ -302,6 +358,7 @@ function prepare(
       name: img.name ?? null,
       host,
       credit: img.credit ?? a.credit ?? null,
+      credits: creditsFor(img, a),
       load: async () => {
         try {
           // Fetched in the background, after the call may have answered: never tied to the call's own signal.
@@ -318,6 +375,35 @@ function prepare(
   const entity = (x: string) => svc.store.follow(svc.store.entity(svc.resolveMention(slug, x))).uid;
   const depicts = (a.depicts ?? []).map(entity);
   const outfit = a.outfit !== undefined ? entity(a.outfit) : undefined;
+  // FB-148: a name that holds the artist, or a source that holds a sign-in, is refused before anything is fetched.
+  const wikiArtists = svc.db
+    .prepare<[string], { t: string }>(
+      `SELECT DISTINCT f.value_text AS t FROM facts f JOIN entities e ON e.id = f.subject_id JOIN wikis w ON w.id = f.wiki_id
+        WHERE w.slug = ? AND f.property = 'artist' AND f.deleted = 0 AND e.deleted = 0 AND f.value_text IS NOT NULL`,
+    )
+    .all(slug)
+    .map((r) => r.t);
+  const depictedNames = depicts.flatMap((d) =>
+    svc.db
+      .prepare<[string], { t: string }>(
+        `SELECT f.value_text AS t FROM facts f JOIN entities e ON e.id = f.subject_id
+          WHERE e.uid = ? AND f.property IN ('name', 'alias') AND f.deleted = 0 AND f.value_text IS NOT NULL`,
+      )
+      .all(d)
+      .map((r) => r.t),
+  );
+  sources.forEach((src, i) => {
+    const c = src.credits;
+    const problem = c?.source ? sourceProblem(c.source) : null;
+    if (problem) throw new Refusal('SOURCE_REFUSED', `Image ${i + 1}: ${problem} Nothing was imported.`);
+    if (!src.name) return;
+    const r = artistInTitle(src.name, { own: c?.artists ?? [], wiki: wikiArtists, depicted: depictedNames });
+    if (r)
+      throw new Refusal(
+        'ARTIST_IN_TITLE',
+        `Image ${i + 1}: not titled “${src.name}”: ${r.message} Nothing was imported.`,
+      );
+  });
   const rulings = a.rulings ?? [];
   if (a.authority !== undefined && a.authority !== 'unreviewed') {
     if (!rulings.length)
@@ -341,6 +427,8 @@ function prepare(
       ...(a.authority ? { authority: a.authority } : {}),
       ...(a.alsoHeld ? { alsoHeld: true } : {}),
       ...(rulings.length && a.authority && a.authority !== 'unreviewed' ? { rulings } : {}),
+      // FB-148: the batch's credits, for files the wiki already holds (applied only with alsoHeld).
+      ...batchCreditChoices(a),
     },
   };
 }
@@ -352,7 +440,13 @@ function prepare(
 function uploadSource(
   id: string,
   n: number,
-  img: { name?: string | undefined; credit?: string | undefined },
+  img: {
+    name?: string | undefined;
+    credit?: string | undefined;
+    artist?: string | string[] | undefined;
+    source?: string | undefined;
+    creditNote?: string | undefined;
+  },
   a: ImportArg,
   call: CallSources,
   held: string[],
@@ -397,6 +491,7 @@ function uploadSource(
     name: img.name ?? null,
     host: null,
     credit: img.credit ?? a.credit ?? null,
+    credits: creditsFor(img, a),
     label: slot.name,
     toFile: async (path) => {
       try {
@@ -433,6 +528,7 @@ function fileSource(f: FileArg, a: ImportArg, call: CallSources, deps: ToolDeps)
     name: null,
     host: null,
     credit: a.credit ?? null,
+    credits: creditsFor({}, a),
     label: f.file_name?.trim().slice(0, 200) || 'the conversation file',
     toFile: async (path) => {
       try {
@@ -715,6 +811,16 @@ async function batchAnswer(
       ...(x.new ? {} : { alreadyHeld: true, choicesApplied: (x as { applied?: boolean }).applied === true }),
       ...(x.host ? { from: x.host } : {}),
       ...(x.credit ? { credit: x.credit } : {}),
+      ...('artists' in x && x.artists?.length ? { artists: x.artists } : {}),
+      ...('artistFromFileName' in x && x.artistFromFileName
+        ? {
+            fromFileName: `The file’s name gave the artist “${x.artistFromFileName}”: recorded in its credits and left out of the title.`,
+          }
+        : 'fileTitle' in x && x.fileTitle
+          ? {
+              fromFileName: `Titled from the file’s name “${x.fileTitle}”, without what a title may not hold.`,
+            }
+          : {}),
       ...(x.folder !== undefined ? { folder: x.folder } : {}),
       ...(x.suggestedOutfit ? { suggestedOutfit: x.suggestedOutfit } : {}),
     })),

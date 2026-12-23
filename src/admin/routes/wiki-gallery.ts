@@ -189,6 +189,8 @@ export const registerWikiGallery: Register = (api, ctx) => {
       ...(q.period ? { period: q.period } : {}),
       ...(q.batch ? { batch: q.batch } : {}),
       ...(q.unidentified === '1' ? { unidentified: true } : {}),
+      ...(q.artist ? { artist: q.artist } : {}),
+      ...(q.noArtist === '1' ? { noArtist: true } : {}),
     });
     const after = /^\d{1,9}$/.test(q.after ?? '') ? Number(q.after) : 0;
     const limit = Math.min(200, Math.max(1, /^\d{1,3}$/.test(q.limit ?? '') ? Number(q.limit) : 100));

@@ -25,6 +25,7 @@ import { describer } from './asof.js';
 import type { DateSpec } from './dates.js';
 import { laneFromParam, laneParam, timelineSearch, type LaneSpec } from './timeline-lanes.js';
 import { timelineStateOf, type TimelineRow } from './timeline-store.js';
+import { artLine } from './images/credits.js';
 
 /**
  * The rendered cache's built-in bound, in characters of HTML: about two copies of the world's prose
@@ -174,6 +175,9 @@ const FACT = /<span class="wiki-fact" data-fact="(f_[0-9a-z]+)">[^<]*<\/span>/g;
 const TIMELINE =
   /<div class="wiki-timeline-view"(?: data-timeline="(tl_[0-9a-z]+)")?(?: data-lanes="([^"]*)")?(?: data-from="([^"]*)")?(?: data-to="([^"]*)")?>Timeline<\/div>/g;
 const IMAGE = /<img src="([^"]*)" alt="[^"]*"( loading="lazy" decoding="async") data-image="(e_[0-9a-z]+)">/g;
+/** FB-148: a placed image's figure, its caption (if any) and its end, for the credit line under the caption. */
+const IMAGE_FIGURE =
+  /(<img [^>]*? data-image="(e_[0-9a-z]+)">)((?:<figcaption>[^<]*<\/figcaption>)?)<\/figure>/g;
 /** FB-140 (ADR 0162): any stored image's element, by its file's fingerprint. */
 const ANY_IMAGE = /<img src="\/wiki-images\/[0-9a-f]{2}\/[0-9a-f]{2}\/([0-9a-f]{64})\.webp"[^>]*>/g;
 const MAP =
@@ -246,6 +250,19 @@ export function fill(svc: WikiService, wikiId: number, html: string): string {
     const e = entityOf(uid);
     if (!e || e.deleted) return all;
     return `<img src="${src}" alt="${escapeAttr(e.display_name)}"${rest} data-image="${uid}">`;
+  });
+
+  // FB-148: under a placed image's caption, who made it, small and muted; only when an artist is recorded.
+  const artistsOf = svc.db.prepare<[number], { t: string }>(
+    "SELECT value_text AS t FROM facts WHERE subject_id = ? AND property = 'artist' AND deleted = 0 AND value_text IS NOT NULL ORDER BY id",
+  );
+  out = out.replace(IMAGE_FIGURE, (all, img: string, uid: string, caption: string) => {
+    const e = entityOf(uid);
+    if (!e || e.deleted) return all;
+    const line = artLine(artistsOf.all(e.id).map((r) => r.t));
+    return line
+      ? `${img}${caption}<small class="wiki-image-credit">${escapeHtml(line)}</small></figure>`
+      : all;
   });
 
   // W5c.2 (ADR 0143): a map in a document: its picture (the map's smallest tile, once tiled), its caption and "Open

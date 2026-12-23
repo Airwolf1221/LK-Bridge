@@ -32,6 +32,7 @@ import { nearDuplicates, OWNER_AUTHOR, type ApplyResult } from './revisions.js';
 import type { WikiService } from './service.js';
 import { WikiError, type EntityRow, type FactRow } from './store.js';
 import { fieldOf, NAME_FIELD, type FieldDef, type TypeDefinition } from './types.js';
+import { normCredit } from './images/credits.js';
 
 // ------------------------------------------------------------------------------------------------------ dates
 
@@ -877,6 +878,11 @@ export const renameSchema = z
     /** W4g.2 (FB-055): not for an image (its name is an undated catalogue title). */
     nameKind: z.enum(NAME_KINDS).optional(),
     from: dateInputSchema.optional(),
+    /**
+     * FB-148: an image's artist to record with its new title (“Move it to the credits”: the title without the artist,
+     * and the artist in its credits, in one revision).
+     */
+    artist: z.string().trim().min(1).max(200).optional(),
   })
   .strict();
 
@@ -890,12 +896,27 @@ export function renameEntity(
   const name = input.name.trim();
   if (!name) throw new WikiError('INVALID', 'Give the new name.');
   if (e.type_key === 'image') {
+    const had = input.artist
+      ? svc.db
+          .prepare<[number], { t: string }>(
+            "SELECT value_text AS t FROM facts WHERE subject_id = ? AND property = 'artist' AND deleted = 0",
+          )
+          .all(e.id)
+          .some((r) => normCredit(r.t) === normCredit(input.artist!))
+      : true;
     const r = applyOwner(
       svc,
       slug,
-      [{ op: 'rename_entity', entity: e.uid, name, nameKind: input.nameKind }],
+      [
+        { op: 'rename_entity', entity: e.uid, name, nameKind: input.nameKind },
+        ...(had
+          ? []
+          : [{ op: 'set_fact', subject: e.uid, property: 'artist', value: { text: input.artist } }]),
+      ],
       {},
-      `Retitled ${e.display_name} “${name}” (an image’s title is undated)`,
+      input.artist
+        ? `Retitled ${e.display_name} “${name}”, its artist ${input.artist} moved to its credits`
+        : `Retitled ${e.display_name} “${name}” (an image’s title is undated)`,
     );
     return { revision: r.revision, made: [], findings: findingsOf(r), message: saidSaved(r) };
   }
