@@ -17,14 +17,24 @@
  * alias (the existing aliases stay, the original file names among them); old addresses still lead to the image. A
  * placed image's caption loses a last part that is that image's own artist, and nothing else.
  *
+ * A last part that names what the image depicts (a name or alias of a `depicts` entity) is never taken off by c. or d.,
+ * nor recorded as the artist: such an image is left alone and counted in `noArtist`.
+ *
+ * A wiki whose image type already has one of the three fields in another shape (not undated text; `source` or
+ * `credit_note` not single) is left entirely alone, and reported in `fieldClash` and `fieldClashes`: the pass never
+ * writes into a field of the owner's that is not a credit.
+ *
  * One revision signed `bridge (image-artists-from-titles)`, revertible, so that no page becomes due for enrichment.
  * Every image is examined, retired ones included, with a few queries for the whole wiki rather than a few per image.
  */
+import { SINGLE_VALUED } from '../revisions.js';
+import type { FieldDef } from '../types.js';
 import type { Upgrade } from '../upgrades.js';
 import {
   ARTIST_FIELD,
   CREDIT_FIELD_DEFS,
   CREDIT_NOTE_FIELD,
+  SOURCE_FIELD,
   drawnByOf,
   normCredit,
   splitCredit,
@@ -50,6 +60,8 @@ interface Img {
   readonly artists: string[];
   readonly hasNote: boolean;
   readonly credit: string | null;
+  /** The normalised names and aliases of what it depicts. */
+  readonly depicted: Set<string>;
 }
 
 interface Plan {
@@ -69,6 +81,18 @@ function lastWithoutFp(last: string, fp?: string): string {
 }
 
 const join = (parts: readonly string[]) => parts.join(' - ');
+
+/**
+ * Why an existing field of the image type cannot hold a credit, or null when it can: the credits are undated text
+ * (`lifelong` changes how an undated fact is read), and `source` and `credit_note` hold one value.
+ */
+export function creditFieldClash(f: FieldDef): string | null {
+  if (f.value !== 'text') return `is ${f.value}-valued`;
+  if (f.lifelong) return 'is lifelong';
+  if ((f.key === SOURCE_FIELD || f.key === CREDIT_NOTE_FIELD) && !(f.single ?? SINGLE_VALUED.has(f.key)))
+    return 'is many-valued';
+  return null;
+}
 
 /** The number given to the n-th of titles that would be the same: 01, 02 … (three digits past 99). */
 const numbered = (n: number, of: number) => String(n).padStart(of > 99 ? 3 : 2, '0');
@@ -96,11 +120,24 @@ export const IMAGE_ARTISTS_FROM_TITLES: Upgrade = {
       noArtist: 0,
       hadArtist: 0,
       fieldsAdded: 0,
+      fieldClash: 0,
     };
+    const fieldClashes: string[] = [];
     const revisions: string[] = [];
     for (const w of wikis) {
       const def = svc.store.typeDef(w.id, 'image');
       if (!def) continue;
+      // A credit field the type already has in another shape: this wiki is left alone (no fields, titles or captions).
+      const clashes = CREDIT_FIELD_DEFS.flatMap((c) => {
+        const f = def.fields.find((x) => x.key === c.key);
+        const why = f ? creditFieldClash(f) : null;
+        return why ? [`${w.slug}: image.${c.key} ${why}`] : [];
+      });
+      if (clashes.length) {
+        counts.fieldClash += clashes.length;
+        fieldClashes.push(...clashes);
+        continue;
+      }
       const ops: Record<string, unknown>[] = [];
       for (const f of CREDIT_FIELD_DEFS)
         if (!def.fields.some((x) => x.key === f.key)) {
@@ -130,6 +167,28 @@ export const IMAGE_ARTISTS_FROM_TITLES: Upgrade = {
           .all(w.id)
           .map((r) => [r.image_id, r.credit] as const),
       );
+      // The names and aliases of what each image depicts, so that none is taken for an artist.
+      const depicted = new Map<number, Set<string>>();
+      for (const d of svc.db
+        .prepare<[number, number], { image_id: number; name: string }>(
+          `SELECT f.subject_id AS image_id, n.value_text AS name FROM facts f
+             JOIN entities e ON e.id = f.subject_id
+             JOIN facts n ON n.subject_id = f.value_entity
+            WHERE e.wiki_id = ? AND e.type_key = 'image' AND e.deleted = 0 AND f.deleted = 0 AND f.property = 'depicts'
+              AND n.deleted = 0 AND n.property IN ('name', 'alias') AND n.value_text IS NOT NULL
+           UNION
+           SELECT f.subject_id, t.display_name FROM facts f
+             JOIN entities e ON e.id = f.subject_id
+             JOIN entities t ON t.id = f.value_entity
+            WHERE e.wiki_id = ? AND e.type_key = 'image' AND e.deleted = 0 AND f.deleted = 0 AND f.property = 'depicts'`,
+        )
+        .all(w.id, w.id)) {
+        const n = normCredit(d.name);
+        if (!n) continue;
+        const set = depicted.get(d.image_id) ?? new Set<string>();
+        set.add(n);
+        depicted.set(d.image_id, set);
+      }
       const imgs = new Map<number, Img>(
         rows.map((r) => [
           r.id,
@@ -140,6 +199,7 @@ export const IMAGE_ARTISTS_FROM_TITLES: Upgrade = {
             artists: [],
             hasNote: false,
             credit: credits.get(r.id) ?? null,
+            depicted: depicted.get(r.id) ?? new Set<string>(),
           },
         ]),
       );
@@ -198,6 +258,9 @@ export const IMAGE_ARTISTS_FROM_TITLES: Upgrade = {
         const parts = titleParts(plan.img.title);
         const last = parts[parts.length - 1]!;
         const bare = lastWithoutFp(last);
+        // c. and d.: a last part that names what the image depicts is never taken off nor recorded as the artist; the
+        // image is left alone (counted in noArtist).
+        if (parts.length > 1 && plan.img.depicted.has(normCredit(bare))) continue;
         const full = byName.get(normCredit(bare));
         if (parts.length > 1 && (established.has(normCredit(bare)) || full)) {
           plan.rule = 'c';
@@ -344,6 +407,6 @@ export const IMAGE_ARTISTS_FROM_TITLES: Upgrade = {
       );
       revisions.push(r.revision);
     }
-    return { ...counts, revisions, ms: Math.round(performance.now() - t0) };
+    return { ...counts, fieldClashes, revisions, ms: Math.round(performance.now() - t0) };
   },
 };

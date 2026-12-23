@@ -2420,15 +2420,6 @@ class Applier {
   }
 
   /**
-   * FB-026: the name's plain words in each block become a mention of the entity, and nothing else changes. A block
-   * where nothing would change (the name is not in its plain words, or is a mention already) is named in the refusal.
-   *
-   * W4h (ADR 0147, FB-060): the names of one revision are linked once its other operations have run, longest first in
-   * each block, so “restored Rangawan Empire” takes its words before “Rangawan” links the rest. A name whose words in a
-   * block all lie inside a longer name of the same call is reported (`taken`), never refused; a refusal caused by an
-   * earlier name of the call names that operation.
-   */
-  /**
    * FB-148 (the owner's decision of 22 December 2026): a title that holds the artist is refused, in words saying what
    * to do, for every image given a title in this revision (created or retitled), by an agent or by the owner. Checked
    * once every operation has run, so the artist given in the same call counts. The import's own revisions, a revert and
@@ -2481,6 +2472,15 @@ class Applier {
     }
   }
 
+  /**
+   * FB-026: the name's plain words in each block become a mention of the entity, and nothing else changes. A block
+   * where nothing would change (the name is not in its plain words, or is a mention already) is named in the refusal.
+   *
+   * W4h (ADR 0147, FB-060): the names of one revision are linked once its other operations have run, longest first in
+   * each block, so “restored Rangawan Empire” takes its words before “Rangawan” links the rest. A name whose words in a
+   * block all lie inside a longer name of the same call is reported (`taken`), never refused; a refusal caused by an
+   * earlier name of the call names that operation.
+   */
   linkPending(): void {
     const order = this.pendingLinks
       .map((p, k) => ({ p, k, n: normName(p.name).length }))

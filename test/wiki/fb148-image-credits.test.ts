@@ -543,6 +543,86 @@ describe('the once-only pass', () => {
     expect(JSON.parse(block(art2).content).alt).toBe('Travelling - Orrin');
   });
 
+  it('FB-148 the pass leaves a wiki alone whose image type already has a credit field of another shape', () => {
+    stage();
+    const w = x.svc.wiki(WIKI).id;
+    const withArtist = (artist: Record<string, unknown>) => {
+      const def = x.svc.store.typeDef(w, 'image')!;
+      x.svc.store.defineType(
+        w,
+        'image',
+        { ...def, fields: [...def.fields.filter((f) => f.key !== 'artist'), artist] },
+        true,
+      );
+    };
+    // An entity-valued `artist` of the owner's: start-up does not throw, nothing changes, the clash is reported.
+    withArtist({ key: 'artist', label: 'Artist', value: 'entity' });
+    const titles = () => [art1, art2, couple, core, emblem, TRAVELLING].map(titleOf);
+    const before = titles();
+    const revs = () => x.svc.db.prepare<[], { n: number }>('SELECT COUNT(*) AS n FROM revisions').get()!.n;
+    const revsBefore = revs();
+    let report: ReturnType<typeof runUpgrades>;
+    expect(() => (report = runUpgrades(x.svc, [IMAGE_ARTISTS_FROM_TITLES]))).not.toThrow();
+    expect(report![0]!.counts).toMatchObject({
+      fieldClash: 1,
+      fieldClashes: ['arkona: image.artist is entity-valued'],
+      fieldsAdded: 0,
+      titlesShortened: 0,
+      captionsShortened: 0,
+      revisions: [],
+    });
+    expect(titles()).toEqual(before);
+    expect(revs()).toBe(revsBefore);
+    const keys = () => x.svc.store.typeDef(w, 'image')!.fields.map((f) => f.key);
+    expect(keys()).not.toContain('source');
+    expect(keys()).not.toContain('credit_note');
+    expect(x.svc.store.typeDef(w, 'image')!.fields.find((f) => f.key === 'artist')!.value).toBe('entity');
+
+    // A text, undated, many-valued `artist` of the owner's is used as is: the other two are added, nothing else.
+    withArtist({ key: 'artist', label: 'Artist (owner)', value: 'text' });
+    const again = IMAGE_ARTISTS_FROM_TITLES.run(x.svc, {});
+    expect(again).toMatchObject({ fieldClash: 0, fieldClashes: [], fieldsAdded: 2, byHandle: 1 });
+    expect(x.svc.store.typeDef(w, 'image')!.fields.find((f) => f.key === 'artist')).toEqual({
+      key: 'artist',
+      label: 'Artist (owner)',
+      value: 'text',
+    });
+    expect([titleOf(art2), factsOf(art2, 'artist')]).toEqual([
+      'Mira Solenne - Base - Bust Portrait',
+      ['Tam (pixiv12345678)'],
+    ]);
+  });
+
+  it('FB-148 the pass never takes a depicted name for an artist', () => {
+    stage();
+    // A character called Tam, depicted by “Court Dress - Tam”; “Tam (pixiv12345678)” is established on art2.
+    const r = x.svc.edit(WIKI, IMPORT, [
+      {
+        op: 'create_entity',
+        ref: '$c',
+        type: x.svc.store.entity(tarek).type_key,
+        name: 'Tam',
+        distinct: true,
+      },
+      { op: 'create_entity', ref: '$i', type: 'image', name: 'Court Dress - Tam', distinct: true },
+      { op: 'set_fact', subject: '$i', property: 'depicts', value: { entity: '$c' } },
+    ]);
+    const tamImage = x.svc.db
+      .prepare<[], { uid: string }>(
+        "SELECT uid FROM entities WHERE type_key = 'image' AND display_name = 'Court Dress - Tam'",
+      )
+      .get()!.uid;
+    expect(r.revision).toBeTruthy();
+    const [report] = runUpgrades(x.svc, [IMAGE_ARTISTS_FROM_TITLES]);
+    expect([titleOf(tamImage), factsOf(tamImage, 'artist')]).toEqual(['Court Dress - Tam', []]);
+    // Counted with those left alone; the other images are as before (TRAVELLING's bare “Tam” depicts no Tam).
+    expect(report!.counts).toMatchObject({ examined: 7, noArtist: 2, byOtherImage: 2 });
+    expect([titleOf(TRAVELLING), factsOf(TRAVELLING, 'artist')]).toEqual([
+      'Mira Solenne - Travelling',
+      ['Tam (pixiv12345678)'],
+    ]);
+  });
+
   it('FB-148 the title rule compares whole parts, never a bare “by”', () => {
     expect(artistInTitle('Portrait by Moonlight')).toBeNull();
     expect(artistInTitle('Tam at the Gate', { wiki: ['Tam'] })).toBeNull();
