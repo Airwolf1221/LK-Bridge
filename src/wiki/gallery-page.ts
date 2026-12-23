@@ -29,6 +29,13 @@ import {
   galleryImage,
   imagesDepicting,
 } from './gallery.js';
+import {
+  ARTIST_FIELD,
+  CREDIT_NOTE_FIELD,
+  SOURCE_FIELD,
+  isUnknownArtist,
+  normCredit,
+} from './images/credits.js';
 import { regionSchema, IMAGE_LINK_RELS } from './images/records.js';
 import { imageUrlOf } from './images/store.js';
 import { thumbUrlOf } from './images/thumbs.js';
@@ -62,6 +69,10 @@ export interface GalleryTile {
   readonly outfits: readonly { uid: string; name: string }[];
   readonly periods: readonly { text: string; dated: boolean }[];
   readonly applies: boolean;
+  /** FB-148: its credits: the artists (“Unknown” when the owner chose “Artist unknown”), the source and a note. */
+  readonly artists: readonly string[];
+  readonly source: string | null;
+  readonly creditNote: string | null;
 }
 
 export function tileOf(svc: WikiService, g: GalleryImage): GalleryTile {
@@ -80,6 +91,9 @@ export function tileOf(svc: WikiService, g: GalleryImage): GalleryTile {
     outfits: g.outfits,
     periods: g.periods,
     applies: g.applies,
+    artists: g.artists,
+    source: g.source,
+    creditNote: g.creditNote,
   };
 }
 
@@ -283,6 +297,10 @@ export const galleryFilterSchema = z
       .regex(/^ib_[0-9a-z]{16}$/)
       .optional(),
     unidentified: z.boolean().optional(),
+    /** FB-148: the images by an artist (compared with case, spacing and punctuation set aside). */
+    artist: z.string().trim().min(1).max(200).optional(),
+    /** FB-148: the images with no artist recorded (“Artist unknown” is recorded). */
+    noArtist: z.boolean().optional(),
   })
   .strict();
 export type GalleryFilter = z.infer<typeof galleryFilterSchema>;
@@ -301,6 +319,29 @@ export function unreviewedImages(svc: WikiService, wikiId: number): number {
     .get(wikiId)!.n;
 }
 
+/**
+ * FB-148: the artists recorded on the wiki's images, for the Gallery page's filter: each once (as first written, the
+ * same name in another case or spacing counted with it), with how many live images it is recorded on, A–Z.
+ */
+export function galleryArtists(svc: WikiService, wikiId: number): { name: string; count: number }[] {
+  const by = new Map<string, { name: string; images: Set<number> }>();
+  for (const r of svc.db
+    .prepare<[number], { subject_id: number; t: string }>(
+      `SELECT a.subject_id, a.value_text AS t FROM facts a JOIN entities e ON e.id = a.subject_id
+        WHERE a.wiki_id = ? AND a.property = '${ARTIST_FIELD}' AND a.deleted = 0 AND e.deleted = 0
+          AND a.value_text IS NOT NULL ORDER BY a.id`,
+    )
+    .all(wikiId)) {
+    const n = normCredit(r.t);
+    const x = by.get(n) ?? { name: r.t, images: new Set<number>() };
+    x.images.add(r.subject_id);
+    by.set(n, x);
+  }
+  return [...by.values()]
+    .map((x) => ({ name: x.name, count: x.images.size }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'en-GB', { sensitivity: 'base' }));
+}
+
 export function galleryList(
   svc: WikiService,
   slug: string,
@@ -313,12 +354,14 @@ export function galleryList(
   images: (GalleryTile & { id: number })[];
   next: number | null;
   batches: { uid: string; name: string; source: string; state: string; count: number; createdAt: number }[];
+  artists: { name: string; count: number }[];
 } {
   const w = svc.wiki(slug);
   const where: string[] = ['e.deleted = 0', 'e.wiki_id = ?'];
   const params: (number | string)[] = [w.id];
   const authority =
-    f.authority ?? (f.unidentified || f.batch || f.depicts || f.outfit ? 'all' : 'unreviewed');
+    f.authority ??
+    (f.unidentified || f.batch || f.depicts || f.outfit || f.artist || f.noArtist ? 'all' : 'unreviewed');
   if (authority !== 'all') {
     where.push(`${AUTHORITY_SQL} = ?`);
     params.push(authority);
@@ -349,6 +392,24 @@ export function galleryList(
     );
     params.push(`%${f.period.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
   }
+  if (f.artist) {
+    // Compared as the credits compare names; the few artist facts of a wiki are read once, not per image.
+    const want = normCredit(f.artist);
+    const ids = svc.db
+      .prepare<[number], { subject_id: number; t: string }>(
+        `SELECT a.subject_id, a.value_text AS t FROM facts a WHERE a.wiki_id = ? AND a.property = '${ARTIST_FIELD}'
+          AND a.deleted = 0 AND a.value_text IS NOT NULL`,
+      )
+      .all(w.id)
+      .filter((r) => normCredit(r.t) === want)
+      .map((r) => r.subject_id);
+    where.push(`e.id IN (SELECT value FROM json_each(?))`);
+    params.push(JSON.stringify(ids));
+  }
+  if (f.noArtist)
+    where.push(
+      `NOT EXISTS (SELECT 1 FROM facts a WHERE a.subject_id = e.id AND a.property = '${ARTIST_FIELD}' AND a.deleted = 0)`,
+    );
   if (f.batch) {
     const b = svc.db
       .prepare<[string, number], { id: number }>('SELECT id FROM image_batches WHERE uid = ? AND wiki_id = ?')
@@ -395,6 +456,7 @@ export function galleryList(
     images,
     next: ids.length > page.limit ? (images[images.length - 1]?.id ?? null) : null,
     batches,
+    artists: galleryArtists(svc, w.id),
   };
 }
 
@@ -550,6 +612,16 @@ export const bulkChangeSchema = z
       })
       .strict()
       .optional(),
+    /** FB-148: the credits: artists added or removed; the source and the note set (null takes them away). */
+    artist: z
+      .object({
+        add: z.array(z.string().trim().min(1).max(200)).max(10).optional(),
+        remove: z.array(z.string().trim().min(1).max(200)).max(10).optional(),
+      })
+      .strict()
+      .optional(),
+    source: z.string().trim().min(1).max(500).nullable().optional(),
+    creditNote: z.string().trim().min(1).max(500).nullable().optional(),
     summary: z.string().trim().min(1).max(300).optional(),
   })
   .strict();
@@ -646,6 +718,45 @@ export function choiceOps(
         for (const f of had.filter((x) => x.value_text === c.period!.remove))
           ops.push({ op: 'retract_fact', fact: f.uid });
     }
+    // FB-148: the credits. An artist is compared with case, spacing and punctuation set aside.
+    if (c.artist?.add?.length || c.artist?.remove?.length) {
+      const had = facts.all(id, ARTIST_FIELD);
+      const has = (a: string) =>
+        had.some((f) => f.value_text !== null && normCredit(f.value_text) === normCredit(a));
+      const removing = new Set((c.artist.remove ?? []).map(normCredit));
+      for (const f of had)
+        if (f.value_text !== null && removing.has(normCredit(f.value_text)))
+          ops.push({ op: 'retract_fact', fact: f.uid });
+      const adding = [...new Map((c.artist.add ?? []).map((a) => [normCredit(a), a])).values()];
+      // “Artist unknown” and a named artist do not stand together: choosing one takes the other away.
+      const unknownChosen = adding.some(isUnknownArtist);
+      for (const f of had)
+        if (
+          f.value_text !== null &&
+          !removing.has(normCredit(f.value_text)) &&
+          adding.length &&
+          (unknownChosen ? !isUnknownArtist(f.value_text) : isUnknownArtist(f.value_text))
+        )
+          ops.push({ op: 'retract_fact', fact: f.uid });
+      for (const a of adding)
+        if (!has(a)) ops.push({ op: 'set_fact', subject, property: ARTIST_FIELD, value: { text: a } });
+    }
+    for (const [prop, value] of [
+      [SOURCE_FIELD, c.source],
+      [CREDIT_NOTE_FIELD, c.creditNote],
+    ] as const) {
+      if (value === undefined) continue;
+      const had = facts.all(id, prop);
+      if (value === null) {
+        for (const f of had) ops.push({ op: 'retract_fact', fact: f.uid });
+        continue;
+      }
+      const [first, ...rest] = had;
+      if (!first) ops.push({ op: 'set_fact', subject, property: prop, value: { text: value } });
+      else if (first.value_text !== value)
+        ops.push({ op: 'set_fact', fact: first.uid, value: { text: value } });
+      for (const f of rest) ops.push({ op: 'retract_fact', fact: f.uid });
+    }
     if (cites) ops.push(...authority);
   }
   return ops;
@@ -671,6 +782,7 @@ export function bulkChange(
     input.depicts ? 'what they depict' : null,
     input.outfit ? 'outfit' : null,
     input.period ? 'period' : null,
+    input.artist || input.source !== undefined || input.creditNote !== undefined ? 'credits' : null,
   ]
     .filter(Boolean)
     .join(', ');

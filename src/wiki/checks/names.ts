@@ -135,6 +135,11 @@ export interface NameContext {
   readonly isDocumentLabel?: (norm: string) => boolean;
   /** W4d.2: a known culture's or polity's word (“Tianluan”); `adjectival` when a lower-case word follows it. */
   readonly isAdjective?: (word: string, adjectival: boolean) => boolean;
+  /**
+   * FB-148: an artist recorded on an image (normalised): a person of our world, never an entity, so never a name to
+   * link, stub or mark. A name the wiki also knows as an entity's stays a name.
+   */
+  readonly isArtist?: (norm: string) => boolean;
 }
 
 /** A name normalised with its possessives set aside (“Tarihm's Honour” = “Tarihm Honour”). */
@@ -409,6 +414,7 @@ function judgePiece(
   if (words.length === 1 && words[0]!.text.length < 2) return null;
   if (!known(words, o)) {
     if (o.isDocumentLabel?.(norm)) return null;
+    if (o.isArtist?.(norm)) return null;
     if (words.length === 1 && o.isAdjective?.(words[0]!.text, adjectival)) return null;
   }
   return hitOf(words, s, 'run');
@@ -618,6 +624,7 @@ export function nameContext(
 ): NameContext {
   let labels: Set<string> | null = null;
   let vocabulary: Set<string> | null = null;
+  let artists: Set<string> | null = null;
   const stems = new Map<string, boolean>();
   const prefix = db.prepare<[string, number], { value_text: string }>(
     `SELECT f.value_text FROM facts_fts JOIN facts f ON f.id = facts_fts.rowid JOIN entities e ON e.id = f.subject_id
@@ -639,6 +646,20 @@ export function nameContext(
           .map((r) => normName(r.name)),
       );
       return labels.has(norm);
+    },
+    isArtist: (norm) => {
+      // “Tam (pixiv12345678)” is found in prose as “Tam”: the name before a bracketed handle counts too.
+      artists ??= new Set(
+        db
+          .prepare<[number], { t: string }>(
+            `SELECT DISTINCT f.value_text AS t FROM facts f JOIN entities e ON e.id = f.subject_id
+              WHERE f.wiki_id = ? AND f.property = 'artist' AND f.deleted = 0 AND e.deleted = 0 AND f.value_text IS NOT NULL`,
+          )
+          .all(wikiId)
+          .flatMap((r) => [normName(r.t), normName(r.t.replace(/\s*\(.*\)\s*$/u, '').replace(/^@/u, ''))])
+          .filter((n) => n.length > 0),
+      );
+      return artists.has(norm);
     },
     isAdjective: (word, adjectival) => {
       const w = normName(word);

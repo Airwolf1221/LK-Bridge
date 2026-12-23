@@ -10,6 +10,7 @@ import { IMPORT_TYPES } from '../../src/wiki/types.js';
 import { markReviewed } from '../../src/wiki/review.js';
 import { WikiService } from '../../src/wiki/service.js';
 import { CHECKLISTS_AUTHOR, INVERSE_LABELS, NAMING_CULTURE } from '../../src/wiki/upgrades.js';
+import { ARTISTS_PASS_AUTHOR } from '../../src/wiki/images/artists-pass.js';
 
 export const ARKONA_CALENDAR = (
   JSON.parse(
@@ -80,6 +81,14 @@ export function reviewNamingCulture(svc: WikiService): number {
  */
 export function reviewInverseLabels(svc: WikiService): number {
   return reviewSeed(svc, 'bridge (' + INVERSE_LABELS.name + ')');
+}
+
+/**
+ * FB-148: the start-up pass that gives images their credits (and moves the artists out of titles) is the bridge's, so its
+ * revision waits on Review for the owner. Only fixtures that require an empty Review queue mark it reviewed.
+ */
+export function reviewImageCredits(svc: WikiService): number {
+  return reviewSeed(svc, ARTISTS_PASS_AUTHOR);
 }
 
 function reviewSeed(svc: WikiService, author: string): number {

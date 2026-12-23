@@ -8,6 +8,7 @@
  * kind: the store refuses anything else, so a typo never becomes a new property silently.
  */
 import * as z from 'zod';
+import { CREDIT_FIELD_DEFS } from './images/credits.js';
 
 // W4g.2 (ADR 0138): `recurring`, a date that comes round again (every year on Azah 16th; src/wiki/recurring.ts).
 export const VALUE_KINDS = ['text', 'entity', 'date', 'number', 'enum', 'recurring'] as const;
@@ -369,6 +370,8 @@ export const IMAGE: TypeDefinition = {
     { key: 'authority', label: 'Authority', value: 'enum', values: [...AUTHORITIES], single: true },
     { key: 'outfit', label: 'Outfit', value: 'entity', entityTypes: ['outfit'] },
     { key: 'period', label: 'Period or form', value: 'text' },
+    // FB-148: its credits (src/wiki/images/credits.ts): the artist, the source and a note, all undated.
+    ...CREDIT_FIELD_DEFS,
   ],
 };
 

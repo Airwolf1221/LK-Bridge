@@ -39,6 +39,7 @@ import { SEED_CHECKLISTS } from './checklists.js';
 import type { WikiService } from './service.js';
 import { CATEGORY_ABOUT, CATEGORY_FIELD, SEED_CATEGORIES } from './categories.js';
 import { rmSync, statSync } from 'node:fs';
+import { IMAGE_ARTISTS_FROM_TITLES } from './images/artists-pass.js';
 
 /** What an upgrade may count or list (a list: what it could not do, line by line). */
 export type UpgradeCounts = Record<string, number | readonly string[]>;
@@ -1844,6 +1845,7 @@ export const UPGRADES: Upgrade[] = [
   SOURCE_BOUNDARY_FINDINGS,
   ENRICHMENT_RUN_CHECKS_CLOSED,
   INVERSE_LABELS,
+  IMAGE_ARTISTS_FROM_TITLES,
 ];
 
 /** Runs each upgrade the file has not had yet, in order, each in its own transaction; returns those run now. */

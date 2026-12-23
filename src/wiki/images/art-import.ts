@@ -43,6 +43,15 @@ import { binnedRow, unlistDeleted } from './bin.js';
 import { OWNER_AUTHOR } from '../revisions.js';
 import type { WikiService } from '../service.js';
 import { WikiError } from '../store.js';
+import {
+  ARTIST_FIELD,
+  CREDIT_NOTE_FIELD,
+  SOURCE_FIELD,
+  creditOps,
+  creditsOf,
+  sortFileTitle,
+  type Credits,
+} from './credits.js';
 import { mapLimit, WikiImageFiles } from './store.js';
 import type { Thumbnails } from './thumbs.js';
 
@@ -85,6 +94,10 @@ export const artChoicesSchema = z
     authority: z.enum(AUTHORITY_ORDER).optional(),
     /** Apply these choices to files the wiki already holds too. */
     alsoHeld: z.boolean().optional(),
+    /** FB-148: the batch's credits: who made the images, where they came from, a note. */
+    artist: z.array(z.string().trim().min(1).max(200)).max(10).optional(),
+    source: z.string().trim().min(1).max(500).optional(),
+    creditNote: z.string().trim().min(1).max(500).optional(),
   })
   .strict();
 export type ArtChoices = z.infer<typeof artChoicesSchema>;
@@ -107,6 +120,8 @@ export interface AgentSource {
   readonly host: string | null;
   /** The artist and source as the agent was given them; null when none was known. */
   readonly credit: string | null;
+  /** FB-148: the image's credits (its own, else the batch's; W5a.3's `credit` read into them). */
+  readonly credits?: Credits;
   /** The image's bytes (data given in the conversation, or a public address). One of `load` or `toFile`. */
   readonly load?: () => Promise<Buffer>;
   /**
@@ -162,7 +177,19 @@ export interface InFolder {
 export interface ArtReport {
   readonly files: number;
   readonly images: number;
-  readonly created: ({ image: string; name: string; file: string; sha?: string } & Provenance & InFolder)[];
+  readonly created: ({
+    image: string;
+    name: string;
+    file: string;
+    sha?: string;
+    /** FB-148: the artists recorded in its credits. */
+    artists?: string[];
+    /** FB-148: the artist the file's name gave (“drawn by …”), taken out of the title. */
+    artistFromFileName?: string;
+    /** FB-148: the title as the file's name had it, when something was taken off it. */
+    fileTitle?: string;
+  } & Provenance &
+    InFolder)[];
   readonly held: ({
     file: string;
     image: string;
@@ -229,6 +256,10 @@ interface Entry {
   readonly imageName?: string | null;
   readonly host?: string | null;
   readonly credit?: string | null;
+  /** FB-148: its credits, as the agent gave them (the owner's import takes the batch's). */
+  readonly credits?: Credits;
+  /** FB-148: its name is the file's (sorted out, never refused), not one the agent gave. */
+  readonly fromFile?: boolean;
   /** FB-072: the ZIP folder it was in (null at the top level); absent for a loose image. */
   readonly folder?: string | null;
 }
@@ -513,6 +544,7 @@ export class ArtImports {
           imageName: x.src.name,
           host: x.src.host,
           credit: x.src.credit,
+          ...(x.src.credits ? { credits: x.src.credits } : {}),
         });
       }
       return { entries, unpacked: total + unpacked, skipped };
@@ -587,8 +619,10 @@ export class ArtImports {
           close: reader.close,
           read: () => reader.read(want, limits.maxFileBytes),
           imageName: fileTitle(x.path),
+          fromFile: true,
           host: null,
           credit: src.credit,
+          ...(src.credits ? { credits: src.credits } : {}),
           folder: slash > 0 ? x.path.slice(0, slash) : null,
         });
       }
@@ -617,8 +651,10 @@ export class ArtImports {
           name: shown,
           read: () => Promise.resolve(bytes),
           imageName: src.name ?? fileTitle(src.label ?? shown),
+          ...(src.name ? {} : { fromFile: true }),
           host: null,
           credit: src.credit,
+          ...(src.credits ? { credits: src.credits } : {}),
         },
       ],
       loose: bytes.length,
@@ -932,6 +968,31 @@ export class ArtImports {
     const fresh: { sha: string; uid: string; file: string }[] = [];
     const heldIds: { id: number; file: string }[] = [];
     const rulings = agent ? (choices.rulings ?? []) : [];
+    // FB-148: what a file's name may not keep in a title: the artists recorded anywhere, unless a depicted name.
+    const wikiArtists = svc.db
+      .prepare<[number], { t: string }>(
+        `SELECT DISTINCT f.value_text AS t FROM facts f JOIN entities e ON e.id = f.subject_id
+          WHERE f.wiki_id = ? AND f.property = 'artist' AND f.deleted = 0 AND e.deleted = 0 AND f.value_text IS NOT NULL`,
+      )
+      .all(w.id)
+      .map((r) => r.t);
+    const depictedNames = (choices.depicts ?? []).flatMap((d) =>
+      svc.db
+        .prepare<[string], { t: string }>(
+          `SELECT f.value_text AS t FROM facts f JOIN entities e ON e.id = f.subject_id
+            WHERE e.uid = ? AND f.property IN ('name', 'alias') AND f.deleted = 0 AND f.value_text IS NOT NULL`,
+        )
+        .all(d)
+        .map((r) => r.t),
+    );
+    // A wiki whose image type has not had its credits yet (the start-up pass gives them) records none.
+    const imageFields = new Set(svc.store.typeDef(w.id, 'image')?.fields.map((f) => f.key) ?? []);
+    const fit = (c: Credits): Credits => ({
+      artists: imageFields.has(ARTIST_FIELD) ? c.artists : [],
+      source: imageFields.has(SOURCE_FIELD) ? c.source : null,
+      creditNote: imageFields.has(CREDIT_NOTE_FIELD) ? c.creditNote : null,
+    });
+    const batchCredits = fit(creditsOf(choices));
     let k = 0;
     for (const [sha, names] of bySha) {
       const first = names[0]!;
@@ -969,8 +1030,29 @@ export class ArtImports {
         n === 1 ? imageEntityUid(slug, sha) : derivedUid('e', `${slug}|image:${sha}|${n}`);
       while (svc.db.prepare('SELECT 1 FROM entities WHERE uid = ?').get(uidFor(generation))) generation++;
       const entity = uidFor(generation);
-      const given = entryOf.get(first)?.imageName?.trim();
-      const imageName = given ? given.slice(0, 200) : fileTitle(first.split(' › ').pop() ?? first);
+      const entry = entryOf.get(first);
+      const given = entry?.imageName?.trim();
+      let credits = entry?.credits ? fit(entry.credits) : batchCredits;
+      let imageName = given ? given.slice(0, 200) : fileTitle(first.split(' › ').pop() ?? first);
+      // FB-148: a file's name is sorted out, never refused: “drawn by <artist> <32 hex>” becomes the artist (unless
+      // the call gave one), and the title is what is left. A name the agent gave is the agent's: refused if it holds
+      // the artist (the revision says so in words).
+      let fromName: { artist?: string; title: string } | null = null;
+      if (!given || entry?.fromFile) {
+        const sorted = sortFileTitle(imageName, {
+          own: credits.artists,
+          wiki: wikiArtists,
+          depicted: depictedNames,
+        });
+        if (sorted.changed || sorted.artist) {
+          fromName = {
+            title: imageName,
+            ...(sorted.artist && !credits.artists.length ? { artist: sorted.artist } : {}),
+          };
+          if (fromName.artist) credits = fit({ ...credits, artists: [fromName.artist] });
+          imageName = sorted.title;
+        }
+      }
       ops.push({
         op: 'create_entity',
         ref,
@@ -984,6 +1066,7 @@ export class ArtImports {
       });
       ops.push(
         ...newImageOps(ref, choices, choices.period ? periodFact(svc, w.id, choices.period) : null, rulings),
+        ...creditOps(ref, credits),
       );
       fresh.push({ sha, uid: entity, file: first });
       created.push({
@@ -992,6 +1075,9 @@ export class ArtImports {
         file: first,
         sha,
         ...provenance(first),
+        ...(credits.artists.length ? { artists: [...credits.artists] } : {}),
+        ...(fromName?.artist ? { artistFromFileName: fromName.artist } : {}),
+        ...(fromName ? { fileTitle: fromName.title } : {}),
       });
     }
     if (choices.alsoHeld && heldIds.length)
@@ -1004,6 +1090,10 @@ export class ArtImports {
             ...(choices.depicts?.length ? { depicts: { add: choices.depicts } } : {}),
             ...(choices.outfit ? { outfit: { add: [choices.outfit] } } : {}),
             ...(choices.period ? { period: { add: choices.period } } : {}),
+            // FB-148: a file the wiki already holds keeps its credits unless alsoHeld is given.
+            ...(batchCredits.artists.length ? { artist: { add: [...batchCredits.artists] } } : {}),
+            ...(batchCredits.source ? { source: batchCredits.source } : {}),
+            ...(batchCredits.creditNote ? { creditNote: batchCredits.creditNote } : {}),
           },
           undefined,
           agent ? { rulings } : undefined,

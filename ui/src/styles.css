@@ -1783,6 +1783,15 @@ mark {
   font-size: 0.88rem;
   margin-top: 0.3rem;
 }
+/* FB-148: who made a placed image, under its caption, small and muted. */
+.wiki-image-credit,
+.art-credit {
+  display: block;
+  color: var(--muted);
+  font-size: 0.8rem;
+  margin-top: 0.15rem;
+  overflow-wrap: anywhere;
+}
 .wiki-image-awaiting {
   border: 1px dashed var(--line);
   padding: 1rem;

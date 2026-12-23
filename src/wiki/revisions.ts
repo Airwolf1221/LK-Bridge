@@ -48,6 +48,7 @@ import {
 import { DateProblem, dateSpecSchema, mapAnchors, POS_MAX, rangeOf, type DateSpec } from './dates.js';
 import { writtenDateSpec } from './written-dates.js';
 import { fieldOf, type FieldDef } from './types.js';
+import { ARTIST_FIELD, CREDIT_FIELDS, SOURCE_FIELD, artistInTitle, sourceProblem } from './images/credits.js';
 import {
   addFieldSchema,
   addTypeSchema,
@@ -1389,6 +1390,13 @@ export class Revisions {
             });
           }
         });
+        // FB-148: a title holding the artist is refused, once the call's credits have been recorded.
+        try {
+          run.checkTitles();
+        } catch (e) {
+          if (!(e instanceof WikiError)) throw e;
+          throw new WikiError(e.code, `${e.message} Nothing was added.`, e.details);
+        }
         // W4h (ADR 0147, FB-060): the names linked in place, longest first, once every operation has run.
         try {
           run.linkPending();
@@ -1493,6 +1501,8 @@ export class Revisions {
       );
     const run = new Applier(this.store, rev);
     for (const op of JSON.parse(rev.ops) as Op[]) run.op(op);
+    // FB-148: a title holding the artist is refused, once the call's credits have been recorded.
+    run.checkTitles();
     if (repair) {
       if ('dashes' in repair) run.repairDashes(repair);
       else if ('titles' in repair) for (const fact of repair.titles) run.op({ op: 'retract_fact', fact });
@@ -2261,6 +2271,8 @@ class Applier {
   readonly taken: { name: string; block: string; by: string }[] = [];
   /** Appends to a document's end in this revision: keys spread at once, so long runs keep short keys. */
   private readonly appendKeys = new Map<number, string[]>();
+  /** FB-148: the images given a title in this revision, checked once every operation has run ({@link checkTitles}). */
+  private readonly titled = new Set<number>();
 
   constructor(
     private readonly store: WikiStore,
@@ -2416,6 +2428,59 @@ class Applier {
    * block all lie inside a longer name of the same call is reported (`taken`), never refused; a refusal caused by an
    * earlier name of the call names that operation.
    */
+  /**
+   * FB-148 (the owner's decision of 22 December 2026): a title that holds the artist is refused, in words saying what
+   * to do, for every image given a title in this revision (created or retitled), by an agent or by the owner. Checked
+   * once every operation has run, so the artist given in the same call counts. The import's own revisions, a revert and
+   * the bridge's once-only passes are not checked (they carry titles forward rather than give them).
+   */
+  checkTitles(): void {
+    if (!this.titled.size) return;
+    if (
+      this.row.author === UNCHECKED_AUTHOR ||
+      this.row.reverts !== null ||
+      this.row.author.startsWith('bridge (')
+    )
+      return;
+    const texts = this.db.prepare<[number, string], { t: string | null }>(
+      'SELECT value_text AS t FROM facts WHERE subject_id = ? AND property = ? AND deleted = 0 ORDER BY id',
+    );
+    const wikiArtists = this.db
+      .prepare<[number], { t: string }>(
+        `SELECT DISTINCT f.value_text AS t FROM facts f JOIN entities e ON e.id = f.subject_id
+          WHERE f.wiki_id = ? AND f.property = 'artist' AND f.deleted = 0 AND e.deleted = 0 AND f.value_text IS NOT NULL`,
+      )
+      .all(this.wiki)
+      .map((r) => r.t);
+    const depictedNames = this.db.prepare<[number], { t: string }>(
+      `SELECT n.value_text AS t FROM facts d JOIN facts n ON n.subject_id = d.value_entity
+        WHERE d.subject_id = ? AND d.property = 'depicts' AND d.deleted = 0
+          AND n.property IN ('name', 'alias') AND n.deleted = 0 AND n.value_text IS NOT NULL`,
+    );
+    for (const id of this.titled) {
+      const e = this.store.entity(id);
+      if (e.deleted || e.type_key !== IMAGE_TYPE) continue;
+      const own = texts
+        .all(id, ARTIST_FIELD)
+        .map((r) => r.t)
+        .filter((t): t is string => t !== null);
+      const ctx = { own, wiki: wikiArtists, depicted: depictedNames.all(id).map((r) => r.t) };
+      for (const title of texts.all(id, 'name').map((r) => r.t)) {
+        if (!title) continue;
+        const r = artistInTitle(title, ctx);
+        if (r)
+          throw new WikiError('ARTIST_IN_TITLE', `Not titled “${title}”: ${r.message}`, {
+            image: e.uid,
+            title,
+            part: r.part,
+            kind: r.kind,
+            ...(r.artist ? { artist: r.artist } : {}),
+            suggestedTitle: r.title,
+          });
+      }
+    }
+  }
+
   linkPending(): void {
     const order = this.pendingLinks
       .map((p, k) => ({ p, k, n: normName(p.name).length }))
@@ -4635,6 +4700,7 @@ class Applier {
       o.uid,
     );
     this.bind(o.ref, 'entity', e.uid);
+    if (o.type === IMAGE_TYPE) this.titled.add(e.id);
     this.store.writeFact(
       this.wiki,
       this.rev,
@@ -5132,6 +5198,7 @@ class Applier {
    * title becomes an undated alias (where the type has aliases), so it still finds the image.
    */
   private retitleImage(e: EntityRow, title: string): void {
+    this.titled.add(e.id);
     const names = this.db
       .prepare<[number], { id: number }>(
         "SELECT id FROM facts WHERE subject_id = ? AND property = 'name' AND deleted = 0 ORDER BY id",
@@ -5730,6 +5797,25 @@ class Applier {
    * (or its person, or one of its lives).
    */
   private imageFactRules(next: FactState, prev: FactState | null): void {
+    if (
+      (next.property === 'name' || CREDIT_FIELDS.includes(next.property)) &&
+      this.store.entity(next.subject).type_key === IMAGE_TYPE
+    ) {
+      const subject = this.store.entity(next.subject);
+      if (next.property === 'name') this.titled.add(subject.id);
+      else {
+        // FB-148: credits are undated, and a source never holds a sign-in, a token or a signature.
+        if (next.start || next.end)
+          throw new WikiError(
+            'INVALID',
+            `An image’s ${next.property.replace('_', ' ')} is undated: give it without a start or end (${subject.display_name}, ${subject.uid}).`,
+          );
+        if (next.property === SOURCE_FIELD && next.value.kind === 'text') {
+          const problem = sourceProblem(next.value.text);
+          if (problem) throw new WikiError('INVALID', `${problem} (${subject.display_name}, ${subject.uid})`);
+        }
+      }
+    }
     if (next.property === 'authority' && next.value.kind === 'enum' && next.value.value !== 'unreviewed') {
       const changed = prev === null || prev.value.kind !== 'enum' || prev.value.value !== next.value.value;
       if (changed && this.byAgent && next.rulings.length === 0) {
