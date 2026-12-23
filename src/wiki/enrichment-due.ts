@@ -114,7 +114,16 @@ export function computePages(
         const change = typeRevisions.get(key);
         const moved = row.type !== previous.type ? retype.get({ id: row.id, seq: row.seq! }) : null;
         if (moved) reasons.push({ kind: 'checklist', revision: moved.uid });
-        else if (change && change.seq > row.seq!) reasons.push({ kind: 'checklist', revision: change.uid });
+        // FB-150: by version, not by sequence. An inferred record keeps the old work's sequence but the versions
+        // it was inferred at, so an edit those versions include is not new to it, whatever came after. Only when
+        // the page's type is still the record's: a pass's retype leaves versions of two types, which don't compare.
+        else if (
+          change &&
+          (change.version === null || row.type !== previous.type
+            ? change.seq > row.seq!
+            : change.version > Math.max(previous.checklist, previous.fields))
+        )
+          reasons.push({ kind: 'checklist', revision: change.uid });
         else if (change === undefined && row.type === previous.type)
           reasons.push({ kind: 'checklist', revision: null });
       }

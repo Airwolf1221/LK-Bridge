@@ -108,6 +108,12 @@ The performance audit of 22 December found that, since FB-132, an enrichment run
 
 The budgets (`test/wiki/perf/perf2.perf.ts`, a hub of 1,000 typed links built in its set-up): the queue's time after a run's one-block edit to it, under 1 s (34 ms at the scale world, from 437 ms); `record` with an empty queue, p95 under 100 ms (12 ms, from 491 ms).
 
+## Amendment of 23 December 2026 · A type change is compared by version (FB-150)
+
+The deploy of 23 December put 170 finished pages back in the queue for a type change, though nothing about their types had changed but the reverse labels of FB-135, which make nothing due. A page was due for its type when the type had a newer version than its record and the last ordinary type edit came after the record in application order. For a handed-out record both come from the same moment; an inferred record (Existing work) keeps the old work's application sequence but the versions in force when it was inferred, so it can be older in sequence than an edit its versions include. The label pass advanced the fields version, and the older, already covered edit met the second condition.
+
+The comparison is now by version: a type makes a page due only for the latest ordinary edit that changes what counts (the checklist, fields, lives or lifecycle stages, reverse labels left out) when the version that edit wrote is later than both the checklist and the fields version of the page's record. Each applied type change wrote one approved version, in application order, so the version is found by matching the changes, newest first, to the versions holding their definitions; versions written without a revision are passed over. Where that cannot be told (a type removed and added again), the application sequence decides, as before. A pass, or a change to reverse labels alone, therefore never makes a page due, whatever ordinary edits came before it, and an ordinary edit after the recorded version still does, citing that edit. No migration and no pass: the start-up rebuild puts the pages right and counts them in `noLongerDue`.
+
 ## Amendment · Managing open handouts (FB-119, FB-122, FB-126)
 
 The owner approved a configurable limit, recovery by the holding connection and release from the dashboard.
