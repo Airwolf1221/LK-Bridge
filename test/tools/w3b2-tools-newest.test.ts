@@ -69,10 +69,15 @@ describe('the stage each tool arrived in', () => {
 
   it('E-24 announces options only for visible tools and keeps earlier stages discoverable', () => {
     expect(newestOfAll(everyTool())).toEqual({
+      stage: 'FB-134',
+      words: ['wiki_sweep handed (a lost handout listed again)'],
+    });
+    const beforeHanded = LATER_OPTIONS.filter((o) => o.stage !== 'FB-134');
+    expect(newestOfAll(everyTool(), beforeHanded)).toEqual({
       stage: 'FB-140',
       words: ['wiki_delete images, into the bin with the owner’s words'],
     });
-    const beforeBin = LATER_OPTIONS.filter((o) => o.stage !== 'FB-140');
+    const beforeBin = beforeHanded.filter((o) => o.stage !== 'FB-140');
     expect(newestOfAll(everyTool(), beforeBin)).toEqual({
       stage: 'FB-122',
       words: ['wiki_enrichment recover'],
@@ -163,7 +168,7 @@ describe('the stage each tool arrived in', () => {
      "wiki_set_facts entity facts project revision summary ",
      "wiki_story continuity project story ",
      "wiki_story_create acts continuity newContinuity principal project span summary title ",
-     "wiki_sweep action entity left limit note outcome project questions revisions run {"type":"string","enum":["next","record","summary"]}",
+     "wiki_sweep action entity left limit note outcome project questions revisions run {"type":"string","enum":["next","handed","record","summary"]}",
      "wiki_timeline action all asOf clearRange collection description entities fields from limit offset ownerWords project summary timeline title to undatedAfter version {"type":"string","enum":["read","list","save","change","delete"]}",
      "wiki_type change ownerWords preview project revision settles summary ",
      "wiki_why fact project ",

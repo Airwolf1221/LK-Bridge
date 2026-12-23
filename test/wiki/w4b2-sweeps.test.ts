@@ -470,3 +470,80 @@ it('E-14 seeks active holds past 100 completed runs and 10,000 reviews, before a
   expect(new Set([...held, ...picked].map((e) => e.entity)).size).toBe(15);
   expect(db.prepare("SELECT name FROM sqlite_master WHERE name='sweep_runs_wiki'").get()).toBeDefined();
 });
+
+describe('wiki_sweep handed', () => {
+  type Handed = { entity: string };
+  const listed = (b: any): Handed[] => b.entities as Handed[];
+  const uids = (b: any): string[] => listed(b).map((e) => e.entity);
+
+  it('FB-134 a lost sweep handout can be listed again', async () => {
+    cap = 20;
+    svc.edit(
+      WIKI,
+      { author: 'mcp:claude-desktop/writer' },
+      Array.from({ length: 10 }, (_, i) => ({
+        op: 'create_entity' as const,
+        ref: `$p${i}`,
+        type: 'place',
+        name: `Waystation ${i + 1}`,
+      })),
+    );
+    const first = await sweep({ action: 'next', limit: 5 });
+    const run = first.body.run as string;
+    const second = await sweep({ action: 'next', run, limit: 5 });
+    expect(second.body.handedOut).toBe(10);
+    for (const e of listed(first.body).slice(0, 3))
+      expect((await sweep({ action: 'record', run, entity: e.entity, outcome: 'clean' })).isError).toBe(
+        false,
+      );
+
+    const handed = await sweep({ action: 'handed', run });
+    expect(handed.isError).toBe(false);
+    const outstanding = [...listed(first.body).slice(3), ...listed(second.body)];
+    expect(handed.body.outstanding).toBe(7);
+    expect(uids(handed.body).sort()).toEqual(outstanding.map((e) => e.entity).sort());
+    // The same shape next gave: each entity exactly as it was handed out.
+    for (const e of outstanding) expect(listed(handed.body).find((h) => h.entity === e.entity)).toEqual(e);
+    // Listing hands out nothing new.
+    expect(handed.body.handedOut).toBe(10);
+    expect(handed.body.remaining).toBe(10);
+    expect((svc.db.prepare('SELECT handed FROM sweep_runs WHERE uid = ?').get(run) as any).handed).toBe(10);
+    expect(
+      (
+        svc.db
+          .prepare(
+            'SELECT COUNT(*) AS n FROM sweep_handed h JOIN sweep_runs r ON r.id = h.run_id WHERE r.uid = ?',
+          )
+          .get(run) as any
+      ).n,
+    ).toBe(10);
+    // A limit lists the first ones and counts the rest.
+    const some = await sweep({ action: 'handed', run, limit: 2 });
+    expect(some.body.entities).toHaveLength(2);
+    expect(some.body.more).toBe(5);
+
+    // Another run's handouts never appear, and a run with nothing outstanding lists nothing.
+    const other = await sweep({ action: 'next', limit: 3 });
+    const otherRun = other.body.run as string;
+    expect(other.body.entities).toHaveLength(3);
+    const mine = new Set(uids(handed.body));
+    for (const e of uids(other.body)) expect(mine.has(e)).toBe(false);
+    expect((await sweep({ action: 'handed', run })).body.outstanding).toBe(7);
+    const theirs = await sweep({ action: 'handed', run: otherRun });
+    expect(uids(theirs.body).sort()).toEqual(uids(other.body).sort());
+    for (const e of uids(other.body))
+      await sweep({ action: 'record', run: otherRun, entity: e, outcome: 'clean' });
+    const none = await sweep({ action: 'handed', run: otherRun });
+    expect(none.isError).toBe(false);
+    expect(none.body.entities).toEqual([]);
+    expect(none.body.outstanding).toBe(0);
+    expect(none.body.more).toBeUndefined();
+  });
+
+  it('needs the run, and refuses a finished one', async () => {
+    expect((await sweep({ action: 'handed' })).body.error.message).toMatch(/needs the run/);
+    const run = (await sweep({ action: 'next', limit: 1 })).body.run as string;
+    await sweep({ action: 'summary', run });
+    expect((await sweep({ action: 'handed', run })).body.error.message).toMatch(/is finished/);
+  });
+});
