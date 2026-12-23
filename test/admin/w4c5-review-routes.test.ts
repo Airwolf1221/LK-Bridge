@@ -14,7 +14,12 @@ import { onWikiChange, type WikiChange } from '../../src/wiki/events.js';
 import { markReviewed, reviewList } from '../../src/wiki/review.js';
 import type { WikiService } from '../../src/wiki/service.js';
 import { frozenWiki, worldFor } from '../wiki/frozen/worlds.js';
-import { reviewInverseLabels, reviewNamingCulture, reviewSeededChecklists } from '../wiki/helpers.js';
+import {
+  keepCalendar,
+  reviewInverseLabels,
+  reviewNamingCulture,
+  reviewSeededChecklists,
+} from '../wiki/helpers.js';
 import { inMode, startAdminStack, type AdminStack } from './helpers.js';
 import { seedReviewed } from '../wiki/r1-timeline-world.js';
 
@@ -33,7 +38,8 @@ beforeAll(async () => {
     env: { WIKI_ENABLED: 'true', WIKI_MODE: 'primary' },
   });
   name = stack.runtime.projects.agentDefault().name;
-  live = frozenWiki(worldFor('fixture', name));
+  // CAL-1 (ADR 0163): this list is about Review, not the calendar: the world keeps the calendar it was written for.
+  live = keepCalendar(frozenWiki(worldFor('fixture', name)));
   stack.runtime.wiki.attach(live);
   // E1 (ADR 0146): the first start's seeded checklists wait on Review for the owner; this list begins with nothing there.
   expect(reviewSeededChecklists(live)).toBe(1);

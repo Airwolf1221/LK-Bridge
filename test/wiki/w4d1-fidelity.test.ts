@@ -26,7 +26,7 @@ import { cleanTextDate, writtenDateSpec } from '../../src/wiki/written-dates.js'
 import { WikiService } from '../../src/wiki/service.js';
 import { startupPasses } from '../../src/wiki/startup.js';
 import { runUpgrades, SPANS_FROM_TIMELINE_RANGES, CONTESTS_RECALCULATED } from '../../src/wiki/upgrades.js';
-import { checkedWiki, freshWiki, WIKI } from './helpers.js';
+import { checkedWiki, freshWiki, keepCalendar, WIKI } from './helpers.js';
 import { frozenWiki } from './frozen/worlds.js';
 
 const t = (text: string): Inline => ({ type: 'text', text });
@@ -178,6 +178,8 @@ describe('1. the upgrade: the import’s timeline ranges become spans, on the im
     after.value.date.kind = 'bounded';
     svc.db.prepare('UPDATE changes SET after = ? WHERE id = ?').run(JSON.stringify(after), ch.id);
     svc.db.exec('DELETE FROM wiki_upgrades');
+    // CAL-1 (ADR 0163): this is about spans, not the calendar: the world keeps the calendar it was written for.
+    keepCalendar(svc);
     const before = svc.db.prepare('SELECT value_lo, value_hi FROM facts WHERE id = ?').get(ford.id);
 
     const logged: string[] = [];

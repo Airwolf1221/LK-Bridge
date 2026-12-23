@@ -36,6 +36,7 @@ import { seedReviewed, withCategories } from '../wiki/r1-timeline-world.js';
 import { EVENT_CATEGORIES, runUpgrades } from '../../src/wiki/upgrades.js';
 import { addE2eMap } from '../wiki/maps/e2e-map.js';
 import {
+  keepCalendar,
   reviewImageCredits,
   reviewInverseLabels,
   reviewNamingCulture,
@@ -106,6 +107,8 @@ const wikiPaths = {
     // revision reviewed, so Review starts empty as its browser test expects.
     runUpgrades(w, [EVENT_CATEGORIES]);
     seedReviewed(w, slug);
+    // CAL-1 (ADR 0163): the browser tests are about other things; the world keeps the calendar they were written for.
+    keepCalendar(w);
     w.db
       .prepare('UPDATE image_files SET bytes = ?, width = 320, height = 400 WHERE sha256 = ?')
       .run(webp.length, sha);

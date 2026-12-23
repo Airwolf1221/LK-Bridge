@@ -580,7 +580,7 @@ export class WikiService {
       w.calendar_version !== null ? this.store.calendar(w.id) : undefined,
     );
     const db = this.db;
-    return db.transaction(() => {
+    const write = () => {
       const version = cal.version;
       db.prepare(
         'INSERT INTO calendars (wiki_id, version, definition, note, created_at) VALUES (?, ?, ?, ?, ?)',
@@ -646,7 +646,11 @@ export class WikiService {
           );
       }
       return { version, recalculated, questions };
-    })();
+    };
+    // CAL-1 (ADR 0163): inside a caller's transaction (a start-up pass's), no savepoint of its own. SQLite updates every
+    // dated fact's positions hundreds of times slower under a savepoint (measured on the 3x performance world: 0.6 s
+    // in a plain transaction, 239 s under a savepoint), and the caller's transaction already keeps all or nothing.
+    return db.inTransaction ? write() : db.transaction(write)();
   }
 
   // --------------------------------------------------------------------------------------------- resolving
