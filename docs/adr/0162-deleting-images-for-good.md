@@ -79,4 +79,47 @@ left its file, its `image_files` row and its thumbnails for ever, and said nothi
 
 - Revert stays the safety net for seven days; after that a deletion is final by design, and the refusal says so.
 - A restore of an older backup no longer fails for an image deleted on purpose, and still fails for a real loss.
-- Part 2 (#266) removes the Drive copy, from the same `deleted` rows.
+- Part 2 (#266) removes the Drive copy, from the same `deleted` rows (amendment 1).
+
+## Amendment 1 (23 December 2026): part 2, the copy on Drive
+
+**Proposed for the owner's decision of 22 December 2026 (FB-140, part 2 of 2, #266): an image deleted for good goes from
+the off-site copy too, not only from the server. The owner merges.**
+
+Until now the off-site runner sent the wiki's images with `rclone copy --ignore-existing` and never removed one, and the
+bridge never talks to Drive itself.
+
+1. **When**: only for a row of `image_bin` in state `deleted`, never while an image waits in the bin. Once a run of the
+   bin's job has deleted files (and listed them; never a file another wiki still uses), it hands their fingerprints to
+   the runtime, which leaves the runner a request.
+2. **How**: a new request kind, `delete_images`, with the fingerprints only (at most 500 a request; more go in further
+   requests). The runner refuses an entry that is not 64 hex characters, on its own, and says how many. It records each
+   in the bridge database (migration `5900`, `offsite_image_deletions`: the fingerprint, `waiting`, `removed` or
+   `failed`, attempts, when, and the last error in plain words; never a name). Before deleting, each is checked again:
+   on `deleted-images.json`, and its file gone from the image folder (one still there waits; one no longer listed, the
+   same picture imported again, is forgotten). The runner builds the path itself, `wiki-images/<aa>/<bb>/<sha>.webp` on
+   the encrypted remote of the current folder, and deletes that one file with `rclone deletefile … --drive-use-trash=false`:
+   never by pattern, folder or prefix, and not into `deleted/<date>/`. A request with no copy due is a pass of its own,
+   which checks the folder as every step does (a folder this database never copied into is refused).
+3. **Safe to repeat**: a file not there (rclone's exit 3 or 4) counts as done. A failure is recorded and left for the
+   next run; every ordinary copy run also takes what is outstanding (at most 500 a pass). Every fingerprint on the list
+   whose file has gone and that is not recorded as removed is outstanding, so the images deleted before this change,
+   and any whose request was never written, go too.
+4. **The runner's guards stay in force**: `refuseForeign` before any deletion, no pattern, folder or prefix.
+5. **Never sent again**: each copy leaves out, by an anchored `--filter` rule of its own before the others, every listed
+   image whose file is still in the folder (a restored older database's, until the next start deletes it again); the
+   rest have no file to send.
+6. **The list goes to Drive**: `deleted-images.json` is sent with every copy (`copyto` to `wiki-images/`, replaced when
+   it changes; `WIKI_IMAGE_FILTERS` still lets only `*.webp` through the image step), and by a deletion pass before it
+   deletes anything, so a restore made in between knows the image went on purpose. A restore pulls it with the images
+   (`offsite-restore.sh`, through the runner) and says so; `checkImageDir` passes over a listed image that is missing.
+7. **What the owner sees**: the Bin's list of deleted images says, for each, “Removed from Drive on <date>”, “Waiting for
+   the next off-site run” (also whenever off-site copies are not set up) or the error. An older Drive folder the owner
+   kept is never touched, and the Bin says so, naming it, when one exists. The dialogs and `wiki_delete` now say “Once
+   it is deleted for good, its copy on Drive goes too, at the next off-site run.”
+8. **Verify**: the verify run checks the snapshot store and the database copies, not the images, so it never reports a
+   deleted image as missing (a test keeps it so).
+
+No request file, log line, run record or row holds a secret or an image's name: fingerprints and counts only. Older Drive
+folders, database copies on Drive (they hold an image's name and facts, never the picture, and are rotated as now) and
+the LegendKeeper archive are out of scope.

@@ -89,6 +89,7 @@ it('splits replacements into a drop-in and an explanation, and reopens reports o
       '5790_process_start_times.sql', // OPS3 (ADR 0115)
       '5800_lk_archive.sql', // OPS4 (ADR 0137)
       '5890_feedback_drive_export.sql', // OPS5 (ADR 0148)
+      '5900_offsite_image_deletions.sql', // FB-140 part 2 (ADR 0162)
     ]);
     const d = (id: string) =>
       db

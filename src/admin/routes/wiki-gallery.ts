@@ -36,6 +36,8 @@
  * - `POST gallery/bin/delete-now` `{bins, confirm}` and `POST gallery/bin/empty` `{confirm}`: deleted for good now.
  * - `POST gallery/bin/leftovers`: files whose image was deleted before the bin, and that nothing uses, put in it.
  */
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Readable } from 'node:stream';
 import * as z from 'zod';
 import {
@@ -62,8 +64,10 @@ import {
   binView,
   dueNow,
   OWNER_BIN_MAX,
+  readDeletedList,
   takeOutOfBin,
 } from '../../wiki/images/bin.js';
+import { relativePathOf } from '../../wiki/images/store.js';
 import { OWNER_AUTHOR } from '../../wiki/revisions.js';
 import { FactConflictError } from '../../wiki/owner-facts.js';
 import { readDate } from '../../wiki/reader.js';
@@ -300,7 +304,29 @@ export const registerWikiGallery: Register = (api, ctx) => {
 
   api.get('/wiki/gallery/bin', (req) => {
     const t = target((req.query ?? {}) as Q);
-    return run(() => ({ writable: ownerWritable(rt.wiki?.mode), ...binView(t.svc, t.slug) }));
+    return run(() => {
+      const v = binView(t.svc, t.slug);
+      // FB-140 part 2 (ADR 0162 amendment 1): what the off-site copy did with each image deleted for good. Waiting when
+      // the copy is not set up (or this bridge has none), and until its runner has removed it from Drive.
+      const drive = rt.offsite?.imagesOnDrive(v.deleted.map((d) => d.file)) ?? null;
+      // An image whose file another image still uses keeps its file (never listed in deleted-images.json, never asked
+      // of the runner), so its copy on Drive stays too: `kept`, never waiting for ever.
+      const dir = rt.wiki?.imageDir ?? null;
+      const listed = dir ? readDeletedList(dir) : null;
+      const kept = (file: string) =>
+        dir !== null && !listed!.has(file) && existsSync(join(dir, relativePathOf(file)));
+      return {
+        writable: ownerWritable(rt.wiki?.mode),
+        ...v,
+        deleted: v.deleted.map(({ file, ...d }) => ({
+          ...d,
+          drive: kept(file)
+            ? { state: 'kept' as const, at: null, error: null }
+            : (drive?.images.get(file) ?? { state: 'waiting' as const, at: null, error: null }),
+        })),
+        olderDriveFolders: drive?.olderFolders ?? [],
+      };
+    });
   });
 
   api.post('/wiki/gallery/bin', async (req) => {

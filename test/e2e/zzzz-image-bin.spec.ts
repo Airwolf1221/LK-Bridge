@@ -77,7 +77,7 @@ test('FB-140 the dialog, the bin and Delete now, at a phone’s width', async ({
   await expect(dialog.getByRole('heading')).toHaveText('Delete 2 images for good?');
   await expect(dialog.getByTestId('delete-images-uses')).toContainText('Spare sketch north');
   await expect(dialog.getByTestId('delete-images-uses')).toContainText('Nothing uses it.');
-  await expect(dialog).toContainText('Its copy on Drive is not removed yet.');
+  await expect(dialog).toContainText('its copy on Drive goes too, at the next off-site run.');
   await expect(dialog.getByRole('button', { name: 'Put in the bin (seven days)' })).toBeVisible();
   await shoot(page, 'dialog');
   await dialog.getByRole('button', { name: 'Put in the bin (seven days)' }).click();
@@ -106,6 +106,10 @@ test('FB-140 the dialog, the bin and Delete now, at a phone’s width', async ({
   await shoot(page, 'delete-now');
   await confirm.getByRole('button', { name: 'Delete Spare sketch south for good now' }).click();
   await expect(bin.getByRole('region', { name: 'Deleted for good' })).toContainText('Spare sketch south');
+  // FB-140 part 2: off-site copies are not set up on this server, so its Drive copy shows as waiting.
+  await expect(bin.getByRole('region', { name: 'Deleted for good' }).getByTestId('bin-drive')).toHaveText(
+    '· Waiting for the next off-site run',
+  );
   await expect(bin.getByText('Nothing is in the bin.')).toBeVisible();
 
   // The first, from its own page: Delete now in the dialog asks a second time too.

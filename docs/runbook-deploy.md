@@ -1097,6 +1097,16 @@ The alternative is a full snapshot (`POST /api/admin/snapshots/full`, which down
   `Environment=WIKI_DB_PATH=…` to `lk-bridge-backup.service` with `sudo systemctl edit lk-bridge-backup`.
 - The images are not copied into `backups/` (they never change). Each off-site run copies the new ones to Drive
   (`wiki-images/` in the encrypted copy) with `--ignore-existing`: **each image goes off-site once**, never again.
+- FB-140 part 2 (ADR 0162 amendment 1): an image deleted for good (its wait in the bin over) goes from Drive too. The
+  bridge leaves the off-site runner a `delete_images` request of fingerprints; the runner checks each again (on
+  `deleted-images.json`, its file gone from the image folder), sends the list to `wiki-images/deleted-images.json`
+  first, and deletes that one file (`rclone deletefile`, past Drive's bin) from the current folder only. Expect, in
+  the runner's journal (`journalctl -u lk-bridge-offsite`), counts and never a name: "Images deleted for good: N to
+  remove from Drive." when a request arrives, then "Images deleted for good: N removed from Drive, N already gone, N
+  failed (tried again at the next run)." A copy run's message adds "Removed N image(s) deleted for good from Drive."
+  The first run after this release also removes the images deleted for good before it (they are on the list). A
+  failure is tried again by every copy run; the Gallery's Bin shows each image's state ("Removed from Drive on
+  <date>", "Waiting for the next off-site run", or the error). An older Drive folder you kept is never touched.
 - **Test a wiki copy without touching production** (as `lkbridge`): it should print `ok`, `1464551729` and a count.
 
   ```bash

@@ -1295,7 +1295,16 @@ interface BinData {
     reason: string | null;
     fromLegendKeeper: boolean;
   }[];
-  deleted: { bin: string; name: string; bytes: number; deletedAt: number | null }[];
+  deleted: {
+    bin: string;
+    name: string;
+    bytes: number;
+    deletedAt: number | null;
+    /** FB-140 part 2: what the off-site copy did with it (waiting also when off-site copies are switched off). */
+    drive: { state: 'removed' | 'waiting' | 'failed' | 'kept'; at: number | null; error: string | null };
+  }[];
+  /** FB-140 part 2: older Drive folders the owner kept; a deletion never touches them. */
+  olderDriveFolders: string[];
   leftovers: { images: { uid: string; name: string; bytes: number; thumb: string }[]; bytes: number };
 }
 
@@ -1315,7 +1324,16 @@ export function sizeOf(b: number): string {
   return `${v.toFixed(v < 10 ? 1 : 0)} ${units[u]}`;
 }
 const LK_NOTE = 'The frozen LegendKeeper snapshot may still hold the original.';
-const DRIVE_NOTE = 'Its copy on Drive is not removed yet.';
+const DRIVE_NOTE = 'Once it is deleted for good, its copy on Drive goes too, at the next off-site run.';
+
+/** FB-140 part 2 (ADR 0162 amendment 1): what the off-site copy did with an image deleted for good, in plain words. */
+function driveWords(d: BinData['deleted'][number]['drive']): string {
+  if (d.state === 'kept') return 'Kept on Drive: another image uses the same file';
+  if (d.state === 'removed') return d.at ? `Removed from Drive on ${dayOf(d.at)}` : 'Removed from Drive';
+  if (d.state === 'failed')
+    return `Not removed from Drive yet: ${d.error ?? 'the last try failed'} It is tried again at the next off-site run.`;
+  return 'Waiting for the next off-site run';
+}
 
 /**
  * "Delete for good" on an image's page and for a selection in the Gallery (at most 200 at once): each image's uses, how
@@ -1653,10 +1671,28 @@ export function BinView() {
                 {x.name}{' '}
                 <span className="muted">
                   · {sizeOf(x.bytes)} · {x.deletedAt ? dayOf(x.deletedAt) : ''}
+                </span>{' '}
+                <span
+                  className={x.drive.state === 'failed' ? 'note-bad' : 'muted'}
+                  data-testid="bin-drive"
+                  data-state={x.drive.state}
+                >
+                  · {driveWords(x.drive)}
                 </span>
               </li>
             ))}
           </ul>
+        )}
+        {d.olderDriveFolders.length > 0 && (
+          <p className="muted small-text" data-testid="bin-older-folders">
+            {d.olderDriveFolders.length === 1
+              ? 'An older Drive folder you kept'
+              : 'Older Drive folders you kept'}{' '}
+            ({d.olderDriveFolders.join(', ')}) may still hold these images: deleting an image never touches{' '}
+            {d.olderDriveFolders.length === 1 ? 'it' : 'them'}. Delete{' '}
+            {d.olderDriveFolders.length === 1 ? 'it' : 'them'} on the Off-site copy page when no longer
+            needed.
+          </p>
         )}
       </section>
     </div>
