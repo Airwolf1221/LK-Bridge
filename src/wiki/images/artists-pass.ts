@@ -18,7 +18,8 @@
  * placed image's caption loses a last part that is that image's own artist, and nothing else.
  *
  * A last part that names what the image depicts (a name or alias of a `depicts` entity) is never taken off by c. or d.,
- * nor recorded as the artist: such an image is left alone and counted in `noArtist`.
+ * nor matched by c.: d. still gives the batch's `credit` as the artist, and an image left with no artist is counted in
+ * `noArtist`.
  *
  * A wiki whose image type already has one of the three fields in another shape (not undated text; `source` or
  * `credit_note` not single) is left entirely alone, and reported in `fieldClash` and `fieldClashes`: the pass never
@@ -258,11 +259,11 @@ export const IMAGE_ARTISTS_FROM_TITLES: Upgrade = {
         const parts = titleParts(plan.img.title);
         const last = parts[parts.length - 1]!;
         const bare = lastWithoutFp(last);
-        // c. and d.: a last part that names what the image depicts is never taken off nor recorded as the artist; the
-        // image is left alone (counted in noArtist).
-        if (parts.length > 1 && plan.img.depicted.has(normCredit(bare))) continue;
+        // A last part that names what the image depicts is never matched by c. nor taken off by d.; d. still records
+        // the batch's credit, which is evidence of its own.
+        const depictedLast = parts.length > 1 && plan.img.depicted.has(normCredit(bare));
         const full = byName.get(normCredit(bare));
-        if (parts.length > 1 && (established.has(normCredit(bare)) || full)) {
+        if (!depictedLast && parts.length > 1 && (established.has(normCredit(bare)) || full)) {
           plan.rule = 'c';
           plan.artist = full ?? bare;
           plan.title = join(parts.slice(0, -1));
@@ -273,7 +274,7 @@ export const IMAGE_ARTISTS_FROM_TITLES: Upgrade = {
           if (c.artist) {
             plan.rule = 'd';
             plan.artist = c.artist;
-            if (parts.length > 1 && normCredit(bare) === normCredit(c.artist))
+            if (!depictedLast && parts.length > 1 && normCredit(bare) === normCredit(c.artist))
               plan.title = join(parts.slice(0, -1));
           } else if (c.creditNote && !plan.img.hasNote) {
             plan.note = c.creditNote;

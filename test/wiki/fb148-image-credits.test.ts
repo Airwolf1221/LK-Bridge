@@ -621,6 +621,49 @@ describe('the once-only pass', () => {
       'Mira Solenne - Travelling',
       ['Tam (pixiv12345678)'],
     ]);
+
+    // The depicted name stops only c. and d.'s trim: the batch's credit is evidence of its own, and still gives the
+    // artist, with the title as it was.
+    const LINTREE = 'e_fb148tamcd000000';
+    const BY_TAM = 'e_fb148tamcr000000';
+    const tam = x.svc.db
+      .prepare<[], { uid: string }>(
+        "SELECT uid FROM entities WHERE type_key <> 'image' AND display_name = 'Tam'",
+      )
+      .get()!.uid;
+    x.svc.edit(WIKI, IMPORT, [
+      {
+        op: 'create_entity',
+        ref: '$l',
+        type: 'image',
+        name: 'Court Dress - Tam',
+        uid: LINTREE,
+        distinct: true,
+      },
+      { op: 'set_fact', subject: '$l', property: 'depicts', value: { entity: tam } },
+      {
+        op: 'create_entity',
+        ref: '$t',
+        type: 'image',
+        name: 'Riding Dress - Tam',
+        uid: BY_TAM,
+        distinct: true,
+      },
+      { op: 'set_fact', subject: '$t', property: 'depicts', value: { entity: tam } },
+    ]);
+    const batch = x.svc.db
+      .prepare<[], { id: number }>("SELECT id FROM image_batches WHERE uid = 'ib_fb148fb148fb1481'")
+      .get()!.id;
+    const item = x.svc.db.prepare(
+      'INSERT INTO image_batch_items (batch_id, image_id, file_name, held, credit) VALUES (?, ?, ?, 0, ?)',
+    );
+    item.run(batch, x.svc.store.entity(LINTREE).id, 'court-dress-tam.png', 'lintree');
+    item.run(batch, x.svc.store.entity(BY_TAM).id, 'riding-dress-tam.png', 'Tam');
+    const later = IMAGE_ARTISTS_FROM_TITLES.run(x.svc, {});
+    expect(later).toMatchObject({ byBatchCredit: 2, titlesShortened: 0 });
+    expect([titleOf(LINTREE), factsOf(LINTREE, 'artist')]).toEqual(['Court Dress - Tam', ['lintree']]);
+    expect([titleOf(BY_TAM), factsOf(BY_TAM, 'artist')]).toEqual(['Riding Dress - Tam', ['Tam']]);
+    expect([titleOf(tamImage), factsOf(tamImage, 'artist')]).toEqual(['Court Dress - Tam', []]);
   });
 
   it('FB-148 the title rule compares whole parts, never a bare “by”', () => {
