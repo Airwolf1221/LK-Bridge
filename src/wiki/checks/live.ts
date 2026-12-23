@@ -710,7 +710,7 @@ const HEDGES = new Set(
   ).split(' '),
 );
 
-interface Vocabulary {
+export interface Vocabulary {
   /** normalised phrase → the properties and values it stands for. */
   readonly phrases: Map<string, { property: string; value: string }[]>;
   readonly longest: number;
@@ -813,7 +813,51 @@ export function vocabulary(
   return vocab;
 }
 
-function buildVocabulary(store: WikiStore, wikiId: number, dict: NameDictionary): Vocabulary {
+/**
+ * The aliases of the entities named by each of these values (a name fact whose text is the value exactly, as stored),
+ * read in one query (PERF-1): value → aliases, in the order a query for that value alone returns them. Deleted facts and
+ * entities are left out. A value naming nothing has no entry.
+ */
+export type AliasReader = (
+  store: WikiStore,
+  wikiId: number,
+  values: readonly string[],
+) => ReadonlyMap<string, readonly string[]>;
+
+export const aliasesByValue: AliasReader = (store, wikiId, values) => {
+  const out = new Map<string, string[]>();
+  if (!values.length) return out;
+  // From the alias facts (far fewer than the name facts) to their entities' names by subject, so that no name fact is
+  // scanned (CROSS JOIN keeps that order). The ORDER BY is the order the per-value query returned: its name facts by
+  // `facts_when` (start_lo, end_hi, then id), each name's aliases by id.
+  for (const { name, alias } of store.db
+    .prepare<[number, number, string], { name: string; alias: string }>(
+      `SELECT n.value_text AS name, a.value_text AS alias
+         FROM facts a CROSS JOIN facts n ON n.subject_id = a.subject_id AND n.property = 'name' AND n.deleted = 0
+         JOIN entities e ON e.id = n.subject_id AND e.deleted = 0
+        WHERE a.wiki_id = ? AND a.property = 'alias' AND a.deleted = 0 AND a.value_text IS NOT NULL
+          AND n.wiki_id = ? AND n.value_text IN (SELECT value FROM json_each(?))
+        ORDER BY n.start_lo, n.end_hi, n.id, a.id`,
+    )
+    .all(wikiId, wikiId, JSON.stringify([...new Set(values)]))) {
+    const list = out.get(name);
+    if (list) list.push(alias);
+    else out.set(name, [alias]);
+  }
+  return out;
+};
+
+/**
+ * The closed vocabularies, built afresh. PERF-1: every field's values are gathered first and their aliases read in one
+ * query (`aliases`), instead of one scan of every name fact per value; the phrases are then added in the same order as
+ * before. `aliases` is replaceable only so that a test can compare the result with the per-value reads.
+ */
+export function buildVocabulary(
+  store: WikiStore,
+  wikiId: number,
+  dict: NameDictionary,
+  aliases: AliasReader = aliasesByValue,
+): Vocabulary {
   const db = store.db;
   const phrases = new Map<string, { property: string; value: string }[]>();
   const add = (phrase: string, property: string, value: string) => {
@@ -825,11 +869,8 @@ function buildVocabulary(store: WikiStore, wikiId: number, dict: NameDictionary)
     phrases.set(n, list);
   };
   const approvedRaceWords = new Set<string>();
-  const aliasesOf = db.prepare<[number, string], { value_text: string }>(
-    `SELECT a.value_text FROM facts n JOIN facts a ON a.subject_id = n.subject_id AND a.property = 'alias' AND a.deleted = 0
-       JOIN entities e ON e.id = n.subject_id AND e.deleted = 0
-      WHERE n.wiki_id = ? AND n.property = 'name' AND n.deleted = 0 AND n.value_text = ? AND a.value_text IS NOT NULL`,
-  );
+  // The values in use, in the order they were always added; their aliases are read once, below.
+  const values: { property: string; v: string; entity: number | null }[] = [];
   for (const field of [...IDENTITY_PROPERTIES, 'naming_culture'])
     for (const { value_text, entity } of db
       .prepare<[number, string], { value_text: string; entity: number | null }>(
@@ -849,13 +890,21 @@ function buildVocabulary(store: WikiStore, wikiId: number, dict: NameDictionary)
       }
       const byEntity = entity !== null || dict.lookup(v).some((e) => !NOT_VOCABULARY.has(e.type));
       if (!byEntity && !recognisedValue(v)) continue;
-      add(v, property, v);
-      // W4g.2 (ADR 0138, 2g): a field that holds entities is compared by the entity's names, singular or plural
-      // (“a Faerie” is the Faeries entity).
-      if (entity !== null) for (const form of numberForms(v)) add(form, property, v);
-      for (const a of aliasesOf.all(wikiId, v)) add(a.value_text, property, v);
-      if (property === 'life_state') for (const a of LIFE_ALIASES[normName(v)] ?? []) add(a, property, v);
+      values.push({ property, v, entity });
     }
+  const aliasesOf = aliases(
+    store,
+    wikiId,
+    values.map((x) => x.v),
+  );
+  for (const { property, v, entity } of values) {
+    add(v, property, v);
+    // W4g.2 (ADR 0138, 2g): a field that holds entities is compared by the entity's names, singular or plural
+    // (“a Faerie” is the Faeries entity).
+    if (entity !== null) for (const form of numberForms(v)) add(form, property, v);
+    for (const a of aliasesOf.get(v) ?? []) add(a, property, v);
+    if (property === 'life_state') for (const a of LIFE_ALIASES[normName(v)] ?? []) add(a, property, v);
+  }
   const impliedRaceWords = new Set<string>();
   for (const word of approvedRaceWords) {
     if (phrases.get(word)?.some((entry) => entry.property === 'species' && normName(entry.value) === word))
