@@ -7,7 +7,8 @@
  *   artist; when the title's last part is that same artist (case, spacing, punctuation and a bracketed start of that
  *   same fingerprint set aside), it is taken off and the title's spelling of the name is used;
  * - b. with no such alias: a last part that is a name with a handle, “Tam (pixiv12345678)”;
- * - c. with no such alias: a last part that a. or b. established as an artist on some other image;
+ * - c. with no such alias: a last part that a. or b. established as an artist on some other image (a handle's name on
+ *   its own, “Tam”, is that artist, recorded as “Tam (pixiv12345678)”);
  * - d. the batch's `credit` (W5a.3), where there is one and a. to c. gave nothing: a name or handle is the artist,
  *   anything more the credit note.
  *
@@ -185,14 +186,22 @@ export const IMAGE_ARTISTS_FROM_TITLES: Upgrade = {
         if (plan.artist && !established.has(normCredit(plan.artist)))
           established.set(normCredit(plan.artist), plan.artist);
       }
+      // c. also knows a handle's name on its own (“Tam” of “Tam (pixiv12345678)”), recorded in the full form.
+      const byName = new Map<string, string>();
+      for (const artist of established.values()) {
+        const bare = artist.replace(/\s*\(.*\)\s*$/u, '').trim();
+        const n = normCredit(bare);
+        if (bare !== artist && n && !established.has(n) && !byName.has(n)) byName.set(n, artist);
+      }
       for (const plan of plans) {
         if (plan.rule) continue;
         const parts = titleParts(plan.img.title);
         const last = parts[parts.length - 1]!;
         const bare = lastWithoutFp(last);
-        if (parts.length > 1 && established.has(normCredit(bare))) {
+        const full = byName.get(normCredit(bare));
+        if (parts.length > 1 && (established.has(normCredit(bare)) || full)) {
           plan.rule = 'c';
-          plan.artist = bare;
+          plan.artist = full ?? bare;
           plan.title = join(parts.slice(0, -1));
           continue;
         }

@@ -393,6 +393,7 @@ describe('imports', () => {
 });
 
 describe('the once-only pass', () => {
+  const TRAVELLING = 'e_fb148trave000000';
   const HEX = 'd0a5be41c0f5e7d8a9b0c1d2e3f4a5b6';
   /** The titles as the live wiki has them: artists, handles and fingerprints in titles; a file name as an alias. */
   const stage = () => {
@@ -420,6 +421,15 @@ describe('the once-only pass', () => {
       },
       { op: 'rename_entity', entity: couple, name: 'Mira Solenne - Court Dress - Lintree' },
       { op: 'rename_entity', entity: core, name: 'Mehrana - Consort Attire' },
+      // c. again: a handle's name on its own.
+      {
+        op: 'create_entity',
+        ref: '$t',
+        type: 'image',
+        name: 'Mira Solenne - Travelling - Tam',
+        uid: TRAVELLING,
+        distinct: true,
+      },
     ]);
     const w = x.svc.wiki(WIKI).id;
     const b = x.svc.db
@@ -468,13 +478,13 @@ describe('the once-only pass', () => {
 
     const [report] = runUpgrades(x.svc, [IMAGE_ARTISTS_FROM_TITLES]);
     expect(report!.counts).toMatchObject({
-      examined: 5,
+      examined: 6,
       byAlias: 1,
       byHandle: 1,
-      byOtherImage: 1,
+      byOtherImage: 2,
       byBatchCredit: 1,
       noArtist: 1,
-      titlesShortened: 3,
+      titlesShortened: 4,
       titlesNumbered: 2,
       captionsShortened: 1,
       fieldsAdded: 3,
@@ -494,6 +504,10 @@ describe('the once-only pass', () => {
     ]);
     expect([titleOf(art2), factsOf(art2, 'artist')]).toEqual([
       'Mira Solenne - Base - Bust Portrait',
+      ['Tam (pixiv12345678)'],
+    ]);
+    expect([titleOf(TRAVELLING), factsOf(TRAVELLING, 'artist')]).toEqual([
+      'Mira Solenne - Travelling',
       ['Tam (pixiv12345678)'],
     ]);
     // d. the batch's credit; a last part that is not an artist is left alone.
