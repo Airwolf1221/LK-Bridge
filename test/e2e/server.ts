@@ -35,7 +35,7 @@ import { makeTimeline } from '../../src/wiki/timelines.js';
 import { seedReviewed, withCategories } from '../wiki/r1-timeline-world.js';
 import { EVENT_CATEGORIES, runUpgrades } from '../../src/wiki/upgrades.js';
 import { addE2eMap } from '../wiki/maps/e2e-map.js';
-import { reviewNamingCulture, reviewSeededChecklists } from '../wiki/helpers.js';
+import { reviewInverseLabels, reviewNamingCulture, reviewSeededChecklists } from '../wiki/helpers.js';
 import { randomBytes } from 'node:crypto';
 import { dressWorld } from '../wiki/dress-world.js';
 import { MockLk } from '../contract/mock-lk.js';
@@ -156,6 +156,8 @@ runtime.wiki.attach(live);
 // E1 (ADR 0146): the first start's seeded checklists wait on Review for the owner; these tests begin with nothing there.
 reviewSeededChecklists(live);
 reviewNamingCulture(live);
+// FB-135: the reverse labels' start-up pass is the bridge's, on Review likewise.
+reviewInverseLabels(live);
 // A profile for the token the dashboard test makes (W7a.5: the proposer that once made it went with the job engine).
 if (!runtime.policy.store.getProfileByLabel('Scribe'))
   runtime.policy.commands.createProfile('owner', { label: 'Scribe', kind: 'claude', scope: 'propose' });

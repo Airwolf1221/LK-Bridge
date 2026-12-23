@@ -1010,6 +1010,187 @@ export function MentionsTab({ uid }: { uid: string }) {
   );
 }
 
+interface HolderEntry {
+  fact: string;
+  uid: string;
+  name: string;
+  href: string;
+  type: string;
+  life?: { uid: string; name: string };
+  current: boolean;
+  truth: string;
+  reason?: string;
+  status?: string;
+  start: string | null;
+  end: string | null;
+  holders?: { current: HolderEntry[]; former: HolderEntry[] };
+}
+interface HolderSectionData {
+  key: string;
+  label: string;
+  total: number;
+  currentTotal: number;
+  offset: number;
+  entries: HolderEntry[];
+}
+interface Holders {
+  sections: HolderSectionData[];
+}
+
+/** FB-135: one holder or member: the person (a life named), linked, with the fact's dates and how sure it is. */
+function HolderLine({ e }: { e: HolderEntry }) {
+  const dates = dateWords(e.start, e.end);
+  return (
+    <>
+      <WLink href={e.href}>{e.name}</WLink>
+      {e.life && e.life.name !== e.name && <span className="muted"> ({e.life.name})</span>}
+      {dates && <span className="muted small-text"> {dates}</span>}
+      {e.current && (
+        <Truth
+          truth={e.truth}
+          {...(e.reason ? { reason: e.reason } : {})}
+          {...(e.status ? { status: e.status } : {})}
+        />
+      )}
+    </>
+  );
+}
+
+/** FB-135: a list of entries, those holding at the date first, then the earlier ones folded under “Former”. */
+function HolderList({
+  entries,
+  label,
+  formerTotal,
+}: {
+  entries: HolderEntry[];
+  label: string;
+  formerTotal: number;
+}) {
+  const now = entries.filter((e) => e.current);
+  const before = entries.filter((e) => !e.current);
+  const item = (e: HolderEntry) => (
+    <li key={e.fact}>
+      <HolderLine e={e} />
+      {e.holders && (e.holders.current.length > 0 || e.holders.former.length > 0) && (
+        <div className="small-text">
+          {e.holders.current.length > 0 ? (
+            <ul className="plain-list">
+              {e.holders.current.map((h) => (
+                <li key={h.fact}>
+                  <HolderLine e={h} />
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="muted">No holder at this date.</p>
+          )}
+          {e.holders.former.length > 0 && (
+            <details>
+              <summary>Former holders ({e.holders.former.length})</summary>
+              <ul className="plain-list">
+                {e.holders.former.map((h) => (
+                  <li key={h.fact}>
+                    <HolderLine e={h} />
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </div>
+      )}
+    </li>
+  );
+  return (
+    <>
+      {now.length > 0 ? (
+        <ul className="plain-list">{now.map(item)}</ul>
+      ) : (
+        <p className="muted small-text">None at this date.</p>
+      )}
+      {before.length > 0 && (
+        <details data-testid={`holders-former-${label}`}>
+          <summary>Former ({Math.max(formerTotal, before.length)})</summary>
+          <ul className="plain-list">{before.map(item)}</ul>
+        </details>
+      )}
+    </>
+  );
+}
+
+/** FB-135 (the owner's decision 6): entries a “Show more” adds (the server's `HOLDERS_PAGE`). */
+const HOLDERS_PAGE = 50;
+
+/**
+ * FB-135: a section, its first page from the tab's read; “Show more” reads the next page alone (`offset` past the
+ * entries loaded, 50 at a time) and appends it, so a section of any size keeps loading (the server caps one read).
+ */
+function HolderSection({ uid, first }: { uid: string; first: HolderSectionData }) {
+  const [extra, setExtra] = useState<HolderEntry[]>([]);
+  const [next, setNext] = useState<number | null>(null);
+  // A fresh first page (the page changed) starts the section again.
+  useEffect(() => {
+    setExtra([]);
+    setNext(null);
+  }, [first]);
+  const more = useCachedRead<Holders>(
+    next === null ? null : `holders?ref=${uid}&section=${first.key}&offset=${next}&limit=${HOLDERS_PAGE}`,
+  );
+  useEffect(() => {
+    if (next === null || !more.data || more.loading) return;
+    const got = more.data.sections[0];
+    if (got && got.offset !== next) return;
+    setExtra((xs) => {
+      const seen = new Set([...first.entries, ...xs].map((e) => e.fact));
+      return [...xs, ...(got?.entries ?? []).filter((e) => !seen.has(e.fact))];
+    });
+    setNext(null);
+  }, [next, more.data, more.loading, first]);
+  const entries = [...first.entries, ...extra];
+  return (
+    <section className="card-lite" data-testid={`holders-${first.key}`}>
+      <h3>
+        {first.label} <span className="muted small-text">({first.total})</span>
+      </h3>
+      <HolderList entries={entries} label={first.key} formerTotal={first.total - first.currentTotal} />
+      {more.error && <ErrorNote error={more.error} onRetry={more.reload} />}
+      {entries.length < first.total && (
+        <button
+          type="button"
+          className="small"
+          disabled={next !== null}
+          onClick={() => setNext(entries.length)}
+        >
+          Show more
+        </button>
+      )}
+    </section>
+  );
+}
+
+/**
+ * FB-135 (the owner's decisions of 22 December 2026): Holders and members, the reverse of other pages' facts: one
+ * section per reverse label (Holders, Members, Sworn to it…), those holding at the reader's date first, the rest under
+ * Former; an office in Offices with its holders.
+ */
+export function HoldersTab({ uid }: { uid: string }) {
+  const r = useCachedRead<Holders>(`holders?ref=${uid}`);
+  useLiveView('holders:' + uid, {
+    match: (s) => includes(s.pages, uid) || s.types !== undefined,
+    refresh: r.backgroundReload,
+  });
+  usePanelReady(r.data !== undefined || r.error !== undefined);
+  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (!r.data) return <Loading />;
+  if (r.data.sections.length === 0) return <Empty>No other page names it as a holder or member yet.</Empty>;
+  return (
+    <div data-testid="holders">
+      {r.data.sections.map((s) => (
+        <HolderSection key={s.key} uid={uid} first={s} />
+      ))}
+    </div>
+  );
+}
+
 // --------------------------------------------------------------------------------------------- the page
 
 type Tab = {
@@ -1023,7 +1204,7 @@ type Tab = {
 };
 
 /** The generated tabs that say when they are ready (the rest show at once, with their own loading line). */
-const WAITING_TABS = new Set(['relationships', 'questions', 'mentions']);
+const WAITING_TABS = new Set(['relationships', 'questions', 'mentions', 'holders']);
 
 /** The address's query, but for the date (the reader carries that itself), to keep across a rewrite. */
 function queryBesidesDate(): Record<string, string> {
@@ -1870,6 +2051,8 @@ function EntityArticle({
                   <QuestionsTab uid={page.uid} />
                 ) : current.key === 'mentions' ? (
                   <MentionsTab uid={page.uid} />
+                ) : current.key === 'holders' ? (
+                  <HoldersTab uid={page.uid} />
                 ) : current.key === 'dress' ? (
                   <Suspense fallback={<Loading />}>
                     <DressTab key={page.uid} uid={page.uid} />

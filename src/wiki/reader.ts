@@ -29,7 +29,7 @@ import { writtenDateSpec } from './written-dates.js';
 import { mapRow } from './maps/model.js';
 import { readerHref, factStatus } from './render.js';
 import { nameStanding, shortDescription, type FactAt, type WikiService } from './service.js';
-import { DESCRIPTION_KIND, WikiError, type EntityRow } from './store.js';
+import { DESCRIPTION_KIND, WikiError, type EntityRow, type FactRow } from './store.js';
 
 // ------------------------------------------------------------------------------------------------ the date
 
@@ -396,7 +396,7 @@ export interface EntityPage {
    */
   readonly descriptions: readonly PageDescription[];
   readonly generated: readonly {
-    key: 'relationships' | 'timeline' | 'questions' | 'mentions' | 'gallery' | 'dress' | 'image';
+    key: 'relationships' | 'timeline' | 'questions' | 'mentions' | 'holders' | 'gallery' | 'dress' | 'image';
     label: string;
   }[];
   readonly sidebar: {
@@ -718,7 +718,7 @@ export function entityPage(
  * R2.2 (ADR 0152, part 7): the generated tabs that hold something, each worked out with one indexed look (`EXISTS`),
  * so a small page shows no empty tab. An image's own page always shows; Gallery when an image depicts it (or a life);
  * Relationships when one holds at the date; Lived timeline when it (or a life) took part in an event; Unresolved when a point or an open question is about it; Mentioned in when a passage elsewhere names
- * it.
+ * it; FB-135: Holders and members when a fact of a field with a reverse label names it (or a life).
  */
 export function generatedTabs(
   svc: WikiService,
@@ -765,6 +765,7 @@ export function generatedTabs(
     ...ids,
     ...ids,
   );
+  const holders = hasHolders(svc, wikiId, ids);
   return [
     // W5a.2 (ADR 0134): an image's own page first (its facts, notes and links).
     ...(e.type_key === 'image' ? [{ key: 'image' as const, label: 'Image' }] : []),
@@ -775,6 +776,7 @@ export function generatedTabs(
       : []),
     ...(timeline ? [{ key: 'timeline' as const, label: 'Lived timeline' }] : []),
     ...(questions ? [{ key: 'questions' as const, label: 'Unresolved' }] : []),
+    ...(holders ? [{ key: 'holders' as const, label: HOLDERS_LABEL }] : []),
     ...(mentions ? [{ key: 'mentions' as const, label: 'Mentioned in' }] : []),
   ];
 }
@@ -1315,6 +1317,261 @@ export function mentionsTab(
       };
     }),
   };
+}
+
+// ------------------------------------------------------------------------------------------------ holders and members
+
+/** FB-135: the generated tab listing the reverse of other pages' facts. */
+export const HOLDERS_LABEL = 'Holders and members';
+/** FB-135 (the owner's decision 6): entries a section shows at a time. */
+export const HOLDERS_PAGE = 50;
+
+/** FB-135: a section of the tab: one reverse label, from each (subject type, field) that has it. */
+interface InverseSection {
+  readonly key: string;
+  readonly label: string;
+  readonly pairs: readonly (readonly [type: string, property: string])[];
+  /** It lists offices (the office type's `of`): each with its holders nested. */
+  readonly offices: boolean;
+}
+
+/**
+ * FB-135: the wiki's reverse labels as sections, in field order: the types with lives first (a person's nationality,
+ * residence, allegiance, office and memberships), then the rest by key; a label two types share (a character's and a
+ * life's allegiance) is one section.
+ */
+function inverseSections(svc: WikiService, wikiId: number): InverseSection[] {
+  const keys = svc.store.typeKeys(wikiId);
+  const defs = keys.flatMap((k) => {
+    const d = svc.store.typeDef(wikiId, k);
+    return d ? [{ k, d, person: d.incarnations === true || k === 'incarnation' }] : [];
+  });
+  const ordered = [...defs.filter((x) => x.person), ...defs.filter((x) => !x.person)];
+  const out = new Map<string, { label: string; pairs: [string, string][]; offices: boolean }>();
+  for (const { k, d } of ordered)
+    for (const f of d.fields) {
+      if (f.value !== 'entity' || !f.inverse) continue;
+      const key = slugify(f.inverse) || f.key;
+      const s = out.get(key) ?? { label: f.inverse, pairs: [], offices: false };
+      s.pairs.push([k, f.key]);
+      if (k === 'office' && f.key === 'of') s.offices = true;
+      out.set(key, s);
+    }
+  return [...out.entries()].map(([key, s]) => ({ key, ...s }));
+}
+
+/** The pairs as SQL: `(type, property) IN (VALUES …)` and its parameters. */
+function pairsSql(pairs: readonly (readonly [string, string])[]): { sql: string; params: string[] } {
+  return {
+    sql: `(s.type_key, f.property) IN (VALUES ${pairs.map(() => '(?, ?)').join(', ')})`,
+    params: pairs.flat(),
+  };
+}
+
+/** FB-135: one indexed look: a fact of a field with a reverse label names it (or one of its lives). */
+function hasHolders(svc: WikiService, wikiId: number, ids: readonly number[]): boolean {
+  const pairs = inverseSections(svc, wikiId).flatMap((s) => s.pairs);
+  if (!pairs.length) return false;
+  const p = pairsSql(pairs);
+  return (
+    svc.db
+      .prepare<(number | string)[], { x: number }>(
+        `SELECT 1 AS x WHERE EXISTS (SELECT 1 FROM facts f JOIN entities s ON s.id = f.subject_id
+          WHERE f.value_entity IN (${ids.map(() => '?').join(', ')}) AND f.deleted = 0 AND s.deleted = 0
+            AND ${p.sql})`,
+      )
+      .get(...ids, ...p.params) !== undefined
+  );
+}
+
+/**
+ * FB-135: whether a fact holds at the date, as the sidebar judges it, in SQL (so a section pages in one query): its
+ * interval holds, and an undated one (no start, or only “unknown”) never after its subject's death (`HOLDS`: the
+ * date's hi, lo, lo). A fact not begun by the date, or an undated one of a life not yet born, is not listed at all
+ * (`LISTED`: hi, hi).
+ */
+const UNDATED = `(f.start_date IS NULL OR json_extract(f.start_date, '$.kind') = 'unknown')`;
+const HOLDS = `(f.start_lo < ? AND f.end_hi > ? AND NOT (${UNDATED} AND COALESCE((SELECT MAX(d.value_hi) FROM facts d
+    WHERE d.subject_id = f.subject_id AND d.property = 'died' AND d.deleted = 0 AND d.value_kind = 'date'
+      AND d.end_date IS NULL) <= ?, 0)))`;
+const LISTED = `f.start_lo < ? AND NOT (${UNDATED} AND COALESCE((SELECT MIN(b.value_lo) FROM facts b
+    WHERE b.subject_id = f.subject_id AND b.property = 'born' AND b.deleted = 0 AND b.value_kind = 'date') >= ?, 0))`;
+
+type HolderRow = FactRow & {
+  s_uid: string;
+  s_slug: string;
+  s_name: string;
+  s_type: string;
+  p_uid: string | null;
+  p_name: string | null;
+  p_type: string | null;
+  sec: number;
+  cur: number;
+  rn: number;
+  total: number;
+  now: number;
+};
+
+/** One entry: the subject (a life shown as its person, the life named), linked, with the fact's interval. */
+export interface HolderEntry {
+  readonly fact: string;
+  readonly uid: string;
+  readonly name: string;
+  readonly href: string;
+  readonly type: string;
+  /** A life's fact: the life, named. */
+  readonly life?: { readonly uid: string; readonly name: string };
+  /** It holds at the reader's date (else it is Former). */
+  readonly current: boolean;
+  readonly truth: string;
+  readonly reason?: string;
+  readonly status?: string;
+  readonly start: string | null;
+  readonly end: string | null;
+  /** An office in the Offices section: its holders, current then former. */
+  readonly holders?: { readonly current: readonly HolderEntry[]; readonly former: readonly HolderEntry[] };
+}
+
+export interface HolderSection {
+  readonly key: string;
+  readonly label: string;
+  /** Entries in all, and how many hold at the date (the rest are Former). */
+  readonly total: number;
+  readonly currentTotal: number;
+  readonly offset: number;
+  /** This page's entries: the current ones first, then the former, each by its start date. */
+  readonly entries: readonly HolderEntry[];
+}
+
+/**
+ * FB-135 (the owner's decisions of 22 December 2026): Holders and members, the reverse of other pages' facts. One
+ * section per reverse label, only those with entries, each paged (50 at a time) in one query: those holding at the
+ * reader's date first, then everyone earlier (Former), by start date. Allegiance is direct, never followed along a
+ * chain. On a page offices are `of`, each office carries its holders (one more query for the page's offices).
+ * `section` asks for one section's page alone (the “more” link).
+ */
+export function holdersTab(
+  svc: WikiService,
+  slug: string,
+  ref: string,
+  date: ReaderDate,
+  o: { section?: string; offset?: number; limit?: number } = {},
+): { date: ReaderDate; sections: HolderSection[] } {
+  const w = svc.wiki(slug);
+  const { uid } = resolve(svc, slug, ref);
+  const e = svc.store.entity(uid);
+  const ids = selfAndLives(svc, e.id);
+  const q = svc.asOfRange(slug, date.spec);
+  const say = describer(svc.store, w.id);
+  const ctx = svc.undatedContext(w.id);
+  const offset = Math.max(0, o.section ? (o.offset ?? 0) : 0);
+  const limit = Math.min(1000, Math.max(1, o.limit ?? HOLDERS_PAGE));
+  const all = inverseSections(svc, w.id);
+  const wanted = o.section ? all.filter((s) => s.key === o.section) : all;
+  if (o.section && !wanted.length) throw new WikiError('INVALID', `There is no section “${o.section}”.`);
+
+  /**
+   * Every section's page in one query: each fact's section by its (subject type, field), numbered within its section
+   * (current first, then by start date), and the rows within `[from, to)` kept; with no window, every row.
+   */
+  const rows = (
+    targets: readonly number[],
+    sections: readonly InverseSection[],
+    window?: { from: number; to: number },
+  ) => {
+    const pairs = sections.flatMap((s, i) => s.pairs.map(([t, p]) => [t, p, i] as const));
+    const which = `CASE ${pairs.map(() => 'WHEN s.type_key = ? AND f.property = ? THEN ?').join(' ')} END`;
+    const p = pairsSql(pairs.map(([t, f]) => [t, f] as const));
+    // Only the keys are numbered and sorted; the facts' rows are read for the page alone.
+    return svc.db
+      .prepare<(number | string)[], HolderRow>(
+        `SELECT f.*, s.uid AS s_uid, s.slug AS s_slug, s.display_name AS s_name, s.type_key AS s_type,
+                pe.uid AS p_uid, pe.display_name AS p_name, pe.type_key AS p_type, y.sec, y.cur, y.rn, y.total, y.now
+           FROM (
+             SELECT id, sec, cur,
+                    ROW_NUMBER() OVER (PARTITION BY sec ORDER BY cur DESC, start_lo, end_lo, nm COLLATE NOCASE, id) AS rn,
+                    COUNT(*) OVER (PARTITION BY sec) AS total, SUM(cur) OVER (PARTITION BY sec) AS now
+               FROM (
+                 SELECT f.id, f.start_lo, f.end_lo, COALESCE(pe.display_name, s.display_name) AS nm,
+                        ${which} AS sec, CASE WHEN ${HOLDS} THEN 1 ELSE 0 END AS cur
+                   FROM facts f JOIN entities s ON s.id = f.subject_id
+                   LEFT JOIN entities pe ON pe.id = s.person_id AND pe.deleted = 0
+                  WHERE f.value_entity IN (${targets.map(() => '?').join(', ')}) AND f.deleted = 0
+                    AND s.deleted = 0 AND ${p.sql} AND ${LISTED})) y
+           JOIN facts f ON f.id = y.id JOIN entities s ON s.id = f.subject_id
+           LEFT JOIN entities pe ON pe.id = s.person_id AND pe.deleted = 0
+          ${window ? 'WHERE y.rn > ? AND y.rn <= ?' : ''}
+          ORDER BY y.sec, y.rn`,
+      )
+      .all(
+        ...pairs.flat(),
+        q.hi,
+        q.lo,
+        q.lo,
+        ...targets,
+        ...p.params,
+        q.hi,
+        q.hi,
+        ...(window ? [window.from, window.to] : []),
+      );
+  };
+  const entry = (r: HolderRow): HolderEntry => {
+    const j = judge(svc.store, r, q, say, ctx);
+    const current = r.cur === 1 && j.truth !== 'false';
+    const words = (d: string | null) => (d ? shownDate(say.date(JSON.parse(d) as DateSpec)) : null);
+    const status = factStatus({ canon: r.status, ...(r.stale ? { stale: true as const } : {}) });
+    const life = r.p_uid !== null;
+    return {
+      fact: r.uid,
+      uid: life ? r.p_uid! : r.s_uid,
+      name: life ? r.p_name! : r.s_name,
+      href: readerHref(r.s_slug),
+      type: life ? r.p_type! : r.s_type,
+      ...(life ? { life: { uid: r.s_uid, name: r.s_name } } : {}),
+      current,
+      truth: current ? j.truth : 'false',
+      ...(current && j.reason ? { reason: j.reason } : {}),
+      ...(status ? { status } : {}),
+      start: words(r.start_date),
+      end: words(r.end_date),
+    };
+  };
+
+  const found = rows(ids, wanted, { from: offset, to: offset + limit });
+  const offices = new Set(wanted.flatMap((s, i) => (s.offices ? [i] : [])));
+  // The offices' holders, in one query for every office on the page.
+  const officeIds = found.filter((r) => offices.has(r.sec)).map((r) => r.subject_id);
+  const holderSections = all.filter((s) => s.pairs.some(([, p]) => p === 'office'));
+  const nested = new Map<number, HolderEntry[]>();
+  if (officeIds.length && holderSections.length)
+    for (const r of rows(
+      officeIds,
+      holderSections.map((s) => ({ ...s, pairs: s.pairs.filter(([, p]) => p === 'office') })),
+    ))
+      nested.set(r.value_entity!, [...(nested.get(r.value_entity!) ?? []), entry(r)]);
+  const sections = wanted.flatMap((s, i): HolderSection[] => {
+    const page = found.filter((r) => r.sec === i);
+    if (!page.length) return [];
+    return [
+      {
+        key: s.key,
+        label: s.label,
+        total: page[0]!.total,
+        currentTotal: page[0]!.now,
+        offset,
+        entries: page.map((r) => {
+          const x = entry(r);
+          if (!s.offices) return x;
+          const h = nested.get(r.subject_id) ?? [];
+          return {
+            ...x,
+            holders: { current: h.filter((y) => y.current), former: h.filter((y) => !y.current) },
+          };
+        }),
+      },
+    ];
+  });
+  return { date, sections };
 }
 
 function wordsFor(c: BlockContent, uids: ReadonlySet<string>): string[] {

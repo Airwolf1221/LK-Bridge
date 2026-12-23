@@ -9,7 +9,8 @@
  *   deleted uid lands on its target); `{ambiguous}` when a name means several. R1.1 (ADR 0151): a life's address opens
  *   its person's page on that life (`arrival.life`), and `life=` chooses a person's open life.
  * - `document?uid=`: a document's HTML (cached per version, its references filled in as they stand).
- * - `relationships|timeline|questions|mentions?ref=`: the generated tabs.
+ * - `relationships|timeline|questions|mentions|holders?ref=`: the generated tabs (FB-135: holders takes `section`,
+ *   `offset` and `limit`, a section's page).
  * - `search?q=&type=`, `browse?type=&species=&culture=&lifeState=&memberOf=&hideStubs=1`, `geography?parent=`,
  *   `documents` (wiki-level), `chronology?offset=&limit=`.
  * - W4b.1 (ADR 0120): `story?uid=`: a story as acts, then its chapter positions in order (plan and chapter, numbers,
@@ -40,6 +41,7 @@ import {
   linkPreview,
   geography,
   mentionsTab,
+  holdersTab,
   questionsTab,
   readDate,
   relationshipsTab,
@@ -209,6 +211,17 @@ export const registerWikiRead: Register = (api, ctx) => {
   api.get(
     '/wiki/read/questions',
     read(({ svc, slug, q }) => questionsTab(svc, slug, needRef(q))),
+  );
+  // FB-135: Holders and members, the reverse of other pages' facts; `section` with `offset` for a section's next page.
+  api.get(
+    '/wiki/read/holders',
+    read(({ svc, slug, q }) =>
+      holdersTab(svc, slug, needRef(q), dateOf(svc, slug, q), {
+        ...(q.section ? { section: q.section } : {}),
+        offset: int(q.offset, 0),
+        limit: int(q.limit, 50),
+      }),
+    ),
   );
   api.get(
     '/wiki/read/mentions',

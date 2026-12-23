@@ -9,7 +9,7 @@ import { seededRandom } from '../../src/wiki/ids.js';
 import { IMPORT_TYPES } from '../../src/wiki/types.js';
 import { markReviewed } from '../../src/wiki/review.js';
 import { WikiService } from '../../src/wiki/service.js';
-import { CHECKLISTS_AUTHOR, NAMING_CULTURE } from '../../src/wiki/upgrades.js';
+import { CHECKLISTS_AUTHOR, INVERSE_LABELS, NAMING_CULTURE } from '../../src/wiki/upgrades.js';
 
 export const ARKONA_CALENDAR = (
   JSON.parse(
@@ -72,6 +72,14 @@ export function reviewSeededChecklists(svc: WikiService): number {
 /** Only fixtures that require an empty Review queue acknowledge the new field on startup. */
 export function reviewNamingCulture(svc: WikiService): number {
   return reviewSeed(svc, 'bridge (' + NAMING_CULTURE.name + ')');
+}
+
+/**
+ * FB-135: the start-up pass that gives entity fields their reverse labels is the bridge's, so its revision waits on
+ * Review for the owner. Only fixtures that require an empty Review queue mark it reviewed.
+ */
+export function reviewInverseLabels(svc: WikiService): number {
+  return reviewSeed(svc, 'bridge (' + INVERSE_LABELS.name + ')');
 }
 
 function reviewSeed(svc: WikiService, author: string): number {
