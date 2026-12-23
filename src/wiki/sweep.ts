@@ -214,7 +214,7 @@ export class Sweeps {
    * FB-134: what this run has handed out and not yet recorded, in the shape next hands it out, without handing out
    * anything new, so a lost reply can be read again. Each entity carries the version it was handed out at, as a
    * record will credit it. Never touches the run's count, its cap or its last activity. `limit` lists the first
-   * outstanding ones (by handout order is not kept, so by entity), and `more` counts the rest.
+   * outstanding ones in entity order (the order of handout is not kept), and `more` counts the rest.
    */
   handed(o: { run: string; limit?: number }) {
     const run = this.run(o.run);
