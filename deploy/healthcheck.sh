@@ -94,7 +94,7 @@ fetch_headers() { # method url [curl args...]
   out="$(printf '%s' "$out" | tr -d '\r')"
   status="$(printf '%s\n' "$out" | grep -E '^HTTP/' | tail -n 1 | awk '{print $2}')"
   headers="$(printf '%s\n' "$out" | sed -E 's/^([A-Za-z0-9-]+):/\L\1:/')"
-  location="$(printf '%s\n' "$headers" | grep -E '^location:' | head -n 1 | sed -E 's/^location:[[:space:]]*//' || true)"
+  location="$(grep -m 1 -E '^location:' <<<"$headers" | sed -E 's/^location:[[:space:]]*//' || true)"
   return 0
 }
 
@@ -115,7 +115,9 @@ wait_for_bridge() {
   }
   started="$(now_ms)"
   while :; do
-    if curl --silent --max-time 3 --connect-timeout 2 "http://127.0.0.1:${port}/healthz" 2>/dev/null | grep -q '"ok":true'; then
+    # The answer is read whole before grep -q looks at it: under pipefail a curl cut off by grep's early exit would
+    # make a ready bridge look unready (FB-131).
+    if grep -q '"ok":true' <<<"$(curl --silent --max-time 3 --connect-timeout 2 "http://127.0.0.1:${port}/healthz" 2>/dev/null || true)"; then
       waited=$((($(now_ms) - started) / 1000))
       printf 'Waited %s s for the bridge to answer on 127.0.0.1:%s (ready).\n' "$waited" "$port"
       return 0
@@ -139,7 +141,7 @@ if ((permissions_only == 0)); then
   name="bridge answers on 127.0.0.1:${port} (/healthz)"
   body="$(curl "${curl_opts[@]}" --write-out '\n%{http_code}' "http://127.0.0.1:${port}/healthz" 2>&1 || true)"
   code="$(printf '%s\n' "$body" | tail -n 1)"
-  if [[ "$code" == "200" ]] && printf '%s' "$body" | grep -q '"ok":true'; then
+  if [[ "$code" == "200" ]] && grep -q '"ok":true' <<<"$body"; then
     pass "$name"
   else
     fail "$name" "got HTTP ${code:-none}"
@@ -229,7 +231,7 @@ elif [[ "$status" =~ ^3 ]]; then
 elif [[ "$status" != "401" ]]; then
   fail "$name" "expected HTTP 401, got ${status}"
 else
-  actual="$(printf '%s\n' "$headers" | grep -E '^www-authenticate:' | head -n 1 | sed -E 's/^www-authenticate:[[:space:]]*//')"
+  actual="$(grep -m 1 -E '^www-authenticate:' <<<"$headers" | sed -E 's/^www-authenticate:[[:space:]]*//' || true)"
   if [[ "$actual" == "$expected_challenge" ]]; then
     pass "$name"
   else

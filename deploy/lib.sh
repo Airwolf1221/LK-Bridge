@@ -397,6 +397,18 @@ lkb_github_verify() {
   return "$bad"
 }
 
+# commit_preview FROM TO GIT...: lists the commits FROM..TO, newest first, at most 20 of them, then one line
+# "… and N more" when there are more. GIT... is the git command (deploy.sh passes `as_build git`). git itself keeps to
+# the limit (-n): a pipe into head would close early, and under pipefail git's SIGPIPE would stop the deploy (FB-131).
+# Fails only when git does; the caller decides what that means (deploy.sh: a warning, never a stop).
+commit_preview() {
+  local from="$1" to="$2" total
+  shift 2
+  "$@" log -n 20 --oneline "${from}..${to}" || return
+  total="$("$@" rev-list --count "${from}..${to}")" || return
+  if ((total > 20)); then log "… and $((total - 20)) more"; fi
+}
+
 # ------------------------------------------------------------------------------------------------- timings (OPS4)
 
 # lkb_now: seconds since the epoch, with microseconds (bash 5's EPOCHREALTIME). lkb_took START: seconds since START,

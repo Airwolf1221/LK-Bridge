@@ -306,7 +306,8 @@ else
   log "  ${LKB_SUDOERS_FILE} is up to date."
 fi
 visudo -c >/dev/null || die "visudo -c reports a problem in the sudo configuration. Fix it before anything else."
-if id -u "$B" >/dev/null 2>&1 && sudo -n -l -U "$B" 2>/dev/null | grep -q 'may run the following'; then
+# sudo's answer is read whole first: under pipefail, grep -q's early exit could fail the pipe and hide a match (FB-131).
+if id -u "$B" >/dev/null 2>&1 && grep -q 'may run the following' <<<"$(sudo -n -l -U "$B" 2>/dev/null || true)"; then
   die "${B} has sudo rights (sudo -l -U ${B}). It must have none; remove the rule that grants them."
 fi
 log "  ${B} has no sudo rights; ${S} keeps exactly start, stop, restart and status of lk-bridge."

@@ -700,8 +700,12 @@ fi
 
 log "Deploying: ${prev_sha:0:9} -> ${new_sha:0:9}  (${mode} mode; the bridge keeps running until the release is ready)"
 if [[ "$mode" == "fetch" && "$prev_sha" != "$new_sha" ]] && as_build git cat-file -e "${prev_sha}^{commit}" 2>/dev/null; then
-  as_build git log --oneline "${prev_sha}..${new_sha}" | head -20
+  # FB-131: the list is only a preview, so a failure here is a warning and the deploy goes on.
+  step="listing the commits to deploy (preview)"
+  commit_preview "$prev_sha" "$new_sha" as_build git \
+    || warn "Could not list the commits from ${prev_sha:0:9} to ${new_sha:0:9} (above). That list is only a preview: carrying on with the deploy."
 fi
+step="preparing the release"
 
 db_path="$(env_file_get DB_PATH)"
 db_path="${db_path:-${LKB_DATA_DIR}/bridge.db}"
