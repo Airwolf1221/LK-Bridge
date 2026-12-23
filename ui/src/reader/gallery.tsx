@@ -1301,7 +1301,7 @@ interface BinData {
     bytes: number;
     deletedAt: number | null;
     /** FB-140 part 2: what the off-site copy did with it (waiting also when off-site copies are switched off). */
-    drive: { state: 'removed' | 'waiting' | 'failed'; at: number | null; error: string | null };
+    drive: { state: 'removed' | 'waiting' | 'failed' | 'kept'; at: number | null; error: string | null };
   }[];
   /** FB-140 part 2: older Drive folders the owner kept; a deletion never touches them. */
   olderDriveFolders: string[];
@@ -1328,6 +1328,7 @@ const DRIVE_NOTE = 'Once it is deleted for good, its copy on Drive goes too, at 
 
 /** FB-140 part 2 (ADR 0162 amendment 1): what the off-site copy did with an image deleted for good, in plain words. */
 function driveWords(d: BinData['deleted'][number]['drive']): string {
+  if (d.state === 'kept') return 'Kept on Drive: another image uses the same file';
   if (d.state === 'removed') return d.at ? `Removed from Drive on ${dayOf(d.at)}` : 'Removed from Drive';
   if (d.state === 'failed')
     return `Not removed from Drive yet: ${d.error ?? 'the last try failed'} It is tried again at the next off-site run.`;
