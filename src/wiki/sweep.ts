@@ -45,6 +45,17 @@ export const SWEEP_HOLD_MS = 6 * 60 * 60 * 1000;
 export const LAST_APPLICATION = `COALESCE((SELECT MAX(r.application_seq) FROM revision_entities t
   CROSS JOIN revisions r ON r.id=t.revision_id WHERE t.person_id=e.id),0)`;
 
+/** An entity as handed out: its queue row, or (FB-134) its outstanding handout read back. */
+interface HandoutRow {
+  readonly id: number;
+  readonly uid: string;
+  readonly name: string;
+  readonly type: string;
+  readonly last_seq: number;
+  readonly reviewed_at: number | null;
+  readonly reviewed_seq: number | null;
+}
+
 interface SweepRecord {
   run: string;
   entity: string;
@@ -182,6 +193,70 @@ export class Sweeps {
     for (const p of picked) hand.run(run.id, p.id, p.last_seq || null);
     this.db.prepare('UPDATE sweep_runs SET handed = handed + ? WHERE id = ?').run(picked.length, run.id);
     this.touch(run);
+    return {
+      run: run.uid,
+      cap: run.cap,
+      handedOut: run.handed + picked.length,
+      remaining: room - picked.length,
+      entities: this.present(picked),
+      ...(picked.length < want || room - picked.length === 0
+        ? {
+            done:
+              picked.length < want
+                ? 'Every entity has been handed out, or is held by another unfinished run active in the last 6 hours: review these, then ask for the summary (wiki_sweep summary).'
+                : `The night’s cap (${run.cap}) is reached: review these, then ask for the summary (wiki_sweep summary).`,
+          }
+        : {}),
+    };
+  }
+
+  /**
+   * FB-134: what this run has handed out and not yet recorded, in the shape next hands it out, without handing out
+   * anything new, so a lost reply can be read again. Each entity carries the version it was handed out at, as a
+   * record will credit it. Never touches the run's count, its cap or its last activity. `limit` lists the first
+   * outstanding ones (by handout order is not kept, so by entity), and `more` counts the rest.
+   */
+  handed(o: { run: string; limit?: number }) {
+    const run = this.run(o.run);
+    if (run.finished_at !== null)
+      throw new WikiError(
+        'INVALID',
+        `Sweep run ${run.uid} is finished. Read its report with wiki_sweep summary.`,
+      );
+    const rows = this.db
+      .prepare<[number, number, number], HandoutRow>(
+        `SELECT e.id, e.uid, e.display_name AS name, e.type_key AS type, COALESCE(h.handed_seq, 0) AS last_seq,
+                r.reviewed_at, v.application_seq AS reviewed_seq
+           FROM sweep_handed h
+           JOIN entities e ON e.id = h.entity_id
+           LEFT JOIN sweep_reviews r ON r.id = (
+             SELECT s.id FROM sweep_reviews s WHERE s.entity_id = e.id
+              ORDER BY s.reviewed_at DESC, s.id DESC LIMIT 1)
+           LEFT JOIN revisions v ON v.id = r.revision_id
+          WHERE h.run_id = ? AND e.wiki_id = ?
+            AND NOT EXISTS (SELECT 1 FROM sweep_reviews x WHERE x.run_id = ? AND x.entity_id = h.entity_id)
+          ORDER BY e.id`,
+      )
+      .all(run.id, this.w.id, run.id);
+    const shown = o.limit === undefined ? rows : rows.slice(0, o.limit);
+    return {
+      run: run.uid,
+      cap: run.cap,
+      handedOut: run.handed,
+      remaining: Math.max(0, run.cap - run.handed),
+      outstanding: rows.length,
+      entities: this.present(shown),
+      ...(rows.length > shown.length
+        ? {
+            more: rows.length - shown.length,
+            note: 'Record these, then ask for handed again for the rest.',
+          }
+        : {}),
+    };
+  }
+
+  /** Each handed-out entity with its documents (sharing one Markdown allowance) and facts, as next and handed give them. */
+  private present(picked: readonly HandoutRow[]) {
     const ctx = this.svc.markdownContext();
     let remaining = BATCH_CHARS;
     const excerpt = (uid: string) => {
@@ -206,79 +281,65 @@ export class Sweeps {
     const subjects =
       'deleted = 0 AND (subject_id = ? OR subject_id IN (SELECT id FROM entities WHERE person_id = ? AND deleted = 0))';
     const when = (ms: number) => new Date(ms).toISOString().slice(0, 10);
-    return {
-      run: run.uid,
-      cap: run.cap,
-      handedOut: run.handed + picked.length,
-      remaining: room - picked.length,
-      entities: picked.map((p) => {
-        const e = this.svc.entity(this.wiki, p.uid);
-        const documents = (owner: typeof e, life?: string) =>
-          owner.documents.map((d) => ({
-            document: d.uid,
-            name: d.name,
-            ...(life ? { life } : {}),
-            ...(d.routing ? { routing: true } : {}),
-            ...excerpt(d.uid),
-          }));
-        const docs = documents(e);
-        for (const life of e.incarnations) {
-          const owner = this.svc.entity(this.wiki, life.uid);
-          docs.push(...documents(owner, life.uid));
-          if (owner.description) {
-            const uid = owner.description.document;
-            docs.push({ document: uid, name: 'Description', life: life.uid, ...excerpt(uid) });
-          }
+    return picked.map((p) => {
+      const e = this.svc.entity(this.wiki, p.uid);
+      const documents = (owner: typeof e, life?: string) =>
+        owner.documents.map((d) => ({
+          document: d.uid,
+          name: d.name,
+          ...(life ? { life } : {}),
+          ...(d.routing ? { routing: true } : {}),
+          ...excerpt(d.uid),
+        }));
+      const docs = documents(e);
+      for (const life of e.incarnations) {
+        const owner = this.svc.entity(this.wiki, life.uid);
+        docs.push(...documents(owner, life.uid));
+        if (owner.description) {
+          const uid = owner.description.document;
+          docs.push({ document: uid, name: 'Description', life: life.uid, ...excerpt(uid) });
         }
-        const facts = this.db
-          .prepare<[number, number, number], FactRow>(
-            `SELECT * FROM facts WHERE ${subjects} ORDER BY subject_id, property, start_lo, id LIMIT ?`,
-          )
-          .all(p.id, p.id, FACTS_SHOWN);
-        const moreFacts =
-          facts.length < FACTS_SHOWN
-            ? 0
-            : this.db
-                .prepare<[number, number], { n: number }>(`SELECT COUNT(*) AS n FROM facts WHERE ${subjects}`)
-                .get(p.id, p.id)!.n - FACTS_SHOWN;
-        return {
-          entity: p.uid,
-          name: p.name,
-          type: p.type,
-          why:
-            p.reviewed_at === null
-              ? 'never reviewed'
-              : p.last_seq > (p.reviewed_seq ?? 0)
-                ? `changed since its last review (${when(p.reviewed_at)})`
-                : `least recently reviewed (${when(p.reviewed_at)})`,
-          revision: this.revisionUid(p.last_seq),
-          description: e.description?.text ?? null,
-          documents: docs,
-          facts: facts.map((f) => {
-            const v = this.svc.factView(f);
-            return {
-              fact: v.fact,
-              ...(f.subject_id !== p.id ? { life: this.svc.store.uidOf('entity', f.subject_id) } : {}),
-              property: v.property,
-              value: v.value,
-              ...(v.start ? { start: v.start } : {}),
-              ...(v.end ? { end: v.end } : {}),
-              ...(v.canon !== 'established' ? { status: v.canon } : {}),
-            };
-          }),
-          ...(moreFacts ? { moreFacts } : {}),
-          openFindings: this.svc.findings(this.wiki, { entity: p.uid, state: 'open', limit: 1 }).total,
-        };
-      }),
-      ...(picked.length < want || room - picked.length === 0
-        ? {
-            done:
-              picked.length < want
-                ? 'Every entity has been handed out, or is held by another unfinished run active in the last 6 hours: review these, then ask for the summary (wiki_sweep summary).'
-                : `The night’s cap (${run.cap}) is reached: review these, then ask for the summary (wiki_sweep summary).`,
-          }
-        : {}),
-    };
+      }
+      const facts = this.db
+        .prepare<[number, number, number], FactRow>(
+          `SELECT * FROM facts WHERE ${subjects} ORDER BY subject_id, property, start_lo, id LIMIT ?`,
+        )
+        .all(p.id, p.id, FACTS_SHOWN);
+      const moreFacts =
+        facts.length < FACTS_SHOWN
+          ? 0
+          : this.db
+              .prepare<[number, number], { n: number }>(`SELECT COUNT(*) AS n FROM facts WHERE ${subjects}`)
+              .get(p.id, p.id)!.n - FACTS_SHOWN;
+      return {
+        entity: p.uid,
+        name: p.name,
+        type: p.type,
+        why:
+          p.reviewed_at === null
+            ? 'never reviewed'
+            : p.last_seq > (p.reviewed_seq ?? 0)
+              ? `changed since its last review (${when(p.reviewed_at)})`
+              : `least recently reviewed (${when(p.reviewed_at)})`,
+        revision: this.revisionUid(p.last_seq),
+        description: e.description?.text ?? null,
+        documents: docs,
+        facts: facts.map((f) => {
+          const v = this.svc.factView(f);
+          return {
+            fact: v.fact,
+            ...(f.subject_id !== p.id ? { life: this.svc.store.uidOf('entity', f.subject_id) } : {}),
+            property: v.property,
+            value: v.value,
+            ...(v.start ? { start: v.start } : {}),
+            ...(v.end ? { end: v.end } : {}),
+            ...(v.canon !== 'established' ? { status: v.canon } : {}),
+          };
+        }),
+        ...(moreFacts ? { moreFacts } : {}),
+        openFindings: this.svc.findings(this.wiki, { entity: p.uid, state: 'open', limit: 1 }).total,
+      };
+    });
   }
 
   /**
