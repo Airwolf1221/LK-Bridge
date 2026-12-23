@@ -2,13 +2,20 @@
  * to a fact reaches its subject. Only a participant edge can cross a shared
  * event or relationship. Neither enrichment records nor flags are revisions. */
 import type { WikiService } from './service.js';
-import type { BlockState, DocumentState, FactState, ItemKind, ItemState } from './store.js';
+import {
+  canonical,
+  type BlockState,
+  type DocumentState,
+  type FactState,
+  type ItemKind,
+  type ItemState,
+} from './store.js';
 import { textChange } from './text-change.js';
 import { describeChange } from './wording.js';
 import { factSentence } from './review.js';
 import { plainText, referencesOf } from './content.js';
 import { IDENTITY } from './reader.js';
-import { PLACE_RELATIONS, type TypeDefinition } from './types.js';
+import { PLACE_RELATIONS, typeDefinitionSchema, type TypeDefinition } from './types.js';
 
 interface Edit {
   kind: ItemKind;
@@ -105,6 +112,7 @@ interface TypeEdit {
   seq: number;
   before: string;
   after: string;
+  definition: string | null;
   mechanical: number;
 }
 // FB-135: a field's reverse label says how the page it names lists it. It
@@ -122,26 +130,66 @@ function withoutInverses(state: string) {
   });
   return [checklist, bare, ...rest];
 }
+// A type's definition as the store keeps it, so a revision's `after` and the
+// version it wrote compare equal.
+function stored(definition: string) {
+  try {
+    return canonical(typeDefinitionSchema.parse(JSON.parse(definition)));
+  } catch {
+    return definition;
+  }
+}
+/**
+ * FB-150: the version of the type that `edit` wrote, or null if it cannot be told. Each applied type change wrote one
+ * approved version, in application order; versions written without a revision (an import, a code pass) are passed
+ * over. So walk both from the newest, matching each change to the next older version holding its definition. A
+ * removal deletes every version, so nothing before one can be matched.
+ */
+function versionWritten(svc: WikiService, wiki: number, type: string, rows: TypeEdit[], edit: TypeEdit) {
+  const versions = svc.db
+    .prepare<[number, string], { version: number; definition: string }>(
+      'SELECT version,definition FROM types WHERE wiki_id=? AND key=? AND approved=1 ORDER BY version DESC',
+    )
+    .all(wiki, type);
+  const seen = new Map<number, string>();
+  const at = (i: number) => {
+    if (!seen.has(i)) seen.set(i, stored(versions[i]!.definition));
+    return seen.get(i)!;
+  };
+  let i = 0;
+  for (const row of rows) {
+    if (row.definition === null) return null;
+    const want = stored(row.definition);
+    while (i < versions.length && at(i) !== want) i++;
+    if (i === versions.length) return null;
+    if (row === edit) return versions[i]!.version;
+    i++;
+  }
+  return null;
+}
 // A start-up pass can add a field. Keep its version for the next handout,
 // but never let that revision alone put the whole type back on the queue.
+// FB-150: `version` is the type's version the edit wrote, so a page's record
+// can be compared with it by version (null when it cannot be told).
 export function latestTypeEdit(svc: WikiService, wiki: number, type: string) {
   const rows = svc.db
     .prepare<{ wiki: number; type: string }, TypeEdit>(
       `
     SELECT r.uid,r.application_seq seq,r.housekeeping OR r.author GLOB 'bridge (*)' OR r.sweep=1 AS mechanical,
       json_extract(t.before,'$.checklist','$.fields','$.lifecycle','$.incarnations') AS "before",
-      json_extract(t.after,'$.checklist','$.fields','$.lifecycle','$.incarnations') AS "after"
+      json_extract(t.after,'$.checklist','$.fields','$.lifecycle','$.incarnations') AS "after",
+      t.after AS definition
     FROM type_changes t JOIN revisions r ON r.id=t.revision_id
     WHERE r.wiki_id=@wiki AND t.type_key=@type AND r.application_seq IS NOT NULL
-    ORDER BY r.application_seq DESC`,
+    ORDER BY r.application_seq DESC,t.seq DESC`,
     )
     .all({ wiki, type });
   if (!rows.length) return undefined; // An imported definition without a revision.
-  return (
-    rows.find(
-      (r) => !r.mechanical && comparable(withoutInverses(r.before)) !== comparable(withoutInverses(r.after)),
-    ) ?? null
+  const edit = rows.find(
+    (r) => !r.mechanical && comparable(withoutInverses(r.before)) !== comparable(withoutInverses(r.after)),
   );
+  if (!edit) return null;
+  return { uid: edit.uid, seq: edit.seq, version: versionWritten(svc, wiki, type, rows, edit) };
 }
 function factContent(f: FactState | null) {
   if (!f || f.deleted) return null;
