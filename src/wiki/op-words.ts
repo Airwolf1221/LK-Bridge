@@ -66,6 +66,8 @@ export function operationWords(op: Op, say: OpNamer): string {
         ? `returns ${say.entity(op.entity)}’s documents to automatic order (a Core document first, then A–Z)`
         : `puts ${say.entity(op.entity)}’s documents in the order ${op.documents!.map((d) => say.document(d)).join(', then ')}`;
     case 'rename_entity':
+      if (op.correction)
+        return `corrects the name of ${say.entity(op.entity)} to “${op.name}”${op.nameKind ? ` (${op.nameKind})` : ''} (in place: the old words were never its name, so they are kept as neither a former name nor an alias)`;
       return op.retrospective
         ? `gives ${say.entity(op.entity)} the retrospective name “${op.name}”${op.nameKind ? ` (${op.nameKind})` : ''} from a date`
         : op.start
