@@ -36,23 +36,47 @@ export function referencedImages(db: Db): string[] {
   return [...shas].sort();
 }
 
-export function checkImageDir(db: Db, dir: string): ImageDirCheck {
+/**
+ * BACKUP-1 (issue #321): which referenced images are present (by `has`), which are missing, and how many missing ones
+ * were deleted for good on purpose (listed: passed over). Shared by the restore's check of a pulled directory and the
+ * monthly verify's check of the listing on Drive.
+ */
+export function classifyImages(
+  refs: readonly string[],
+  has: (sha: string) => boolean,
+  deleted: ReadonlyMap<string, unknown>,
+): { present: string[]; missing: string[]; passedOver: number } {
+  const present: string[] = [];
   const missing: string[] = [];
-  const corrupt: string[] = [];
-  const refs = referencedImages(db);
-  const deleted = readDeletedList(dir);
   let passedOver = 0;
   for (const sha of refs) {
-    const path = join(dir, relativePathOf(sha));
+    if (has(sha)) present.push(sha);
+    else if (deleted.has(sha)) passedOver++;
+    else missing.push(sha);
+  }
+  return { present, missing, passedOver };
+}
+
+export function checkImageDir(db: Db, dir: string): ImageDirCheck {
+  const refs = referencedImages(db);
+  const isFile = (sha: string) => {
     try {
-      if (!statSync(path).isFile()) throw new Error('not a file');
+      return statSync(join(dir, relativePathOf(sha))).isFile();
     } catch {
-      if (deleted.has(sha)) passedOver++;
-      else missing.push(relativePathOf(sha));
-      continue;
+      return false;
     }
+  };
+  const c = classifyImages(refs, isFile, readDeletedList(dir));
+  const corrupt: string[] = [];
+  for (const sha of c.present) {
+    const path = join(dir, relativePathOf(sha));
     if (createHash('sha256').update(readFileSync(path)).digest('hex') !== sha)
       corrupt.push(relativePathOf(sha));
   }
-  return { referenced: refs.length, missing, corrupt, passedOver };
+  return {
+    referenced: refs.length,
+    missing: c.missing.map(relativePathOf),
+    corrupt,
+    passedOver: c.passedOver,
+  };
 }

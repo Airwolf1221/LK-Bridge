@@ -29,6 +29,7 @@ import {
   galleryList,
   imagePage,
   makeMainPortrait,
+  periodFact,
   saveImageNote,
 } from '../../src/wiki/gallery-page.js';
 import {
@@ -42,7 +43,7 @@ import { thumbPathOf, Thumbnails } from '../../src/wiki/images/thumbs.js';
 import { readDate } from '../../src/wiki/reader.js';
 import { OUTFITS, runUpgrades } from '../../src/wiki/upgrades.js';
 import { zip } from '../f7c/zip.js';
-import { OWNER } from './w5a-tools.js';
+import { call, OWNER, toolsOf } from './w5a-tools.js';
 import { imageWorld, png, WIKI, type ImageWorld } from './w5a-world.js';
 
 let x: ImageWorld;
@@ -78,7 +79,8 @@ const outfit = (name: string) =>
   x.svc.edit(WIKI, OWNER, [{ op: 'create_entity', ref: '$o', type: 'outfit', name }]).refs.$o!;
 
 describe('an entity’s gallery', () => {
-  it('orders approved, alternative and mood, groups by outfit and period, and keeps unreviewed and retired apart', () => {
+  // UI-4 (the owner's decision of 24 December 2026): grouped by outfit first, its heading the outfit's name.
+  it('orders approved, alternative and mood, groups by outfit, and keeps unreviewed and retired apart', () => {
     const dress = outfit('The jade court dress');
     set(art1, 'authority', { enum: 'approved_reference' });
     set(art1, 'outfit', { entity: dress });
@@ -90,9 +92,7 @@ describe('an entity’s gallery', () => {
       ['alternative', 1],
       ['mood', 1],
     ]);
-    expect(g.sections[0]!.groups[0]).toMatchObject({
-      label: expect.stringContaining('The jade court dress'),
-    });
+    expect(g.sections[0]!.groups[0]).toMatchObject({ label: 'The jade court dress' });
     expect(g.sections[0]!.groups[0]!.images[0]).toMatchObject({
       uid: art1,
       outfits: [{ uid: dress, name: 'The jade court dress' }],
@@ -146,6 +146,131 @@ describe('an entity’s gallery', () => {
     const later = entityGallery(x.svc, WIKI, mehrana, at('4A 900'));
     expect(later.sections.length).toBe(0);
     expect(later.otherPeriods).toBeGreaterThan(0);
+  });
+});
+
+// UI-4 (ADR 0134 amendment): one heading per outfit; a period splits it only when it is dated or a short form.
+describe('UI-4 the Gallery tab groups by outfit first', () => {
+  const wikiId = () => x.svc.wiki(WIKI).id;
+  const clearPeriods = (image: string) => {
+    const facts = x.svc.db
+      .prepare<[string], { uid: string }>(
+        "SELECT f.uid FROM facts f JOIN entities e ON e.id = f.subject_id WHERE e.uid = ? AND f.property = 'period' AND f.deleted = 0",
+      )
+      .all(image);
+    if (facts.length)
+      x.svc.edit(
+        WIKI,
+        OWNER,
+        facts.map((f) => ({ op: 'retract_fact', fact: f.uid })),
+      );
+  };
+  const period = (image: string, text: string, dates: { start?: string; end?: string } = {}) =>
+    x.svc.edit(WIKI, OWNER, [
+      {
+        op: 'set_fact',
+        subject: image,
+        property: 'period',
+        value: { text },
+        ...(dates.start ? { start: periodFact(x.svc, wikiId(), dates.start).start } : {}),
+        ...(dates.end ? { end: periodFact(x.svc, wikiId(), dates.end).end } : {}),
+      },
+    ]);
+  const approve = (...images: string[]) => {
+    for (const i of images) {
+      clearPeriods(i);
+      set(i, 'authority', { enum: 'approved_reference' });
+    }
+  };
+  const approved = () => entityGallery(x.svc, WIKI, mehrana, null).sections[0]!;
+  const shape = () =>
+    approved().groups.map((g) => [g.label, g.parts.map((p) => [p.label, p.images.map((i) => i.uid)])]);
+
+  it('UI-4 one outfit has one heading, whatever its pictures’ undated sentences say', () => {
+    const dress = outfit('The jade court dress');
+    approve(art1, art2, couple);
+    for (const i of [art1, art2, couple]) set(i, 'outfit', { entity: dress });
+    period(art1, 'Undated wardrobe illustration; no particular occasion follows from the artwork');
+    period(art2, 'An undated study of the dress, showing no particular event');
+    const s = approved();
+    expect(s.groups).toHaveLength(1);
+    expect(s.groups[0]!.label).toBe('The jade court dress');
+    expect(s.groups[0]!.parts).toHaveLength(1);
+    expect(s.groups[0]!.parts[0]!.label).toBeNull();
+    expect(s.groups[0]!.images.map((i) => i.uid).sort()).toEqual([art1, art2, couple].sort());
+  });
+
+  it('UI-4 a dated period splits its outfit by dates, not by words', () => {
+    const dress = outfit('The jade court dress');
+    approve(art1, art2, couple);
+    for (const i of [art1, art2, couple]) set(i, 'outfit', { entity: dress });
+    period(art1, 'Her coronation, in the great hall', { start: '4A 524' });
+    period(art2, 'The coronation feast', { start: '4A 524' });
+    period(couple, 'Her youth', { start: '4A 300', end: '4A 310' });
+    const groups = approved().groups;
+    expect(groups.map((g) => g.label)).toEqual(['The jade court dress']);
+    const parts = groups[0]!.parts;
+    // Earliest first; the same dates together, whatever their words; the heading is the dates, never the text.
+    expect(parts.map((p) => p.label)).toEqual(['4A 300 to 4A 310', 'From 4A 524']);
+    expect(parts[1]!.images.map((i) => i.uid).sort()).toEqual([art1, art2].sort());
+    expect(parts.map((p) => p.label).join(' ')).not.toMatch(/coronation|youth/i);
+  });
+
+  it('UI-4 a short form splits its outfit', () => {
+    const dress = outfit('The jade court dress');
+    approve(art1, art2, couple);
+    for (const i of [art1, art2, couple]) set(i, 'outfit', { entity: dress });
+    period(art1, 'Vampiric');
+    period(art2, '  vampiric ');
+    const parts = approved().groups[0]!.parts;
+    // The pictures with neither a date nor a form come first, with no smaller heading.
+    expect(parts.map((p) => [p.label, p.images.map((i) => i.uid).sort()])).toEqual([
+      [null, [couple]],
+      ['Vampiric', [art1, art2].sort()],
+    ]);
+  });
+
+  it('UI-4 two outfits with the same name stay apart', () => {
+    const one = outfit('Riding habit');
+    const other = x.svc.edit(WIKI, OWNER, [
+      { op: 'create_entity', ref: '$o', type: 'outfit', name: 'Riding habit', distinct: true },
+    ]).refs.$o!;
+    approve(art1, art2, couple);
+    set(art1, 'outfit', { entity: one });
+    set(art2, 'outfit', { entity: other });
+    const groups = approved().groups;
+    expect(groups.map((g) => g.label)).toEqual(['Riding habit', 'Riding habit', 'No outfit given']);
+    expect(groups.map((g) => g.images.map((i) => i.uid))).toEqual(
+      expect.arrayContaining([[art1], [art2], [couple]]),
+    );
+    expect(shape().at(-1)).toEqual(['No outfit given', [[null, [couple]]]]);
+  });
+
+  it('UI-4 a long undated period is saved, with a note in the answer', async () => {
+    const tools = toolsOf(x.svc);
+    const sentence = 'Undated wardrobe illustration; no particular occasion follows from the artwork';
+    const long = await call(tools, 'wiki_set_facts', {
+      entity: art1,
+      facts: [{ property: 'period', value: sentence }],
+    });
+    expect(long.isError).toBe(false);
+    expect((long.body as { applied: boolean }).applied).toBe(true);
+    expect((long.body as { periodNote?: string }).periodNote).toMatch(
+      /never groups pictures.*leave the period out/,
+    );
+    expect(imagePage(x.svc, WIKI, art1, null).periods.map((p) => p.text)).toContain(sentence);
+    // A form, or a dated period of any length, is not nudged.
+    const form = await call(tools, 'wiki_set_facts', {
+      entity: art2,
+      facts: [{ property: 'period', value: 'Vampiric' }],
+    });
+    expect((form.body as { periodNote?: string }).periodNote).toBeUndefined();
+    const dated = await call(tools, 'wiki_set_facts', {
+      entity: art2,
+      facts: [{ property: 'period', value: sentence, start: '4A 524' }],
+    });
+    expect(dated.isError).toBe(false);
+    expect((dated.body as { periodNote?: string }).periodNote).toBeUndefined();
   });
 });
 
