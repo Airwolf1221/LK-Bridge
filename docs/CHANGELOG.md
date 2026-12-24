@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — A tool refuses a setting it doesn't know (TOOL-1)
+
+- When Claude sends a tool a setting it doesn't have (a misspelling, a setting from an older tool list, or one that belongs to another action of the same tool), the tool now refuses the call and does nothing, saying which setting it didn't know, the nearest one it does, and the ones it takes. Before, the setting was silently dropped and the rest of the call went ahead.
+- `wiki_merge` takes `preview: true`, which says what a merge would change and changes nothing; `wiki_open_questions` reads one question by its id.
+
 ## Unreleased — A new field no longer sends finished pages back to enrichment (FB-145)
 
 - Adding a field to a type, rewording a label or a line for agents, adding values or a stage no longer puts the type's finished pages back in the enrichment queue. To have them enriched again, tick **Enrich every … again for this** on the Types page (it shows how many pages that is), or ask Claude to change the type with `enrichAgain`. Changing a type's checklist still makes its finished pages due, as before. A page that comes due for another reason is still told what is new in its type. Every type change now says whether it made any pages due. Changes made before this keep their effect. Migration 0053. See the 24 December amendment to [ADR 0160](adr/0160-enrichment.md).

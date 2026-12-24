@@ -11,6 +11,12 @@ import {
   type ToolListStore,
   type ToolsVersion,
 } from './tools-version.js';
+import {
+  actionSettingRefusal,
+  checkedInputSchema,
+  refusalOf,
+  type SettingsByAction,
+} from './tool-settings.js';
 
 /**
  * The tool-registration seam (requirement 14).
@@ -142,6 +148,12 @@ export interface McpToolProvider<S extends z.ZodObject = z.ZodObject> {
    * is not enough, so a call is refused before the handler runs.
    */
   readonly availableTo?: (profile: string | null) => boolean;
+  /**
+   * TOOL-1: for a tool with an `action` (or a `form`), which settings each action takes. A setting the call's action
+   * does not take is refused before the handler runs, naming the actions that do (src/mcp/tool-settings.ts). Every
+   * tool, with or without it, refuses a name its schema doesn't know.
+   */
+  readonly settingsByAction?: SettingsByAction;
   handler(input: z.output<S>, ctx: McpToolContext): McpToolResult | Promise<McpToolResult>;
 }
 
@@ -234,7 +246,8 @@ export function registerTools(server: McpServerLike, deps: RegisterToolsDeps): v
       {
         ...(tool.title !== undefined ? { title: tool.title } : {}),
         description: tool.description,
-        inputSchema: tool.inputSchema,
+        // TOOL-1: the tool's own schema in the list and in the parse, then a refusal of any name it doesn't know.
+        inputSchema: checkedInputSchema(tool.name, tool.inputSchema),
         ...(annotations !== undefined ? { annotations } : {}),
         ...(tool.meta !== undefined ? { _meta: { ...tool.meta } } : {}),
       },
@@ -279,9 +292,16 @@ export function registerTools(server: McpServerLike, deps: RegisterToolsDeps): v
             ],
           };
         }
+        const tv = deps.toolsVersion;
+        const listed = tv ? tv.listed() : null;
+        const stamp = (r: McpToolResult) =>
+          (tv ? stampResult(r, versionStamp(tv.version, listed)) : r) as CallToolResult;
+        // TOOL-1: a name the tool doesn't know, or a setting of another action, is refused; nothing is done.
+        const refusedSettings =
+          refusalOf(args) ??
+          (tool.settingsByAction ? actionSettingRefusal(tool.name, tool.settingsByAction, args) : null);
+        if (refusedSettings) return stamp(refusedSettings);
         try {
-          const tv = deps.toolsVersion;
-          const listed = tv ? tv.listed() : null;
           const result = await tool.handler(args, {
             caller,
             tool: tool.name,
@@ -296,7 +316,7 @@ export function registerTools(server: McpServerLike, deps: RegisterToolsDeps): v
               : {}),
             ...(tv ? { toolsVersion: { version: tv.version, listed } } : {}),
           });
-          return (tv ? stampResult(result, versionStamp(tv.version, listed)) : result) as CallToolResult;
+          return stamp(result);
         } catch (err) {
           deps.log.error({ err, tool: tool.name }, 'MCP tool failed');
           return {

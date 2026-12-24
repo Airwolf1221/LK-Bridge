@@ -80,6 +80,7 @@ export const STAGES = [
   'FB-133',
   'W6.0',
   'FB-145',
+  'TOOL-1',
 ] as const;
 
 export type Stage = (typeof STAGES)[number];
@@ -258,6 +259,17 @@ export const LATER_OPTIONS: readonly {
     tool: 'wiki_type',
     words: 'wiki_type enrichAgain (every finished page of the type enriched again)',
     stage: 'FB-145',
+  },
+  // TOOL-1 (brief #334): a merge previewed first, and one question read by its id.
+  {
+    tool: 'wiki_merge',
+    words: 'wiki_merge preview (what it would change, changing nothing)',
+    stage: 'TOOL-1',
+  },
+  {
+    tool: 'wiki_open_questions',
+    words: 'wiki_open_questions question (one question by its id)',
+    stage: 'TOOL-1',
   },
 ];
 
