@@ -278,28 +278,28 @@ function putOnGonePages(
     'SELECT deleted, redirect_id FROM entities WHERE id = ?',
   );
   const isGone = (id: unknown) => typeof id === 'number' && gone.get(id)?.deleted === 1;
-  const effects = db
-    .prepare<[number], { do_stmt: string }>(
-      'SELECT do_stmt FROM side_effects WHERE revision_id = ? ORDER BY seq',
-    )
-    .all(revisionId)
-    .map((r) => JSON.parse(r.do_stmt) as { sql: string; params: (string | number | null)[] });
-  const pointIds = new Set<number>(
+  // Older schemas (the migration tests' databases) may lack some of these tables.
+  const points = hasWikiTable(db, 'points');
+  const questions = hasWikiTable(db, 'question_withdrawals');
+  const effects = hasWikiTable(db, 'side_effects')
+    ? db
+        .prepare<[number], { do_stmt: string }>(
+          'SELECT do_stmt FROM side_effects WHERE revision_id = ? ORDER BY seq',
+        )
+        .all(revisionId)
+        .map((r) => JSON.parse(r.do_stmt) as { sql: string; params: (string | number | null)[] })
+    : [];
+  const made = (table: 'points' | 'questions') =>
     db
-      .prepare<[number], { id: number }>('SELECT id FROM points WHERE created_rev = ?')
+      .prepare<[number], { id: number }>(`SELECT id FROM ${table} WHERE created_rev = ?`)
       .all(revisionId)
-      .map((r) => r.id),
-  );
-  const questionIds = new Set<number>(
-    db
-      .prepare<[number], { id: number }>('SELECT id FROM questions WHERE created_rev = ?')
-      .all(revisionId)
-      .map((r) => r.id),
-  );
+      .map((r) => r.id);
+  const pointIds = new Set<number>(points ? made('points') : []);
+  const questionIds = new Set<number>(questions ? made('questions') : []);
   for (const e of effects) {
-    if (e.sql.startsWith('UPDATE points ') && typeof e.params.at(-1) === 'number')
+    if (points && e.sql.startsWith('UPDATE points ') && typeof e.params.at(-1) === 'number')
       pointIds.add(e.params.at(-1) as number);
-    if (e.sql.startsWith('DELETE FROM question_withdrawals') && typeof e.params[0] === 'number')
+    if (questions && e.sql.startsWith('DELETE FROM question_withdrawals') && typeof e.params[0] === 'number')
       questionIds.add(e.params[0]);
   }
   for (const id of pointIds) {

@@ -5,6 +5,7 @@
  */
 import type Database from 'better-sqlite3';
 import { OPEN_QUESTION } from './question-state.js';
+import { hasWikiTable } from './store.js';
 
 export interface LinkHolding {
   readonly from_entity: number;
@@ -87,21 +88,26 @@ export function pageHoldings(db: Database.Database, id: number): PageHoldings {
       id,
       id,
     ),
-    questions: db
-      .prepare<
-        [number],
-        { id: number; uid: string; created_rev: number | null; kind: string; reverting: string | null }
-      >(
-        `SELECT DISTINCT q.id, q.uid, q.created_rev, q.kind, json_extract(q.details, '$.reverting') AS reverting
+    // Older schemas (the migration tests' databases) may lack the tables for some of these.
+    questions: !hasWikiTable(db, 'question_withdrawals')
+      ? []
+      : db
+          .prepare<
+            [number],
+            { id: number; uid: string; created_rev: number | null; kind: string; reverting: string | null }
+          >(
+            `SELECT DISTINCT q.id, q.uid, q.created_rev, q.kind, json_extract(q.details, '$.reverting') AS reverting
            FROM question_items i JOIN questions q ON q.id = i.question_id
           WHERE i.item_kind = 'entity' AND i.item_id = ? AND ${OPEN_QUESTION} ORDER BY q.id`,
-      )
-      .all(id),
-    points: db
-      .prepare<[number], { id: number; uid: string; created_rev: number | null }>(
-        "SELECT id, uid, created_rev FROM points WHERE entity_id = ? AND state = 'open' ORDER BY id",
-      )
-      .all(id),
+          )
+          .all(id),
+    points: !hasWikiTable(db, 'points')
+      ? []
+      : db
+          .prepare<[number], { id: number; uid: string; created_rev: number | null }>(
+            "SELECT id, uid, created_rev FROM points WHERE entity_id = ? AND state = 'open' ORDER BY id",
+          )
+          .all(id),
     tags: db
       .prepare<[number], { tag: string }>('SELECT tag FROM tags WHERE entity_id = ? ORDER BY tag')
       .all(id)
@@ -116,15 +122,16 @@ export function pageHoldings(db: Database.Database, id: number): PageHoldings {
         'SELECT from_entity, rel, to_entity, to_document FROM links WHERE to_entity = ? AND from_entity <> ? ORDER BY id',
       )
       .all(id, id),
-    lists: uid
-      ? db
-          .prepare<[number, string, string], { id: number; uid: string; title: string }>(
-            `SELECT c.id, c.uid, c.title FROM collections c WHERE c.wiki_id = ? AND c.deleted = 0 AND c.kind = 'list'
+    lists:
+      uid && hasWikiTable(db, 'collections')
+        ? db
+            .prepare<[number, string, string], { id: number; uid: string; title: string }>(
+              `SELECT c.id, c.uid, c.title FROM collections c WHERE c.wiki_id = ? AND c.deleted = 0 AND c.kind = 'list'
                AND c.items LIKE ? AND EXISTS (SELECT 1 FROM json_each(c.items) j WHERE json_extract(j.value, '$.entity') = ?)
              ORDER BY c.id`,
-          )
-          .all(uid.wiki_id, `%${uid.uid}%`, uid.uid)
-      : [],
+            )
+            .all(uid.wiki_id, `%${uid.uid}%`, uid.uid)
+        : [],
     rulings: db
       .prepare<[number], { id: number; uid: string; created_rev: number | null }>(
         `SELECT r.id, r.uid, r.created_rev FROM ruling_scope s JOIN rulings r ON r.id = s.ruling_id
@@ -164,6 +171,7 @@ export function insertedBy(
   table: 'tags' | 'links',
 ): Record<string, string | number | null>[] {
   const out: Record<string, string | number | null>[] = [];
+  if (!hasWikiTable(db, 'side_effects')) return out;
   const into = new RegExp(`^INSERT(?: OR IGNORE)? INTO ${table}\\s*\\(([^)]*)\\)`);
   for (const r of db
     .prepare<[number, string], { do_stmt: string }>(
@@ -182,6 +190,7 @@ export function insertedBy(
 /** The entities a revision added to each list (by collection id), from its recorded collection changes. */
 export function listEntriesAddedBy(db: Database.Database, revisionId: number): Map<number, Set<string>> {
   const out = new Map<number, Set<string>>();
+  if (!hasWikiTable(db, 'collection_changes')) return out;
   const items = (s: string | null) =>
     new Set(s ? ((JSON.parse(s) as { items?: { entity: string }[] }).items ?? []).map((i) => i.entity) : []);
   for (const r of db
