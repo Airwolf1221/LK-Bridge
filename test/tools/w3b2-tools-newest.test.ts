@@ -72,17 +72,29 @@ describe('the stage each tool arrived in', () => {
     }
   });
 
-  it('W6.0: lk_read is the newest tool, for a connection shown it', () => {
-    expect(newestOfAll(everyTool())).toEqual({ stage: 'W6.0', words: ['lk_read'] });
+  // FB-145 came after W6.0: its option of wiki_type is now the newest; before it, lk_read is the newest tool.
+  it('FB-145: wiki_type enrichAgain is the newest option; before it, W6.0’s lk_read for a connection shown it', () => {
+    expect(newestOfAll(everyTool())).toEqual({
+      stage: 'FB-145',
+      words: ['wiki_type enrichAgain (every finished page of the type enriched again)'],
+    });
+    const beforeFb145 = LATER_OPTIONS.filter((o) => o.stage !== 'FB-145');
+    expect(newestOfAll(everyTool(), beforeFb145)).toEqual({ stage: 'W6.0', words: ['lk_read'] });
   });
 
   it('E-24 announces options only for visible tools and keeps earlier stages discoverable', () => {
-    // A connection not shown lk_read (every profile but those LK_READ_PROFILES names) is told of FB-133's option.
+    // Every connection is told of FB-145's option, whether shown lk_read or not.
     expect(newestOfAll(beforeW6())).toEqual({
+      stage: 'FB-145',
+      words: ['wiki_type enrichAgain (every finished page of the type enriched again)'],
+    });
+    const beforeFb145 = LATER_OPTIONS.filter((o) => o.stage !== 'FB-145');
+    // Before it, a connection not shown lk_read (every profile but those LK_READ_PROFILES names) is told of FB-133's.
+    expect(newestOfAll(beforeW6(), beforeFb145)).toEqual({
       stage: 'FB-133',
       words: ['wiki_rename correction (a name corrected in place)'],
     });
-    const beforeCorrection = LATER_OPTIONS.filter((o) => o.stage !== 'FB-133');
+    const beforeCorrection = beforeFb145.filter((o) => o.stage !== 'FB-133');
     expect(newestOfAll(beforeW6(), beforeCorrection)).toEqual({
       stage: 'FB-134',
       words: ['wiki_sweep handed (a lost handout listed again)'],
@@ -186,7 +198,7 @@ describe('the stage each tool arrived in', () => {
      "wiki_story_create acts continuity newContinuity principal project span summary title ",
      "wiki_sweep action entity left limit note outcome project questions revisions run {"type":"string","enum":["next","handed","record","summary"]}",
      "wiki_timeline action all asOf clearRange collection description entities fields from limit offset ownerWords project summary timeline title to undatedAfter version {"type":"string","enum":["read","list","save","change","delete"]}",
-     "wiki_type change ownerWords preview project revision settles summary ",
+     "wiki_type change enrichAgain ownerWords preview project revision settles summary ",
      "wiki_why fact project ",
      "wiki_workstream action decision decisionId limit offset project revisionAfter state summary title workstream {"type":"string","enum":["list","open","decide","retire","show","close","reopen"]}",
    ]
