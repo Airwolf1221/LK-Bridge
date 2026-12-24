@@ -4816,7 +4816,8 @@ ul.stream-lines > li {
   padding-block: 0.35rem;
 }
 
-#dashboard-outdated {
+#dashboard-outdated,
+#signed-out {
   position: sticky;
   top: 0;
   z-index: 1000;

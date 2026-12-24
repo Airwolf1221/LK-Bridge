@@ -13,7 +13,8 @@
  */
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { mayLeave } from '../../ui/src/unsaved';
 import { dueIndex } from '../../src/wiki/enrichment-due.js';
 import { Enrichment } from '../../src/wiki/enrichment.js';
 import { seededRandom } from '../../src/wiki/ids.js';
@@ -376,5 +377,19 @@ describe('the Types page', () => {
     expect(screen.queryByRole('button', { name: 'Add a type' })).toBeNull();
     expect(screen.queryByRole('button', { name: /^Remove the field/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /checklist$/ })).toBeNull();
+  });
+
+  it('DASH-2 an opened Add a type form with nothing typed never asks; once typed in, leaving asks', async () => {
+    installApi(routes());
+    renderApp('/ui/w/types');
+    await screen.findByRole('heading', { level: 1, name: 'Types' });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    await userEvent.click(screen.getByRole('button', { name: 'Add a type' }));
+    expect(mayLeave()).toBe(true);
+    expect(confirm).not.toHaveBeenCalled();
+    await userEvent.type(screen.getByLabelText(/^Key/), 'g');
+    expect(mayLeave()).toBe(false);
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('The new type is not saved.'));
+    confirm.mockRestore();
   });
 });
