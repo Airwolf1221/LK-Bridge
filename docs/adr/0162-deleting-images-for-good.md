@@ -123,3 +123,15 @@ bridge never talks to Drive itself.
 No request file, log line, run record or row holds a secret or an image's name: fingerprints and counts only. Older Drive
 folders, database copies on Drive (they hold an image's name and facts, never the picture, and are rotated as now) and
 the LegendKeeper archive are out of scope.
+
+## Amendment 2 (24 December 2026): DASH-5, the bin deletes only what it showed
+
+From the December dashboard audit, agreed by the owner on 24 December 2026 (#327).
+
+- **“Empty the bin” sends the images it listed**, as “Delete now” sends its one (`POST gallery/bin/empty`
+  `{bins, confirm}`), and only those are made due. One put in the bin since stays, and the answer counts it
+  (`addedSince`); one taken out (or deleted) meanwhile is passed over and named (`passedOver`). There is no form that
+  makes everything in the bin due: `dueNow` takes a list only.
+- **Binning several is several revisions**, one for each image, so the dialog no longer promises one Revert: it says
+  “3 images are in the bin until …, each with its own Revert on Review”, with **“Take all of these out”**
+  (`POST gallery/bin/restore` `{bins}`), which reverts each one's own revision, and no others.

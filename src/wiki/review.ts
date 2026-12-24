@@ -17,7 +17,9 @@ import { markdownDiff, type MarkdownDiff } from './markdown-diff.js';
 import { byParent, pageReverts } from './reverted.js';
 import type { ApplyResult, RevisionRow } from './revisions.js';
 import type { WikiService } from './service.js';
+import { runsOf, type BlockContent } from './content.js';
 import {
+  canonical,
   WikiError,
   type BlockState,
   type DocumentState,
@@ -25,12 +27,11 @@ import {
   type ItemKind,
   type ItemState,
 } from './store.js';
-import { describeChange, type Sayer } from './wording.js';
+import { describeChange, factWords, roleWords, wordDiff, type Sayer } from './wording.js';
 import { collectionChangeWords } from './collection-store.js';
 import { mapChangeWords } from './maps/model.js';
 import { timelineChangeWords } from './timeline-store.js';
 import { typeChangeWords } from './type-changes.js';
-import type { DateSpec } from './dates.js';
 
 export type ReviewState = 'unreviewed' | 'reviewed' | 'all';
 
@@ -194,10 +195,16 @@ export function touchedEntities(
        JOIN entities e ON e.id=t.person_id WHERE t.revision_id ${where}
        GROUP BY e.id ORDER BY e.display_name LIMIT ?`,
     )
-    .all(...args, single ? 201 : -1)
+    .all(...args, single ? 8 : -1)
     .map(({ uid, name, inferred }) => ({ uid, name, ...(inferred ? { inferred: true } : {}) }));
-  const max = single ? 8 : rows.length;
-  return { entities: rows.slice(0, max), more: Math.max(0, rows.length - max) };
+  if (!single) return { entities: rows, more: 0 };
+  // DASH-6: "and N more" counts every page touched, however many.
+  const all = svc.db
+    .prepare<[number], { n: number }>(
+      'SELECT COUNT(DISTINCT person_id) AS n FROM revision_entities WHERE revision_id = ?',
+    )
+    .get(target)!.n;
+  return { entities: rows, more: Math.max(0, all - rows.length) };
 }
 
 /** The dashboard badge needs neither the list nor its mark-all fingerprint. */
@@ -305,7 +312,7 @@ export function reviewList(
       entities: touched
         .slice(0, 8)
         .map(({ uid, name, inferred }) => ({ uid, name, ...(inferred ? { inferred: true } : {}) })),
-      moreEntities: Math.max(0, Math.min(201, touched.length) - 8),
+      moreEntities: Math.max(0, touched.length - 8),
       reverts: r.target,
       ...(together.length > 1 ? { revertsTogether: together.map((x) => x.uid) } : {}),
       revertedBy: (revertedBy.get(r.id) ?? []).map((x) => x.uid),
@@ -391,6 +398,8 @@ export interface ProseChange {
   readonly textChanges: readonly TextChange[];
   /** The changed passages as text, before and after, line by line (added and removed passages show here). */
   readonly diff: MarkdownDiff | null;
+  /** DASH-6: the words that now link elsewhere, or gained or lost a link: “the captain” now links to Kael Dorn (was Tarek Voss). */
+  readonly links: readonly string[];
 }
 
 export interface FactChange {
@@ -400,6 +409,15 @@ export interface FactChange {
   /** The fact as a sentence, before and after (null where there was none). */
   readonly before: string | null;
   readonly after: string | null;
+  /** DASH-6: a rewritten note, before and after, as a word-level difference (`[-was-]{+now+}`). */
+  readonly note?: string;
+  /**
+   * DASH-6: what changed that the sentences don't say (its sources, rulings, unresolved point…), in words. When the two
+   * sentences come out the same, every field that changed is named here, so Review never shows a change as none.
+   */
+  readonly fields?: readonly string[];
+  /** DASH-6: the two sentences say the same (but for their tense): Review shows one, and the fields that changed. */
+  readonly same?: true;
 }
 
 export interface ReviewDetail {
@@ -432,33 +450,140 @@ function stateByUid(svc: WikiService, kind: ItemKind, uid: string): ItemState {
   return svc.store.stateOf(kind, row.id);
 }
 
-function dateWords(say: Sayer, d: DateSpec | null): string | null {
-  return d ? say.date(d) : null;
-}
-
-/** A fact as a sentence: "Mehrana’s race is Human, from 5A 906." */
+/**
+ * A fact as a sentence: "Mehrana’s race is Human, from 5A 906." DASH-6: in the same words as the diff in words
+ * (`factWords`): the value, the kind of name, the side, the dates and the status.
+ */
 export function factSentence(f: FactState, say: Sayer, past = false): string {
   const who = say.entityName(f.subject);
-  const what = `${f.property.replace(/_/g, ' ')}${f.role ? ` (${f.role})` : ''}`;
-  const v = f.value;
-  const value =
-    v.kind === 'text'
-      ? `“${v.text}”`
-      : v.kind === 'entity'
-        ? say.entityName(v.entity)
-        : v.kind === 'date'
-          ? say.date(v.date)
-          : v.kind === 'number'
-            ? String(v.number)
-            : v.kind === 'recurring'
-              ? (say.recurring?.(v.recurring) ?? `every ${v.recurring.every}`)
-              : v.value;
-  const from = dateWords(say, f.start);
-  const until = dateWords(say, f.end);
-  const when = [from ? `from ${from}` : '', until ? `until ${until}` : ''].filter(Boolean).join(' ');
-  const status =
-    f.status === 'deduction' ? ' (a deduction)' : f.status === 'unresolved' ? ' (explicitly unresolved)' : '';
-  return `${who}’s ${what} ${past ? 'was' : 'is'} ${value}${when ? `, ${when}` : ''}${status}.`;
+  const what = `${f.property.replace(/_/g, ' ')}${roleWords(f.role, say)}`;
+  return `${who}’s ${what} ${past ? 'was' : 'is'} ${factWords(f, say, true)}.`;
+}
+
+/** DASH-6: a fact's fields in Review's words, for those its sentence leaves out. */
+const FIELD_WORDS: Record<keyof FactState, string> = {
+  subject: 'subject',
+  property: 'property',
+  nameKind: 'kind of name',
+  role: 'role',
+  value: 'value',
+  start: 'start',
+  end: 'end',
+  status: 'status',
+  point: 'unresolved point',
+  contest: 'contest',
+  document: 'document',
+  sources: 'sources',
+  rulings: 'rulings',
+  deleted: 'retracted',
+  note: 'note',
+  side: 'side',
+};
+/** The fields a fact's sentence never says. */
+const UNSAID = new Set<keyof FactState>(['point', 'contest', 'document', 'sources', 'rulings']);
+
+/** DASH-6: one changed field in words: a list's ids added and taken away, a reference's before and after. */
+function fieldWords(k: keyof FactState, a: FactState, b: FactState): string {
+  const name = FIELD_WORDS[k];
+  if (k === 'sources' || k === 'rulings') {
+    const added = b[k].filter((x) => !a[k].includes(x));
+    const gone = a[k].filter((x) => !b[k].includes(x));
+    const parts = [
+      added.length ? `added ${added.join(', ')}` : '',
+      gone.length ? `took away ${gone.join(', ')}` : '',
+    ].filter(Boolean);
+    return parts.length ? `${name}: ${parts.join('; ')}` : `${name}: reordered`;
+  }
+  if (k === 'point' || k === 'contest' || k === 'document')
+    return `${name}: ${a[k] ?? 'none'} → ${b[k] ?? 'none'}`;
+  return name;
+}
+
+/** DASH-6: what Review adds to a changed fact's two sentences: the note's difference, and the fields they leave out. */
+function factDifferences(
+  a: FactState,
+  b: FactState,
+  same: boolean,
+): Pick<FactChange, 'note' | 'fields' | 'same'> {
+  const keys = (Object.keys(FIELD_WORDS) as (keyof FactState)[]).filter(
+    (k) => canonical(a[k] ?? null) !== canonical(b[k] ?? null),
+  );
+  const fields = keys.filter((k) => same || UNSAID.has(k)).map((k) => fieldWords(k, a, b));
+  const note = keys.includes('note') ? wordDiff(a.note ?? '', b.note ?? '') : undefined;
+  return {
+    ...(note !== undefined ? { note } : {}),
+    ...(fields.length ? { fields } : {}),
+    ...(same ? { same: true as const } : {}),
+  };
+}
+
+/** A link in a passage: the words linked and where they go (an entity's name, or an address). */
+interface LinkRun {
+  readonly words: string;
+  readonly key: string;
+  readonly to: string;
+}
+
+function linksOf(c: BlockContent, say: Sayer): LinkRun[] {
+  const out: LinkRun[] = [];
+  for (const run of runsOf(c)) {
+    let last: { words: string; href: string } | null = null;
+    const flush = () => {
+      if (last) out.push({ words: last.words, key: `h:${last.href}`, to: last.href });
+      last = null;
+    };
+    for (const i of run) {
+      if (i.type === 'text' && i.href) {
+        if (last && last.href === i.href) last.words += i.text;
+        else {
+          flush();
+          last = { words: i.text, href: i.href };
+        }
+        continue;
+      }
+      flush();
+      if (i.type === 'mention')
+        out.push({ words: i.words, key: `e:${i.entity}`, to: say.entityName(i.entity) });
+    }
+    flush();
+  }
+  return out;
+}
+
+/**
+ * DASH-6: the links an edit to a passage changed, in words: “the captain” now links to Kael Dorn (was Tarek Voss), and
+ * a link added or taken away. Links kept as they were say nothing.
+ */
+export function linkChanges(before: BlockContent, after: BlockContent, say: Sayer): string[] {
+  const group = (ls: LinkRun[]) => {
+    const m = new Map<string, LinkRun[]>();
+    for (const l of ls) m.set(l.words, [...(m.get(l.words) ?? []), l]);
+    return m;
+  };
+  const was = group(linksOf(before, say));
+  const now = group(linksOf(after, say));
+  const out: string[] = [];
+  for (const words of new Set([...was.keys(), ...now.keys()])) {
+    const a = [...(was.get(words) ?? [])];
+    const b = [...(now.get(words) ?? [])];
+    // The same words linked to the same place in both are unchanged.
+    for (let i = a.length - 1; i >= 0; i--) {
+      const j = b.findIndex((x) => x.key === a[i]!.key);
+      if (j >= 0) {
+        a.splice(i, 1);
+        b.splice(j, 1);
+      }
+    }
+    const n = Math.max(a.length, b.length);
+    for (let i = 0; i < n; i++) {
+      const x = a[i];
+      const y = b[i];
+      if (x && y) out.push(`“${words}” now links to ${y.to} (was ${x.to})`);
+      else if (y) out.push(`“${words}” now links to ${y.to}`);
+      else if (x) out.push(`“${words}” no longer links to ${x.to}`);
+    }
+  }
+  return out;
 }
 
 /** A revision's changes, for Review: prose as word-level diffs by document, facts as sentences, the rest in words. */
@@ -494,11 +619,12 @@ export function reviewDetail(svc: WikiService, slug: string, revision: string, o
       after: { pos: string; text: string }[];
       edits: TextChange[];
       passages: ProseChange['passages'];
+      links: string[];
     }
   >();
   const docOf = (uid: string) => {
     let d = docs.get(uid);
-    if (!d) docs.set(uid, (d = { before: [], after: [], edits: [], passages: [] }));
+    if (!d) docs.set(uid, (d = { before: [], after: [], edits: [], passages: [], links: [] }));
     return d;
   };
   const facts: FactChange[] = [];
@@ -523,6 +649,7 @@ export function reviewDetail(svc: WikiService, slug: string, revision: string, o
       if (was !== null) d.before.push({ pos: a!.position, text: was });
       if (now !== null) d.after.push({ pos: b.position, text: now });
       if (was !== null && now !== null) {
+        d.links.push(...linkChanges(a!.content, b.content, say));
         const t = textChange({
           page: say.documentName(b.document),
           pageId: b.document,
@@ -553,6 +680,7 @@ export function reviewDetail(svc: WikiService, slug: string, revision: string, o
               : 'changed',
         before,
         after,
+        ...(a && !a.deleted && !b.deleted ? factDifferences(a, b, factSentence(a, say) === after) : {}),
       });
       continue;
     }
@@ -609,6 +737,7 @@ export function reviewDetail(svc: WikiService, slug: string, revision: string, o
       passages: d.passages,
       textChanges: d.edits,
       diff,
+      links: d.links,
     };
   });
   const nextOffset = offset + shown.length;

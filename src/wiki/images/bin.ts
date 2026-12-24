@@ -566,20 +566,90 @@ export function takeOutOfBin(
   return { revision: r.revision };
 }
 
-/** Makes rows due now (the owner's "Delete now" and "Empty the bin"). The job then deletes them. */
-export function dueNow(svc: WikiService, slug: string, bins: readonly string[] | 'all'): number {
+/** Makes rows due now (the owner's "Delete now"). The job then deletes them. Only rows still waiting are made due. */
+export function dueNow(svc: WikiService, slug: string, bins: readonly string[]): number {
   const w = svc.wiki(slug);
   const now = svc.store.now();
-  if (bins === 'all')
-    return svc.db
-      .prepare("UPDATE image_bin SET due_at = ? WHERE wiki_id = ? AND state = 'waiting'")
-      .run(now, w.id).changes;
   let n = 0;
   for (const r of binRows(svc.db, w.id, bins)) {
     if (r.state !== 'waiting') continue;
     n += svc.db.prepare('UPDATE image_bin SET due_at = ? WHERE id = ?').run(now, r.id).changes;
   }
   return n;
+}
+
+/** The most "Empty the bin" sends at once (the Bin view lists everything waiting). */
+export const EMPTY_BIN_MAX = 5000;
+
+/** One the owner listed that is no longer waiting when they emptied the bin, and why. */
+export interface PassedOver {
+  readonly bin: string;
+  readonly name: string;
+  readonly why: 'taken out' | 'deleted already';
+}
+
+/** Why a listed row is not waiting any more, in the owner's words. */
+function passedOverOf(r: BinRow): PassedOver {
+  return { bin: r.uid, name: r.name, why: r.state === 'restored' ? 'taken out' : 'deleted already' };
+}
+
+/**
+ * DASH-5: "Empty the bin" makes due only the images the owner was shown (the Bin view's list, as "Delete now" sends
+ * its one). One put in the bin since stays, and is counted; one taken out (or deleted) meanwhile is passed over, and
+ * named.
+ */
+export function emptyListed(
+  svc: WikiService,
+  slug: string,
+  bins: readonly string[],
+): { due: number; passedOver: PassedOver[]; addedSince: number } {
+  const w = svc.wiki(slug);
+  const now = svc.store.now();
+  const listed = new Set(bins);
+  const passedOver: PassedOver[] = [];
+  let due = 0;
+  svc.db.transaction(() => {
+    for (const r of binRows(svc.db, w.id, [...listed])) {
+      // One the job is deleting now goes anyway; it is neither made due again nor passed over.
+      if (r.state === 'deleting') continue;
+      if (r.state !== 'waiting') {
+        passedOver.push(passedOverOf(r));
+        continue;
+      }
+      due += svc.db.prepare('UPDATE image_bin SET due_at = ? WHERE id = ?').run(now, r.id).changes;
+    }
+  })();
+  const addedSince = svc.db
+    .prepare<[number], { uid: string }>("SELECT uid FROM image_bin WHERE wiki_id = ? AND state = 'waiting'")
+    .all(w.id)
+    .filter((r) => !listed.has(r.uid)).length;
+  return { due, passedOver, addedSince };
+}
+
+/**
+ * DASH-5: "Take all of these out", after several were put in the bin together: each one's own revision is reverted (as
+ * "Take out of the bin" does for one), and only those. One already out of the bin, or deleted, is passed over.
+ */
+export function takeAllOutOfBin(
+  svc: WikiService,
+  slug: string,
+  bins: readonly string[],
+  author: string,
+): { revisions: string[]; passedOver: PassedOver[] } {
+  const w = svc.wiki(slug);
+  const rows = binRows(svc.db, w.id, [...new Set(bins)]);
+  const revisions: string[] = [];
+  const passedOver: PassedOver[] = [];
+  for (const r of rows) {
+    const now = svc.db.prepare<[number], BinRow>('SELECT * FROM image_bin WHERE id = ?').get(r.id)!;
+    if (now.state !== 'waiting') {
+      passedOver.push(passedOverOf(now));
+      continue;
+    }
+    const t = takeOutOfBin(svc, slug, now.uid, author);
+    if (t.revision) revisions.push(t.revision);
+  }
+  return { revisions, passedOver };
 }
 
 /**

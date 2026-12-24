@@ -3,8 +3,8 @@
  * shown (an entity's Timeline tab, Chronology, a saved timeline, a timeline block). The chart stays a click away.
  *
  * - **The line**: one card per item down a vertical line, a marker on the line for each. In the margin, the date at the
- *   precision it is known to and the time since the item before it (“571 days later”, “2 years later”), worked out by
- *   the calendar engine (src/wiki/timeline-gaps.ts); no gap where either date is too uncertain.
+ *   precision it is known to and the time since the item before it (“2 weeks later (16 days)”, “14 years later”), worked
+ *   out by the calendar engine (src/wiki/timeline-gaps.ts); no gap where either date is too uncertain.
  * - **The card**: its track's chip (an event's category in its colour, a dated fact's kind, both with their names), the
  *   title (a link), the date as written with its precision, and ⋮: the item's panel (where it is told, and for the
  *   owner its date to edit) and “Add to timeline”.
@@ -22,13 +22,23 @@ import { Empty, ErrorNote, Loading } from '../components';
 import { useRoute } from '../router';
 import type { WikiCalendar } from '../../../src/wiki/dates';
 import { checkColour, UNCATEGORISED, type Category } from '../../../src/wiki/categories';
-import { gapWords, lastedWords, marginDate, placeOf, type Placed } from '../../../src/wiki/timeline-gaps';
+import {
+  daysWords,
+  gapOf,
+  lastedWords,
+  marginDate,
+  placeOf,
+  sameDay,
+  type Placed,
+} from '../../../src/wiki/timeline-gaps';
 import { laneParam, type LaneSpec } from '../../../src/wiki/timeline-lanes';
 import type { AgeBand } from '../../../src/wiki/timescale';
 import { useListPlace } from './list-place';
 import { remembered, Truth, useReaderParams, useReaderInfo, WLink } from './common';
 import { AddFact, EditableFact, EditContext, useEdit, type Saved } from './editable';
 import {
+  AmbiguousLane,
+  lessWords,
   MarkPanel,
   NarrowAll,
   useScale,
@@ -38,6 +48,7 @@ import {
   type ViewData,
 } from './timeline-common';
 import type { Mark } from './timeline-draw';
+import { MeasureButton } from './measure';
 
 // ------------------------------------------------------------------------------------------------- shapes
 
@@ -63,7 +74,23 @@ interface Item {
   track: string;
   place: Placed | null;
   sort: number;
-  gap: string | null;
+  /** UI-2: where the item before it stands, its gap worked out only as the row is drawn. */
+  since: Placed | null;
+  /** Two events on the same day: whether their order is known (“then”) or not. */
+  order: 'then' | 'the same day, order not known' | null;
+  /**
+   * DASH-9: each lane's own role and side in it (an event two lanes share can have the two opponents' different ones).
+   * After {@link arrange}, only the lanes shown.
+   */
+  as: As[];
+}
+
+/** One lane's role and side in an event. */
+export interface As {
+  lane: number;
+  name: string;
+  role?: string;
+  side?: string;
 }
 
 interface Divider {
@@ -139,9 +166,19 @@ export function buildList(data: ListData, cal: WikiCalendar) {
           m.kind === 'event'
             ? eventTrack(m.category)
             : rowTrack(m.kind === 'life' ? 'life' : row.key, row.label);
+        const as: As | null =
+          m.role || m.side
+            ? {
+                lane: li,
+                name: lane.name,
+                ...(m.role ? { role: m.role } : {}),
+                ...(m.side ? { side: m.side } : {}),
+              }
+            : null;
         const had = byId.get(m.id);
         if (had) {
           if (!had.lanes.includes(li)) had.lanes.push(li);
+          if (as && !had.as.some((x) => x.lane === li)) had.as.push(as);
           continue;
         }
         byId.set(m.id, {
@@ -152,7 +189,9 @@ export function buildList(data: ListData, cal: WikiCalendar) {
           track,
           place: placeOf(cal, m.shape),
           sort: m.sequencePos ?? m.sort,
-          gap: null,
+          since: null,
+          order: null,
+          as: as ? [as] : [],
         });
       }
       row.undated.forEach((u, i) =>
@@ -224,17 +263,27 @@ export function arrange(
       entries.push(lives[li++]!);
     }
     enter(item.sort);
-    let gap = before ? gapWords(cal, before.place, item.place) : null;
-    if (gap === 'the same day' && before?.mark.kind === 'event' && item.mark.kind === 'event') {
+    // UI-2: the gap's words are worked out as a row is drawn (`EntryView`), not here for every row of a long timeline.
+    let order: Item['order'] = null;
+    if (
+      before?.mark.kind === 'event' &&
+      item.mark.kind === 'event' &&
+      sameDay(cal, before.place, item.place)
+    ) {
       const a = before.mark,
         b = item.mark;
       const timed = a.shape.kind === 'point' && b.shape.kind === 'point' && a.shape.hi <= b.shape.lo;
-      gap =
+      order =
         timed || (a.byHand && b.byHand) || (a.entity && b.knownAfter?.includes(a.entity))
           ? 'then'
           : 'the same day, order not known';
     }
-    entries.push({ ...item, gap });
+    entries.push({
+      ...item,
+      since: before?.place ?? null,
+      order,
+      as: item.as.filter((x) => laneOn(x.lane)),
+    });
     before = item;
   }
   while (li < lives.length) {
@@ -304,6 +353,25 @@ export interface ListProps {
   onLanes?: (lanes: LaneSpec[]) => void;
   /** Lanes may be removed (the Timelines page). */
   removable?: boolean;
+  /** DASH-9: clears the range (“Show everything”); without it the range is only said (a timeline block's own). */
+  onShowAll?: () => void;
+}
+
+/** DASH-9: the range a list is narrowed to, as written (“Showing 5A 820 to 5A 830”); null when there is none. */
+export function rangeShown(from: string | null | undefined, to: string | null | undefined): string | null {
+  if (!from && !to) return null;
+  return `Showing ${from || 'the beginning'} to ${to || 'the end'}`;
+}
+
+/** DASH-9: how many are undated in the lanes shown: every row's total, not only the page of them loaded. */
+export function undatedCount(
+  data: { lanes: readonly { param: string; rows: readonly { undatedTotal: number }[] }[] },
+  hideLanes: ReadonlySet<string>,
+): number {
+  let n = 0;
+  for (const lane of data.lanes)
+    if (!hideLanes.has(lane.param)) for (const row of lane.rows) n += row.undatedTotal;
+  return n;
 }
 
 /** The vertical timeline. */
@@ -323,6 +391,7 @@ function List({
   embedded = false,
   onLanes,
   removable = false,
+  onShowAll,
   cal,
   ages,
 }: ListProps & { cal: WikiCalendar; ages: readonly AgeBand[] }) {
@@ -410,6 +479,39 @@ function List({
   const anyHidden = filters.hide.length > 0 || filters.hideLanes.length > 0;
   const virtual = shown.entries.length >= VIRTUAL_FROM;
   const items = shown.entries.filter((e) => e.kind === 'item').length;
+  // DASH-9: every undated in the lanes shown, not the first page of them; with tracks hidden, those loaded and shown.
+  const undated = filters.hide.length
+    ? shown.undated.length
+    : Math.max(shown.undated.length, data ? undatedCount(data, hideLanes) : 0);
+  const ranged = rangeShown(from, to);
+  const laneNotes = (data?.lanes ?? []).flatMap((lane, li) => {
+    if (hideLanes.has(lane.param)) return [];
+    const named = (words: string) => (several ? `${lane.name}: ${words}` : words);
+    if (lane.ambiguous)
+      return [
+        <AmbiguousLane
+          key={lane.param}
+          lane={lane}
+          {...(onLanes
+            ? { onChange: (l: LaneSpec) => onLanes(lanes.map((x, i) => (i === li ? l : x))) }
+            : {})}
+        />,
+      ];
+    if (lane.gone)
+      return [
+        <p key={lane.param} className="muted small-text">
+          {named(lane.gone)}
+        </p>,
+      ];
+    const less = lessWords(lane);
+    return less
+      ? [
+          <p key={lane.param} className="muted small-text" data-testid="timeline-vertical-less">
+            {named(less)}
+          </p>,
+        ]
+      : [];
+  });
   return (
     <EditContext.Provider value={edit}>
       <div ref={root} className="tl-list-wrap" data-testid="timeline-vertical">
@@ -455,9 +557,23 @@ function List({
             ))}
           </div>
         )}
+        {ranged && (
+          <p className="tl-range-shown small-text" data-testid="timeline-vertical-range">
+            {ranged}
+            {onShowAll && (
+              <>
+                {' '}
+                <button type="button" className="small link-button" onClick={onShowAll}>
+                  Show everything
+                </button>
+              </>
+            )}
+          </p>
+        )}
+        {laneNotes}
         <p className="muted small-text" aria-live="polite" data-testid="timeline-vertical-count">
           {items === 1 ? '1 item' : `${items.toLocaleString('en-GB')} items`}
-          {shown.undated.length ? `, and ${shown.undated.length.toLocaleString('en-GB')} undated` : ''}
+          {undated ? `, and ${undated.toLocaleString('en-GB')} undated` : ''}
           {anyHidden ? ' shown' : ''}
         </p>
         {virtual ? (
@@ -521,7 +637,10 @@ function List({
         )}
         {problem && <p role="alert">{problem}</p>}
         {!items && !shown.undated.length && (
-          <Empty>Nothing to show{anyHidden ? ' with these filters' : ''}.</Empty>
+          <Empty>
+            Nothing to show{anyHidden ? ' with these filters' : ''}
+            {ranged ? `${anyHidden ? ' and' : ''} in this range` : ''}.
+          </Empty>
         )}
       </div>
     </EditContext.Provider>
@@ -645,6 +764,7 @@ function EntryView({
   const faded = s.kind === 'approximate' || m.truth === 'possibly';
   const margin = marginOf(cal, e);
   const lasted = lastedWords(cal, s);
+  const gap = e.order ? { words: e.order, days: null } : gapOf(cal, e.since, e.place);
   return (
     <li
       className={['tl-item', `tl-at-${s.kind}`, faded ? 'tl-faded' : ''].filter(Boolean).join(' ')}
@@ -653,7 +773,8 @@ function EntryView({
     >
       <div className="tl-when">
         {margin && <span className="tl-when-date">{margin}</span>}
-        {e.gap && <span className="tl-gap">{e.gap}</span>}
+        {gap && <span className="tl-gap">{gap.words}</span>}
+        {gap?.days != null && <span className="tl-gap-days">{daysWords(gap.days)}</span>}
       </div>
       <span className={`tl-marker tl-marker-${s.kind}`} aria-hidden="true" />
       <div className="tl-card">
@@ -685,13 +806,28 @@ function EntryView({
           {lasted && <span className="muted"> · {lasted}</span>}
           <Truth truth={m.truth} {...(m.reason ? { reason: m.reason } : {})} />
           {m.canon === 'deduction' && <span className="muted"> · a deduction</span>}
-          {m.role && <span className="muted"> · as {m.role}</span>}
-          {m.side && <span className="muted"> · on the side of {m.side}</span>}
+          {asWords(e.as).map((w) => (
+            <span key={w} className="muted">
+              {' '}
+              · {w}
+            </span>
+          ))}
         </div>
         {open && <ItemPanel mark={m} onClose={() => onOpen(false)} embedded={embedded} />}
       </div>
     </li>
   );
+}
+
+/**
+ * DASH-9: the role and side a card gives: those of the lane shown, or, with several, each shown lane's with its name
+ * (“Kael Dorn as defender, on the side of the Ward”).
+ */
+export function asWords(as: readonly As[]): string[] {
+  const one = (x: As) =>
+    [x.role ? `as ${x.role}` : '', x.side ? `on the side of ${x.side}` : ''].filter(Boolean);
+  if (as.length === 1) return one(as[0]!);
+  return as.map((x) => `${x.name} ${one(x).join(', ')}`);
 }
 
 /** The margin's date: at the precision it is known to; an approximate one “c.”; a bounded one its years. */
@@ -721,6 +857,12 @@ function ItemPanel({ mark, onClose, embedded }: { mark: Mark; onClose: () => voi
     <div className="tl-item-panel">
       <MarkPanel mark={mark} onClose={onClose} />
       {!embedded && mark.moves && mark.entity && <DayMoves mark={mark} onClose={onClose} />}
+      {/* UI-3: measuring the time between this event and any other. */}
+      {mark.kind === 'event' && mark.entity && mark.href && (
+        <div className="form-actions">
+          <MeasureButton event={{ uid: mark.entity, name: mark.label, href: mark.href }} />
+        </div>
+      )}
       {!embedded && mark.kind === 'event' && mark.entity && (
         <AddToTimelineLazy entity={mark.entity} name={mark.label} />
       )}
