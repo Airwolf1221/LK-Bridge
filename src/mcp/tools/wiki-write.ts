@@ -103,7 +103,9 @@ const namesArg = z
           .min(1)
           .max(300)
           .optional()
-          .describe('It is not an entity: why (remembered, so it is never asked again).'),
+          .describe(
+            'It is not an entity: why. Remembered for the wiki, unless an entity holds the name: then it settles this revision only.',
+          ),
         blocks: z
           .array(z.string().regex(/^b_[0-9a-z]{16}(?:[ \t]*@\d+)?$/))
           .min(1)
@@ -583,6 +585,38 @@ export function wikiWriteTools(
     // W4h (ADR 0147, FB-060): a name whose words a longer name of the same call took, never a refusal.
     ...(r.taken?.length
       ? { namesTaken: r.taken.map((t) => `“${t.name}” in ${t.block}: taken by “${t.by}” in the same call`) }
+      : {}),
+    ...namesSaid(r),
+  });
+
+  /**
+   * FB-137: what the names phase did besides: the names the bridge linked to the one entity their block already links
+   * (rule 4), the names given an entity that linked nothing (rule 1: never said to be linked), and the “not an entity”
+   * that held for this revision only because an entity holds the name (rule 3).
+   */
+  const namesSaid = (r: ApplyResult) => ({
+    ...(r.linkedByBridge?.length
+      ? {
+          linkedByBridge: r.linkedByBridge
+            .slice(0, 30)
+            .map((l) => `“${l.name}” in ${l.block}: linked to ${l.entity}, which the block already links`),
+        }
+      : {}),
+    ...(r.notLinked?.length
+      ? {
+          notLinked: r.notLinked.map(
+            (l) =>
+              `“${l.name}” was not linked to ${l.entity}: it is not in plain words in the prose this revision adds or changes (to link words already there, give blocks)`,
+          ),
+        }
+      : {}),
+    ...(r.notEntityOnce?.length
+      ? {
+          notEntityOnce: r.notEntityOnce.map(
+            (n) =>
+              `“${n.name}”: for this revision only: ${n.holder.name} (${n.holder.uid}, ${n.holder.type}) holds this name`,
+          ),
+        }
       : {}),
   });
 
@@ -1810,7 +1844,7 @@ export const WIKI_GUIDE: Record<string, string> = {
   markdown:
     'Use a spaced ASCII hyphen ( - ) for separators. The wiki replaces em dashes and spaced en dashes, keeps ranges (1990–1995) and fenced code, and escapes dialogue lines. Read wiki_read first. Keep each <!-- b_… @N --> anchor (@N: when you read it, as in f_…@N) with its JSON attributes. A passage changed since your read refuses the edit, shown as it stands: redo it there. Edit a block (block: b_…) or section (section: heading or whole document). Kept anchors edit changed words, unanchored blocks are new, reordering moves blocks and omissions in section edits delete them. Mentions: [[Entity name|words written]] or [[e_…|words]]; [[Name]] alone when the words are the name; |follow makes the words follow renames. Mention words are plain text. Never nest, overlap or escape mentions. For ambiguous or unknown names use the uid from the candidates. Fact references {{f_…|value}} keep the fact; the value is regenerated. Containers are block quotes opened by > [!NOTE] (a callout; also INFO, WARNING, …), > **▸ Title** (an expand) or > **Secret**; a new block written inside one continues it. A table read by rows (<!-- b_… rows 3–40 of 900 -->) is edited by those rows only. A block read in parts by character cannot be edited from a part. An image: ![caption](e_… the image’s uid), a paragraph of its own (topic art). A timeline, on a line of its own: ::timeline {"timeline":"tl_…","caption":"…"} (a saved one) or {"lanes":["e:Name","all:type=person"],"from":"5A 800","to":"5A 900"}. A map likewise: ::map {"map":"e_…","caption":"…","date":"4A 300"} (topic maps).',
   names:
-    'Use a spaced ASCII hyphen ( - ) for separators. The wiki replaces em dashes and spaced en dashes, keeps ranges (1990–1995) and fenced code, and escapes dialogue lines. Set nameKind on a name fact (wiki_set_facts or wiki_rename) only from evidence, never spelling. Names marked personal and unset names are checked against given name and surname held on the same day in that life (on the person without lives). regnal, title and assumed skip this check. naming_culture governs names, falling back to culture (belonging). Mention ([[…]]) each new or changed proper name or resolve it in the revision with names: [{name, entity}] (link it), {name, stub: type} (a new stub, linked; draw out a named figure this way) or {name, notEntity: reason} (a month, a title, a phrase; remembered for the wiki). Preview lists unresolved names and candidates. Apply refuses them. Unchanged names are advisory (alsoUnlinked). Re-pointing mentions alone leaves prose unchanged. Best candidates first, with type and why. A possessive ends a name (Alvina Su’s name is two people), but one inside a name stays (Tarihm’s Honour). Ranks alone, document labels (Biography), adjectives (Tianluan) and Ages are not asked about. A new entity whose name is near an existing one is refused (say distinct: true if it really is another). After a split, toLink lists mentions and unlinked text to link in a later edit. To link a name already in blocks’ words, never resend them: names {name, entity, blocks: [b_…]} links it in place (wiki_edit with no markdown), keeping its bold; a call’s longest names go first.',
+    'Use a spaced ASCII hyphen ( - ) for separators; the wiki replaces em dashes (topic markdown). Set nameKind on a name fact (wiki_set_facts or wiki_rename) only from evidence, never spelling. Names marked personal and unset names are checked against given name and surname held on the same day in that life (on the person without lives). regnal, title and assumed skip this check. naming_culture governs names, falling back to culture (belonging). Mention ([[…]]) each new or changed proper name or resolve it in the revision with names: [{name, entity}] (link it), {name, stub: type} (a new stub, linked; draw out a named figure this way) or {name, notEntity: reason} (a month, a title, a phrase; remembered for the wiki unless an entity holds the name: then this revision only). A name its block already links to one entity is linked for you. Preview lists unresolved names and candidates (best first, with type and why); apply refuses them. Unchanged names are advisory (alsoUnlinked). Re-pointing mentions alone changes no prose. A possessive ends a name (Alvina Su’s name is two people), but one inside a name stays (Tarihm’s Honour). Ranks alone, document labels (Biography), adjectives (Tianluan) and Ages are not asked about. A new entity whose name is near an existing one is refused (distinct: true if it is another). After a split, toLink lists mentions and unlinked text to link in a later edit. To link a name already in blocks’ words, never resend them: names {name, entity, blocks: [b_…]} links it in place (wiki_edit, no markdown), keeping its bold; a call’s longest names go first.',
   // R2.2 (ADR 0152, part 8).
   descriptions:
     'Every entity should have a description: what it is, in one to three sentences, at most 1,000 characters, shown at the top of its page, in search and in lists, and in a link’s preview. Write it from canon only: the entity’s own documents and facts, or for a stub what the passages mentioning it say (wiki_entity, wiki_impact, wiki_search). Say what it is first (“A desert polity of the Third Age, ruled from Ashar.”), then what most marks it. No design history (how the owner or the import made it), and no date or claim canon does not hold; when canon says too little, write none and leave it. It is prose like any other: mentions and the names check, live checks, a revision with Revert. wiki_entity gives it (description: its text, document and blocks; null when none). Write it with wiki_edit (entity and description text, or description as the entity and markdown as the text, with revision to stage it in a draft) or with wiki_create (description). A person has one, and each life may have its own (the page shows the person’s, the open life’s beneath it). An entity with a description is no longer a stub. Enrichment writes the description first; the nightly sweep gives one to an entity it reviews without one, if canon says enough.',

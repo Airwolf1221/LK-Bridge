@@ -14,6 +14,8 @@ export interface OpNamer {
   fact(ref: string): string;
   block(ref: string): string;
   other(ref: string): string;
+  /** FB-137: the entity that holds a name (its name in words), if one does: a “not an entity” then holds for one revision. */
+  nameHolder?(name: string): string | undefined;
 }
 
 const clip = (s: string, n = 60) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -151,7 +153,10 @@ export function operationWords(op: Op, say: OpNamer): string {
     case 'resolve_name':
       return op.entity
         ? `links the name “${op.name}” to ${say.entity(op.entity)}${op.blocks ? ` in ${op.blocks.length === 1 ? say.block(op.blocks[0]!) : `${op.blocks.length} blocks`}, in place` : ''}`
-        : `marks “${op.name}” not an entity: ${op.notEntity}`;
+        : ((holder) =>
+            holder
+              ? `marks “${op.name}” not an entity for this revision only: ${holder} holds this name (${op.notEntity})`
+              : `marks “${op.name}” not an entity: ${op.notEntity}`)(say.nameHolder?.(op.name));
     case 'create_ruling':
       return `records a ruling: “${clip(op.summary, 100)}”`;
     case 'open_contest':

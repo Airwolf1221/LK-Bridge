@@ -205,16 +205,17 @@ describe('names in a revision', () => {
     expect(names.map((n) => n.name)).toEqual(['Third Age Collapse', 'Duskcairn']);
   });
 
-  it('BR-001: a shortened name offers the document’s subject first, and is still asked about', () => {
+  // FB-139 (issue #263, the owner's rule 5) changed this on purpose: only a person's or a life's page offers its subject
+  // for a part of its name, so a ship's own profile no longer offers the ship for “Viceroy” (it did under BR-001). Where
+  // another document mentions her, she is still offered for it.
+  it('BR-001, as FB-139 amends it: a shortened name offers a ship where it is mentioned, not as its own page’s subject; still asked about', () => {
     const { w, r } = world();
     const ops = [
       { op: 'insert_block', document: r.$vdoc!, content: p(t('In 3A 20 the Viceroy was refitted.')) },
     ];
     const own = preview(w, ops);
     expect(own.map((n) => n.name)).toEqual(['Viceroy']);
-    expect(own[0]!.candidates).toEqual([
-      { uid: r.$viceroy, name: 'HMS Viceroy', type: 'artefact', why: 'the document’s subject' },
-    ]);
+    expect(own[0]!.candidates).toEqual([]);
     // In another ship's profile that mentions her: offered as mentioned there.
     const other = preview(w, [
       { op: 'insert_block', document: r.$vic!, content: p(t('In 3A 21 the Viceroy was lost.')) },

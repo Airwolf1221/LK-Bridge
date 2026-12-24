@@ -232,6 +232,9 @@ export function stripPossessive(word: string): string {
   return word.replace(/['’]s$/u, '').replace(/['’‐-]+$/u, '');
 }
 
+/** FB-139: a lower-case prefix joined to a capitalised word (“no-Hoshi”), not one of the particles {@link PREFIXED} reads. */
+const JOINED = /^\p{Ll}+[-‐]\p{Lu}/u;
+
 const isCap = (w: string) =>
   (/^\p{Lu}/u.test(w) && !(w.length >= 2 && /^[\p{Lu}\p{N}]+$/u.test(w) && !ROMAN.test(w))) ||
   PREFIXED.test(w);
@@ -268,6 +271,13 @@ function namesInSentence(s: Sentence, heading: boolean, o: NameContext): NameHit
     while (j < ws.length && !ws[j]!.gapBefore) {
       const w = ws[j]!.text;
       if (isCap(w) || ROMAN.test(w)) {
+        run.push(ws[j]!);
+        j++;
+        continue;
+      }
+      // FB-139: a lower-case prefix joined to a capital (“Tamae no-Hoshi”) carries the run on when the dictionary holds
+      // the whole run, so the name is read whole and never as its first word alone.
+      if (JOINED.test(w) && known([...run, ws[j]!], o)) {
         run.push(ws[j]!);
         j++;
         continue;
@@ -461,6 +471,9 @@ export class NameDictionary {
   private readonly within = new Map<string, boolean>();
   private readonly find;
   private readonly person;
+  private readonly findPart;
+  private readonly surnames;
+  private readonly held = new Map<string, NamedEntity[]>();
 
   constructor(
     private readonly db: Db,
@@ -487,6 +500,28 @@ export class NameDictionary {
       [number],
       { id: number; uid: string; type_key: string; display_name: string; deleted: number }
     >('SELECT id, uid, type_key, display_name, deleted FROM entities WHERE id = ?');
+    this.findPart = db.prepare<
+      [string, number],
+      {
+        value_text: string;
+        property: string;
+        id: number;
+        uid: string;
+        type_key: string;
+        display_name: string;
+        person_id: number | null;
+      }
+    >(
+      `SELECT f.value_text, f.property, e.id, e.uid, e.type_key, e.display_name, e.person_id
+         FROM facts_fts JOIN facts f ON f.id = facts_fts.rowid JOIN entities e ON e.id = f.subject_id
+        WHERE facts_fts MATCH ? AND f.wiki_id = ? AND f.deleted = 0 AND f.property = 'given_name'
+          AND e.deleted = 0 LIMIT 200`,
+    );
+    this.surnames = db.prepare<[number, number], { value_text: string }>(
+      `SELECT f.value_text FROM facts f JOIN entities e ON e.id = f.subject_id
+        WHERE (e.id = ? OR e.person_id = ?) AND e.deleted = 0 AND f.deleted = 0 AND f.property = 'surname'
+          AND f.value_text IS NOT NULL`,
+    );
   }
 
   /** Name facts whose words hold these, in order, a possessive's “s” allowed between them. */
@@ -585,6 +620,35 @@ export class NameDictionary {
     if (!ids.size && !/\s/u.test(raw.trim()))
       for (const e of this.partOf(raw)) if (PEOPLE.has(e.type)) ids.add(e.id);
     return ids;
+  };
+
+  /**
+   * FB-137: the entities that hold a name, for whether a remembered “not an entity” still applies to it: those with it
+   * as a name or an alias, those with it as a given name, and, for one word, the people with it as a word of their name
+   * unless it is only their surname (a surname fact of the person or a life says so). Persons for lives.
+   */
+  holders = (raw: string): NamedEntity[] => {
+    const bare = bareName(raw);
+    const hit = this.held.get(bare);
+    if (hit) return hit;
+    const seen = new Map<number, NamedEntity>();
+    for (const e of this.lookup(raw)) seen.set(e.id, e);
+    const tokens = ftsTokens(foldTypography(raw));
+    if (bare && tokens.length)
+      for (const r of this.findPart.all(`"${tokens.join(' ')}"`, this.wikiId))
+        if (bareName(r.value_text) === bare) {
+          const e = this.entityOf(r);
+          seen.set(e.id, e);
+        }
+    if (bare && !/\s/u.test(bare))
+      for (const e of this.partOf(raw)) {
+        if (!PEOPLE.has(e.type) || seen.has(e.id)) continue;
+        const surname = this.surnames.all(e.id, e.id).some((s) => bareName(s.value_text) === bare);
+        if (!surname) seen.set(e.id, e);
+      }
+    const out = [...seen.values()];
+    this.held.set(bare, out);
+    return out;
   };
 
   /** W4d.2: does some entity's name hold these words together, beyond being exactly them? */

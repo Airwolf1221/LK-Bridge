@@ -11,6 +11,7 @@ import type { WikiService } from './service.js';
 import { markPrimary, shadowRefusal, type WikiMode } from './mode.js';
 import { WikiError } from './store.js';
 import { startupPasses } from './startup.js';
+import { NAMES_LINKS_REPAIRED, namesLinksLogLine, runNamesLinksRepaired } from './names-links-repaired.js';
 import { Thumbnails } from './images/thumbs.js';
 import { ArtImports, DEFAULT_ART_LIMITS, type ArtImportLimits } from './images/art-import.js';
 import { MapTiler, type TilingProgress } from './maps/tiles.js';
@@ -176,6 +177,32 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
       if (o.imageBinDays) svc.store.imageBinDays = o.imageBinDays;
       // W4d.1 (ADR 0128): the upgrades not yet run (once each), and the checks run at every start.
       startupPasses(svc, o.log, o.retiredTrialPath ? { trialPath: o.retiredTrialPath } : {});
+      // FB-137, FB-139 (issue #263): the once-only links repair, read in steps that give the loop a turn, then written
+      // as one revision; it stops, keeping nothing, if this wiki is detached meanwhile.
+      void runNamesLinksRepaired(svc, () => current === svc)
+        .then((c) => {
+          if (c)
+            o.log?.info(
+              {
+                upgrade: NAMES_LINKS_REPAIRED,
+                a: c.a,
+                b: c.b,
+                c: c.c,
+                blocks: c.blocks,
+                changedSince: c.changedSince,
+                revisions: c.revisions,
+                readMs: c.readMs,
+                writeMs: c.writeMs,
+              },
+              namesLinksLogLine(c),
+            );
+        })
+        .catch((e: unknown) =>
+          o.log?.warn(
+            { err: e instanceof Error ? e.message : String(e) },
+            `wiki: the ${NAMES_LINKS_REPAIRED} pass failed (nothing of it was kept)`,
+          ),
+        );
       // W4c.6 (ADR 0127): what migration 0017 carried forward, said once at start (the ADR's live counts).
       try {
         const n = (sql: string) => svc.db.prepare<[], { n: number }>(sql).get()!.n;

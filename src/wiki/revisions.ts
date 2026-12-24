@@ -161,6 +161,7 @@ import {
   linkNames,
   mentionSyntaxFound,
   namesPhase,
+  NameRules,
   proseChanged,
   proseRecheck,
   RETROSPECTIVE,
@@ -169,10 +170,11 @@ import {
   type AlsoUnlinked,
   type Changed,
   type NameChoice,
+  type NameLink,
   type UnresolvedName,
 } from './checks/live.js';
 import { checkCanonDocuments, entitiesOfBlocks, entitiesOfDocuments } from './checks/canon.js';
-import { editDistance, NameDictionary, nearLimit, normName } from './checks/names.js';
+import { bareName, editDistance, NameDictionary, nearLimit, normName } from './checks/names.js';
 import {
   addressName,
   canonical,
@@ -772,7 +774,8 @@ export const opSchema = z.discriminatedUnion('op', [
   /**
    * W3b (ADR 0114; the names check): resolves a proper name in this revision's prose. `entity` links it (its plain words
    * become mentions of that entity, or of a stub this revision creates); `notEntity` marks it not an entity, with the
-   * reason, remembered for the wiki so it is never asked about again.
+   * reason, remembered for the wiki so it is never asked about again. FB-137 (ADR 0129, amendment 1): `entity` links it
+   * whatever was remembered and forgets the decision; `notEntity` on a name an entity holds settles this revision only.
    */
   z
     .object({
@@ -1069,6 +1072,18 @@ export interface ApplyResult {
    * (“Rangawan” within “restored Rangawan Empire”): that link took them; the shorter name linked its other occurrences.
    */
   readonly taken?: readonly { name: string; block: string; by: string }[];
+  /**
+   * FB-137 (rule 4): names the revision wrote that its block already linked to one entity, linked to it by the bridge
+   * (the name, the entity's uid and the block).
+   */
+  readonly linkedByBridge?: readonly NameLink[];
+  /** FB-137 (rule 1): names given an entity that linked nothing (never reported as linked): the name and the entity. */
+  readonly notLinked?: readonly NameLink[];
+  /**
+   * FB-137 (rule 3): names marked “not an entity” that an entity holds: settled for this revision's blocks only, not
+   * remembered; the entity that holds each.
+   */
+  readonly notEntityOnce?: readonly { name: string; holder: { uid: string; name: string; type: string } }[];
   /**
    * WRITE-2: a document or question made on a page merged away since the operation was written (a draft's, say), put
    * on the page it was merged into instead (followed through every merge): what, the page named and the page it went to.
@@ -1776,6 +1791,9 @@ export class Revisions {
       ...(overlaps.length ? { overlaps } : {}),
       ...(run.newTags.length ? { newTags: run.newTags } : {}),
       ...(run.taken.length ? { taken: run.taken } : {}),
+      ...(run.linkedByBridge.length ? { linkedByBridge: run.linkedByBridge } : {}),
+      ...(run.notLinked.length ? { notLinked: run.notLinked } : {}),
+      ...(run.notEntityOnce.length ? { notEntityOnce: run.notEntityOnce } : {}),
       ...(run.followed.length ? { followed: run.followed } : {}),
     };
     const state = live && live.raised.length + live.again.length === 0 ? 'verified' : 'applied';
@@ -1921,7 +1939,7 @@ export class Revisions {
     );
     const notFiction = (c: { kind: string; id: number }) => c.kind !== 'block' || !inNarrative.get(c.id);
     if (rev.reverts === null && !housekeeping) {
-      ({ open: names, alsoUnlinked } = namesPhase(
+      const phase = namesPhase(
         this.store,
         rev.wiki_id,
         changedBy(this.store, rev.id).filter(notFiction),
@@ -1929,7 +1947,11 @@ export class Revisions {
         run.stubNames(),
         (id, content) => run.relink(id, content),
         dict,
-      ));
+      );
+      ({ open: names, alsoUnlinked } = phase);
+      // FB-137: the links the bridge made (rule 4), and the choices that linked nothing (rule 1).
+      run.linkedByBridge.push(...phase.linked);
+      run.notLinked.push(...phase.notLinked);
       if (names.length && !preview && rev.author !== OWNER_AUTHOR)
         throw new WikiError(
           'NAMES_UNRESOLVED',
@@ -2417,6 +2439,15 @@ class Applier {
   /** W4h: names whose words in a block a longer name of the same call took. */
   readonly newTags: string[] = [];
   readonly taken: { name: string; block: string; by: string }[] = [];
+  /** FB-137: names the bridge linked (rule 4), choices that linked nothing (rule 1), and “not an entity” held (rule 3). */
+  readonly linkedByBridge: NameLink[] = [];
+  readonly notLinked: NameLink[] = [];
+  readonly notEntityOnce: { name: string; holder: { uid: string; name: string; type: string } }[] = [];
+  /** FB-137, FB-139: the shared rules for names, made when first needed. */
+  private nameRulesCache: NameRules | null = null;
+  private get nameRules(): NameRules {
+    return (this.nameRulesCache ??= new NameRules(this.store, this.wiki));
+  }
   /** Appends to a document's end in this revision: keys spread at once, so long runs keep short keys. */
   private readonly appendKeys = new Map<number, string[]>();
   /** FB-148: the images given a title in this revision, checked once every operation has run ({@link checkTitles}). */
@@ -2649,6 +2680,26 @@ class Applier {
     }
   }
 
+  /** FB-137 (rule 1): the remembered “not an entity” decisions for a name (with its possessive or without), forgotten. */
+  private forgetDecision(name: string): void {
+    const rows = this.db
+      .prepare<
+        [number, string, string],
+        { norm: string; name: string; reason: string; revision_id: number | null; created_at: number }
+      >(
+        'SELECT norm, name, reason, revision_id, created_at FROM name_decisions WHERE wiki_id = ? AND norm IN (?, ?)',
+      )
+      .all(this.wiki, normName(name), bareName(name));
+    for (const r of rows)
+      this.side(
+        { sql: 'DELETE FROM name_decisions WHERE wiki_id = ? AND norm = ?', params: [this.wiki, r.norm] },
+        {
+          sql: 'INSERT OR IGNORE INTO name_decisions (wiki_id, norm, name, reason, revision_id, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+          params: [this.wiki, r.norm, r.name, r.reason, r.revision_id, r.created_at],
+        },
+      );
+  }
+
   /**
    * FB-026: the name's plain words in each block become a mention of the entity, and nothing else changes. A block
    * where nothing would change (the name is not in its plain words, or is a mention already) is named in the refusal.
@@ -2669,13 +2720,18 @@ class Applier {
   private linkInPlace(name: string, entity: string, blocks: readonly string[], index: number): void {
     const unchanged: string[] = [];
     const causes = new Set<string>();
+    const inside = new Set<string>();
     const norm = normName(name);
     for (const ref of new Set(blocks)) {
       const b = this.store.block(this.u(ref));
       if (b.deleted || this.store.document(b.document_id).wiki_id !== this.wiki)
         throw new WikiError('NOT_FOUND', `No block ${ref}.`);
       const st = this.store.blockState(b);
-      const content = linkNames(st.content, new Map([[name, { entity }]]));
+      // FB-139 (rule 6): never inside a longer name another entity holds.
+      const content = linkNames(st.content, new Map([[name, { entity }]]), {
+        inLonger: this.nameRules.inLonger,
+        skipped: (_n, longer) => inside.add(`“${longer}”`),
+      });
       const earlier = this.linkedIn.get(b.id) ?? [];
       if (canonical(content) === canonical(st.content)) {
         const by = earlier.find((x) => x.name !== name && ` ${normName(x.name)} `.includes(` ${norm} `));
@@ -2690,7 +2746,7 @@ class Applier {
     if (unchanged.length)
       throw new WikiError(
         'INVALID',
-        `“${name}” is not in the plain words of ${unchanged.join(', ')} (written otherwise, or a mention already)${causes.size ? `; an earlier name of this call linked words there first: ${[...causes].join(', ')}` : ''}: nothing would change there. Read the block${unchanged.length === 1 ? '' : 's'} and name only those that hold it.`,
+        `“${name}” is not in the plain words of ${unchanged.join(', ')} (written otherwise, or a mention already)${inside.size ? `; where it is written, it is inside a longer name another entity holds (${[...inside].join(', ')}), which is never linked by its part` : ''}${causes.size ? `; an earlier name of this call linked words there first: ${[...causes].join(', ')}` : ''}: nothing would change there. Read the block${unchanged.length === 1 ? '' : 's'} and name only those that hold it.`,
         { blocks: unchanged, operation: index },
       );
   }
@@ -2753,9 +2809,21 @@ class Applier {
           this.choose(norm, { name, entity: e.uid, ...(blocks ? { blocks } : {}) });
           if (o.blocks)
             this.pendingLinks.push({ name, entity: e.uid, blocks: o.blocks, index: this.opIndex });
+          // FB-137 (rule 1): an explicit choice forgets a remembered “not an entity” for the name; a revert restores it.
+          this.forgetDecision(name);
           return;
         }
         this.choose(norm, { name, notEntity: o.notEntity! });
+        // FB-137 (rule 3): a name an entity holds is settled for this revision's blocks only, and not remembered.
+        const holder = this.nameRules.holder(name);
+        if (holder) {
+          if (!this.notEntityOnce.some((x) => normName(x.name) === norm))
+            this.notEntityOnce.push({
+              name,
+              holder: { uid: holder.uid, name: holder.name, type: holder.type },
+            });
+          return;
+        }
         this.side(
           {
             sql: 'INSERT OR IGNORE INTO name_decisions (wiki_id, norm, name, reason, revision_id, created_at) VALUES (?, ?, ?, ?, ?, ?)',

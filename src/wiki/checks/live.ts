@@ -2257,7 +2257,12 @@ export interface Candidate {
   readonly name: string;
   readonly type: string;
   readonly why?:
-    'the document’s subject' | 'mentioned in this document' | 'same name' | 'an image of that name';
+    | 'the document’s subject'
+    | 'a party to the document’s subject'
+    | 'a participant in the document’s subject'
+    | 'mentioned in this document'
+    | 'same name'
+    | 'an image of that name';
 }
 
 /** Where a name was written: its document's subject and the entities the document mentions (ids, persons for lives). */
@@ -2270,6 +2275,10 @@ interface Place {
  * W4d.2 (ADR 0129; BR-001, BR-009): the entities a name might be, best first. The document's subject and the entities
  * its blocks mention come first when their names hold the name's words (a shortened form), then the entities that bear
  * exactly this name, those of the subject's type before others and images last. Never a choice: a list to choose from.
+ *
+ * FB-139 (the owner's rule 5): only a person (a life counts as its person) is offered for a part of its name, as the
+ * document's subject; any other subject only for its whole name. A relationship or an event, wherever it stands, is
+ * offered for its whole name only, and on its own page its parties or participants whose name fits come first.
  */
 export function candidatesFor(
   store: WikiStore,
@@ -2287,17 +2296,49 @@ export function candidatesFor(
     if (e.deleted) return;
     out.set(id, { uid: e.uid, name: e.display_name, type: e.type_key, why });
   };
+  const typeOf = (id: number) => store.entity(id).type_key;
   if (place) {
-    if (place.subject !== null && (near.has(place.subject) || exactIds.has(place.subject)))
-      add(place.subject, 'the document’s subject');
+    if (place.subject !== null) {
+      const type = typeOf(place.subject);
+      if (WHOLE_NAME_ONLY.has(type))
+        for (const id of partiesOf(store, place.subject))
+          if (near.has(id) || exactIds.has(id))
+            add(
+              id,
+              type === 'event'
+                ? 'a participant in the document’s subject'
+                : 'a party to the document’s subject',
+            );
+      if (exactIds.has(place.subject) || (near.has(place.subject) && PEOPLE_TYPES.has(type)))
+        add(place.subject, 'the document’s subject');
+    }
     for (const id of place.mentioned)
-      if (near.has(id) || exactIds.has(id)) add(id, 'mentioned in this document');
+      if (exactIds.has(id) || (near.has(id) && !WHOLE_NAME_ONLY.has(typeOf(id))))
+        add(id, 'mentioned in this document');
   }
   const subjectType = place?.subject != null ? store.entity(place.subject).type_key : null;
   const rank = (e: NamedEntity) => (e.type === 'image' ? 2 : e.type === subjectType ? 0 : 1);
   for (const e of [...exact].sort((a, b) => rank(a) - rank(b)))
     add(e.id, e.type === 'image' ? 'an image of that name' : 'same name');
   return [...out.values()];
+}
+
+/** FB-139: the types offered for their whole name only (never for a part of it), whose parties come first on their page. */
+const WHOLE_NAME_ONLY: ReadonlySet<string> = new Set(['relationship', 'event']);
+
+/** FB-139: a relationship's parties or an event's participants (persons for lives), in the order recorded. */
+export function partiesOf(store: WikiStore, entityId: number): number[] {
+  const out: number[] = [];
+  for (const r of store.db
+    .prepare<[number], { id: number; person_id: number | null }>(
+      `SELECT v.id, v.person_id FROM facts f JOIN entities v ON v.id = f.value_entity
+        WHERE f.subject_id = ? AND f.property = 'participant' AND f.deleted = 0 AND v.deleted = 0 ORDER BY f.id`,
+    )
+    .all(entityId)) {
+    const id = r.person_id ?? r.id;
+    if (!out.includes(id)) out.push(id);
+  }
+  return out;
 }
 
 /** A document's place for names (cached per pass): its subject and the entities its blocks mention, in order. */
@@ -2342,7 +2383,7 @@ function placesOf(store: WikiStore): (documentId: number, also?: readonly BlockC
  * W4d.2 (ADR 0129): the recogniser's view of a wiki for one pass. `chosen` adds names the revision itself settles
  * (a resolve_name or a stub's name), so that a name written whole with a possessive (“Tarihm's Honour”) stays whole.
  */
-function contextOf(
+export function contextOf(
   store: WikiStore,
   wikiId: number,
   dict: NameDictionary,
@@ -2389,6 +2430,123 @@ function plainWords(content: BlockContent): string[] {
 }
 
 /**
+ * FB-137, FB-139: what every pass over names shares (the names phase, the editor's offer, the unlinked-name findings and
+ * their recheck), so that they never disagree.
+ *
+ * - Rule 2: a name remembered as “not an entity” stays silenced only while no entity holds it (as a name, an alias or a
+ *   given name, or as one word of a person's name that is not only their surname). Tested as it is read, so a decision
+ *   made before its entity existed stops once the entity is created, and those already stored need no migration.
+ * - Rule 4: a name already linked in the block is not asked about again: when exactly one entity the block links holds
+ *   it (any of its names, or one word of a person's name), the bridge links it there.
+ * - Rule 5: the candidates ({@link candidatesFor}).
+ * - Rule 6: a short name is never linked inside a longer name the dictionary holds for another entity
+ *   ({@link NameRules.inLonger}); the recogniser reads such a name whole (src/wiki/checks/names.ts).
+ */
+export class NameRules {
+  private readonly decidedRow;
+  private readonly heldBy = new Map<number, ReadonlySet<string>>();
+  private readonly nameFacts;
+
+  constructor(
+    readonly store: WikiStore,
+    readonly wikiId: number,
+    readonly dict: NameDictionary = new NameDictionary(store.db, wikiId),
+  ) {
+    this.decidedRow = store.db.prepare<[number, string], { norm: string }>(
+      'SELECT norm FROM name_decisions WHERE wiki_id = ? AND norm = ?',
+    );
+    this.nameFacts = store.db.prepare<[number], { value_text: string | null; property: string }>(
+      "SELECT value_text, property FROM facts WHERE subject_id = ? AND deleted = 0 AND property IN ('name', 'alias', 'given_name', 'surname')",
+    );
+  }
+
+  /** Whether a “not an entity” decision is stored for the name (written with or without its possessive). */
+  decided(name: string): boolean {
+    return (
+      !!this.decidedRow.get(this.wikiId, normName(name)) || !!this.decidedRow.get(this.wikiId, bareName(name))
+    );
+  }
+
+  /** Rule 2: the name is remembered as not an entity, and no entity holds it. */
+  remembered(h: NameHit): boolean {
+    return this.decided(h.name) && this.dict.holders(h.name).length === 0;
+  }
+
+  /** The entity (a person for a life) that holds a name, for saying why a decision is not remembered; null if none. */
+  holder(name: string): NamedEntity | null {
+    return this.dict.holders(name)[0] ?? null;
+  }
+
+  /** Rule 4: the entities a block links (persons for lives), with `also` (uids the revision is linking in it). */
+  linkedIn(content: BlockContent, also: readonly string[] = []): number[] {
+    const out: number[] = [];
+    for (const uid of [...referencesOf(content).entities, ...also])
+      try {
+        const e = this.store.follow(this.store.entity(uid));
+        const id = e.person_id ?? e.id;
+        if (!e.deleted && !out.includes(id)) out.push(id);
+      } catch {
+        // A mention of an entity that is gone: links nothing.
+      }
+    return out;
+  }
+
+  /** Every name, alias, given name and surname an entity holds (normalised), and each word of a person's names. */
+  namesOf(id: number): ReadonlySet<string> {
+    const hit = this.heldBy.get(id);
+    if (hit) return hit;
+    const norms = new Set<string>();
+    const person = PEOPLE_TYPES.has(this.store.entity(id).type_key);
+    for (const s of selves(this.store, id))
+      for (const { value_text, property } of this.nameFacts.all(s)) {
+        if (!value_text) continue;
+        norms.add(normName(value_text));
+        norms.add(bareName(value_text));
+        if (person && property !== 'alias')
+          for (const w of bareName(value_text).split(' ')) if (w) norms.add(w);
+      }
+    this.heldBy.set(id, norms);
+    return norms;
+  }
+
+  /** Rule 4: those of the linked entities that hold the name. */
+  fit(h: NameHit, linked: readonly number[]): number[] {
+    const norm = bareName(h.name);
+    return linked.filter((id) => {
+      const held = this.namesOf(id);
+      return held.has(h.norm) || held.has(norm);
+    });
+  }
+
+  /** Rule 5. */
+  candidates(name: string, place: Place | null): Candidate[] {
+    return candidatesFor(this.store, this.dict, name, place);
+  }
+
+  /**
+   * Rule 6: written words, a longer name around a short one, that the dictionary holds for an entity other than the one
+   * the short name is being linked to (persons for lives). The longer name of the same entity does not stop it.
+   */
+  inLonger = (text: string, entity: string): boolean => {
+    let target: number | null = null;
+    try {
+      const e = this.store.follow(this.store.entity(entity));
+      target = e.person_id ?? e.id;
+    } catch {
+      target = null;
+    }
+    return this.dict.lookup(text).some((e) => e.id !== target);
+  };
+}
+
+/** FB-137, FB-139: a link the bridge made itself (rule 4), or one asked for that was not made (never reported as made). */
+export interface NameLink {
+  readonly name: string;
+  readonly entity: string;
+  readonly block?: string;
+}
+
+/**
  * The names phase: every proper name the revision ADDED or CHANGED in prose (W3b.2: the block's words diffed against
  * what they were before the revision, in any block it changed) that is not a mention must be linked (resolve_name with
  * an entity, which turns its plain words into a mention), made a stub in this revision (a create_entity with that
@@ -2396,6 +2554,11 @@ function plainWords(content: BlockContent): string[] {
  * mentions point is not changed prose. A name that was already in the words before and is still not linked is listed
  * as information ("also unlinked in this block"), never refused; a resolve_name for it still links it. Returns those
  * still unresolved; the blocks are rewritten with the links.
+ *
+ * FB-137 (the owner's rules 1 to 4): an entity or a stub chosen in the revision links the name whatever was remembered;
+ * a remembered decision applies only while no entity holds the name; a name the block already links to exactly one
+ * entity is linked to it by the bridge (`linked`); a choice that linked nothing is said (`notLinked`), never reported as
+ * made. FB-139 (rule 6): a short name is never linked inside a longer name another entity holds.
  */
 export function namesPhase(
   store: WikiStore,
@@ -2405,13 +2568,8 @@ export function namesPhase(
   stubs: ReadonlyMap<string, string>,
   rewrite: (blockId: number, content: BlockContent) => void,
   dict = new NameDictionary(store.db, wikiId),
-): { open: UnresolvedName[]; alsoUnlinked: AlsoUnlinked[] } {
-  const decidedRow = store.db.prepare<[number, string], { norm: string }>(
-    'SELECT norm FROM name_decisions WHERE wiki_id = ? AND norm = ?',
-  );
-  // W4d.2: a name is the same written with its possessive or without (“Tarihm's Honour”, “Tarihm Honour”).
-  const decided = (h: NameHit) =>
-    !!decidedRow.get(wikiId, h.norm) || !!decidedRow.get(wikiId, bareName(h.name));
+): { open: UnresolvedName[]; alsoUnlinked: AlsoUnlinked[]; linked: NameLink[]; notLinked: NameLink[] } {
+  const rules = new NameRules(store, wikiId, dict);
   const bareChoices = new Map([...choices].map(([k, v]) => [bareName(v[0]?.name || k), v] as const));
   const bareStubs = new Map([...stubs].map(([k, v]) => [bareName(k), v] as const));
   // W4g.2 (FB-052): a choice given with blocks links the name in those blocks only (one name may mean two entities:
@@ -2430,6 +2588,9 @@ export function namesPhase(
   const placeOf = placesOf(store);
   const open = new Map<string, UnresolvedName & { blocks: string[] }>();
   const alsoUnlinked: AlsoUnlinked[] = [];
+  const linked: NameLink[] = [];
+  /** The choices (without blocks) that linked the name somewhere. */
+  const made = new Set<NameChoice>();
   // What the revision's blocks said before it, all together: a name moved between them was not written anew.
   const before: string[] = [];
   for (const c of changed)
@@ -2444,18 +2605,40 @@ export function namesPhase(
     let content = JSON.parse(b.content) as BlockContent;
     if (content.type === 'code') continue;
     const hits = namesIn(content, ctx);
-    const links = new Map<string, { entity: string; hit: NameHit }>();
+    const links = new Map<string, { entity: string; hit: NameHit; choice?: NameChoice }>();
     const also: string[] = [];
+    const rest: NameHit[] = [];
     for (const h of hits) {
       const choice = choiceOf(h, b.uid);
-      if (choice?.notEntity !== undefined || decided(h)) continue;
+      // Rule 3: “not an entity” settles the name in this revision's blocks (stored only when no entity holds it).
+      if (choice?.notEntity !== undefined) continue;
+      // Rule 1: an entity or a stub given in the revision links the name, whatever was remembered.
       const target = choice?.entity ?? stubOf(h);
       if (target) {
-        links.set(h.name, { entity: target, hit: h });
+        links.set(h.name, { entity: target, hit: h, ...(choice ? { choice } : {}) });
         continue;
       }
+      if (!rules.remembered(h)) rest.push(h);
+    }
+    const linkedHere = rest.length
+      ? rules.linkedIn(
+          content,
+          [...links.values()].map((l) => l.entity),
+        )
+      : [];
+    for (const h of rest) {
       if (wasThere(h)) {
         if (!also.some((x) => normName(x) === h.norm)) also.push(h.name);
+        continue;
+      }
+      // Rule 4: words this revision wrote naming the one entity the block links.
+      const fit = rules.fit(h, linkedHere);
+      if (fit.length === 1) {
+        const uid = store.entity(fit[0]!).uid;
+        if (!links.has(h.name)) {
+          links.set(h.name, { entity: uid, hit: h });
+          linked.push({ name: h.name, entity: uid, block: b.uid });
+        }
         continue;
       }
       const prev = open.get(h.norm);
@@ -2467,7 +2650,7 @@ export function namesPhase(
         name: h.name,
         blocks: [b.uid],
         sentence: clip(h.sentence),
-        candidates: candidatesFor(store, dict, h.name, placeOf(b.document_id)),
+        candidates: rules.candidates(h.name, placeOf(b.document_id)),
       });
     }
     if (also.length) {
@@ -2477,19 +2660,37 @@ export function namesPhase(
       alsoUnlinked.push({ block: b.uid, names: also, ...(entities.length ? { entities } : {}) });
     }
     if (links.size) {
-      content = linkNames(content, links);
+      const was = content;
+      content = linkNames(content, links, { inLonger: rules.inLonger });
+      // A choice counts as made only where its words became a mention.
+      for (const l of links.values())
+        if (l.choice && mentionsOf(content, l.entity) > mentionsOf(was, l.entity)) made.add(l.choice);
       rewrite(b.id, content);
     }
   }
-  return { open: [...open.values()], alsoUnlinked };
+  const notLinked: NameLink[] = [];
+  for (const list of choices.values())
+    for (const c of list)
+      if (c.entity !== undefined && !c.blocks && !made.has(c))
+        notLinked.push({ name: c.name, entity: c.entity });
+  return { open: [...open.values()], alsoUnlinked, linked, notLinked };
+}
+
+/** How many mentions of an entity (by uid) a block holds. */
+function mentionsOf(content: BlockContent, entity: string): number {
+  let n = 0;
+  for (const run of runsOf(content))
+    for (const i of run) if (i.type === 'mention' && i.entity === entity) n++;
+  return n;
 }
 
 /**
  * W4c.1 (ADR 0122): the names the owner's unsaved words bring in, for the editor to offer (link, make a stub, or mark
  * not an entity), with the same recogniser and the same rules as the names phase: only words added or changed (a name
- * already in the blocks' words before is not offered), names decided not entities left out, mentions never. Nothing
- * is written. `items` are the blocks as the editor has them, each with what it said when the editor opened it (null for
- * a new block).
+ * already in the blocks' words before is not offered), names decided not entities left out (FB-137: while no entity
+ * holds them), names the block already links to one entity left out (the bridge links them on saving), mentions never.
+ * Nothing is written. `items` are the blocks as the editor has them, each with what it said when the editor opened it
+ * (null for a new block).
  */
 export function offerNames(
   store: WikiStore,
@@ -2498,9 +2699,7 @@ export function offerNames(
   dict = new NameDictionary(store.db, wikiId),
   document: number | null = null,
 ): UnresolvedName[] {
-  const decided = store.db.prepare<[number, string], { norm: string }>(
-    'SELECT norm FROM name_decisions WHERE wiki_id = ? AND norm = ?',
-  );
+  const rules = new NameRules(store, wikiId, dict);
   const ctx = contextOf(store, wikiId, dict);
   const place =
     document === null
@@ -2515,9 +2714,11 @@ export function offerNames(
   const open = new Map<string, UnresolvedName & { blocks: string[] }>();
   for (const it of items) {
     if (it.content.type === 'code') continue;
-    for (const h of namesIn(it.content, ctx)) {
-      if (decided.get(wikiId, h.norm) || decided.get(wikiId, bareName(h.name)) || wasThere(bareName(h.name)))
-        continue;
+    const hits = namesIn(it.content, ctx);
+    const linkedHere = hits.length ? rules.linkedIn(it.content) : [];
+    for (const h of hits) {
+      if (rules.remembered(h) || wasThere(bareName(h.name))) continue;
+      if (rules.fit(h, linkedHere).length === 1) continue;
       const prev = open.get(h.norm);
       if (prev) {
         if (it.uid && !prev.blocks.includes(it.uid)) prev.blocks.push(it.uid);
@@ -2527,7 +2728,7 @@ export function offerNames(
         name: h.name,
         blocks: it.uid ? [it.uid] : [],
         sentence: clip(h.sentence),
-        candidates: candidatesFor(store, dict, h.name, place),
+        candidates: rules.candidates(h.name, place),
       });
     }
   }
@@ -2611,9 +2812,7 @@ export function unlinkedNames(
   const open = store.db.prepare<[number], { details: string }>(
     "SELECT details FROM findings WHERE kind = 'unlinked_name' AND item_kind = 'block' AND item_id = ? AND state = 'open'",
   );
-  const decided = store.db.prepare<[number, string], { norm: string }>(
-    'SELECT norm FROM name_decisions WHERE wiki_id = ? AND norm = ?',
-  );
+  const rules = new NameRules(store, wikiId, dict);
   // W4e (ADR 0132): a block brought back from a retired document looks again at what its retirement resolved.
   const retired = store.db.prepare<[number, string], { details: string }>(
     "SELECT details FROM findings WHERE kind = 'unlinked_name' AND item_kind = 'block' AND item_id = ? AND state = 'resolved' AND reason = ?",
@@ -2631,17 +2830,19 @@ export function unlinkedNames(
     if (b.deleted) continue;
     const content = JSON.parse(b.content) as BlockContent;
     const hits = namesIn(content, ctx);
-    const still = new Set(hits.flatMap((h) => [h.norm, bareName(h.name)]));
+    const linkedHere = rules.linkedIn(content);
     for (const r of rows) {
       const d = JSON.parse(r.details) as {
         name: string;
         norm: string;
         candidates?: UnresolvedName['candidates'];
       };
-      if (!still.has(d.norm) || decided.get(wikiId, d.norm)) continue;
-      if (found.some((f) => f.key === `unlinked_name:${b.uid}:${d.norm}`)) continue;
+      // FB-137: still a plain name, not remembered as no entity (while none holds it), and not one the block already
+      // links to one entity.
       const hit = hits.find((h) => h.norm === d.norm || bareName(h.name) === d.norm);
-      make(b.uid, { name: d.name, sentence: clip(hit?.sentence ?? d.name), candidates: d.candidates ?? [] });
+      if (!hit || rules.remembered(hit) || rules.fit(hit, linkedHere).length === 1) continue;
+      if (found.some((f) => f.key === `unlinked_name:${b.uid}:${d.norm}`)) continue;
+      make(b.uid, { name: d.name, sentence: clip(hit.sentence), candidates: d.candidates ?? [] });
     }
   }
   return { found, examined };
@@ -2650,19 +2851,22 @@ export function unlinkedNames(
 /**
  * W4d.2 (ADR 0129): the keys of the `unlinked_name` findings still found in these blocks under the recogniser as it is
  * now (a name still in plain words, not decided not an entity), for the start-up recheck: those not among them resolve.
+ * FB-137: under the shared rules ({@link NameRules}): a decision applies only while no entity holds the name, and a name
+ * the block already links to one entity is not asked about.
  */
 export function unlinkedNameKeys(store: WikiStore, wikiId: number, blockIds: readonly number[]): Set<string> {
   const dict = new NameDictionary(store.db, wikiId);
   const ctx = contextOf(store, wikiId, dict);
-  const decided = store.db.prepare<[number, string], { norm: string }>(
-    'SELECT norm FROM name_decisions WHERE wiki_id = ? AND norm = ?',
-  );
+  const rules = new NameRules(store, wikiId, dict);
   const out = new Set<string>();
   for (const id of blockIds) {
     const b = store.block(id);
     if (b.deleted) continue;
-    for (const h of namesIn(JSON.parse(b.content) as BlockContent, ctx)) {
-      if (decided.get(wikiId, h.norm) || decided.get(wikiId, bareName(h.name))) continue;
+    const content = JSON.parse(b.content) as BlockContent;
+    const hits = namesIn(content, ctx);
+    const linkedHere = hits.length ? rules.linkedIn(content) : [];
+    for (const h of hits) {
+      if (rules.remembered(h) || rules.fit(h, linkedHere).length === 1) continue;
       out.add(`unlinked_name:${b.uid}:${h.norm}`);
       out.add(`unlinked_name:${b.uid}:${bareName(h.name)}`);
     }
@@ -2681,10 +2885,29 @@ export function calendarWordsOf(store: WikiStore, wikiId: number): Set<string> {
   return out;
 }
 
-/** Turns each name's plain words into a mention of the entity it was linked to (the words kept as written). */
+/** FB-139: how {@link linkNames} keeps a short name out of a longer one (rule 6). */
+export interface LinkGuard {
+  /** Whether these written words are a longer name the dictionary holds for an entity other than `entity` (a uid). */
+  readonly inLonger?: (text: string, entity: string) => boolean;
+  /** Told of each occurrence left unlinked for that reason: the name, and the longer name it was written inside. */
+  readonly skipped?: (name: string, longer: string) => void;
+}
+
+/** The words of written text, as the recogniser reads them (a hyphen or an apostrophe inside a word keeps it whole). */
+const WORDS = /[\p{L}\p{N}][\p{L}\p{M}\p{N}'’‐-]*/gu;
+/** How many words a longer name may reach past a short one on either side. */
+const LONGER_REACH = 3;
+
+/**
+ * Turns each name's plain words into a mention of the entity it was linked to (the words kept as written).
+ *
+ * FB-139 (rule 6): with a guard, an occurrence written inside a longer name the dictionary holds for another entity
+ * (“Tamae” in “Tamae no-Hoshi”) is left as it is. When both are chosen, the longer goes first, as before.
+ */
 export function linkNames(
   content: BlockContent,
   links: ReadonlyMap<string, { entity: string }>,
+  guard: LinkGuard = {},
 ): BlockContent {
   const names = [...links.keys()].sort((a, b) => b.length - a.length);
   if (!names.length) return content;
@@ -2718,6 +2941,29 @@ export function linkNames(
       });
       return out;
     };
+    const words = guard.inLonger
+      ? [...whole.matchAll(WORDS)].map((w) => ({ from: w.index, to: w.index + w[0].length }))
+      : [];
+    /** The longer name the dictionary holds for another entity, written around these offsets; null if none. */
+    const longerAround = (from: number, to: number, entity: string): string | null => {
+      const first = words.findIndex((w) => w.from >= from);
+      let lastWord = -1;
+      words.forEach((w, k) => {
+        if (w.to <= to) lastWord = k;
+      });
+      if (first < 0 || lastWord < first) return null;
+      const joined = (x: number) => /^\s+$/u.test(whole.slice(words[x]!.to, words[x + 1]!.from));
+      for (let a = first; a >= Math.max(0, first - LONGER_REACH); a--) {
+        if (a < first && !joined(a)) break;
+        for (let b = lastWord; b <= Math.min(words.length - 1, lastWord + LONGER_REACH); b++) {
+          if (b > lastWord && !joined(b - 1)) break;
+          if (a === first && b === lastWord) continue;
+          const text = whole.slice(words[a]!.from, words[b]!.to);
+          if (guard.inLonger!(text, entity)) return text;
+        }
+      }
+      return null;
+    };
     const out: Inline[] = [];
     let last = 0;
     for (const m of whole.matchAll(re)) {
@@ -2726,6 +2972,13 @@ export function linkNames(
         names.find((n) => bareName(n) === bareName(m[0]));
       const to = key ? links.get(key) : undefined;
       if (!to) continue;
+      if (guard.inLonger) {
+        const longer = longerAround(m.index, m.index + m[0].length, to.entity);
+        if (longer !== null) {
+          guard.skipped?.(key!, longer);
+          continue;
+        }
+      }
       out.push(...slice(last, m.index));
       // W4h (ADR 0147, FB-064): the mention carries the marks every one of its words had (“**Mehrana al-Azraq**”,
       // the start of a bold run, a whole one); the run's other words keep theirs.
