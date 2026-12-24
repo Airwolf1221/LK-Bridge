@@ -42,7 +42,8 @@ import {
 } from '../store.js';
 import { RETIRED_FINDING_REASON, type Found, type FindingKind } from './findings.js';
 import { nameOrder } from '../name-order.js';
-import { pageHoldings, strandedOn } from '../holdings.js';
+import { insertedBy, listEntriesAddedBy, pageHoldings, strandedOn } from '../holdings.js';
+import { OPEN_QUESTION } from '../question-state.js';
 import { declarationsOf, retiredIn, type Declaration } from './retired.js';
 import {
   bareName,
@@ -251,29 +252,106 @@ export function checkIntegrity(store: WikiStore, changed: readonly Changed[], re
         );
     }
   }
-  // WRITE-2: a question or point this revision made, on a page that is gone.
-  if (revisionId !== undefined) {
-    for (const q of db
-      .prepare<[number], { uid: string; item_id: number }>(
-        `SELECT q.uid, i.item_id FROM questions q JOIN question_items i ON i.question_id = q.id AND i.item_kind = 'entity'
-          JOIN entities e ON e.id = i.item_id WHERE q.created_rev = ? AND q.state = 'open' AND e.deleted = 1`,
-      )
-      .all(revisionId))
-      problems.push(`Question ${q.uid} is about ${target('entity', q.item_id)}.`);
-    for (const p of db
-      .prepare<[number], { uid: string; entity_id: number }>(
-        `SELECT p.uid, p.entity_id FROM points p JOIN entities e ON e.id = p.entity_id
-          WHERE p.created_rev = ? AND p.state = 'open' AND e.deleted = 1`,
-      )
-      .all(revisionId))
-      problems.push(`Unresolved point ${p.uid} is on ${target('entity', p.entity_id)}.`);
-  }
+  // WRITE-2: a question, point, tag, typed link or list entry this revision made or put back, on a page that is gone.
+  if (revisionId !== undefined) problems.push(...putOnGonePages(store, revisionId, target));
   if (problems.length)
     throw new WikiError(
       'INTEGRITY',
       `The live integrity check refused this revision; nothing was applied. ${problems.slice(0, 12).join(' ')}${problems.length > 12 ? ` (and ${problems.length - 12} more)` : ''}`,
       { problems },
     );
+}
+
+/**
+ * WRITE-2: what the revision made or put back (its recorded side effects and collection changes) that sits on a page
+ * deleted or merged away: an open question or unresolved point, a tag, a typed link, a list entry (a merged page's are
+ * read through the merge).
+ */
+function putOnGonePages(
+  store: WikiStore,
+  revisionId: number,
+  target: (kind: string, id: number) => string | null,
+): string[] {
+  const db = store.db;
+  const out: string[] = [];
+  const gone = db.prepare<[number], { deleted: number; redirect_id: number | null }>(
+    'SELECT deleted, redirect_id FROM entities WHERE id = ?',
+  );
+  const isGone = (id: unknown) => typeof id === 'number' && gone.get(id)?.deleted === 1;
+  const effects = db
+    .prepare<[number], { do_stmt: string }>(
+      'SELECT do_stmt FROM side_effects WHERE revision_id = ? ORDER BY seq',
+    )
+    .all(revisionId)
+    .map((r) => JSON.parse(r.do_stmt) as { sql: string; params: (string | number | null)[] });
+  const pointIds = new Set<number>(
+    db
+      .prepare<[number], { id: number }>('SELECT id FROM points WHERE created_rev = ?')
+      .all(revisionId)
+      .map((r) => r.id),
+  );
+  const questionIds = new Set<number>(
+    db
+      .prepare<[number], { id: number }>('SELECT id FROM questions WHERE created_rev = ?')
+      .all(revisionId)
+      .map((r) => r.id),
+  );
+  for (const e of effects) {
+    if (e.sql.startsWith('UPDATE points ') && typeof e.params.at(-1) === 'number')
+      pointIds.add(e.params.at(-1) as number);
+    if (e.sql.startsWith('DELETE FROM question_withdrawals') && typeof e.params[0] === 'number')
+      questionIds.add(e.params[0]);
+  }
+  for (const id of pointIds) {
+    const p = db
+      .prepare<[number], { uid: string; entity_id: number; state: string }>(
+        'SELECT uid, entity_id, state FROM points WHERE id = ?',
+      )
+      .get(id);
+    if (p?.state === 'open' && isGone(p.entity_id))
+      out.push(`Unresolved point ${p.uid} is on ${target('entity', p.entity_id)}.`);
+  }
+  for (const id of questionIds)
+    for (const q of db
+      .prepare<[number], { uid: string; item_id: number }>(
+        `SELECT q.uid, i.item_id FROM questions q JOIN question_items i ON i.question_id = q.id AND i.item_kind = 'entity'
+          WHERE q.id = ? AND ${OPEN_QUESTION}`,
+      )
+      .all(id))
+      if (isGone(q.item_id)) out.push(`Question ${q.uid} is about ${target('entity', q.item_id)}.`);
+  for (const t of insertedBy(db, revisionId, 'tags'))
+    if (
+      isGone(t.entity_id) &&
+      db.prepare('SELECT 1 FROM tags WHERE entity_id = ? AND tag = ?').get(t.entity_id, t.tag)
+    )
+      out.push(`The tag ‘${String(t.tag)}’ is on ${target('entity', t.entity_id as number)}.`);
+  for (const l of insertedBy(db, revisionId, 'links'))
+    for (const end of [l.from_entity, l.to_entity])
+      if (
+        isGone(end) &&
+        db
+          .prepare(
+            'SELECT 1 FROM links WHERE from_entity = ? AND rel = ? AND to_entity IS ? AND to_document IS ?',
+          )
+          .get(l.from_entity, l.rel, l.to_entity, l.to_document)
+      )
+        out.push(`A typed link (${String(l.rel)}) is on ${target('entity', end as number)}.`);
+  for (const [collection, added] of listEntriesAddedBy(db, revisionId))
+    for (const uid of added) {
+      const e = db
+        .prepare<[string], { id: number; deleted: number; redirect_id: number | null }>(
+          'SELECT id, deleted, redirect_id FROM entities WHERE uid = ?',
+        )
+        .get(uid);
+      const c = db
+        .prepare<[number], { uid: string; title: string; deleted: number; items: string }>(
+          'SELECT uid, title, deleted, items FROM collections WHERE id = ?',
+        )
+        .get(collection);
+      if (e?.deleted && e.redirect_id === null && c && !c.deleted && c.items.includes(uid))
+        out.push(`The list “${c.title}” (${c.uid}) has an entry for ${target('entity', e.id)}.`);
+    }
+  return [...new Set(out)];
 }
 
 // ------------------------------------------------------------------------------------------------- b. life spans

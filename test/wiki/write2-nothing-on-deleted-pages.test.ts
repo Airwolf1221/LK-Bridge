@@ -479,7 +479,7 @@ describe('WRITE-2 random edits and reverts', () => {
           .all()
           .map((r) => r.uid);
       let n = 0;
-      for (let step = 0; step < 70; step++) {
+      for (let step = 0; step < 80; step++) {
         const roll = rnd();
         const ps = pages();
         let kind: string;
@@ -579,4 +579,22 @@ describe('WRITE-2 in words', () => {
       `put the document ${r.$d} on Dar Nur, which its page was merged into, as “Notes (from Bayt Nur)”`,
     );
   });
+});
+
+describe('WRITE-2 a revert never puts something back on a page deleted since', () => {
+  for (const what of ['point', 'tag'] as const)
+    it(`WRITE-2 reverting the revert of a ${what} on a page deleted since is refused`, () => {
+      const w = checkedWiki(22);
+      const a = w.edit(WIKI, OWNER, [{ op: 'create_entity', ref: '$a', type: 'place', name: 'Bayt Nur' }])
+        .refs.$a!;
+      const made = w.edit(WIKI, AGENT, [
+        what === 'point'
+          ? { op: 'record_point', entity: a, text: 'Where was the door?' }
+          : { op: 'add_tag', entity: a, tag: 'Ruins' },
+      ]).revision;
+      const undone = w.revert(WIKI, made, OWNER).revision;
+      w.edit(WIKI, OWNER, [{ op: 'delete_entity', entity: a }]);
+      expect(() => w.revert(WIKI, undone, OWNER)).toThrow(/Bayt Nur.*has been deleted/);
+      expect(stranded(w)).toEqual([]);
+    });
 });

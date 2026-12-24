@@ -34,6 +34,9 @@ export interface PageHoldings {
     readonly id: number;
     readonly uid: string;
     readonly created_rev: number | null;
+    readonly kind: string;
+    /** A revert's question: the revision it was reverting. */
+    readonly reverting: string | null;
   }[];
   /** Its open unresolved points. */
   readonly points: readonly {
@@ -85,8 +88,12 @@ export function pageHoldings(db: Database.Database, id: number): PageHoldings {
       id,
     ),
     questions: db
-      .prepare<[number], { id: number; uid: string; created_rev: number | null }>(
-        `SELECT DISTINCT q.id, q.uid, q.created_rev FROM question_items i JOIN questions q ON q.id = i.question_id
+      .prepare<
+        [number],
+        { id: number; uid: string; created_rev: number | null; kind: string; reverting: string | null }
+      >(
+        `SELECT DISTINCT q.id, q.uid, q.created_rev, q.kind, json_extract(q.details, '$.reverting') AS reverting
+           FROM question_items i JOIN questions q ON q.id = i.question_id
           WHERE i.item_kind = 'entity' AND i.item_id = ? AND ${OPEN_QUESTION} ORDER BY q.id`,
       )
       .all(id),

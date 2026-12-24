@@ -16,7 +16,7 @@ export { REVERTED_BY_SQL } from './reverted.js';
 import { SideEffects, type Stmt } from './side-effects.js';
 import { NAME_KINDS, type NameKind } from './name-kind.js';
 import { OPEN_QUESTION, SET_WITHDRAWAL_REASON } from './question-state.js';
-import { insertedBy, listEntriesAddedBy, pageHoldings, type PageHoldings } from './holdings.js';
+import { insertedBy, listEntriesAddedBy, pageHoldings } from './holdings.js';
 import { checkNameParts } from './checks/name-parts.js';
 import { eventFolds, combinedRole, datesDisagree, type Fold } from './event-facts.js';
 import { checkRecurring, readRecurring, recurringSpecSchema } from './recurring.js';
@@ -6243,8 +6243,10 @@ class Applier {
     revertTypes(this.store, this.wiki, this.rev, targetId, target.uid, 'first', () => '');
     // Documents whose restored name another document of this revert still holds: renamed through a temporary name.
     const renamedLater: { kind: ItemKind; id: number; goal: ItemState }[] = [];
-    // WRITE-2: the documents this revert brings back, their index rebuilt from their words once everything is back.
+    // WRITE-2: the documents this revert brings back, their index rebuilt from their words once everything is back;
+    // the pages it removes, whose questions from an earlier try at this same revert are moot.
     const broughtBack: number[] = [];
+    const removedPages: number[] = [];
     for (const it of list) {
       const current = this.store.stateOf(it.kind, it.id);
       let goal: ItemState = it.before ?? { ...it.after, deleted: true };
@@ -6274,7 +6276,9 @@ class Applier {
           const g = goal as DocumentState;
           const page =
             !g.deleted && (current as DocumentState).deleted && g.entity ? this.store.entity(g.entity) : null;
-          if (page?.deleted) {
+          // A page this revert brings back too is no page gone (a revision that retired its documents and deleted it).
+          const back = page ? items.get(`entity:${page.id}`) : undefined;
+          if (page?.deleted && !(back?.before && !(back.before as EntityState).deleted)) {
             const survivor = this.store.follow(page);
             const description = g.kind === DESCRIPTION_KIND;
             if (
@@ -6327,6 +6331,8 @@ class Applier {
           renamedLater.push({ kind: it.kind, id: it.id, goal });
         }
         restored.push({ kind: it.kind, uid: this.store.uidOf(it.kind, it.id), ...(onto ?? {}) });
+        if (it.kind === 'entity' && (goal as EntityState).deleted && !(current as EntityState).deleted)
+          removedPages.push(it.id);
         if (it.kind === 'document' && (current as DocumentState).deleted && !(goal as DocumentState).deleted)
           broughtBack.push(it.id);
         continue;
@@ -6411,6 +6417,27 @@ class Applier {
     // WRITE-2: a document brought back has its index rebuilt from its words (the references its retirement lifted were
     // the words as they stood then, which this revert may have changed); the live integrity check then holds them.
     for (const id of broughtBack) this.reindexDocument(id);
+    for (const q of removedPages.length
+      ? this.db
+          .prepare<[string, string], { id: number }>(
+            `SELECT DISTINCT q.id FROM questions q JOIN question_items i ON i.question_id = q.id AND i.item_kind = 'entity'
+              WHERE q.kind = 'revert_overlap' AND json_extract(q.details, '$.reverting') = ? AND ${OPEN_QUESTION}
+                AND i.item_id IN (SELECT value FROM json_each(?)) ORDER BY q.id`,
+          )
+          .all(target.uid, JSON.stringify(removedPages))
+      : []) {
+      this.withdrawQuestion(q.id);
+      this.side(
+        {
+          sql: SET_WITHDRAWAL_REASON,
+          params: [`${target.uid} was reverted, removing what it asked about`, q.id],
+        },
+        {
+          sql: "UPDATE questions SET details = json_remove(details, '$.withdrawalReason') WHERE id = ?",
+          params: [q.id],
+        },
+      );
+    }
     // FB-140 (ADR 0162): an image taken out of the bin leaves it; one binned again by reverting that waits again.
     if (hasWikiTable(this.db, 'image_bin')) afterRevert(this.db, targetId, this.rev, this.store.now());
     // Withdraw last so the guard on a question’s point link sees the state
@@ -6536,15 +6563,17 @@ class Applier {
         .all(id);
     const inserted = (
       table: 'tags' | 'links',
+      entities: readonly string[],
       match: (row: Record<string, string | number | null>) => boolean,
     ) => {
       const rows: { uid: string; s: number }[] = [];
+      // The statement's parameters hold the entity's id (`[wiki,id,…]`): a cheap filter before each is read.
       for (const r of this.db
-        .prepare<[string], { id: number; uid: string; s: number }>(
+        .prepare<string[], { id: number; uid: string; s: number }>(
           `SELECT DISTINCT r.id, r.uid, r.application_seq AS s FROM side_effects x JOIN revisions r ON r.id = x.revision_id
-            WHERE x.do_stmt LIKE ? AND ${later}`,
+            WHERE x.do_stmt LIKE ? AND (${entities.map(() => 'x.do_stmt LIKE ?').join(' OR ')}) AND ${later}`,
         )
-        .all(`%INTO ${table}%`))
+        .all(`%INTO ${table}%`, ...entities.map((e) => `%,${e},%`)))
         if (insertedBy(this.db, r.id, table).some(match)) rows.push(r);
       return rows;
     };
@@ -6553,12 +6582,15 @@ class Applier {
       if (kind === 'question' || kind === 'point' || kind === 'ruling') add(made(`${kind}s`, Number(rest)));
       else if (kind === 'tag') {
         const [entity, ...tag] = rest.split(':');
-        add(inserted('tags', (r) => String(r.entity_id) === entity && r.tag === tag.join(':')));
+        add(
+          inserted('tags', [entity ?? ''], (r) => String(r.entity_id) === entity && r.tag === tag.join(':')),
+        );
       } else if (kind === 'link') {
         const [from, rel, to, doc] = rest.split('|');
         add(
           inserted(
             'links',
+            [from ?? '', to ?? ''].filter(Boolean),
             (r) =>
               String(r.from_entity) === from &&
               r.rel === rel &&
@@ -6618,7 +6650,6 @@ class Applier {
     const held = new Map<string, string[]>();
     const keptWith = new Set<string>();
     if (!removals.length) return { held, keptWith };
-    const made = this.madeBy(targetId);
     const keep = (entityId: number) => {
       for (const { id } of this.db
         .prepare<[number], { id: number }>(
@@ -6639,7 +6670,7 @@ class Applier {
       for (const key of removals) {
         if (!going.has(key) || held.has(key)) continue;
         const [kind, id] = key.split(':') as [ItemKind, string];
-        const users = this.laterUsers(kind, Number(id), going, targetId, made);
+        const users = this.laterUsers(kind, Number(id), going, targetId);
         if (!users.length) continue;
         going.delete(key);
         held.set(key, users);
@@ -6650,39 +6681,7 @@ class Applier {
     return { held, keptWith };
   }
 
-  /** WRITE-2: the tags, links and list entries the revision itself added (they go with it, so they hold nothing). */
-  private madeBy(targetId: number) {
-    const tags = new Set(
-      insertedBy(this.db, targetId, 'tags').map((r) => `${String(r.entity_id)}:${String(r.tag)}`),
-    );
-    type Cell = string | number | null | undefined;
-    const linkKey = (r: { from_entity: Cell; rel: Cell; to_entity: Cell; to_document: Cell }) =>
-      `${r.from_entity ?? ''}|${r.rel ?? ''}|${r.to_entity ?? ''}|${r.to_document ?? ''}`;
-    const links = new Set(
-      insertedBy(this.db, targetId, 'links').map((r) =>
-        linkKey({
-          from_entity: r.from_entity,
-          rel: r.rel,
-          to_entity: r.to_entity,
-          to_document: r.to_document,
-        }),
-      ),
-    );
-    const lists = listEntriesAddedBy(this.db, targetId);
-    return {
-      tag: (entity: number, tag: string) => tags.has(`${entity}:${tag}`),
-      link: (l: PageHoldings['linksFrom'][number]) => links.has(linkKey(l)),
-      list: (collection: number, entity: string) => lists.get(collection)?.has(entity) === true,
-    };
-  }
-
-  private laterUsers(
-    kind: ItemKind,
-    id: number,
-    going: Set<string>,
-    targetId: number,
-    made: ReturnType<Applier['madeBy']>,
-  ): string[] {
+  private laterUsers(kind: ItemKind, id: number, going: Set<string>, targetId: number): string[] {
     const users: string[] = [];
     if (kind === 'fact') {
       for (const r of this.db
@@ -6693,22 +6692,31 @@ class Applier {
         users.push(`${r.from_kind}:${r.from_id}`);
     }
     if (kind === 'entity') {
-      // WRITE-2: everything on the page, from the list deleting a page reads; what the revision itself put there goes
-      // with it.
+      // WRITE-2: everything on the page, from the list deleting a page reads. Of what has no history of its own (a
+      // question, a point, a ruling, a tag, a link, a list entry), only what a later revision put there is later work;
+      // a revert's own question about this very revert is not.
       const h = pageHoldings(this.db, id);
       const uid = this.store.uidOf('entity', id);
+      const target = this.db
+        .prepare<[number], { uid: string }>('SELECT uid FROM revisions WHERE id = ?')
+        .get(targetId)?.uid;
       for (const r of h.refs) users.push(`${r.from_kind}:${r.from_id}`);
       for (const f of h.facts) users.push(`fact:${f}`);
       for (const d of h.documents) users.push(`document:${d.id}`);
       for (const l of h.lives) users.push(`entity:${l}`);
-      for (const q of h.questions) if (q.created_rev !== targetId) users.push(`question:${q.id}`);
-      for (const p of h.points) if (p.created_rev !== targetId) users.push(`point:${p.id}`);
-      for (const r of h.rulings) if (r.created_rev !== targetId) users.push(`ruling:${r.id}`);
-      for (const t of h.tags) if (!made.tag(id, t)) users.push(`tag:${id}:${t}`);
-      for (const l of [...h.linksFrom, ...h.linksTo])
-        if (!made.link(l))
-          users.push(`link:${l.from_entity}|${l.rel}|${l.to_entity ?? ''}|${l.to_document ?? ''}`);
-      for (const c of h.lists) if (!made.list(c.id, uid)) users.push(`list:${c.id}:${uid}`);
+      const small = [
+        ...h.questions
+          .filter((q) => !(q.kind === 'revert_overlap' && q.reverting === target))
+          .map((q) => `question:${q.id}`),
+        ...h.points.map((p) => `point:${p.id}`),
+        ...h.rulings.map((r) => `ruling:${r.id}`),
+        ...h.tags.map((t) => `tag:${id}:${t}`),
+        ...[...h.linksFrom, ...h.linksTo].map(
+          (l) => `link:${l.from_entity}|${l.rel}|${l.to_entity ?? ''}|${l.to_document ?? ''}`,
+        ),
+        ...h.lists.map((c) => `list:${c.id}:${uid}`),
+      ];
+      for (const k of small) if (this.laterRevisions([k], targetId).length) users.push(k);
     }
     // W4e (ADR 0132): a document's blocks are later work only when changed after the reverted revision (a retired
     // document's own blocks, untouched since, are not: reverting the revert of a retirement retires it again).
