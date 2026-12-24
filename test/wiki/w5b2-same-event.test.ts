@@ -139,8 +139,21 @@ describe('same_event: likely duplicate events', () => {
   it('never pairs an event with itself, nor raises one twice when it is edited again', () => {
     const { svc, kumiko } = world();
     const e = event(svc, 'Kumiko walks the Glass Road', 'Kumikas 1st, 1A 1', [kumiko]);
+    // TOOL-2: an event has one date, so its second is a source that disagrees: a contest.
+    const first = svc.db
+      .prepare<[string], { uid: string }>(
+        "SELECT f.uid FROM facts f JOIN entities e ON e.id = f.subject_id WHERE e.uid = ? AND f.property = 'date' AND f.deleted = 0",
+      )
+      .get(e)!.uid;
     svc.edit(WIKI, AGENT, [
-      { op: 'set_fact', subject: e, property: 'date', value: { date: dateOf(svc, 'Kumikas 2nd, 1A 1') } },
+      {
+        op: 'set_fact',
+        ref: '$b',
+        subject: e,
+        property: 'date',
+        value: { date: dateOf(svc, 'Kumikas 2nd, 1A 1') },
+      },
+      { op: 'open_contest', subject: e, property: 'date', facts: [first, '$b'] },
     ]);
     expect(open(svc)).toEqual([]);
     const twin = event(svc, 'Kumiko walks the Glass Road again', 'Kumikas 2nd, 1A 1');
