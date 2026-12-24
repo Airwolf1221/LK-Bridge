@@ -73,7 +73,7 @@ export function operationWords(op: Op, say: OpNamer): string {
       return op.retrospective
         ? `gives ${say.entity(op.entity)} the retrospective name “${op.name}”${op.nameKind ? ` (${op.nameKind})` : ''} from a date`
         : op.start
-          ? `renames ${say.entity(op.entity)} “${op.name}”${op.nameKind ? ` (${op.nameKind})` : ''} from a date`
+          ? `renames ${say.entity(op.entity)} “${op.name}”${op.nameKind ? ` (${op.nameKind})` : ''} from a date (a person’s life in force then, or a current life’s person, too, where it bore the same name)`
           : `retitles ${say.entity(op.entity)} “${op.name}” (an image’s title: undated, the old title kept as an alias)`;
     case 'retype': {
       const moved = Object.entries(op.fields ?? {});
