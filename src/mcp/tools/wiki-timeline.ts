@@ -172,6 +172,7 @@ export function wikiTimelineTool(
               name: l.name,
               ...(l.uid ? { uid: l.uid } : {}),
               ...(l.gone ? { gone: l.gone } : {}),
+              ...(l.ambiguous ? { ambiguous: l.ambiguous } : {}),
               ...(l.more ? { more: l.more } : {}),
               rows: l.rows.map((r) => ({
                 row: r.member?.name ?? r.label,
