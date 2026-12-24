@@ -33,6 +33,7 @@ import { wikiTimelineTool } from './wiki-timeline.js';
 import { wikiMapTool } from './wiki-map.js';
 import { wikiFeedbackTool } from './wiki-feedback.js';
 import { wikiTypeTool } from './wiki-type.js';
+import { isForm, LONG_PERIOD_NOTE } from '../../wiki/period-heading.js';
 
 const operationGuide = [
   'For add or replace, give each operation as an object with op and its arguments. ? marks optional arguments. List names and lives from earliest to latest.',
@@ -258,12 +259,43 @@ export function wikiWriteTools(
         operations: n.operations,
         ...(n.newTags ? { newTags: n.newTags } : {}),
         ...(Object.keys(made).length ? { refs: made } : {}),
+        ...longPeriodOf(c, ops),
         applied: false,
         next: 'name what it created by its ref (or its name) in later calls with this revision; then wiki_revision preview, then apply',
       };
     }
     const r = c.svc.edit(c.slug, { ...authorshipOf(ctx), ...(o.summary ? { summary: o.summary } : {}) }, ops);
-    return applied(c, r);
+    return { ...applied(c, r), ...longPeriodOf(c, ops) };
+  };
+
+  /**
+   * UI-4, part 5 (ADR 0134): a nudge, never a refusal. An image's undated period longer than a form is saved, and the
+   * answer says in a line that it will not group pictures.
+   */
+  const longPeriodOf = (c: Ctx, ops: readonly unknown[]) => {
+    const long = ops.some((o) => {
+      const op = o as {
+        op?: unknown;
+        property?: unknown;
+        fact?: unknown;
+        value?: unknown;
+        start?: unknown;
+        end?: unknown;
+      };
+      const text = (op.value as { text?: unknown } | undefined)?.text;
+      if (op.op !== 'set_fact' || typeof text !== 'string' || isForm(text)) return false;
+      let stored: { property: string; start_date: string | null; end_date: string | null } | null = null;
+      try {
+        if (typeof op.fact === 'string' && /^f_/.test(op.fact)) stored = c.svc.store.fact(op.fact);
+      } catch {
+        stored = null; // Not a stored fact (the edit says so itself).
+      }
+      if ((op.property ?? stored?.property) !== 'period') return false;
+      const start = op.start !== undefined ? op.start : stored?.start_date;
+      const end = op.end !== undefined ? op.end : stored?.end_date;
+      return start == null && end == null;
+    });
+    return long ? { periodNote: LONG_PERIOD_NOTE } : {};
   };
 
   const applied = (c: Ctx, r: ApplyResult) => {
@@ -1889,7 +1921,7 @@ export const WIKI_GUIDE: Record<string, string> = {
   fiction:
     'Stories, acts, chapter plans and chapters are narrative documents whose fields are data (number, act, title, in-world date, place, POV, present, locations, the plan↔chapter link, the Question Gate). Fiction is never canon evidence. Read: wiki_story (a story as acts and chapters in order), wiki_read, wiki_chapter_context (the canon a chapter needs at its date). Look at the art before describing someone: wiki_image (approved reference art first; it is literal canon for appearance, and pinned notes say what in it is canon). Write: wiki_story_create, wiki_chapter_plan (with questions for the owner), wiki_chapter_save (new, or revised in place with chapter: d_…; the tool writes the dateline and reads the prose back), wiki_chapter_insert and wiki_chapter_move (renumbering in one revision; prose untouched). The Drafting Gate: a plan’s gate is open while a question about it is open (or it was left open); the owner’s answers close it, or gate: closed once settled in conversation. Saving past an open gate needs overrideGate: {reason}, recorded on Review. Then wiki_chapter_check. Chapter prose skips the names check, and none of it becomes canon unless the owner asks: wiki_promote_from_chapter writes your canon, citing the chapter. LK-era guides naming arkona_* tools are superseded by this topic.',
   gallery:
-    'Images are entities: what each depicts, its outfits and periods are facts; its authority says what it establishes. Authority: approved_reference (the owner’s canon for appearance: describe from it literally), alternative (an approved variant), mood (atmosphere only), unreviewed (no ruling yet: it establishes nothing), retired (no longer canon). Bringing art in and placing it: topic art. Work wiki_image’s queues oldest first: unidentified (depicting nothing) or unreviewed, optionally one batch. For each image you can see, set what it shows (wiki_set_facts; the owner can revert): depicts each person, place or thing shown (couple art depicts both people and their relationship); outfit, an outfit entity worn_by its wearer (a new one a stub: names {name, stub: outfit}); period, the time or form shown, with start and end where known (dated, it applies only then; a form such as vampiric is undated). Never set authority to anything but unreviewed, nor mark a note canon or not canon, without the owner’s ruling in this conversation: record it (wiki_ruling, its scope naming the image or what it depicts) and cite it (rulings); without one it is refused. Set a main portrait (main_portrait on the depicted entity, an approved reference) only when the owner asked in this conversation. Plain notes (add_image_note) need no ruling. Link images with link_images: variant, same_outfit or sequence (ordered). Its artist goes in its credits (artist, source, creditNote), never its title or a caption; never guess one. The owner’s step: the Gallery page’s Unreviewed queue; point them to it.',
+    'Images are entities: what each depicts, its outfits and periods are facts; its authority says what it establishes. Authority: approved_reference (the owner’s canon for appearance: describe from it literally), alternative (an approved variant), mood (atmosphere only), unreviewed (no ruling yet: it establishes nothing), retired (no longer canon). Bringing art in and placing it: topic art. Work wiki_image’s queues oldest first: unidentified (depicting nothing) or unreviewed, optionally one batch. For each image you can see, set what it shows (wiki_set_facts; the owner can revert): depicts each person, place or thing shown (couple art depicts both people and their relationship); outfit, an outfit entity worn_by its wearer (a new one a stub: names {name, stub: outfit}); period, a date (start, end; it applies only then) or a form in a few words (vampiric), else left out: never a sentence that it is undated. Never set authority to anything but unreviewed, nor mark a note canon or not canon, without the owner’s ruling in this conversation: record it (wiki_ruling, its scope naming the image or what it depicts) and cite it (rulings); without one it is refused. Set a main portrait (main_portrait on the depicted entity, an approved reference) only when the owner asked in this conversation. Plain notes (add_image_note) need no ruling. Link images with link_images: variant, same_outfit or sequence (ordered). Its artist goes in its credits (artist, source, creditNote), never its title or a caption; never guess one. The owner’s step: the Gallery page’s Unreviewed queue; point them to it.',
   // W5c.2 (ADR 0143).
   maps: 'Facts are canon. Maps illustrate them. Use wiki_map with optional asOf. Read a summary and features by type or group (read), find maps showing an entity (where), inspect a point or pin (at), or list a polity’s regions and places inside (held). Use distance between points or along a path for travel times at the owner’s speeds. For a “no map yet” finding, use wiki_map action start with map and image (an approved_reference depicting it or its main portrait). For a new map, wiki_create type map with image also records depicts. Both take optional places in order, main place first. Each place lists the map. Use wiki_map action places to replace or reorder the list, or [] to clear it. Legacy place means a list of one. Regions show undated geography (containment), control, sovereignty or claims. Political regions are certain at their moment and possibly until the next (at_start). The polity’s dated facts take precedence. Update a feature’s link (link), period or meaning (date), or name (rename). Only the owner draws, moves, styles, hides or deletes features, replaces images or sets scale, speeds and painted images. Map findings flag anachronistic polities or control that conflicts with dated facts. Fix clear link, period or meaning errors. Otherwise ask the owner (wiki_ask). Never change facts to match a map. Embed ::map {"map":"e_…"} on its own line with optional caption, date, centre, zoom and layers (topic markdown).',
   art: 'Bringing art in: wiki_image import, one batch and one revision, on the owner’s Wiki review page and revertible. Each image as base64 (a data: URI is fine) or a public https url; in ChatGPT, an attached file (wiki_image file); from your sandbox, prepare (sha256, bytes, type, name) gives a link and a script: run it, then import images: [{ upload }]. Never a local path as url. A ZIP’s images are named from their file names, folders listed; a folder matching an outfit is only suggested (suggestedOutfit). Credits, per image or batch, only as you were given them: artist (as the artist writes it), source (a public link), creditNote. The artist goes in the credits, never in a name or caption (refused); never guess one. For the batch: depicts, outfit, period. A file the wiki already holds makes no new image: the answer names it, and the choices apply to it only with alsoHeld: true. The answer gives each image’s uid and thumbnail: look before you identify it (topic gallery). Authority stays unreviewed: never set it unless the owner ruled in this conversation (wiki_ruling, its scope naming what is depicted) and you cite the ruling (rulings). Limits per call: WIKI_ART_IMPORT_MAX_IMAGES and WIKI_ART_IMPORT_MAX_BYTES. A running import answers with a jobId: bridge_job_status with wait_seconds. Placing art: wiki_edit ![caption words](the image’s e_ uid), a paragraph of its own. Point the owner to the Gallery page’s Unreviewed queue. Art no longer canon: retire it (authority retired); delete it (wiki_delete) only when the owner says delete.',

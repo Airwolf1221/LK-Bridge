@@ -346,6 +346,12 @@ export class WikiCalendar {
     return { lo, hi: lo + len * this.perDay };
   }
 
+  /** UI-2 (ADR 0151): days in the month (by its place in the year) of a KCY year; 0 where that year lacks it. */
+  monthLength(kcy: number, monthIndex: number): number {
+    const { era, year: y } = this.eraYear(kcy);
+    return this.calendar.engine.monthLength(era, y, monthIndex);
+  }
+
   dayRange(kcy: number, monthId: string, day: number): Range {
     const lo = this.compose(kcy, monthId, day);
     return { lo, hi: lo + this.perDay };

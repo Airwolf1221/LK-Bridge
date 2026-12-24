@@ -124,7 +124,13 @@ interface EntityGallery {
     authority: Authority;
     label: string;
     count: number;
-    groups: { key: string; label: string; images: Tile[] }[];
+    groups: {
+      key: string;
+      label: string;
+      images: Tile[];
+      /** UI-4: split by a dated period or a short form; a null label comes first, with no smaller heading. */
+      parts: { key: string; label: string | null; images: Tile[] }[];
+    }[];
   }[];
   unreviewed: { count: number; images: Tile[] };
   retired: { count: number; images: Tile[] | null };
@@ -596,8 +602,16 @@ export function GalleryTab({ uid }: { uid: string }) {
             </h3>
             {s.groups.map((grp) => (
               <div key={grp.key} className="gallery-group">
-                {(s.groups.length > 1 || grp.label) && <h4 className="small-text">{grp.label || 'Other'}</h4>}
-                <TileGrid images={grp.images} label={`${s.label}${grp.label ? `: ${grp.label}` : ''}`} />
+                <h4 className="small-text">{grp.label}</h4>
+                {grp.parts.map((part) => (
+                  <div key={part.key} className="gallery-part">
+                    {part.label && <h5 className="small-text muted">{part.label}</h5>}
+                    <TileGrid
+                      images={part.images}
+                      label={[s.label, grp.label, part.label].filter(Boolean).join(': ')}
+                    />
+                  </div>
+                ))}
               </div>
             ))}
           </section>
@@ -1518,6 +1532,56 @@ const DAY_WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 
 const daysWords = (d: number) => `${DAY_WORDS[d] ?? d} day${d === 1 ? '' : 's'}`;
 export const dayOf = (ms: number) =>
   new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+/** An image the server passed over (DASH-5): taken out of the bin, or deleted, since the owner looked. */
+export interface PassedOver {
+  bin: string;
+  name: string;
+  why: 'taken out' | 'deleted already';
+}
+const listOf = (names: string[]) =>
+  names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+const passedOverWords = (p: PassedOver[]) =>
+  (['taken out', 'deleted already'] as const)
+    .map((why) => ({ why, names: p.filter((x) => x.why === why).map((x) => x.name) }))
+    .filter((g) => g.names.length > 0)
+    .map(
+      ({ why, names }) =>
+        ` ${listOf(names)} ${names.length === 1 ? 'was passed over: it was' : 'were passed over: they were'} ${why === 'taken out' ? 'taken out of the bin meanwhile' : 'deleted for good already'}.`,
+    )
+    .join('');
+
+/**
+ * DASH-5: what "Put in the bin" says. Each image has its own revision, so several are not one Revert: the message says
+ * so, and "Take all of these out" is offered beside it.
+ */
+export function binnedWords(n: number, name: string, goes: number): string {
+  return n === 1
+    ? `${name} is in the bin until ${dayOf(goes)}. One revision, on Review: Revert puts it back.`
+    : `${n} images are in the bin until ${dayOf(goes)}, each with its own Revert on Review.`;
+}
+
+/** DASH-5: what "Take all of these out" says. */
+export function takenOutWords(n: number, passedOver: PassedOver[]): string {
+  const out = n - passedOver.length;
+  return `${out === 1 ? 'One image is' : `${out} images are`} out of the bin.${passedOverWords(passedOver)}`;
+}
+
+/** DASH-5: what "Empty the bin" says: what went, what was put in the bin since (it stays) and what was passed over. */
+export function emptiedWords(r: {
+  deleted: number;
+  failed: number;
+  addedSince: number;
+  passedOver: PassedOver[];
+}): string {
+  const went = `${r.deleted === 1 ? 'One image was' : `${r.deleted} images were`} deleted for good.`;
+  const failed = r.failed
+    ? ` ${r.failed === 1 ? 'One' : r.failed} could not be deleted yet, and ${r.failed === 1 ? 'is' : 'are'} tried again.`
+    : '';
+  const since = r.addedSince
+    ? ` ${r.addedSince === 1 ? 'One image' : `${r.addedSince} images`} put in the bin since ${r.addedSince === 1 ? 'stays' : 'stay'} there.`
+    : '';
+  return went + failed + since + passedOverWords(r.passedOver);
+}
 export function sizeOf(b: number): string {
   if (b < 1000) return `${b} bytes`;
   const units = ['kB', 'MB', 'GB'];
@@ -1565,6 +1629,8 @@ export function DeleteImagesDialog({
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(false);
   const [done, setDone] = useState<string | null>(null);
+  /** DASH-5: the bins of several just put in the bin, for "Take all of these out". */
+  const [binned, setBinned] = useState<string[]>([]);
   const key = images.join(',');
   useEffect(() => {
     let live = true;
@@ -1584,15 +1650,30 @@ export function DeleteImagesDialog({
     setBusy(true);
     setProblem(null);
     try {
-      const r = await api.post<{ revision: string; images: { goes: number }[]; deletedNow?: number }>('bin', {
+      const r = await api.post<{ images: { bin: string; goes: number }[]; deletedNow?: number }>('bin', {
         images,
         ...(deleteNow ? { now: true, confirmNow: true } : {}),
       });
       setDone(
         deleteNow
           ? `${them} ${n === 1 ? 'was' : 'were'} deleted for good.`
-          : `${them} ${n === 1 ? 'is' : 'are'} in the bin until ${dayOf(r.images[0]?.goes ?? Date.now())}. One revision, on Review: Revert puts ${n === 1 ? 'it' : 'them'} back.`,
+          : binnedWords(n, them, r.images[0]?.goes ?? Date.now()),
       );
+      if (!deleteNow && r.images.length > 1) setBinned(r.images.map((i) => i.bin));
+      onDone?.();
+    } catch (e) {
+      setProblem(said(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const takeAllOut = async () => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      const r = await api.post<{ passedOver: PassedOver[] }>('bin/restore', { bins: binned });
+      setDone(takenOutWords(binned.length, r.passedOver));
+      setBinned([]);
       onDone?.();
     } catch (e) {
       setProblem(said(e));
@@ -1618,6 +1699,7 @@ export function DeleteImagesDialog({
             <button
               type="button"
               className="primary"
+              disabled={busy}
               onClick={() => {
                 onClose();
                 if (leave) navigate(leave);
@@ -1625,6 +1707,16 @@ export function DeleteImagesDialog({
             >
               Close
             </button>
+            {binned.length > 0 && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void takeAllOut()}
+                data-testid="take-all-out"
+              >
+                Take all of these out
+              </button>
+            )}
           </div>
         </>
       ) : (
@@ -1719,9 +1811,12 @@ export function BinView() {
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<{ what: string; run: () => Promise<unknown> } | null>(null);
+  /** DASH-5: what "Empty the bin" did, said once it has. */
+  const [outcome, setOutcome] = useState<string | null>(null);
   const act = async (f: () => Promise<unknown>) => {
     setBusy(true);
     setProblem(null);
+    setOutcome(null);
     try {
       await f();
       r.reload();
@@ -1746,6 +1841,11 @@ export function BinView() {
       {problem && (
         <p className="note note-bad small-text" role="alert">
           {problem}
+        </p>
+      )}
+      {outcome && (
+        <p className="note small-text" role="status" data-testid="bin-emptied">
+          {outcome}
         </p>
       )}
       {confirm && (
@@ -1776,7 +1876,18 @@ export function BinView() {
               onClick={() =>
                 setConfirm({
                   what: `Empty the bin: delete ${d.waiting.length} image${d.waiting.length === 1 ? '' : 's'} for good now`,
-                  run: () => api.post('bin/empty', { confirm: true }),
+                  // DASH-5: the images listed here, and only those (one put in the bin since stays).
+                  run: async () =>
+                    setOutcome(
+                      emptiedWords(
+                        await api.post<{
+                          deleted: number;
+                          failed: number;
+                          addedSince: number;
+                          passedOver: PassedOver[];
+                        }>('bin/empty', { bins: d.waiting.map((b) => b.bin), confirm: true }),
+                      ),
+                    ),
                 })
               }
             >

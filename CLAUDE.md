@@ -9,6 +9,7 @@
   - NEVER run the whole suite locally: no `npm test`, no `npm run ci`, no `vitest run` without a file list.
   - Push, open the PR to `main` as a draft, and let CI run the full suite. Run `npm run ci:wait` in the background.
   - On a failure, rerun only the failing files (`npx vitest run <files>`), fix, push, wait again.
+  - On a failure that looks unrelated, run `npm run ci:history` before re-running anything. A known intermittent failure still gets an issue, never a retry setting or a looser test.
   - Finish when CI's `check` is green: mark the PR ready for review and link the run in your report.
   - Sandbox tests are opt-in (npm run test:sandbox). `npm run ci` stays for a person who wants everything on their own machine.
 - Work only on this session's own automatic branch; never create another branch; never force-push; merge `main` in rather than rebasing. End with a summary of what changed and what's left.

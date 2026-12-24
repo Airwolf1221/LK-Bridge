@@ -228,14 +228,25 @@ export function DocumentView({
   }, [editing, frozen, doc.data]);
   const html = frozen ?? doc.data?.html;
   const wholeOpen = editing?.mode === 'whole';
+  // DASH-1: while the editor's save is on its way, live changes to the document wait for its reply; then the owner's
+  // own revision is known (and skipped), and the document as saved becomes what others' changes are compared with.
+  const savingRef = useRef(false);
+  const adopt = useRef(false);
+  const [seen, setSeen] = useState<string | null>(null);
   const live = useLiveView(
     'doc:' + uid,
     {
       match: (s) => affectsDocument(uid, doc.data?.html ?? '', s),
       refresh: doc.backgroundReload,
+      blocked: () => savingRef.current,
     },
     shown,
   );
+  useEffect(() => {
+    if (!adopt.current || !doc.data || !editing) return;
+    adopt.current = false;
+    setSeen(doc.data.html);
+  }, [doc.data, editing]);
   useLayoutEffect(() => {
     if (box.current && html !== undefined && !wholeOpen) draw(box.current, html, !isDescription);
   }, [html, wholeOpen, isDescription]);
@@ -244,13 +255,14 @@ export function DocumentView({
   }, [shown, editing, doc.data]);
   usePlace(box, uid + '|' + (asOf ?? ''), shown && !isDescription && html !== undefined && !editing);
   const changed = useMemo(() => {
-    if (!editing || !doc.data || frozen === null || frozen === doc.data.html) return [];
+    const was = seen ?? frozen;
+    if (!editing || !doc.data || was === null || was === doc.data.html) return [];
     const read = (source: string) => {
       const t = document.createElement('template');
       t.innerHTML = source;
       return new Map(Array.from(t.content.querySelectorAll<HTMLElement>('[id^="b_"]'), (b) => [b.id, b]));
     };
-    const before = read(frozen),
+    const before = read(was),
       now = read(doc.data.html);
     const section =
       editing.mode === 'section'
@@ -269,7 +281,7 @@ export function DocumentView({
         ? []
         : [now.get(id)?.textContent || 'Passage removed.'],
     );
-  }, [doc.data, editing, frozen]);
+  }, [doc.data, editing, frozen, seen]);
   const notice = changed.length > 0 && (
     <aside className="note note-info live-conflict" role="status">
       <strong>This passage changed while you were editing</strong>
@@ -278,7 +290,14 @@ export function DocumentView({
       ))}
     </aside>
   );
-  const onRevision = (revision: string) => live?.saved(revision);
+  const onRevision = (revision: string) => {
+    live?.saved(revision);
+    adopt.current = true;
+    doc.backgroundReload();
+  };
+  const onSaving = (on: boolean) => {
+    savingRef.current = on;
+  };
   useEffect(() => {
     const root = box.current;
     if (!root || !html) return;
@@ -377,6 +396,8 @@ export function DocumentView({
   const close = (saved: boolean) => {
     setEditing(null);
     setFrozen(null);
+    setSeen(null);
+    adopt.current = false;
     // R1.1: a save drops what the reader had kept (the document and anything showing it), then reads it afresh.
     if (saved) {
       dropReaderCache();
@@ -401,6 +422,7 @@ export function DocumentView({
         {notice}
         <DocumentEditor
           onRevision={onRevision}
+          onSaving={onSaving}
           uid={uid}
           types={info?.types ?? []}
           startAt={editing}
@@ -518,6 +540,7 @@ export function DocumentView({
           <Part fallback={<Loading what="Opening the editor…" />}>
             <DocumentEditor
               onRevision={onRevision}
+              onSaving={onSaving}
               uid={uid}
               types={info?.types ?? []}
               startAt={{ block: editing.clicked, x: editing.x, y: editing.y }}
@@ -1753,6 +1776,7 @@ function EntityArticle({
             </p>
             <div className="heading-name">
               <h1
+                dir="auto"
                 data-testid="entity-name"
                 tabIndex={page.nameSource ? 0 : undefined}
                 aria-describedby={page.nameSource ? 'name-source' : undefined}
@@ -2432,7 +2456,7 @@ export function WikiDocumentView({ uid }: { uid: string }) {
             `${r.data.kind}${r.data.folder ? ` · ${r.data.folder}` : ''}`
           )}
         </p>
-        <h1>{r.data.name}</h1>
+        <h1 dir="auto">{r.data.name}</h1>
         {r.data.superseded && (
           <p className="note" role="note" data-testid="superseded">
             Superseded: {r.data.superseded.note}

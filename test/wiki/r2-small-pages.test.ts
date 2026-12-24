@@ -8,7 +8,7 @@
  * - An entity with a description is no longer a stub (a life's own counts too).
  * - The reader's search, Browse, a collection's members and a type's list carry the description, short; a
  *   description's passage found by search opens its entity's page.
- * - A link's preview: name, type, span, portrait thumbnail and description (a life without one: its person's).
+ * - A link's preview: name, type, span (one life's: DASH-7), portrait thumbnail and description (a life without one: its person's).
  * - The owner's “Add a description”: made once as a revision (Revert undoes it), then found again, never twice.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -151,12 +151,13 @@ describe('description lines and the preview', () => {
     expect(hit?.href).toMatch(new RegExp(`^/ui/w/tarek-voss#b_`));
   });
 
-  it('a link’s preview: name, type, span, portrait and description', () => {
+  it('a link’s preview: name, type, span (the open life’s, DASH-7), portrait and description', () => {
     const t1 = linkPreview(svc, W, x.tarek, present());
     expect(t1).toMatchObject({ uid: x.tarek, name: 'Tarek Voss', type: 'character', portrait: null });
     expect(t1.description).toMatch(/^Tarek Voss is a duellist/);
     const m = linkPreview(svc, W, x.mehrana, present());
-    expect(m.span).toBe('5A 880 – 5A 905');
+    // DASH-7: the life open at the date (her second), not her first birth and death across both lives.
+    expect(m.span).toBe('second life, born 5A 906');
     expect(m.portrait?.src).toMatch(/^\/wiki-images\/.*320/);
     expect(m.description).toBeNull();
     const cor = linkPreview(svc, W, x.coronation, present());

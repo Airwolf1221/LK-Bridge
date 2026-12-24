@@ -269,6 +269,81 @@ describe('the Off-site copy page', () => {
   });
 });
 
+describe('BACKUP-1: the disk line on the Overview', () => {
+  const routesWith = (disk: unknown, offsite: unknown = { state: 'ok', messages: [] }) => {
+    const snap = snapshot();
+    return {
+      ...baseRoutes(),
+      'GET /overview': {
+        project: { id: PROJECT_ID, name: 'baisheng' },
+        projects: [
+          {
+            name: 'baisheng',
+            id: PROJECT_ID,
+            status: 'active',
+            reason: null,
+            isDefault: true,
+            readOnly: false,
+          },
+        ],
+        health: {
+          checkedAt: NOW,
+          reachable: true,
+          projectName: 'Baisheng',
+          keyRole: 'ADMIN',
+          plan: 'ok',
+          note: null,
+        },
+        controls: controls(),
+        activeJobs: { total: 0, running: 0, queued: 0, waiting: 0, paused: 0, uncertain: 0 },
+        errorsLastHour: { count: 0, capped: false },
+        pendingProposals: 0,
+        writes: { state: 'running', perMinute: 0 },
+        budget: { queues: snap.queues, gauges: [(snap.tiers as Record<string, unknown>)['write-min']] },
+        offsite,
+        disk,
+        security: { totpEnabled: true, canManageKeys: true, storeProblem: null, warnings: [] },
+      },
+    };
+  };
+
+  it('BACKUP-1 red: the disk is nearly full, with what the bridge needs it for', async () => {
+    installApi(
+      routesWith({
+        state: 'bad',
+        messages: [
+          'The disk is nearly full: 1.2 GB free where the databases live (/var/lib/lk-bridge), less than the 2.0 GB a night’s backup needs.',
+          'Other programs share this disk.',
+        ],
+      }),
+    );
+    renderApp('/ui');
+    const red = await screen.findByTestId('disk-advice');
+    expect(red).toHaveTextContent('The disk is nearly full');
+    expect(red).toHaveTextContent('1.2 GB free');
+    expect(red).toHaveTextContent('Other programs share this disk.');
+  });
+
+  it('BACKUP-1 amber: the disk is filling up', async () => {
+    installApi(routesWith({ state: 'warning', messages: ['The disk is filling up: 8.0 GB free.'] }));
+    renderApp('/ui');
+    expect(await screen.findByTestId('disk-advice')).toHaveTextContent('The disk is filling up');
+  });
+
+  it('BACKUP-1 nothing while there is room', async () => {
+    // The off-site warning beside it shows that the Overview has loaded.
+    installApi(
+      routesWith(
+        { state: 'ok', messages: [] },
+        { state: 'warning', messages: ['Off-site copy: a warning.'] },
+      ),
+    );
+    renderApp('/ui');
+    await screen.findByTestId('offsite-advice');
+    expect(screen.queryByTestId('disk-advice')).toBeNull();
+  });
+});
+
 describe('the fresh database copy (OPS1, ADR 0111)', () => {
   it('the Copies card says plainly when the last copy went without it, and why', async () => {
     const reason =

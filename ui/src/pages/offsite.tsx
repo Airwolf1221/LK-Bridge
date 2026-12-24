@@ -753,9 +753,12 @@ function VerifyCard({ d, onChanged }: { d: OffsiteStatus; onChanged: () => void 
     >
       <h2 id="verify-h">Verify</h2>
       <p className="small-text muted">
-        Downloads and decrypts every manifest and a sample of the pieces ({d.settings.verifySamplePercent}% of
-        them, at least {d.settings.verifySampleMin}), re-hashes each against its name, checks every manifest’s
-        pieces are on Drive, and runs SQLite’s integrity check on the newest database copy.
+        The wiki first: downloads its newest database copy and runs SQLite’s integrity check on it, checks it
+        is no more than a day older than the bridge’s, checks that every image it refers to is on Drive (apart
+        from those deleted for good on purpose), and re-hashes a sample of those images (
+        {d.settings.verifySamplePercent}% of them, at least {d.settings.verifySampleMin}). Then the snapshot
+        store: every manifest and the same share of the pieces, each re-hashed against its name, and every
+        manifest’s pieces on Drive. Last, SQLite’s integrity check on the bridge’s newest database copy.
       </p>
       <dl className="facts">
         <dt>Last verify</dt>

@@ -1,6 +1,7 @@
 /**
  * R1.2 (ADR 0151): the vertical timeline's margin. Gaps between items from the calendar engine, at the coarser
- * precision of the two; none when either date is too uncertain; a span's length.
+ * precision of the two; none when either date is too uncertain; a span's length. UI-2 changed the words between two days
+ * (test/wiki/ui2-timeline-gaps.test.ts has its rules).
  */
 import { describe, expect, it } from 'vitest';
 import { gapWords, lastedWords, marginDate, placeOf, type GapShape } from '../../src/wiki/timeline-gaps.js';
@@ -22,7 +23,7 @@ const yearOf = (y: number): GapShape => ({ kind: 'within', unit: 'year', ...cal.
 const gap = (a: GapShape, b: GapShape) => gapWords(cal, placeOf(cal, a), placeOf(cal, b));
 
 describe('the timeline list’s margin', () => {
-  it('says the gap in days below two years, else in whole years', () => {
+  it('says the gap between days in years, months, weeks and days, with the days elapsed (UI-2; was days below two years, else whole years)', () => {
     expect(gap(dayAt(5900, 0, 3), dayAt(5900, 0, 3))).toBe('the same day');
     expect(gap(dayAt(5900, 0, 3), dayAt(5900, 0, 4))).toBe('1 day later');
     const a = dayAt(5900, 0, 3);
@@ -31,9 +32,11 @@ describe('the timeline list’s margin', () => {
       lo: placeOf(cal, a)!.pos + 571 * cal.perDay,
       hi: placeOf(cal, a)!.pos + 572 * cal.perDay,
     };
-    expect(gap(a, b)).toBe('571 days later');
-    expect(gap(dayAt(5900, 3, 10), dayAt(5903, 3, 9))).toBe('2 years later');
-    expect(gap(dayAt(5900, 3, 10), dayAt(5903, 3, 10))).toBe('3 years later');
+    expect(gap(a, b)).toBe('16 months, 2 weeks and 5 days later (571 days)');
+    expect(gap(dayAt(5900, 3, 10), dayAt(5903, 3, 9))).toBe(
+      '2 years, 20 months and 41 days later (2,147 days)',
+    );
+    expect(gap(dayAt(5900, 3, 10), dayAt(5903, 3, 10))).toBe('3 years later (2,148 days)');
   });
 
   it('works at the coarser precision of the two', () => {
@@ -60,10 +63,10 @@ describe('the timeline list’s margin', () => {
     expect(gap({ kind: 'point', lo: y.lo, hi: cal.yearRange(5909).hi }, dayAt(5910, 0, 1))).toBeNull();
   });
 
-  it('says how long a span lasted, and writes a date at its precision', () => {
+  it('says how long a span lasted as a gap reads, with the days elapsed (UI-2), and writes a date at its precision', () => {
     const from = cal.dayRange(5900, M[0]!, 1);
     const to = cal.dayRange(5900, M[0]!, 20);
-    expect(lastedWords(cal, { kind: 'span', from, to })).toBe('for 19 days');
+    expect(lastedWords(cal, { kind: 'span', from, to })).toBe('for 2 weeks and 3 days (19 days)');
     expect(lastedWords(cal, { kind: 'span', from: cal.yearRange(5900), to: cal.yearRange(5912) })).toBe(
       'for 12 years',
     );

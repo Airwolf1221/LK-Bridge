@@ -123,6 +123,26 @@ function OffsiteAdvice({ offsite }: { offsite: Overview['offsite'] }) {
   );
 }
 
+/**
+ * BACKUP-1 (issue #321): the disk where the databases live, beside the off-site health: amber below the disk warning
+ * setting, red below what a night's backup needs. Nothing while there is room.
+ */
+function DiskAdvice({ disk }: { disk: Overview['disk'] }) {
+  if (!disk || disk.state === 'ok' || disk.messages.length === 0) return null;
+  return (
+    <section className="card card-alert" aria-labelledby="disk-advice-h" data-testid="disk-advice">
+      <h2 id="disk-advice-h">
+        {disk.state === 'bad' ? 'The disk is nearly full' : 'The disk is filling up'}
+      </h2>
+      <ul className="plain">
+        {disk.messages.map((m) => (
+          <li key={m}>{m}</li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function SweepReport({ sweep }: { sweep: LastSweep | null }) {
   if (!sweep)
     return (
@@ -374,6 +394,7 @@ function OverviewContent({ primary, live }: { primary: boolean; live: ReturnType
       {d.wiki && <WikiCard wiki={d.wiki} />}
       <SecurityAdvice security={d.security} />
       <OffsiteAdvice offsite={d.offsite} />
+      <DiskAdvice disk={d.disk} />
       <ProjectsAttention projects={d.projects ?? []} />
 
       <div className="grid">
