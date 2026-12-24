@@ -57,6 +57,8 @@ export interface QuestionView {
     warning?: string;
     reverted?: { revision: string; reverts: { revision: string; questions: string[] }[] }[];
     reason?: string;
+    /** TOOL-6: carried out by an edit that touches nothing the question lists, with the agent's reason. */
+    elsewhere?: true;
     by?: string;
     at?: number;
   };
@@ -538,6 +540,12 @@ function Outcome({ value }: { value: NonNullable<QuestionView['carryOut']> }) {
             <Link to={'/review?revision=' + r}>{r}</Link>
           </div>
         ))}
+      {value.elsewhere && (
+        <div className="evidence-warning" data-testid="carry-out-elsewhere">
+          Cites an edit elsewhere: none of these revisions changed what the question is about. The agent’s
+          reason:
+        </div>
+      )}
       {value.reason && <div>“{value.reason}”</div>}
       {value.by && (
         <div className="muted">
