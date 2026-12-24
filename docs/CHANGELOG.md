@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — A new field no longer sends finished pages back to enrichment (FB-145)
+
+- Adding a field to a type, rewording a label or a line for agents, adding values or a stage no longer puts the type's finished pages back in the enrichment queue. To have them enriched again, tick **Enrich every … again for this** on the Types page (it shows how many pages that is), or ask Claude to change the type with `enrichAgain`. Changing a type's checklist still makes its finished pages due, as before. A page that comes due for another reason is still told what is new in its type. Every type change now says whether it made any pages due. Changes made before this keep their effect. Migration 0053. See the 24 December amendment to [ADR 0160](adr/0160-enrichment.md).
+
 ## Unreleased — Reading LegendKeeper again, for a while (W6.0)
 
 - A Claude connection can read your LegendKeeper project again with `lk_read`, to plan the LegendKeeper tie: the page tree, one page in full (its tabs, infobox, properties and every block, links shown with their own words and their target), several pages' outlines side by side, the templates, and search. It is temporary and read-only, leaves out the old AI REPOSITORY, and says every time that what it reads is your own writing, not canon. Settings → `LK_READ_PROFILES` chooses which profiles may use it; empty turns it off. The bridge can no longer send LegendKeeper anything but reads. See [ADR 0166](adr/0166-w6-0-reading-legendkeeper-again.md).

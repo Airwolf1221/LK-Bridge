@@ -79,6 +79,7 @@ export const STAGES = [
   'FB-134',
   'FB-133',
   'W6.0',
+  'FB-145',
 ] as const;
 
 export type Stage = (typeof STAGES)[number];
@@ -252,6 +253,12 @@ export const LATER_OPTIONS: readonly {
   { tool: 'wiki_sweep', words: 'wiki_sweep handed (a lost handout listed again)', stage: 'FB-134' },
   // FB-133: a name that was never an in-world name corrected in place, without a date.
   { tool: 'wiki_rename', words: 'wiki_rename correction (a name corrected in place)', stage: 'FB-133' },
+  // FB-145 (ADR 0160): a type change makes finished pages due again only when the owner asks.
+  {
+    tool: 'wiki_type',
+    words: 'wiki_type enrichAgain (every finished page of the type enriched again)',
+    stage: 'FB-145',
+  },
 ];
 
 /** A tool's stage: its own (`since`, for tools made from data), else the table's; undefined when neither has one. */

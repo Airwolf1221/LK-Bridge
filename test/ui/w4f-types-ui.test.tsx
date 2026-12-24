@@ -7,11 +7,15 @@
  * - A field added in place: one owner revision, shown at once.
  * - Removing a field facts use is refused in words, with the counts; nothing changes.
  * - E1 (ADR 0146): a type's enrichment checklist written and changed in place, each one owner revision.
+ * - FB-145: adding or editing a field or the type asks, off by default, whether every finished page is enriched again,
+ *   showing how many; ticked, it goes with the change.
  * - Read only where the wiki is not writable.
  */
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { dueIndex } from '../../src/wiki/enrichment-due.js';
+import { Enrichment } from '../../src/wiki/enrichment.js';
 import { seededRandom } from '../../src/wiki/ids.js';
 import { readDate } from '../../src/wiki/reader.js';
 import { SINGLE_VALUED } from '../../src/wiki/revisions.js';
@@ -64,6 +68,7 @@ const routes = (writable = true) => ({
 });
 
 const characterSection = () => screen.getByRole('region', { name: /^Character/ });
+const placeSection = () => screen.getByRole('region', { name: /^Place place/ });
 
 describe('the Types page', () => {
   it('lists every type with its fields and what uses each, and names the tab', async () => {
@@ -105,6 +110,61 @@ describe('the Types page', () => {
     expect(await within(characterSection()).findByText('The words they live by.')).toBeTruthy();
     const revs = svc.db.prepare("SELECT author FROM revisions WHERE summary LIKE 'Type change:%'").all();
     expect(revs).toEqual([{ author: 'owner' }]);
+  });
+
+  it('FB-145 asks, off by default, whether every page is enriched again, showing how many', async () => {
+    // Every place finished.
+    const q = new Enrichment(svc, W, 'mcp:Claude desktop/writer', 'grant_1');
+    await dueIndex(svc).drain();
+    for (const h of q.next({ type: 'place', limit: 20 }).entities)
+      await q.record({ handout: h.handout, outcome: 'enriched' });
+    const finished = typesPage(svc.store, svc.wiki(W).id, () => false).find(
+      (t) => t.key === 'place',
+    )!.enriched;
+    expect(finished).toBeGreaterThan(1);
+    const api = installApi(routes());
+    renderApp('/ui/w/types');
+    await screen.findByRole('heading', { level: 1, name: 'Types' });
+
+    // Adding a field: unticked, it is not sent.
+    await userEvent.click(within(placeSection()).getByRole('button', { name: 'Add a field' }));
+    let form = within(placeSection()).getByRole('form', { name: /Add a field to Place/ });
+    const tick = within(form).getByRole('checkbox', { name: /^Enrich every place again for this/ });
+    expect((tick as HTMLInputElement).checked).toBe(false);
+    expect(tick.closest('label')!.textContent).toContain(`(${finished} finished pages made due)`);
+    await userEvent.type(within(form).getByLabelText(/^Key/), 'quay');
+    await userEvent.type(within(form).getByLabelText(/^Label/), 'Quay');
+    await userEvent.type(within(form).getByLabelText(/^A line for agents/), 'Its quay.');
+    await userEvent.click(within(form).getByRole('button', { name: 'Add the field' }));
+    expect(await within(placeSection()).findByText(/Done: adds the field quay/)).toBeTruthy();
+    expect(api.find('POST', '/wiki/types/change')[0]!.body).not.toHaveProperty('operation.enrichAgain');
+
+    // Ticked: sent with the change, and kept with it.
+    await userEvent.click(within(placeSection()).getByRole('button', { name: 'Add a field' }));
+    form = within(placeSection()).getByRole('form', { name: /Add a field to Place/ });
+    await userEvent.type(within(form).getByLabelText(/^Key/), 'wharf');
+    await userEvent.type(within(form).getByLabelText(/^Label/), 'Wharf');
+    await userEvent.type(within(form).getByLabelText(/^A line for agents/), 'Its wharf.');
+    await userEvent.click(within(form).getByRole('checkbox', { name: /^Enrich every place again/ }));
+    await userEvent.click(within(form).getByRole('button', { name: 'Add the field' }));
+    expect(await within(placeSection()).findByText(/Done: adds the field wharf/)).toBeTruthy();
+    expect(api.find('POST', '/wiki/types/change')[1]!.body).toMatchObject({
+      operation: { op: 'add_field', type: 'place', field: { key: 'wharf' }, enrichAgain: true },
+    });
+    expect(svc.db.prepare('SELECT enrich_again FROM type_changes ORDER BY revision_id').all()).toEqual([
+      { enrich_again: 0 },
+      { enrich_again: 1 },
+    ]);
+
+    // Editing the type or a field asks too.
+    await userEvent.click(within(placeSection()).getByRole('button', { name: 'Edit the type' }));
+    const edit = within(placeSection()).getByRole('form', { name: 'Edit the type Place' });
+    expect(within(edit).getByRole('checkbox', { name: /^Enrich every place again/ })).toBeTruthy();
+    await userEvent.click(
+      within(placeSection()).getByRole('button', { name: 'Edit the field Quay of Place' }),
+    );
+    const fieldForm = within(placeSection()).getByRole('form', { name: 'Edit the field Quay' });
+    expect(within(fieldForm).getByRole('checkbox', { name: /^Enrich every place again/ })).toBeTruthy();
   });
 
   it('refuses to remove a field facts use, with the counts, and changes nothing', async () => {

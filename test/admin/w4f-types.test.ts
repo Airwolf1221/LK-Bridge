@@ -3,9 +3,12 @@
  * W4f (ADR 0135): the reader's Types page endpoints through the real admin stack. `GET /wiki/read/types` gives every
  * type with its fields and the counts of the entities and facts using each; `POST /wiki/types/change` makes one type
  * change as one revision by the owner (on Review, with Revert). Removing a field facts use is refused with the counts;
- * while the wiki is a shadow a change is refused in words. No route makes a LegendKeeper request.
+ * while the wiki is a shadow a change is refused in words. FB-145: each type gives its finished pages, and a change says
+ * whether it made any due (only the tick box, `enrichAgain`, does for a new field). No route makes a LegendKeeper request.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { dueIndex } from '../../src/wiki/enrichment-due.js';
+import { Enrichment } from '../../src/wiki/enrichment.js';
 import { WikiService } from '../../src/wiki/service.js';
 import { buildReaderWorld } from '../wiki/reader-world.js';
 import { startAdminStack } from './helpers.js';
@@ -107,6 +110,44 @@ describe('the Types page, the wiki primary', () => {
     expect(r.json.error.code).toBe('TYPE_IN_USE');
     expect(r.json.error.message).toContain(`${used.facts} fact`);
     expect(r.json.error.message).toMatch(/a type change never deletes facts/);
+  });
+
+  it('FB-145 says whether a change made pages due, and keeps the tick box’s answer with it', async () => {
+    // Every place finished.
+    const q = new Enrichment(s.live, s.name, 'mcp:Claude desktop/writer', 'grant_1');
+    await dueIndex(s.live).drain();
+    for (const h of q.next({ type: 'place', limit: 20 }).entities)
+      await q.record({ handout: h.handout, outcome: 'enriched' });
+    const place = (await s.stack.get('/api/admin/wiki/read/types')).json.types.find(
+      (t: any) => t.key === 'place',
+    );
+    expect(place.enriched).toBeGreaterThan(0);
+    expect(place.enriched).toBe(place.entities);
+    const field = (key: string) => ({ key, label: key, value: 'text', about: `The ${key}.` });
+
+    // Unticked: nothing due, and the answer says so.
+    const quiet = await s.stack.post('/api/admin/wiki/types/change', {
+      operation: { op: 'add_field', type: 'place', field: field('quay') },
+    });
+    expect(quiet.status, quiet.text).toBe(200);
+    expect(quiet.json.message).toMatch(/on Review with Revert\)\. No pages were made due\.$/);
+    await dueIndex(s.live).drain();
+    expect(q.status('place').due).toBe(0);
+
+    // Ticked: every finished place is due, the answer says how many, and the change keeps the answer.
+    const asked = await s.stack.post('/api/admin/wiki/types/change', {
+      operation: { op: 'add_field', type: 'place', field: field('wharf'), enrichAgain: true },
+    });
+    expect(asked.status, asked.text).toBe(200);
+    expect(asked.json.message).toMatch(/^Done: adds the field wharf .*, every place to be enriched again/);
+    expect(asked.json.enrichment).toBe(`${place.enriched} places are due again.`);
+    await dueIndex(s.live).drain();
+    expect(q.status('place').due).toBe(place.enriched);
+    expect(
+      s.live.db
+        .prepare('SELECT enrich_again FROM type_changes WHERE revision_id = ?')
+        .get(s.live.revisionOf(s.name, asked.json.revision).id),
+    ).toEqual({ enrich_again: 1 });
   });
 
   it('refuses a change it cannot read, in words', async () => {

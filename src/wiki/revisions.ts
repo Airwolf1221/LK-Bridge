@@ -5357,17 +5357,27 @@ class Applier {
     const def = this.store.typeDef(this.wiki, o.type)!;
     const { values: _v, ...rest } = f;
     const next: FieldDef = { ...rest, value: 'entity', entityTypes: [...o.types] };
-    writeType(this.store, this.wiki, this.rev, o.type, {
-      ...def,
-      fields: def.fields.map((x) => (x.key === f.key ? next : x)),
-    });
+    // FB-145: the type's pages are enriched again only when whoever converts it asks.
+    const again = o.enrichAgain === true;
+    writeType(
+      this.store,
+      this.wiki,
+      this.rev,
+      o.type,
+      { ...def, fields: def.fields.map((x) => (x.key === f.key ? next : x)) },
+      again,
+    );
     if (f.level === 'incarnation' && o.type !== 'incarnation') {
       const inc = this.store.typeDef(this.wiki, 'incarnation');
       if (inc?.fields.some((x) => x.key === f.key))
-        writeType(this.store, this.wiki, this.rev, 'incarnation', {
-          ...inc,
-          fields: inc.fields.map((x) => (x.key === f.key ? next : x)),
-        });
+        writeType(
+          this.store,
+          this.wiki,
+          this.rev,
+          'incarnation',
+          { ...inc, fields: inc.fields.map((x) => (x.key === f.key ? next : x)) },
+          again,
+        );
     }
     for (const x of facts) {
       const row = this.store.fact(x.id);

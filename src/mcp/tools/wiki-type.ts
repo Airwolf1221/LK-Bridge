@@ -3,11 +3,14 @@
  * changes one only when the owner asked for it in this conversation, giving `ownerWords`. Each change is an ordinary
  * revision (on Review, with Revert); a change that would take away something the wiki uses is refused with the counts.
  * A schema request in the feedback log that the change answers is settled by it (`settles`), linked to the revision.
+ * FB-145: `enrichAgain` (the owner's ask only) makes every finished page of the type due again; the answer's
+ * `enrichment` says whether any were made due.
  */
 import * as z from 'zod';
 import { Feedback, OWNER_WORDS_MAX } from '../../wiki/feedback.js';
 import { typeOpSchema, typeOpWords } from '../../wiki/type-changes.js';
 import { WikiError } from '../../wiki/store.js';
+import { typeChangeDueWords } from '../../wiki/enrichment-changes.js';
 import type { McpToolProvider } from '../server.js';
 import { defineTool } from './define.js';
 import { projectArg, type ToolDeps } from './shape.js';
@@ -46,6 +49,12 @@ export function wikiTypeTool(_deps: ToolDeps, kit: Pick<FictionKit, 'write' | 'r
         .max(12)
         .optional()
         .describe('The schema request (FB-…) this change answers: set fixed, linked to the revision.'),
+      enrichAgain: z
+        .literal(true)
+        .optional()
+        .describe(
+          'Only when the owner asks for it: every finished page of the type is enriched again for this change. Otherwise a new field, new values, a reworded label or line, or a new stage makes no page due (the checklist’s own words still do); the next handout of a page names what is new.',
+        ),
       revision: z.string().min(1).optional().describe('Add to this draft revision instead of applying now.'),
       summary: z.string().min(1).max(300).optional(),
       project: projectArg,
@@ -53,7 +62,14 @@ export function wikiTypeTool(_deps: ToolDeps, kit: Pick<FictionKit, 'write' | 'r
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     handler: (a, ctx) =>
       kit.write(a, (c) => {
-        const op = a.change;
+        if (a.enrichAgain && a.change.op === 'add_type')
+          throw new WikiError(
+            'INVALID',
+            'enrichAgain is for a change to a type that has pages: a new type has none.',
+          );
+        // FB-145: kept with the change, so a rebuilt due index gives the same answer.
+        const op =
+          a.enrichAgain && a.change.op !== 'add_type' ? { ...a.change, enrichAgain: true } : a.change;
         if (a.preview) {
           if (op.op !== 'convert_field') throw new WikiError('INVALID', 'preview is for convert_field.');
           const p = c.svc.previewConvertField(c.slug, op.type, op.field, op.types);
@@ -92,11 +108,17 @@ export function wikiTypeTool(_deps: ToolDeps, kit: Pick<FictionKit, 'write' | 'r
             a.summary ??
             `Type change: ${words} (the owner asked: ${quoted(a.ownerWords.trim())})`.slice(0, 300),
         });
+        // FB-145: say whether the change put any finished pages back in the enrichment queue (a draft: not yet).
+        const enrichment =
+          typeof out.revision === 'string'
+            ? typeChangeDueWords(c.svc, c.svc.revisionOf(c.slug, out.revision).id)
+            : '';
+        const said = enrichment ? { ...out, enrichment } : out;
         if (log && a.settles && typeof out.revision === 'string') {
           const s = log.settle(a.settles, out.revision, stampOf(ctx), a.ownerWords.trim());
-          return { ...out, settled: s };
+          return { ...said, settled: s };
         }
-        return out;
+        return said;
       }),
   });
 }

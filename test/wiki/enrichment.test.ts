@@ -309,7 +309,9 @@ it.each(['event', 'relationship'])(
   },
 );
 
-it('keeps independent owner flags, versions and unseen edits open across handout, and lists every reason once per page', async () => {
+// FB-145: renamed, and the checklist reason now cites the checklist's words rather than the new field after them: a
+// new field no longer makes finished pages due unless asked to, but the handout still names it.
+it('keeps independent owner flags, versions and unseen edits open across handout, lists every reason once per page, and names a quiet new field', async () => {
   const { svc, q, a, b } = world();
   await finish(q);
   q.flag({ type: 'place' }, true, 'Maps');
@@ -320,8 +322,8 @@ it('keeps independent owner flags, versions and unseen edits open across handout
   const h = q.next({ type: 'place' }).entities[0]!;
   q.flag({ type: 'place' }, true, 'Later');
   svc.edit(WIKI, OWNER, [doc(a, 'New'), ...prose(b, 'New')]);
-  svc.edit(WIKI, OWNER, [{ op: 'change_type', type: 'place', checklist: '- Check the map' }]);
-  const r = svc.edit(WIKI, OWNER, [
+  const r = svc.edit(WIKI, OWNER, [{ op: 'change_type', type: 'place', checklist: '- Check the map' }]);
+  svc.edit(WIKI, OWNER, [
     {
       op: 'add_field',
       type: 'place',
