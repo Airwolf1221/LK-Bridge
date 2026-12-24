@@ -5,6 +5,8 @@
  * CR-2026-11-R4: what the dashboard sends by itself is marked (`BACKGROUND_HEADER`), so it is not a use of the session.
  */
 
+import { hasUnsavedWork } from './unsaved';
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -49,10 +51,26 @@ export interface ApiConfig {
 export const signInUrl = (path: string, search: string): string =>
   `/oauth/login?return_to=${encodeURIComponent(`${path}${search}`)}`;
 
+/** DASH-2: what the page says when the session ends with unsaved work on it (the owner is not taken away). */
+export const SIGNED_OUT_MESSAGE = "You've been signed out. Sign in again in another tab, then press Save.";
+
+/** DASH-2: says so once, at the top of the page, until a request goes through again. */
+function signedOutNotice(): void {
+  if (document.getElementById('signed-out')) return;
+  const notice = document.createElement('div');
+  notice.id = 'signed-out';
+  notice.setAttribute('role', 'alert');
+  notice.textContent = SIGNED_OUT_MESSAGE;
+  document.body.prepend(notice);
+}
+const signedInAgain = () => document.getElementById('signed-out')?.remove();
+
 export const apiConfig: ApiConfig = {
   base: '',
   csrfToken: '',
   onUnauthenticated: () => {
+    // DASH-2: with unsaved work on the page, staying is the only way to keep it: sign in in another tab, then Save.
+    if (hasUnsavedWork()) return signedOutNotice();
     window.location.assign(signInUrl(window.location.pathname, window.location.search));
   },
 };
@@ -123,13 +141,36 @@ async function request<T>(
   // Decided when the request is made (a request sent from inside `inBackground` keeps its mark through the step-up).
   const mark = isOwn(own);
   try {
-    return await send<T>(method, path, body, binary, mark, signal);
+    return await sendFresh<T>(method, path, body, binary, mark, signal);
   } catch (e) {
     // ADR 0062, ADR 0081: a credential change needs the step-up (no other route answers REAUTH_REQUIRED); ask once,
     // then send it again (the owner has just confirmed it).
     if (!(e instanceof ApiError && e.code === 'REAUTH_REQUIRED') || !apiConfig.onReauthRequired) throw e;
     await apiConfig.onReauthRequired();
-    return send<T>(method, path, body, binary, isOwn(false), signal);
+    return sendFresh<T>(method, path, body, binary, isOwn(false), signal);
+  }
+}
+
+/**
+ * DASH-2: a change refused for its security token (`BAD_CSRF`: the owner signed in again in another tab, so this page
+ * holds the old session's token) fetches the new one from `/session` and is sent again, once.
+ */
+async function sendFresh<T>(
+  method: string,
+  path: string,
+  body: unknown,
+  binary: Blob | undefined,
+  own: boolean,
+  signal: AbortSignal | undefined,
+): Promise<T> {
+  try {
+    return await send<T>(method, path, body, binary, own, signal);
+  } catch (e) {
+    if (!(e instanceof ApiError && e.code === 'BAD_CSRF') || method === 'GET') throw e;
+    const session = await send<{ csrfToken?: string }>('GET', '/session', undefined, undefined, true);
+    if (!session.csrfToken || session.csrfToken === apiConfig.csrfToken) throw e;
+    apiConfig.csrfToken = session.csrfToken;
+    return send<T>(method, path, body, binary, own, signal);
   }
 }
 
@@ -297,6 +338,7 @@ async function send<T>(
     apiConfig.onUnauthenticated();
     throw new ApiError(401, 'UNAUTHENTICATED', 'Your session has ended. Sign in again.');
   }
+  if (res.status !== 401) signedInAgain();
   if (!res.ok) {
     const e = (json as { error?: { code?: string; message?: string } } | undefined)?.error;
     const { code, message, ...extra } = (e ?? {}) as { code?: string; message?: string } & Record<
