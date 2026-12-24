@@ -1,4 +1,5 @@
 import { useLayoutEffect, useState } from 'react';
+import { useUnsaved } from '../unsaved';
 import {
   Badge,
   Button,
@@ -337,7 +338,16 @@ export function WikiFeedbackPage() {
                   type="button"
                   className="link-button"
                   aria-expanded={open?.entry === e.entry}
-                  onClick={() => setOpen(open?.entry === e.entry ? null : e)}
+                  onClick={() => {
+                    // DASH-2: closing an entry with a note being written asks first; opening another keeps it asked too.
+                    if (
+                      drafting &&
+                      open &&
+                      !window.confirm('Your note on this entry is not saved. Discard it?')
+                    )
+                      return;
+                    setOpen(open?.entry === e.entry ? null : e);
+                  }}
                 >
                   <strong>{e.entry}</strong> <span dir="auto">{e.title}</span>
                 </button>{' '}
@@ -511,6 +521,7 @@ function Detail(props: {
   const [of, setOf] = useState('');
   const [said, setSaid] = useState<string | null>(null);
   const drafting = !!(text || status || fixedIn || of);
+  useUnsaved(drafting ? 'Your note on this feedback entry is not saved. Leave anyway?' : null);
   useLayoutEffect(() => {
     props.onDraft(drafting);
     return () => props.onDraft(false);

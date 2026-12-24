@@ -33,6 +33,8 @@ const tool = (name: string) =>
   }) as unknown as McpToolProvider;
 
 /** Earlier stages exclude tools added since. W6.0b (ADR 0167): lk_draft is the newest tool; W6.0 (ADR 0166): lk_read. */
+/** TOOL-1 (brief #334): the later options before it, for the stages the tests below look back to. */
+const BEFORE_TOOL_1 = LATER_OPTIONS.filter((o) => o.stage !== 'TOOL-1');
 const beforeW6b = () => everyTool().filter((t) => t.name !== 'lk_draft');
 const beforeW6 = () => beforeW6b().filter((t) => t.name !== 'lk_read');
 const beforeEnrichment = () => beforeW6().filter((t) => t.name !== 'wiki_enrichment');
@@ -77,27 +79,37 @@ describe('the stage each tool arrived in', () => {
     }
   });
 
-  it('W6.0b: lk_draft is the newest tool, for a connection shown it', () => {
-    expect(newestOfAll(everyTool())).toEqual({ stage: 'W6.0b', words: ['lk_draft'] });
+  // TOOL-1 (brief #334) came after W6.0b: its options of wiki_merge and wiki_open_questions are now the newest.
+  it('TOOL-1: wiki_merge preview and wiki_open_questions question are the newest options, for every connection', () => {
+    const words = [
+      'wiki_merge preview (what it would change, changing nothing)',
+      'wiki_open_questions question (one question by its id)',
+    ];
+    expect(newestOfAll(everyTool())).toEqual({ stage: 'TOOL-1', words });
+    expect(newestOfAll(beforeW6())).toEqual({ stage: 'TOOL-1', words });
+  });
+
+  it('W6.0b: before TOOL-1, lk_draft is the newest tool, for a connection shown it', () => {
+    expect(newestOfAll(everyTool(), BEFORE_TOOL_1)).toEqual({ stage: 'W6.0b', words: ['lk_draft'] });
   });
 
   // FB-145 came between W6.0 and W6.0b: its option of wiki_type is the newest to a connection not shown lk_draft.
   it('FB-145: wiki_type enrichAgain is the newest option; before it, W6.0’s lk_read for a connection shown it', () => {
-    expect(newestOfAll(beforeW6b())).toEqual({
+    expect(newestOfAll(beforeW6b(), BEFORE_TOOL_1)).toEqual({
       stage: 'FB-145',
       words: ['wiki_type enrichAgain (every finished page of the type enriched again)'],
     });
-    const beforeFb145 = LATER_OPTIONS.filter((o) => o.stage !== 'FB-145');
+    const beforeFb145 = BEFORE_TOOL_1.filter((o) => o.stage !== 'FB-145');
     expect(newestOfAll(beforeW6b(), beforeFb145)).toEqual({ stage: 'W6.0', words: ['lk_read'] });
   });
 
   it('E-24 announces options only for visible tools and keeps earlier stages discoverable', () => {
-    // Every connection is told of FB-145's option, whether shown lk_read or not.
-    expect(newestOfAll(beforeW6())).toEqual({
+    // Before TOOL-1, every connection is told of FB-145's option, whether shown lk_read or not.
+    expect(newestOfAll(beforeW6(), BEFORE_TOOL_1)).toEqual({
       stage: 'FB-145',
       words: ['wiki_type enrichAgain (every finished page of the type enriched again)'],
     });
-    const beforeFb145 = LATER_OPTIONS.filter((o) => o.stage !== 'FB-145');
+    const beforeFb145 = BEFORE_TOOL_1.filter((o) => o.stage !== 'FB-145');
     // Before it, a connection not shown lk_read (every profile but those LK_READ_PROFILES names) is told of FB-133's.
     expect(newestOfAll(beforeW6(), beforeFb145)).toEqual({
       stage: 'FB-133',
@@ -193,7 +205,7 @@ describe('the stage each tool arrived in', () => {
         "wiki_image asOf batch cursor entity file import limit prepare project queue retired unreviewed ",
         "wiki_impact depth item limit project ",
         "wiki_map action asOf at certainty end entity feature from group image map meaning name offset path place places project start summary to type version {"type":"string","enum":["start","places","read","where","at","held","distance","link","date","rename"]}",
-        "wiki_merge allowTypeChange as from into project revision summary ",
+        "wiki_merge allowTypeChange as from into preview project revision summary ",
         "wiki_open_questions action answerVersion answeredBefore answeredFrom carryOut connection direction entity includeLives limit offset outcome project question reason revisions sort state text workstream {"description":"list (the default), or mark an answer.","type":"string","enum":["list","mark"]}",
         "wiki_promote_from_chapter chapter continuity items names number ownerAsked project story ",
         "wiki_read block document documentName from fromChar fromRow maxChars project section ",
@@ -432,8 +444,9 @@ describe('what bridge_info can know about the tool list', () => {
       newest: ['wiki_findings’ group (same_event pairs or occasions) and an occasion’s resolve'],
       newestStage: 'W5b.3',
     });
-    const v = toolsVersionOf(['wiki_merge', 'wiki_revert', 'search'].map(tool), '1.0.0');
-    expect(v.newest).toEqual(['wiki_merge’s as: "documents" (fold-in)', 'wiki_revert’s together']);
+    // TOOL-1: wiki_merge's newest option is now TOOL-1's preview, so W3b's option is shown here by wiki_revert alone.
+    const v = toolsVersionOf(['wiki_revert', 'search'].map(tool), '1.0.0');
+    expect(v.newest).toEqual(['wiki_revert’s together']);
     expect(v.newestStage).toBe('W3b');
     const r = versionReport(v, v.id);
     expect(r).toMatchObject({
@@ -444,7 +457,7 @@ describe('what bridge_info can know about the tool list', () => {
     });
     expect(r.knows).toMatch(/the list this connection last fetched/);
     expect(r.note).toMatch(
-      /The newest tools and options \(W3b\) are wiki_merge’s as: .*: if your tool list lacks any of them, it is older\./,
+      /The newest tools and options \(W3b\) are wiki_revert’s together: if your tool list lacks any of them, it is older\./,
     );
   });
 
