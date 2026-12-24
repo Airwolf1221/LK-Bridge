@@ -1,5 +1,7 @@
 # Changelog
 
+Entries not yet folded in are in [`docs/changelog/unreleased/`](changelog/unreleased/), one file per issue.
+
 ## Unreleased — Backups that say when they stop working (BACKUP-1)
 
 - The monthly off-site verify now checks the wiki first: its newest database copy on Google Drive (unpacked and checked, and no more than a day older than the bridge's), that every image it refers to is on Drive (apart from those deleted for good on purpose), and a sample of those images, re-hashed. It does so even when the snapshot store is missing. The result line and the Verify card say what was checked.
