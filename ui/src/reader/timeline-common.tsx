@@ -62,8 +62,61 @@ export interface Lane {
   rows: Row[];
   more?: number;
   goneMembers?: number;
+  /** DASH-9: the name it was typed as means several pages (it draws nothing until one is chosen). */
+  ambiguous?: { ref: string; choices: { uid: string; name: string; type: string; address: string }[] };
   /** Its dated extent (null: nothing dated). */
   extent: { lo: number; hi: number } | null;
+}
+
+/** DASH-9: what a lane leaves out, in the same words on the chart and the list. */
+export function lessWords(lane: Pick<Lane, 'more' | 'goneMembers'>): string {
+  return [
+    lane.more ? `${lane.more.toLocaleString('en-GB')} more members are not drawn.` : '',
+    lane.goneMembers
+      ? `${lane.goneMembers.toLocaleString('en-GB')} of its entries are no longer in the wiki.`
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+/**
+ * DASH-9: a lane typed as a name several pages share: it says so and offers them. Chosen (where the lanes can change),
+ * the lane becomes that page's; elsewhere each is a link to its page.
+ */
+export function AmbiguousLane({ lane, onChange }: { lane: Lane; onChange?: (l: LaneSpec) => void }) {
+  const a = lane.ambiguous!;
+  const spec = lane.spec;
+  const pick = (uid: string): LaneSpec | null =>
+    spec.kind === 'entity'
+      ? { ...spec, entity: uid }
+      : spec.kind === 'all'
+        ? { ...spec, participant: uid }
+        : null;
+  return (
+    <div className="tl-ambiguous small-text" data-testid="timeline-lane-ambiguous">
+      <p className="muted">
+        “{a.ref}” means several pages{onChange ? ': choose one for this lane.' : '.'}
+      </p>
+      <ul className="plain-list">
+        {a.choices.map((ch) => {
+          const next = onChange ? pick(ch.uid) : null;
+          return (
+            <li key={ch.uid}>
+              {next && onChange ? (
+                <button type="button" className="small link-button" onClick={() => onChange(next)}>
+                  {ch.name}
+                </button>
+              ) : (
+                <WLink href={`/w/${ch.address}`}>{ch.name}</WLink>
+              )}
+              <span className="muted"> · {ch.type}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
 }
 
 export interface Cursor {

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — Timelines give the right role and side, and say when something is hidden (DASH-9)
+
+- An event two people share gives the role and side of the person shown: with one switched off, the card no longer says the other's. With both shown it gives each, with their names.
+- When a range applies, the list says so above it, “Showing 5A 820 to 5A 830”, with **Show everything**. That covers a saved timeline's own range and one left by zooming the chart. On a saved timeline, “From” and “To” now hold the range.
+- A lane of more than 100 members says on the list, as on the chart, that some are not drawn.
+- A lane typed as a name two pages share says so and offers them to choose from, instead of breaking the whole timeline. The other lanes are drawn.
+- Chronology's undated count is the total, not the number loaded so far.
+
 ## Unreleased — Off-site copies on a new server (L-1)
 
 - A server without the old snapshot store (a new installation, since nothing has made one since W7a) now makes its off-site copy: the database copies, the wiki's copy and images, the deleted-images list and the archives all go to Drive, and the run's result says once that there is no snapshot store to copy. The monthly verify no longer reports the store missing when there never was one. A store that was copied before and is now gone, empty or incomplete still stops the copy, so Drive's copy is never overwritten by an empty folder; the message says to restore it from Drive instead of pointing at the old Snapshots page.

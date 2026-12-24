@@ -273,3 +273,26 @@ Owner approval, 20 December 2026
 > Where a finding proposes changing an ADR, the owner has approved it (20 December 2026): write the amendment into that ADR, quoting the approval.
 
 Review pages Different events independently of open findings and revisions. Reopening remains the owner’s action. Removing the last row of a page returns to the nearest populated page and announces the count.
+
+## Amendment of 24 December 2026 — An answer is carried out by a related edit (TOOL-6)
+
+The owner's decision of 24 December 2026 (brief #339, audit findings T-7 and T-21). An agent's `mark` with `carried_out`
+used to check only that each cited revision came after the answer, was not the answer itself and was not reverted, so a
+revision that created an unrelated place could take an answer about a person out of the owner's queue.
+
+- At least one cited revision must have something to do with what the question lists (`relation` in
+  `src/wiki/answers.ts`). The test is generous, because a sample of answers carried out on pages the question doesn't
+  list found no wrong one. A revision is related when it changed a listed page, one of its lives or its person, or a
+  fact, document, passage or point listed or belonging to one of them (redirects followed both ways, so a merge or fold
+  counts); wrote a fact whose value is one of those pages, or on a record that depicts or takes part with one; wrote
+  prose or a fact that mentions one; made, narrowed or settled a point on one; or names the question's uid in its
+  summary, a fact it wrote or a point it made or settled. The once-only pass (`cited`) shares the change-to-item test
+  and keeps its narrower rule.
+- When none is related the mark is refused, naming what the question is about. Sent again with a `reason`, it is
+  accepted, and the outcome carries `elsewhere: true` with the reason, which the Questions page shows as "Cites an edit
+  elsewhere" so that the owner can set it back. A question that lists nothing needs no relation. A related mark keeps
+  no reason. Existing marks are left as they are.
+- The same question is not asked twice (`src/wiki/question-repeats.ts`, checked by `open_question`, so `wiki_ask` and
+  a revision alike): the same words, ignoring case, spacing and punctuation, about the same pages as an open question
+  are refused, naming it; as an answered one, refused with the answer unless the new question's `context` (one not the
+  earlier question's) says what has changed since.

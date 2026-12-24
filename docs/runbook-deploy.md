@@ -1630,8 +1630,10 @@ sudo -u lkbridge /opt/lk-bridge/app/deploy/markdown-roundtrip.sh --project arkon
 
 ## Tests and CI (CI1)
 
-The whole suite is about 92 minutes of test time (`test/ci-timings.json`). GitHub runs it in nine shards in about 8
-minutes (`.github/workflows/ci.yml`), at no cost: the repository is public, and standard hosted runners are free for
+The unit and contract tests are about 9 minutes of test time (`test/ci-timings.json`), and the wiki's speed tests
+(`npm run test:perf`) about 6 after a world build of 1½ to 2½. GitHub runs the first in four shards and the second in
+two `perf` halves balanced by recorded time (`test/ci-perf-timings.json`; LEFT-4), so a whole run takes 5 to 7
+minutes when runners are free (`.github/workflows/ci.yml`), at no cost: the repository is public, and standard hosted runners are free for
 public repositories. So a coding session does **not** run the suite in its own container
 ([ADR 0118](adr/0118-ci1-checks-run-on-github-not-in-the-session.md)). It uses two scripts, on a computer or in a session,
 never on the server:

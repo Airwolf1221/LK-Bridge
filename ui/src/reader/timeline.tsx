@@ -32,6 +32,8 @@ import {
 } from 'react';
 import { ApiError } from '../api';
 import {
+  AmbiguousLane,
+  lessWords,
   MarkPanel,
   NarrowAll,
   said,
@@ -757,7 +759,9 @@ function LaneView({
   return (
     <section className="tl-lane" aria-label={`Lane: ${lane.name}`} data-testid="timeline-lane">
       <LaneHeader lane={lane} {...(onChange ? { onChange } : {})} removable={removable} />
-      {lane.gone ? (
+      {lane.ambiguous ? (
+        <AmbiguousLane lane={lane} {...(onChange ? { onChange } : {})} />
+      ) : lane.gone ? (
         <p className="muted small-text">{lane.gone}</p>
       ) : lane.rows.length === 0 ? (
         <p className="muted small-text">Nothing to draw in this lane.</p>
@@ -815,12 +819,7 @@ function LaneView({
           )}
         </div>
       )}
-      {(lane.more || lane.goneMembers) && (
-        <p className="muted small-text">
-          {lane.more ? `${lane.more} more members are not drawn. ` : ''}
-          {lane.goneMembers ? `${lane.goneMembers} of its entries are no longer in the wiki.` : ''}
-        </p>
-      )}
+      {(lane.more || lane.goneMembers) && <p className="muted small-text">{lessWords(lane)}</p>}
       {undated.length > 0 && <UndatedList rows={undated} />}
     </section>
   );
@@ -1018,6 +1017,7 @@ export function ChronologyTimeline() {
   const fallback = useMemo<LaneSpec[]>(() => [{ kind: 'all' }], []);
   const [lanes, setLanes] = useLanes(fallback);
   const chart = useChartView();
+  const setAddress = useSetAddress();
   return (
     <>
       <ViewSwitch chart={chart} />
@@ -1029,6 +1029,12 @@ export function ChronologyTimeline() {
           from={query.get('from')}
           to={query.get('to')}
           label="Every dated event in the wiki"
+          onShowAll={() =>
+            setAddress((q) => {
+              q.delete('from');
+              q.delete('to');
+            })
+          }
         />
       )}
     </>
@@ -1175,11 +1181,26 @@ function AddLane({ onAdd }: { onAdd: (l: LaneSpec) => void }) {
   );
 }
 
-/** The range chosen, as written in the world's calendar; the chart starts again from it. */
-function RangeForm({ onRange }: { onRange: (from: string, to: string) => void }) {
+/**
+ * The range chosen, as written in the world's calendar; the chart starts again from it. DASH-9: “From” and “To” hold the
+ * range that applies (the address's, as the chart leaves it, else the saved timeline's own), never blank over a range.
+ */
+function RangeForm({
+  onRange,
+  from: own,
+  to: ownTo,
+}: {
+  onRange: (from: string, to: string) => void;
+  from?: string | null;
+  to?: string | null;
+}) {
   const { query } = useRoute();
-  const [from, setFrom] = useState(query.get('from') ?? '');
-  const [to, setTo] = useState(query.get('to') ?? '');
+  const nowFrom = query.get('from') ?? own ?? '';
+  const nowTo = query.get('to') ?? ownTo ?? '';
+  const [from, setFrom] = useState(nowFrom);
+  const [to, setTo] = useState(nowTo);
+  useEffect(() => setFrom(nowFrom), [nowFrom]);
+  useEffect(() => setTo(nowTo), [nowTo]);
   return (
     <form
       className="tl-add"
@@ -1223,20 +1244,22 @@ function Workbench({
   const [round, setRound] = useState(0);
   const chart = useChartView();
   const { query } = useRoute();
+  // A blank end over a saved timeline's own stays blank (`from=` in the address), else the saved one would return.
+  const range = (f: string, t: string) => {
+    setAddress((q) => {
+      if (f) q.set('from', f);
+      else if (from) q.set('from', '');
+      else q.delete('from');
+      if (t) q.set('to', t);
+      else if (to) q.set('to', '');
+      else q.delete('to');
+    });
+    setRound((n) => n + 1);
+  };
   return (
     <>
       <AddLane onAdd={(l) => setLanes([...lanes, l])} />
-      <RangeForm
-        onRange={(f, t) => {
-          setAddress((q) => {
-            if (f) q.set('from', f);
-            else q.delete('from');
-            if (t) q.set('to', t);
-            else q.delete('to');
-          });
-          setRound((n) => n + 1);
-        }}
-      />
+      <RangeForm onRange={range} from={from ?? null} to={to ?? null} />
       <ViewSwitch chart={chart} />
       {chart ? (
         <TimelineChart
@@ -1259,6 +1282,7 @@ function Workbench({
           from={query.get('from') ?? from ?? null}
           to={query.get('to') ?? to ?? null}
           label={label}
+          onShowAll={() => range('', '')}
         />
       )}
     </>
@@ -1415,9 +1439,12 @@ function Saved({ t, reload }: { t: SavedData; reload: () => void }) {
   const [title, setTitle] = useState(t.title);
   const [description, setDescription] = useState(t.description);
   const changedLanes = lanes.map(laneParam).join('\n') !== t.state.params.join('\n');
-  const from = query.get('from');
-  const to = query.get('to');
-  const changedRange = (from !== null && from !== t.from) || (to !== null && to !== t.to);
+  // DASH-9: a blank end in the address (`from=`) is “none”, over the saved one.
+  const blank = (x: string | null) => (x === null ? null : x || null);
+  const from = blank(query.get('from'));
+  const to = blank(query.get('to'));
+  const changedRange =
+    (query.get('from') !== null && from !== t.from) || (query.get('to') !== null && to !== t.to);
   const change = async (body: Record<string, unknown>) => {
     setBusy(true);
     setError(null);
