@@ -852,6 +852,23 @@ export interface Vocabulary {
   readonly entities: Map<number, { property: string; value: string }[]>;
 }
 
+/**
+ * FB-138: a written race whose last whole word or words are the recorded race, singular and plural equal, names that
+ * race or a kind of it (“a Wishmaker Genie” for a recorded Genie: the race fact names the parent race). Never the
+ * reverse: a recorded subrace is not borne out by its parent race in prose.
+ */
+export function endsWithRace(written: string, recorded: string): boolean {
+  const words = normName(written).split(' ');
+  const race = normName(recorded);
+  const n = race.split(' ').length;
+  if (!race || words.length < n) return false;
+  const tail = words.slice(-n).join(' ');
+  return (
+    numberForms(tail).some((f) => normName(f) === race) ||
+    numberForms(recorded).some((f) => normName(f) === tail)
+  );
+}
+
 /** Types whose entities never stand for a vocabulary value (a person, a life, a picture, a pairing, an event). */
 const NOT_VOCABULARY = new Set(['character', 'incarnation', 'image', 'relationship', 'event']);
 
@@ -1784,6 +1801,11 @@ export function checkProse(
             // The time the clause is about: its date; else, said of the beginning of a life, its birth; else none (any
             // value it has held agrees).
             const writtenRace = hit.phrase.toLowerCase();
+            // FB-138: the broader word stands for itself written plainly, or as a mention of the race's page
+            // (“[[True Dragons|Dragon]]”), whose value is the page's race rather than the word.
+            const isBroaderWord = (value: string) =>
+              value.toLowerCase() === writtenRace ||
+              (t.t === 'vocab' && BROADER_RACE_NAMES.has(writtenRace) && endsWithRace(value, writtenRace));
             const next = toks[at + hit.n];
             const standalone =
               BROADER_RACE_NAMES.has(writtenRace) &&
@@ -1800,7 +1822,7 @@ export function checkProse(
               !date &&
               !early &&
               standalone &&
-              hit.list.some((v) => v.property === 'species' && v.value.toLowerCase() === writtenRace)
+              hit.list.some((v) => v.property === 'species' && isBroaderWord(v.value))
             ) {
               const wordRun = (start: number, end: number) =>
                 toks
@@ -1845,7 +1867,7 @@ export function checkProse(
                 all = all.filter((v) => v.row.subject_id === ref.entity);
               }
               const preciseRace =
-                property === 'species' && value.toLowerCase() === writtenRace
+                property === 'species' && isBroaderWord(value)
                   ? BROADER_RACE_NAMES.get(writtenRace)
                   : undefined;
               const truth = (r: FactRow) => {
@@ -1864,7 +1886,9 @@ export function checkProse(
                   ];
               }
               const same = (v: { value: string }) =>
-                v.value.trim() === preciseRace || sameValue(v.value, value, vocab, property);
+                v.value.trim() === preciseRace ||
+                sameValue(v.value, value, vocab, property) ||
+                (property === 'species' && endsWithRace(hit.phrase, v.value));
               // A fact possibly holding then (or not established) never contradicts; one that may hold then and
               // agrees settles it.
               const agrees = when ? all.some((v) => truth(v.row) !== 'false' && same(v)) : all.some(same);
