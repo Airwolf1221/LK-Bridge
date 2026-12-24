@@ -149,6 +149,36 @@ it('closes just the flags whose places are settled and keeps the other ranks', (
   expect(flags()).toHaveLength(0);
   expect(order()).toEqual([c, a, b]);
 });
+it('FB-129 a hand-ordered event inside a same-day span needs no link to it', () => {
+  const { w, make, flags, order } = world();
+  const phase = make('Phase II', { kind: 'span', from: date, to: day(5400, 'jan', 13) });
+  const arrival = make('Arrival at the library');
+  const scholars = make('Scholarly institutions', { kind: 'span', from: date, to: day(5400, 'jan', 12) });
+  const visit = make('Visit to the library');
+  w.edit(WIKI, OWNER, [{ op: 'order_day', events: [phase, arrival, visit, scholars] }]);
+  // The spans start the day and end after it, so no link to them could agree with the dates.
+  // Only the two single-day events still need placing against each other.
+  expect(flags().map((f) => f.text)).toEqual(
+    expect.arrayContaining([expect.stringContaining('“Arrival at the library” ordered by hand')]),
+  );
+  expect(flags()).toHaveLength(2);
+  w.edit(WIKI, AGENT, [link(visit, arrival)]);
+  expect(flags()).toEqual([]);
+  // Nothing but the owner's rank places the visit against the spans, so the rank stays.
+  expect(order()).toEqual([phase, arrival, visit, scholars]);
+  expect(w.store.entityState(w.store.entity(visit)).dayOrder).toBeTruthy();
+});
+it('FB-129 two single-day events ordered by hand still need a link, and linked ones still clear', () => {
+  const { w, make, flags } = world();
+  const a = make('Attack'),
+    b = make('Ambush');
+  w.edit(WIKI, OWNER, [{ op: 'order_day', events: [b, a] }]);
+  expect(flags()).toHaveLength(2);
+  expect(flags()[0]!.text).toContain('ordered by hand: record before-and-after links');
+  w.edit(WIKI, AGENT, [link(a, b)]);
+  expect(flags()).toEqual([]);
+  expect(w.store.entityState(w.store.entity(a)).dayOrder).toBeUndefined();
+});
 it('keeps facts in saved rows alone, counts the timelines once and keeps life bands', () => {
   const w = checkedWiki();
   const t = buildTimelineWorld(w, WIKI);

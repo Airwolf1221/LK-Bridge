@@ -318,18 +318,21 @@ function buildSequence(store: WikiStore, wiki: number) {
     i = j;
   }
   for (const group of days.values()) group.sort((a, b) => a.index - b.index);
+  // FB-129: a span that starts no later than another event and ends no earlier holds it. Neither
+  // comes before the other, so no link could agree with the dates. `end` is the span's through
+  // bound, never `hi`, which bounds only its start. A single-day event holds nothing.
+  const holds = (x: Event, y: Event) => x.end > x.lo && x.lo <= y.lo && x.end >= y.end;
   const clear: Event[] = [];
   for (const e of events.values())
     if (e.hand) {
       const group = e.day ? days.get(e.day)! : [];
       const before = walk(e, 'previous'),
         after = walk(e, 'next');
-      if (
-        e.hand.day !== e.day ||
-        group.every((x) => x === e || before.has(x) || after.has(x) || x.hi <= e.lo || e.hi <= x.lo)
-      )
-        clear.push(e);
-      else report(e, 'hand:' + e.uid, `“${e.name}” ordered by hand: record before-and-after links.`, []);
+      const placed = (x: Event) => x === e || before.has(x) || after.has(x) || x.hi <= e.lo || e.hi <= x.lo;
+      if (e.hand.day !== e.day || group.every(placed)) clear.push(e);
+      // Held or holding needs no link, but only the owner's rank places the two, so keep it.
+      else if (!group.every((x) => placed(x) || holds(x, e) || holds(e, x)))
+        report(e, 'hand:' + e.uid, `“${e.name}” ordered by hand: record before-and-after links.`, []);
     }
 
   const neighbours = new Map<string, { earlier?: string; later?: string }>();
