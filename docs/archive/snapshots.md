@@ -1,7 +1,9 @@
 # Snapshots, restores and the rehearsal: what to know
 
-The design is [ADR 0042](adr/0042-snapshots-restore-rehearsal.md). The dashboard's Snapshots page is in
-[dashboard.md](dashboard.md), and the tools are in [tools.md](tools.md). This page collects what an owner runs into in
+> **Archived.** This page describes a feature withdrawn in W7a ([ADR 0145](../adr/0145-w7a-retiring-the-legendkeeper-era-code.md)); it is kept as history. What the bridge is now: [now.md](../now.md); what is still true of this page: [legendkeeper.md](../legendkeeper.md).
+
+The design is [ADR 0042](../adr/0042-snapshots-restore-rehearsal.md). The dashboard's Snapshots page is in
+[dashboard.md](../dashboard.md), and the tools are in [tools.md](../tools.md). This page collects what an owner runs into in
 practice.
 
 ## Complete and partial snapshots
@@ -12,8 +14,8 @@ should use a **complete** one, and the dashboard's rehearsal picker preselects t
 
 ### A map LegendKeeper cannot list (v2 E5.4)
 
-LegendKeeper's API contradicts itself on map label sizes ([ADR 0046](adr/0046-e4-owner-decisions.md) decision 14; the bug
-report is [reviews/lk-bug-labelsize.md](reviews/lk-bug-labelsize.md)). Its writes take only `xs` to `3xl`, but
+LegendKeeper's API contradicts itself on map label sizes ([ADR 0046](../adr/0046-e4-owner-decisions.md) decision 14; the bug
+report is [reviews/lk-bug-labelsize.md](../reviews/lk-bug-labelsize.md)). Its writes take only `xs` to `3xl`, but
 `listFeatures` returns only `small`, `medium` or `large`. It refuses to list a map if one feature holds anything else. The
 snapshot then records that map document as missing:
 
@@ -39,7 +41,7 @@ safe.
 
 ## The rehearsal
 
-A rehearsal restores a full snapshot into a throwaway root of a sandbox project, compares it, and deletes the root. A sandbox project is kept in the background (P1, [ADR 0095](adr/0095-p1-test-world-background-sandbox.md)): no change snapshot or nightly full snapshot is taken of it, but a rehearsal still restores _into_ it (it is a deliberate use, and counts as the sandbox tooling's last use on the Projects page). Its old snapshots are left to expire.
+A rehearsal restores a full snapshot into a throwaway root of a sandbox project, compares it, and deletes the root. A sandbox project is kept in the background (P1, [ADR 0095](../adr/0095-p1-test-world-background-sandbox.md)): no change snapshot or nightly full snapshot is taken of it, but a rehearsal still restores _into_ it (it is a deliberate use, and counts as the sandbox tooling's last use on the Projects page). Its old snapshots are left to expire.
 
 - **Sampled** (the default): about 50 pages chosen to cover every kind of block and document. Since v2 E5.4 a sample copies
   at most **25 events of each timeline** (spread over it, with every lane they use) and at most **40 features of each map**
@@ -48,7 +50,7 @@ A rehearsal restores a full snapshot into a throwaway root of a sandbox project,
 - **The estimate** is paced as the governor will pace the run at background priority (P3): the writes one after another
   at P3's write rate, and the reads at its request rate. At the default limits that is about a second a write and under
   half a second a read once the run is long. The plan shows the rates it assumed.
-- **Honest estimates (v2 E5.5, backlog 16; [ADR 0047](adr/0047-learned-operation-limits.md)).** The rates are each
+- **Honest estimates (v2 E5.5, backlog 16; [ADR 0047](../adr/0047-learned-operation-limits.md)).** The rates are each
   tier's effective limit, and a write takes at least the target project's **measured per-write duration**: the median
   wall time of its last 200 write steps, floored at the configured spacing. The plan names its asset steps (the folder,
   each image's upload and asset, the PUT, the folder's delete), so a learned limit for the `assets` group paces those
@@ -73,7 +75,7 @@ A rehearsal restores a full snapshot into a throwaway root of a sandbox project,
 
 ## v3 F2: missing pieces, pages deleted in the app, and finishing a recreate
 
-[ADR 0049](adr/0049-v3-f2-last-major-revision-default-project-and-staging.md) decisions 4 to 6.
+[ADR 0049](../adr/0049-v3-f2-last-major-revision-default-project-and-staging.md) decisions 4 to 6.
 
 - **A partial snapshot says what it is missing.** Each partial snapshot's row on the Snapshots page expands
   (**Show what is missing**) to list each missing piece: the page (a link to it in the tree; the asset library for the
@@ -104,7 +106,7 @@ A rehearsal restores a full snapshot into a throwaway root of a sandbox project,
 
 ## v3 F3c: a deleted image comes back without LegendKeeper's staging folder
 
-[ADR 0051](adr/0051-v3-f3c-major-revisions-same-day-ties-and-image-restore.md) decision 3.
+[ADR 0051](../adr/0051-v3-f3c-major-revisions-same-day-ties-and-image-restore.md) decision 3.
 
 - **Until the restore runs, the image is only on the bridge's server.** `restore_snapshot` (scope `image`) and the Snapshots
   page's image restore stage the snapshot store's bytes on the server, exactly as stored (a PNG stays a PNG). Nothing is
@@ -126,7 +128,7 @@ page(s) changed since the proposal and still show the old URL (…); relink them
 ## The page index (25 November 2026)
 
 The Snapshots page's page list and a page's history come from an index the bridge keeps as each snapshot is written
-([ADR 0042 amendment 2](adr/0042-snapshots-restore-rehearsal.md#amendment-2-25-november-2026-browsing-from-an-index-the-list-never-waits)).
+([ADR 0042 amendment 2](../adr/0042-snapshots-restore-rehearsal.md#amendment-2-25-november-2026-browsing-from-an-index-the-list-never-waits)).
 Before, each request worked them out from every piece of every snapshot kept, and on 25 November 2026 that held the
 bridge for about a minute per click on Arkona.
 
@@ -140,7 +142,7 @@ bridge for about a minute per click on Arkona.
 
 ## v3 F12: restores run at once; a copy before every agent delete
 
-[ADR 0081](adr/0081-v3-f12-direct-writes-review-safety-net.md).
+[ADR 0081](../adr/0081-v3-f12-direct-writes-review-safety-net.md).
 
 - **A restore is no longer always a proposal.** The owner's restore on the Snapshots page (a page, a sidebar, a document,
   a deleted page, a deleted image, and **Finish**) is one confirmed action: previewed, confirmed in a dialog, then run at

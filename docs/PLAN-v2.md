@@ -425,7 +425,7 @@ forms read; relative offsets stay unreadable with the reason); an unreadable row
 Divan Heirage guard and `pairedBy` shown; a fix that turns a range into a single date needs a confirmation; the
 table-only mark (per row, audited, holds while the row is unchanged); "Propose a fix" for an event without a row
 (deleted, only the event, naming the nearest rows) and `delete_timeline_event` with `orphan: true`; low-level proposals
-named (page, document, entity). The forms: [chronology.md](chronology.md).
+named (page, document, entity). The forms: [chronology.md](archive/chronology.md).
 
 **D2 notes (built 12 November 2026; [ADR 0040](adr/0040-map-feature-tools.md); no migration; what built differs from the table):**
 `create_map_feature`, `update_map_feature` and `delete_map_feature` take `page` plus `document` (optional when the page has one

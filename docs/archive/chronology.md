@@ -1,15 +1,17 @@
 # The chronology: dates, qualified dates, pairing and repairs
 
+> **Archived.** This page describes a feature withdrawn in W7a ([ADR 0145](../adr/0145-w7a-retiring-the-legendkeeper-era-code.md)); it is kept as history. What the bridge is now: [now.md](../now.md).
+
 The Universal Chronology has, for each age, a **table** (`Historical Event | Date | KCY`, in calendar order), a
 **timeline** (one lane, "Historical Events") and a **count** on its Main table. **The table is the authority**; the
 timeline is a view of it, and the Main count is the table's row count. The decisions are in
-[ADR 0038](adr/0038-calendar-engine-and-chronology-sync.md) (the engine and the timeline tools),
-[ADR 0039](adr/0039-date-styles-timeline-repair-and-etag-versions.md) (two date styles, `sync_timeline_event`) and
-[ADR 0048](adr/0048-chronology-ii.md) (qualified dates, pairing, table-only rows, events without a row; its F2.1
+[ADR 0038](../adr/0038-calendar-engine-and-chronology-sync.md) (the engine and the timeline tools),
+[ADR 0039](../adr/0039-date-styles-timeline-repair-and-etag-versions.md) (two date styles, `sync_timeline_event`) and
+[ADR 0048](../adr/0048-chronology-ii.md) (qualified dates, pairing, table-only rows, events without a row; its F2.1
 amendments: ties, links by choice, `create_new`, more forms) and
-[ADR 0051](adr/0051-v3-f3c-major-revisions-same-day-ties-and-image-restore.md) (same-day pairing without guessing; Last
+[ADR 0051](../adr/0051-v3-f3c-major-revisions-same-day-ties-and-image-restore.md) (same-day pairing without guessing; Last
 Major Revision only for a row's date or description). The tools are in
-[tools.md](tools.md), the dashboard's Chronology page in [dashboard.md](dashboard.md#chronology-v2-d1).
+[tools.md](../tools.md), the dashboard's Chronology page in [dashboard.md](../dashboard.md#chronology-v2-d1).
 
 ## Plain dates
 
@@ -154,7 +156,7 @@ named with the row's opening words, as every event is, then `–` and the row's 
 charter is sealed – c. 4A 563; exact date unresolved`. The timeline then shows the owner's own wording, "after" or
 "before" for an open bound, and `c.` or `Approximately` for an approximate date. Plain rows' events are named as before.
 
-**The tail follows the row** (v3 F2, [ADR 0049](adr/0049-v3-f2-last-major-revision-default-project-and-staging.md)
+**The tail follows the row** (v3 F2, [ADR 0049](../adr/0049-v3-f2-last-major-revision-default-project-and-staging.md)
 decision 1). The link between a row and its event records the tail the bridge wrote. When the owner later edits the Date
 cell, the next sync or "Apply fix" that changes the event's date also rewrites the tail (after the name's **last**
 `–`) to the cell, in the same change (`name: "… – c. 4A 563; exact date unresolved" → "… – Isar 3rd, 4A 563; exact
@@ -207,7 +209,7 @@ Anything still tied is refused, with the candidates shown as above.
 
 ### Same-day pairing without guessing (v3 F3c)
 
-[ADR 0051](adr/0051-v3-f3c-major-revisions-same-day-ties-and-image-restore.md) decision 2. Up to F2.1 a day with as
+[ADR 0051](../adr/0051-v3-f3c-major-revisions-same-day-ties-and-image-restore.md) decision 2. Up to F2.1 a day with as
 many rows as events (two or more of each) was paired one to one in table order: a guess. Now, inside such a day:
 
 1. **a unique name match pairs first**: the event's name names exactly one row of that date (F2.1's rule);
@@ -253,7 +255,7 @@ deleting it."
 
 ## Repaired soon after an edit (v3 F10)
 
-[ADR 0078](adr/0078-v3-f10-chronology-repair.md). The table is the authority; every repair below sets the timeline from
+[ADR 0078](../adr/0078-v3-f10-chronology-repair.md). The table is the authority; every repair below sets the timeline from
 its table, a table cell from the calendar engine, or the rows' order from their own dates. Nothing reads the timeline to
 change a table.
 
@@ -284,7 +286,7 @@ change a table.
 
 ## After a calendar migration: the migration map and the prose (v3 F14)
 
-[ADR 0084](adr/0084-v3-f14-chronology-prose-clean-up.md). When the owner changes the calendar's ages (the 28 to 29
+[ADR 0084](../adr/0084-v3-f14-chronology-prose-clean-up.md). When the owner changes the calendar's ages (the 28 to 29
 November 2026 compression of the Archon, First and Second Arkonan Ages), the tables are migrated and checked as above;
 the prose across Main CANON is cleaned up as follows, with no LegendKeeper request until a fix is applied.
 
@@ -348,7 +350,7 @@ one text run, every other run, mark, link and mention kept, read back. The autom
 
 ## Ages in parts: the size warning and the split (v3 F15)
 
-[ADR 0090](adr/0090-v3-f15-chronology-ages-in-parts.md). LegendKeeper refuses a document near 1 MB, so an age's table
+[ADR 0090](../adr/0090-v3-f15-chronology-ages-in-parts.md). LegendKeeper refuses a document near 1 MB, so an age's table
 can be split by year into **parts**: documents on the Universal Chronology page named `<Age> - Table (4A 1 to 4A 380)`
 and, for the last, `<Age> - Table (4A 381 onwards)` ("to" and "onwards", never a dash). Each part has its own Main row
 (`Fourth Arkonan Age (4A 1 to 4A 380)`, its count, its table link); all of them link to the age's **one timeline**. An

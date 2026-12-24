@@ -1518,7 +1518,7 @@ are the owner's on purpose: **never rewrite one into a plain date**. The bridge 
 calendar date it is pinned to) for pairing and for the row's timeline event, and keeps the rest as the qualifier; a
 cell it cannot read with certainty (a relative offset such as `about nine months after Isar 1st, 4A 623`) stays
 unreadable, and the check says why. Name such a row by its `row_id`, or by its Date cell exactly as the table shows it.
-The full list of forms is in docs/chronology.md.
+The full list of forms is in docs/archive/chronology.md.
 
 **The tools.**
 
