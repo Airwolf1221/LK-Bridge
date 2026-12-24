@@ -174,4 +174,32 @@ describe('DASH-8 an image note’s version', () => {
       x.close();
     }
   });
+
+  it('DASH-8 moving a note changed by someone else is refused', async () => {
+    const x = await imageWorld();
+    try {
+      const art = x.imageOf('as_art1');
+      saveImageNote(x.svc, IMAGE_WIKI, {
+        image: art,
+        region: { kind: 'rect', x: 0.1, y: 0.1, w: 0.2, h: 0.2 },
+        text: 'A clasp',
+      });
+      const n = imagePage(x.svc, IMAGE_WIKI, art, null).notes[0]!;
+      // Moved meanwhile (an agent, or another tab).
+      const theirs = { kind: 'rect', x: 0.5, y: 0.5, w: 0.2, h: 0.2 } as const;
+      saveImageNote(x.svc, IMAGE_WIKI, { image: art, note: n.uid, region: theirs });
+      const e = refusal(() =>
+        saveImageNote(x.svc, IMAGE_WIKI, {
+          image: art,
+          note: n.uid,
+          region: { kind: 'rect', x: 0.3, y: 0.3, w: 0.2, h: 0.2 },
+          version: n.version,
+        }),
+      );
+      expect(e.code).toBe('CONFLICT');
+      expect(imagePage(x.svc, IMAGE_WIKI, art, null).notes[0]!.region).toEqual(theirs);
+    } finally {
+      x.close();
+    }
+  });
 });

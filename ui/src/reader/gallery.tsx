@@ -788,8 +788,10 @@ function NoteEditor({ page, writable }: { page: ImageData; writable: boolean }) 
     } else if (drag) {
       const region = moved[drag.uid];
       setDrag(null);
+      // DASH-8 (#330): with the note's version, so a move never puts an older place back over a newer one.
+      const version = seen[drag.uid] ?? page.notes.find((n) => n.uid === drag.uid)?.version;
       if (region && JSON.stringify(region) !== JSON.stringify(drag.region))
-        void save({ note: drag.uid, region }, 'The note was moved.');
+        void save({ note: drag.uid, region, ...(version ? { version } : {}) }, 'The note was moved.');
     }
   };
   const finishPolygon = () => {
