@@ -3,6 +3,8 @@
  * value of its own kind. A festival on Azah 16th every year, a market every week on one weekday from 08:00 to 20:00.
  *
  * - every year on a month and day; every month on a day; every week on a weekday (Arkona's week has eight);
+ * - FB-142: every year, every year in a month, every month or every week whose day is not known (an annual intake, a
+ *   weekly council): kept in those words and never placed on a day;
  * - an optional time of day, or a range of times;
  * - the fact's own start and end say when it applies (a festival kept from 3A 91), as for any fact.
  *
@@ -40,9 +42,9 @@ export const recurringSpecSchema = z
     anchorLabel: z.string().min(1).max(200).optional(),
     /** every year: the month's id. */
     month: z.string().min(1).optional(),
-    /** every year or month: the day of the month. */
+    /** every year (with its month) or every month: the day of the month; FB-142: absent when not known. */
     day: z.number().int().min(1).optional(),
-    /** every week: the weekday's place in the week, from 0. */
+    /** every week: the weekday's place in the week, from 0; FB-142: absent when not known. */
     weekday: z.number().int().min(0).optional(),
     /** A time of day, or the start of a range of times. */
     at: timeSchema.optional(),
@@ -111,8 +113,6 @@ export function checkRecurring(cal: WikiCalendar, r: RecurringSpec, world = cal.
   if (r.anchorEra !== undefined && r.anchorYear === undefined) refuse('an anchor Age needs its year');
   if (r.anchorYear !== undefined && r.interval === undefined) refuse('an anchor needs a multi-year cycle');
   if (r.every === 'year') {
-    if (r.interval === undefined && (r.month === undefined || r.day === undefined))
-      refuse('every year needs a month and a day');
     if (r.weekday !== undefined) refuse('every year takes a month and day, not a weekday');
     if (r.day !== undefined && r.month === undefined) refuse('a day needs a month');
     if (r.month !== undefined) {
@@ -121,15 +121,14 @@ export function checkRecurring(cal: WikiCalendar, r: RecurringSpec, world = cal.
       if (r.day !== undefined && r.day > m.length) refuse(`${m.name} has ${m.length} days`);
     }
   } else if (r.every === 'month') {
-    if (r.day === undefined) refuse('every month needs a day');
     if (r.month !== undefined || r.weekday !== undefined) refuse('every month takes a day alone');
     const longest = Math.max(...months.map((m) => m.length));
-    if (r.day! > longest) refuse(`no month has ${r.day} days (the longest has ${longest})`);
+    if (r.day !== undefined && r.day > longest)
+      refuse(`no month has ${r.day} days (the longest has ${longest})`);
   } else {
-    if (r.weekday === undefined) refuse('every week needs a weekday');
     if (r.month !== undefined || r.day !== undefined) refuse('every week takes a weekday alone');
     const week = weekdaysOf(cal);
-    if (r.weekday! >= week.length) refuse(`the week has ${week.length} days`);
+    if (r.weekday !== undefined && r.weekday >= week.length) refuse(`the week has ${week.length} days`);
   }
   if (r.until && !r.at) refuse('a range of times needs its start');
   const hours = cal.calendar.engine.hoursInDay;
@@ -169,7 +168,7 @@ function placeable(cal: WikiCalendar, r: RecurringSpec): boolean {
   }
 }
 
-/** “every year on Azah 16th”, “every week on Naelia, 08:00–20:00”. */
+/** “every year on Azah 16th”, “every week on Naelia, 08:00–20:00”; FB-142: “every year in Azah”, “every week”. */
 export function recurringWords(cal: WikiCalendar, r: RecurringSpec): string {
   let when: string;
   if (r.every === 'year') {
@@ -184,11 +183,13 @@ export function recurringWords(cal: WikiCalendar, r: RecurringSpec): string {
         `${absolutePointWords(cal, r.anchorYear)}${r.anchorEra ? ` in Age ${r.anchorEra}` : ''}`;
       when += ` (anchor ${label})`;
     }
-  } else
+  } else if (r.every === 'month')
+    when = r.day === undefined ? 'every month' : `every month on the ${nth(r.day)}`;
+  else
     when =
-      r.every === 'month'
-        ? `every month on the ${nth(r.day!)}`
-        : `every week on ${weekdaysOf(cal)[r.weekday!] ?? `weekday ${r.weekday! + 1}`}`;
+      r.weekday === undefined
+        ? 'every week'
+        : `every week on ${weekdaysOf(cal)[r.weekday] ?? `weekday ${r.weekday + 1}`}`;
   if (r.at) when += `, ${clock(r.at)}${r.until ? `–${clock(r.until)}` : ''}`;
   return placeable(cal, r) ? when : when + ' — the current calendar cannot place this schedule';
 }
@@ -269,7 +270,9 @@ function readCycle(cal: WikiCalendar, head: string): RecurringSpec | null {
 
 /**
  * Reads the words `recurringWords` writes (and their usual variants: “every Azah 16th”, “yearly on …”, “weekly on …”,
- * “monthly on the 3rd”, a range with “-”, “–” or “to”). Throws in words when they say no recurring date.
+ * “monthly on the 3rd”, a range with “-”, “–” or “to”). FB-142: “every year”, “every year in Azah”, “every month” and
+ * “every week” (or “yearly”, “annually”, “monthly”, “weekly”) say the day is not known. Throws in words when they say
+ * no recurring date.
  */
 export function readRecurring(cal: WikiCalendar, words: string, world?: string): RecurringSpec {
   const text = words.trim().replace(/\s+/g, ' ');
@@ -300,8 +303,24 @@ export function readRecurring(cal: WikiCalendar, words: string, world?: string):
   const month = /^(?:every month on|monthly on) (?:the )?(\d+)(?:st|nd|rd|th)?$/.exec(h);
   const year = /^(?:every year on|yearly on|annually on|every) (.+?) (\d+)(?:st|nd|rd|th)?$/.exec(h);
   const cycle = readCycle(cal, head);
+  // FB-142: the period alone, or a year's month alone: the day is not known.
+  const dayless = /^(?:every (year|month|week)|(yearly|annually|monthly|weekly))(?: in (.+))?$/.exec(h);
   if (cycle) spec = { ...cycle, ...times };
-  else if (month) spec = { every: 'month', day: +month[1]!, ...times };
+  else if (dayless) {
+    const word = dayless[1] ?? dayless[2]!;
+    const every =
+      word === 'month' || word === 'monthly'
+        ? 'month'
+        : word === 'week' || word === 'weekly'
+          ? 'week'
+          : 'year';
+    if (dayless[3] === undefined) spec = { every, ...times };
+    else if (every === 'year') {
+      const matches = cal.definition.months.filter((x) => fold(x.name) === dayless[3]);
+      if (matches.length !== 1) refuse(`“${dayless[3]}” must name one calendar month`);
+      spec = { every, month: matches[0]!.id, ...times };
+    }
+  } else if (month) spec = { every: 'month', day: +month[1]!, ...times };
   else if (year) {
     const m = cal.definition.months.find((x) => fold(x.name) === year[1]);
     if (m) spec = { every: 'year', month: m.id, day: +year[2]!, ...times };
@@ -312,11 +331,17 @@ export function readRecurring(cal: WikiCalendar, words: string, world?: string):
   }
   if (!spec)
     refuse(
-      `“${words}” is not one: write “every 13 years in <month>”, “every year on <month> <day>”, “every month on the <day>” or “every week on <weekday>”, with a time or range after a comma if known`,
+      `“${words}” is not one: write “every year on <month> <day>”, “every month on the <day>”, “every week on <weekday>” or “every 13 years in <month>”; when the day is not known, “every year”, “every year in <month>”, “every month” or “every week”; with a time or range after a comma if known`,
     );
   checkRecurring(cal, spec!, world);
   return spec!;
 }
+
+/** FB-142: whether the schedule names its day (a month and day, a day of the month, a weekday). */
+export const dayKnown = (r: RecurringSpec): boolean =>
+  r.every === 'week'
+    ? r.weekday !== undefined
+    : r.day !== undefined && (r.every === 'month' || r.month !== undefined);
 
 /** The offset of a time of day from the day's first position. */
 function timeOffset(cal: WikiCalendar, t: TimeOfDay | undefined): number {
@@ -328,7 +353,8 @@ function timeOffset(cal: WikiCalendar, t: TimeOfDay | undefined): number {
 /**
  * W5b.1 (ADR 0140): where a recurring date falls in [lo, hi), from the calendar engine (each year's month and day, each
  * month that has the day, each day of the weekday), at its time of day where it has one. Null when there are more than
- * `max` (the timeline then says it in words, “every year on Azah 16th”, rather than draw ticks no one can tell apart).
+ * `max` (the timeline then says it in words, “every year on Azah 16th”, rather than draw ticks no one can tell apart),
+ * and (FB-142) when its day is not known: “every year in Azah” is never placed on a day.
  */
 export function occurrences(
   cal: WikiCalendar,
@@ -339,6 +365,7 @@ export function occurrences(
 ): number[] | null {
   if (!(hi > lo)) return [];
   if (!placeable(cal, r)) return null;
+  if (!dayKnown(r)) return null;
   const e = cal.calendar.engine;
   const first = e.resolve(cal.toEngine(lo));
   const last = e.resolve(cal.toEngine(hi - 1));

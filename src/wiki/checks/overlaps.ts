@@ -5,7 +5,8 @@
  * overlap can be right (a day of two claimants), and the author decides.
  */
 import { SINGLE_VALUED } from '../revisions.js';
-import { POS_MAX, POS_MIN } from '../dates.js';
+import { describeDate, POS_MAX, POS_MIN, type DateSpec, type WikiCalendar } from '../dates.js';
+import { recurringWords, type RecurringSpec } from '../recurring.js';
 import type { FactRow, WikiStore } from '../store.js';
 import type { Found } from './findings.js';
 
@@ -31,14 +32,43 @@ export const NOT_ONE_AT_A_TIME_ROLES: ReadonlySet<string> = new Set(['alias', 'r
 const valueKey = (f: FactRow): string =>
   `${f.value_kind}|${f.value_text ?? ''}|${f.value_entity ?? ''}|${f.value_number ?? ''}|${f.value_date ?? ''}`;
 
-function valueWords(store: WikiStore, f: FactRow): string {
+/** The wiki's calendar, or null when it has none to read with. */
+function calendarOf(store: WikiStore, wikiId: number): WikiCalendar | null {
+  try {
+    return store.calendar(wikiId);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A fact's value in words. FB-143: a date or a recurring date in the calendar's words (“Jehet 24th, 4A 435”), as every
+ * other message has it, never its stored JSON.
+ */
+function valueWords(store: WikiStore, f: FactRow, cal = calendarOf(store, f.wiki_id)): string {
   switch (f.value_kind) {
     case 'entity':
       return f.value_entity === null ? '(nothing)' : store.entity(f.value_entity).display_name;
     case 'number':
       return String(f.value_number);
     case 'date':
-      return f.value_date ?? '(no date)';
+    case 'recurring': {
+      if (f.value_date === null) return '(no date)';
+      if (!cal) return f.value_kind === 'date' ? 'a date' : 'a recurring date';
+      try {
+        const v = JSON.parse(f.value_date) as unknown;
+        if (f.value_kind === 'recurring') return recurringWords(cal, v as RecurringSpec);
+        return describeDate(cal, v as DateSpec, (uid) => {
+          try {
+            return store.entity(uid).display_name;
+          } catch {
+            return uid;
+          }
+        });
+      } catch {
+        return f.value_kind === 'date' ? 'a date' : 'a recurring date';
+      }
+    }
     default:
       return f.value_text ?? '';
   }
@@ -47,13 +77,7 @@ function valueWords(store: WikiStore, f: FactRow): string {
 /** The overlaps the facts with these keys now have with other live facts of the same subject and property. */
 export function overlapsOf(store: WikiStore, wikiId: number, factIds: Iterable<number>): Overlap[] {
   const db = store.db;
-  const cal = (() => {
-    try {
-      return store.calendar(wikiId);
-    } catch {
-      return null;
-    }
-  })();
+  const cal = calendarOf(store, wikiId);
   const seen = new Set<string>();
   const out: Overlap[] = [];
   const one = db.prepare<[number], FactRow>('SELECT * FROM facts WHERE id = ? AND deleted = 0');
@@ -109,12 +133,12 @@ export function overlapsOf(store: WikiStore, wikiId: number, factIds: Iterable<n
         ...(duplicate ? { duplicate: true as const } : {}),
         text: duplicate
           ? `${subject.display_name}’s ${prop} is one at a time, and facts ${f.uid} and ${g.uid} are duplicates: both ` +
-            `say ${valueWords(store, f)} ${days}. Retract one (keep the one with the better date or source), or ` +
+            `say ${valueWords(store, f, cal)} ${days}. Retract one (keep the one with the better date or source), or ` +
             `give each the period it holds.`
           : undated
             ? undatedOverlapText(subject.display_name, prop, f.property, [f, g], store)
-            : `${subject.display_name}’s ${prop} is one at a time, but fact ${f.uid} (${valueWords(store, f)}) and fact ` +
-              `${g.uid} (${valueWords(store, g)}) both hold ${days}. A period includes its end day: if one ends as the ` +
+            : `${subject.display_name}’s ${prop} is one at a time, but fact ${f.uid} (${valueWords(store, f, cal)}) and fact ` +
+              `${g.uid} (${valueWords(store, g, cal)}) both hold ${days}. A period includes its end day: if one ends as the ` +
               `other begins, end the first the day before. This is a warning: apply it as it is if both are right.`,
       });
     }
