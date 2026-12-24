@@ -3,8 +3,9 @@
  * entities and facts using each. Where the wiki is writable the owner changes them in place: add a type, add a field
  * (one at a time), reword a label or a type's or field's line for agents, add vocabulary values, let an entity field
  * name more types, remove a field, convert a text field to entities (W4g.2: a preview first, every value mapped), and
- * write a type's enrichment checklist (E1, ADR 0146: up to 1,200 characters; agents read it with the type's fields). Each
- * change is one revision by the owner, on Review with Revert. A change that would
+ * write a type's enrichment checklist (E1, ADR 0146: up to 1,200 characters; agents read it with the type's fields), and
+ * (FB-135, #261) name, change or take away the heading an entity field's facts are listed under on the page they name.
+ * Each change is one revision by the owner, on Review with Revert. A change that would
  * take away what facts use is refused in words, with the counts; a type change never deletes facts.
  */
 import { useState, type FormEvent, type ReactNode } from 'react';
@@ -28,6 +29,8 @@ interface FieldRow {
   /** W4g (ADR 0138): it holds for the subject's whole life. */
   lifelong: boolean;
   about?: string;
+  /** FB-135 (#261): an entity field's heading on the page it names; absent: not listed there. */
+  inverse?: string;
   facts: number;
   entities: number;
   common: boolean;
@@ -60,6 +63,10 @@ const list = (s: string) =>
     .map((x) => x.trim())
     .filter(Boolean);
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** FB-135 (src/wiki/types.ts): the longest a heading on the page a field names may be. */
+const INVERSE_MAX = 80;
+const HEADING = 'Heading on the page it names';
 
 /** Posts one type change; says back what happened, or why it was refused. */
 function useTypeChange(onDone: () => void) {
@@ -371,12 +378,14 @@ function AddField({
     level: 'life' as 'person' | 'life',
     single: false,
     lifelong: false,
+    inverse: '',
     about: '',
   });
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     const values = list(v.values);
     const types = list(v.types);
+    const inverse = v.inverse.trim();
     const ok = await c.send({
       op: 'add_field',
       type: t.key,
@@ -389,6 +398,7 @@ function AddField({
         ...(t.lives ? { level: v.level } : {}),
         ...(v.single ? { single: true } : {}),
         ...(v.lifelong ? { lifelong: true } : {}),
+        ...(v.kind === 'entity' && inverse ? { inverse } : {}),
         about: v.about.trim(),
       },
     });
@@ -417,9 +427,24 @@ function AddField({
         </Labelled>
       )}
       {v.kind === 'entity' && (
-        <Labelled label="Of the types (commas; any when empty)">
-          <input value={v.types} onChange={(e) => setV({ ...v, types: e.target.value })} />
-        </Labelled>
+        <>
+          <Labelled label="Of the types (commas; any when empty)">
+            <input value={v.types} onChange={(e) => setV({ ...v, types: e.target.value })} />
+          </Labelled>
+          <Labelled label={`${HEADING} (optional)`}>
+            <input
+              value={v.inverse}
+              maxLength={INVERSE_MAX}
+              aria-describedby={`inverse-hint-${t.key}`}
+              onChange={(e) => setV({ ...v, inverse: e.target.value })}
+            />
+          </Labelled>
+          <p className="muted" id={`inverse-hint-${t.key}`}>
+            Its facts are listed under this heading on the page each one names (an office’s page lists its
+            Holders). Left empty, the field takes its key’s usual heading, if it has one (office: Holders,
+            member_of: Members); otherwise it is not listed there.
+          </p>
+        </>
       )}
       {t.lives && (
         <Labelled label="Of">
@@ -496,6 +521,11 @@ function FieldLine({
           {holds}
           {f.single ? ' · one at a time' : ''}
           {f.lifelong ? ' · lifelong' : ''}
+          {f.kind === 'entity' && (
+            <div className="muted">
+              {f.inverse ? `Listed on the page it names as: ${f.inverse}` : 'Not listed on the page it names'}
+            </div>
+          )}
         </td>
         {t.lives && (
           <td>{f.level === 'person' ? 'the person' : f.level === 'life' ? 'one life' : 'either'}</td>
@@ -577,11 +607,13 @@ function EditField({
     values: '',
     types: '',
     lifelong: f.lifelong,
+    inverse: f.inverse ?? '',
   });
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     const values = list(v.values);
     const types = list(v.types);
+    const inverse = v.inverse.trim();
     const ok = await c.send({
       op: 'change_field',
       type: t.key,
@@ -591,6 +623,8 @@ function EditField({
       ...(values.length ? { addValues: values } : {}),
       ...(types.length ? { addTypes: types } : {}),
       ...(v.lifelong !== f.lifelong ? { lifelong: v.lifelong } : {}),
+      // FB-135 (#261): sent only when it changed; emptied, it is sent empty and the field is no longer listed there.
+      ...(f.kind === 'entity' && inverse !== (f.inverse ?? '') ? { inverse } : {}),
     });
     if (ok) onClose();
   };
@@ -610,6 +644,15 @@ function EditField({
       {f.kind === 'entity' && f.types && (
         <Labelled label="May also name the types (commas)">
           <input value={v.types} onChange={(e) => setV({ ...v, types: e.target.value })} />
+        </Labelled>
+      )}
+      {f.kind === 'entity' && (
+        <Labelled label={`${HEADING} (empty: not listed there)`}>
+          <input
+            value={v.inverse}
+            maxLength={INVERSE_MAX}
+            onChange={(e) => setV({ ...v, inverse: e.target.value })}
+          />
         </Labelled>
       )}
       <label className="check">

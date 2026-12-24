@@ -889,6 +889,8 @@ export interface TypeFieldRow {
   /** W4g (ADR 0138): it holds for the subject's whole life. */
   readonly lifelong: boolean;
   readonly about?: string;
+  /** FB-135 (#261): an entity field's heading on the page it names; absent: not listed there. */
+  readonly inverse?: string;
   /** R1.2 (ADR 0151): a vocabulary's facts by value (a value no fact uses: absent). */
   readonly valueUses?: Readonly<Record<string, number>>;
   /** How many facts use it, and on how many entities (for a life-level field: on the lives). */
@@ -994,6 +996,7 @@ export function typesPage(
         single: f.single ?? single(f.key),
         lifelong: f.lifelong === true,
         ...(f.about ? { about: f.about } : {}),
+        ...(f.value === 'entity' && f.inverse ? { inverse: f.inverse } : {}),
         facts: use.facts,
         entities: use.entities,
         common: common.includes(f),
