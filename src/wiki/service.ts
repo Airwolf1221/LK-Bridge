@@ -82,7 +82,8 @@ import {
   type WikiRow,
 } from './store.js';
 import type { BlockContent } from './content.js';
-import { planEdit, type EditPlan } from './edit.js';
+import { planEdit, type ConflictWhy, type EditPlan, type ReadCompare } from './edit.js';
+import { currentMark, ReadHistory, takeReadMark } from './read-marks.js';
 import type { BlockState, DocumentRow, DocumentState, ItemState } from './store.js';
 import { previewRetire, retiredBy, type RetireInput, type RetirePreview } from './retire.js';
 import {
@@ -504,6 +505,18 @@ export function undoneReason(end: DateSpec, words: string | null): string {
     : `It happened, and was undone after ${words} (the last day dead): resuscitated. The person lives again.`;
 }
 
+/** WRITE-1 (ADR 0164): why a passage refused an agent's edit, in words. */
+const CONFLICT_WHY: Record<ConflictWhy, string> = {
+  changed: 'was changed by another edit since you read it, and your edit changes it too',
+  deleted: 'was deleted by another edit since you read it, and your edit changes it',
+  unread: 'did not exist yet when you read (your mark is older than it)',
+  unmarked: 'changed in the last 24 hours, and your text carries no mark saying what you read',
+  'left-out':
+    'was changed by another edit since you read it, and your section edit leaves it out (it would be deleted)',
+  'left-out-unmarked':
+    'changed in the last 24 hours, and your section edit, which carries no mark, leaves it out (it would be deleted)',
+};
+
 export class WikiService {
   readonly store: WikiStore;
   readonly revisions: Revisions;
@@ -879,18 +892,78 @@ export class WikiService {
     taken?: Set<string>,
     /** W5a (ADR 0133, FB-014): entities the draft creates, by their `$ref`: a mention may name one (`[[$ref|words]]`). */
     locals?: ReadonlySet<string>,
+    /**
+     * WRITE-1 (ADR 0164): the text is an agent's, read with `wiki_read`: each passage is compared with what its author
+     * read (its anchor's mark), never written over a newer edit (src/wiki/edit.ts).
+     */
+    asRead = false,
   ): EditPlan {
     const d = this.document(input.document);
     const w = this.wiki(wiki);
     if (this.store.document(input.document).wiki_id !== w.id)
       throw new WikiError('NOT_FOUND', `No document ${input.document} in this wiki.`);
-    return planEdit({
-      ...input,
-      blocks: d.blocks,
-      resolve: (t) => this.mentionOrLocal(wiki, t, locals),
-      ctx: this.markdownContext(wiki),
-      ...(taken ? { taken } : {}),
-    });
+    try {
+      return planEdit({
+        ...input,
+        blocks: d.blocks,
+        resolve: (t) => this.mentionOrLocal(wiki, t, locals),
+        ctx: this.markdownContext(wiki),
+        ...(taken ? { taken } : {}),
+        ...(asRead ? { read: this.readCompare(input.block) } : {}),
+      });
+    } catch (e) {
+      throw this.explainConflict(e);
+    }
+  }
+
+  /** WRITE-1 (ADR 0164): the wiki's history at a read's mark. */
+  get readHistory(): ReadHistory {
+    return (this._readHistory ??= new ReadHistory(this.db, () => this.store.now()));
+  }
+  private _readHistory?: ReadHistory;
+
+  /** WRITE-1: the history an agent's Markdown edit is compared with. */
+  private readCompare(block: string | undefined): ReadCompare {
+    const h = this.readHistory;
+    const blockMark = block !== undefined ? takeReadMark(block) : undefined;
+    return {
+      at: (uid, mark) => h.blockAt(uid, mark),
+      position: (uid) => this.store.block(uid).position,
+      recent: (uid) => h.recent('block', uid),
+      ...(blockMark !== undefined ? { blockMark } : {}),
+    };
+  }
+
+  /**
+   * WRITE-1 (ADR 0164): the marks of what an applied revision changed: its passages (blocks still standing), facts and
+   * unresolved points, each with the revision's place in the history (`b_…@48214`).
+   */
+  marksOf(revision: string): { mark: number; marks: string[] } {
+    const r = this.db
+      .prepare<[string], { id: number; seq: number | null }>(
+        'SELECT id, application_seq AS seq FROM revisions WHERE uid = ?',
+      )
+      .get(revision);
+    if (!r || r.seq === null) return { mark: 0, marks: [] };
+    const uids = this.db
+      .prepare<[number, number, number], { uid: string }>(
+        `SELECT DISTINCT b.uid FROM changes c JOIN blocks b ON b.id = c.item_id
+          WHERE c.revision_id = ? AND c.item_kind = 'block' AND b.deleted = 0
+         UNION ALL
+         SELECT DISTINCT f.uid FROM changes c JOIN facts f ON f.id = c.item_id
+          WHERE c.revision_id = ? AND c.item_kind = 'fact' AND f.deleted = 0
+         UNION ALL
+         SELECT DISTINCT p.uid FROM points p WHERE p.id IN (
+           SELECT json_extract(s.do_stmt, '$.params[#-1]') FROM side_effects s
+            WHERE s.revision_id = ? AND json_extract(s.do_stmt, '$.sql') LIKE 'UPDATE points %')`,
+      )
+      .all(r.id, r.id, r.id);
+    return { mark: r.seq, marks: [...new Set(uids.map((u) => `${u.uid}@${r.seq}`))] };
+  }
+
+  /** WRITE-1: the moment a read is taken at (what `wiki_read` writes after each anchor's uid). */
+  readMark(): number {
+    return currentMark(this.db);
   }
 
   /**
@@ -3464,11 +3537,23 @@ export class WikiService {
       e.details as { conflicts?: { kind: ItemKind; uid: string; based: number; now: number | null }[] }
     )?.conflicts;
     if (!conflicts?.length) return e;
-    const ctx = this.markdownContext();
+    // WRITE-1 (ADR 0164): a passage is shown as it is now with the mark of this moment, to send back with a redone edit.
+    const mark = this.readMark();
+    const ctx = { ...this.markdownContext(), readMark: mark };
     const now = conflicts.map((c) => {
       let current = '';
       try {
-        if (c.kind === 'block') {
+        const kind = c.kind as string;
+        if (kind === 'point') {
+          const p = this.store.point(c.uid);
+          current = `${c.uid}@${mark} (${p.state}): ${p.text}`;
+        } else if (kind === 'passages' || kind === 'facts') {
+          // WRITE-1: a draft retiring a document or deleting an entity that gained passages or facts since.
+          const name = c.uid.startsWith('d_')
+            ? `document “${this.store.document(c.uid).name}”`
+            : `“${this.store.entity(c.uid).display_name}”`;
+          current = `${name} has gained ${kind} since the operation was added: read it again (wiki_entity, wiki_read) before retiring or deleting it.`;
+        } else if (c.kind === 'block') {
           const b = this.store.block(c.uid);
           current = b.deleted
             ? '(deleted)'
@@ -3477,8 +3562,8 @@ export class WikiService {
           const f = this.store.fact(c.uid);
           const v = this.factView(f);
           current = f.deleted
-            ? '(retracted)'
-            : `${this.store.entity(this.store.uidOf('entity', f.subject_id)).display_name}’s ${f.property}: ${ctx.factText(c.uid)}${v.start ? `, from ${v.start}` : ''}${v.end ? ` until ${v.end}` : ''}`;
+            ? `(retracted) ${c.uid}@${mark}`
+            : `${this.store.entity(this.store.uidOf('entity', f.subject_id)).display_name}’s ${f.property}: ${ctx.factText(c.uid)}${v.start ? `, from ${v.start}` : ''}${v.end ? ` until ${v.end}` : ''} (${c.uid}@${mark})`;
         } else if (c.kind === 'entity') {
           const x = this.store.entity(c.uid);
           current = x.deleted ? '(deleted)' : `${x.type_key} “${x.display_name}”`;
@@ -3489,12 +3574,21 @@ export class WikiService {
       } catch {
         current = '(not found)';
       }
-      return { ...c, current };
+      return { ...c, current, mark };
     });
-    const text = now.map((c) => `${c.kind} ${c.uid} now reads:\n${c.current}`).join('\n\n');
+    const whyOf = (c: object) => (c as { why?: ConflictWhy }).why;
+    const text = now
+      .map(
+        (c) =>
+          `${c.kind} ${c.uid}${whyOf(c) ? ` ${CONFLICT_WHY[whyOf(c)!]}; it` : ''} now reads:\n${c.current}`,
+      )
+      .join('\n\n');
+    const read = now.some(whyOf)
+      ? 'this text was read'
+      : `this revision read ${now.length === 1 ? 'it' : 'them'}`;
     return new WikiError(
       'CONFLICT',
-      `Another change has touched ${now.map((c) => `${c.kind} ${c.uid}`).join(', ')} since this revision read ${now.length === 1 ? 'it' : 'them'}; nothing was applied. ${text}\n\nRead it again and redo the change on what it says now.`,
+      `Another change has touched ${now.map((c) => `${c.kind} ${c.uid}`).join(', ')} since ${read}; nothing was applied. ${text}\n\nRead it again and redo the change on what it says now, sending it back with the mark shown.`,
       { conflicts: now },
     );
   }

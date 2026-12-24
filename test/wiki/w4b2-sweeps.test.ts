@@ -410,7 +410,11 @@ it('E-13 bounds a 50,000-character first block and many documents together, pres
   expect(docs.reduce((sum, d) => sum + d.markdown.length, 0)).toBeLessThanOrEqual(6000);
   const first = docs[0]!;
   expect(first).toMatchObject({ nextBlock: made.refs.$first, nextChar: expect.any(Number) });
-  const whole = blocksToMarkdown(svc.document(first.document).blocks, svc.markdownContext());
+  // WRITE-1 (ADR 0164): wiki_read marks each anchor with the moment of the read.
+  const whole = blocksToMarkdown(svc.document(first.document).blocks, {
+    ...svc.markdownContext(),
+    readMark: svc.readMark(),
+  });
   expect(await readOn(first.document, first)).toBe(whole);
   for (const d of docs.slice(1)) {
     expect(d.markdown).toBe('');

@@ -107,8 +107,9 @@ describe('points, in revisions', () => {
     expect(point(u).narrowed_rev).toBeNull();
     const history = { point: u, recordedIn: rec.revision, settledIn: settle.revision, state: 'settled' };
     expect(questionsTab(svc, W, m.uid).points).toContainEqual(expect.objectContaining(history));
+    // WRITE-1 (ADR 0164): the read tools show a point with the moment of the read.
     expect((await call('wiki_entity', { entity: m.uid })).body.unresolvedPoints).toContainEqual(
-      expect.objectContaining(history),
+      expect.objectContaining({ ...history, point: `${u}@${svc.readMark()}` }),
     );
     expect(svc.pointEdits(svc.revisionOf(W, correction.revision).id).join(' ')).toContain('Draconic');
     svc.revert(W, correction.revision, owner);
@@ -134,7 +135,7 @@ describe('points, in revisions', () => {
       expect.objectContaining({ point: u, withdrawnIn: undo }),
     );
     expect((await call('wiki_entity', { entity: m.uid })).body.unresolvedPoints).toContainEqual(
-      expect.objectContaining({ point: u, withdrawnIn: undo }),
+      expect.objectContaining({ point: `${u}@${svc.readMark()}`, withdrawnIn: undo }),
     );
     expect(() => svc.edit(W, owner, [{ op: 'edit_point', point: u, text: 'Again.' }])).toThrow(/withdrawn/);
     expect(svc.points(W).points.map((p) => p.point)).not.toContain(u);

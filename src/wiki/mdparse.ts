@@ -30,6 +30,11 @@ export interface Anchor {
   readonly uid: string | null;
   readonly note: string;
   readonly attrs: Attrs | null;
+  /**
+   * WRITE-1 (ADR 0164): the moment the block was read (`<!-- b_… @48213 -->`, the wiki's application sequence then),
+   * which `wiki_read` writes after the uid; never part of the note, never stored.
+   */
+  readonly mark?: number;
 }
 
 /** What a block's Markdown cannot say, carried in its anchor (as JSON). */
@@ -54,12 +59,16 @@ export interface Attrs {
 const WS_EDGES = /^[ \t\r\n]+|[ \t\r\n]+$/g;
 const OPENER_LINE_RE = /^[ \t]*(?:\[![A-Za-z]+\]|\*\*▸(?:[^*\\]|\\.)*\*\*|\*\*Secret\*\*)[ \t]*$/;
 const ANCHOR_RE = /^\s*<!--\s+(b_[0-9a-hjkmnp-tv-z]{16}|new)\b(.*?)\s*-->\s*$/;
+const MARK_AFTER_UID = /^[ \t]*@(\d{1,15})(?=[ \t]|$)/;
 
 /** Reads an anchor line, or null. */
 export function readAnchor(line: string): Anchor | null {
   const m = ANCHOR_RE.exec(line);
   if (!m) return null;
-  const rest = m[2] ?? '';
+  let rest = m[2] ?? '';
+  // WRITE-1 (ADR 0164): the read's mark, right after the uid (`<!-- b_… @48213 … -->`).
+  const marked = m[1] === 'new' ? null : MARK_AFTER_UID.exec(rest);
+  if (marked) rest = rest.slice(marked[0].length);
   let note = rest.replace(WS_EDGES, '');
   let attrs: Attrs | null = null;
   for (let i = rest.indexOf('{'); i >= 0; i = rest.indexOf('{', i + 1)) {
@@ -74,7 +83,7 @@ export function readAnchor(line: string): Anchor | null {
       // not JSON from here: try the next brace
     }
   }
-  return { uid: m[1] === 'new' ? null : m[1]!, note, attrs };
+  return { uid: m[1] === 'new' ? null : m[1]!, note, attrs, ...(marked ? { mark: Number(marked[1]) } : {}) };
 }
 
 /** JSON for an anchor: nothing in it can end the comment. */

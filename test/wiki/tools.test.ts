@@ -128,14 +128,15 @@ describe('the wiki tools', () => {
     expect(r.body.error.code).toBe('INVALID_DATE');
   });
 
-  it('wiki_read: annotated Markdown with anchors, mentions with the words written, paged within the limit', async () => {
+  // WRITE-1 (ADR 0164): each anchor now carries the moment of the read (`<!-- b_… @48213 -->`).
+  it('wiki_read: annotated Markdown with anchors marked with the moment of the read, mentions with the words written, paged within the limit', async () => {
     const whole = await call('wiki_read', {
       document: 'Mehrana al-Khalid',
       documentName: 'Character Core',
       maxChars: WIKI_READ_MAX_CHARS,
     });
     const md: string = whole.body.markdown;
-    expect(md).toMatch(/^<!-- b_[0-9a-z]{16} -->\n## Overview/);
+    expect(md).toMatch(/^<!-- b_[0-9a-z]{16} @\d+ -->\n## Overview/);
     expect(md).toContain('[[Mehrana al-Khalid|biography]]');
     expect(md).toContain('[[Kingdom of Ashar|the kingdom]]');
     expect(md).toContain('[Archive of Tides](https://example.org/tides)');
@@ -251,8 +252,9 @@ describe('wiki_read on a block larger than a page (W2a.1)', () => {
       expect(p.markdown.length).toBeLessThanOrEqual(12_000);
       if (p.rows) {
         tableParts++;
+        // WRITE-1 (ADR 0164): the anchor carries the moment of the read before its note.
         expect(p.markdown).toMatch(
-          /<!-- b_[0-9a-z]{16} rows \d+–\d+ of 2000 -->\n\| Event \| Date \|\n\| --- \| --- \|\n/,
+          /<!-- b_[0-9a-z]{16} @\d+ rows \d+–\d+ of 2000 -->\n\| Event \| Date \|\n\| --- \| --- \|\n/,
         );
         for (const m of p.markdown.matchAll(/\| Row (\d+):/g)) seen.push(Number(m[1]));
         expect(p.rows.total).toBe(ROWS);

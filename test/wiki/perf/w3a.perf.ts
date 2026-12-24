@@ -8,11 +8,16 @@
  * - merging two entities, one with 20 documents and 200 incoming references: under 2 s (each merge then reverted);
  * - a lossless round trip of a document of about 200,000 characters (written as annotated Markdown and read back to no
  *   operations): under 1 s.
+ *
+ * WRITE-1 (ADR 0164): the same, with an agent's read: `wiki_read`'s page (its anchors marked), a one-block edit from a
+ * marked read (compared three ways), and the 200,000-character document sent back as read after another change to it
+ * (every passage compared with the history at its mark), within the same budgets.
  */
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import type { BlockContent } from '../../../src/wiki/content.js';
 import { blocksToMarkdown } from '../../../src/wiki/markdown.js';
+import { markdownPage } from '../../../src/wiki/markdown-page.js';
 import { WikiService } from '../../../src/wiki/service.js';
 import { MULTIPLIER, record, sample, stats, summarise } from './results.js';
 import { uniform } from './world.js';
@@ -203,5 +208,61 @@ describe('agents’ writes (W3a)', () => {
       2,
     );
     budget('W3a lossless round trip (~200,000 characters)', xs, 1_000);
+
+    // WRITE-1 (ADR 0164): read as an agent reads it (each anchor marked), a passage changed by someone else since, and
+    // sent back whole: every passage compared with the history at its mark, the newer one left as it is.
+    const d = w.document(doc);
+    const read = blocksToMarkdown(d.blocks, { ...w.markdownContext(), readMark: w.readMark() });
+    const other = d.blocks.find((b) => b.content.type === 'paragraph')!;
+    w.edit(WIKI, { author: 'owner' }, [
+      { op: 'edit_block', block: other.uid, content: para(`Changed by the owner ${run}.`) },
+    ]);
+    const marked = sample(
+      20,
+      () => {
+        const plan = w.planMarkdown(
+          WIKI,
+          { document: doc, markdown: read, section: doc },
+          undefined,
+          undefined,
+          true,
+        );
+        if (plan.ops.length !== 0)
+          throw new Error(`a passage sent as read was changed: ${plan.ops.length} operations`);
+      },
+      2,
+    );
+    budget('WRITE-1 a ~200,000-character document sent back as read (compared at its marks)', marked, 1_000);
+  });
+});
+
+describe('agents’ writes from a marked read (WRITE-1)', () => {
+  it('a page of wiki_read, its anchors marked: under 100 ms', () => {
+    const docs = S.documents.slice(0, 400);
+    const xs = sample(200, () => {
+      const d = w.document(pick(docs));
+      markdownPage({ ...w.markdownContext(), readMark: w.readMark() }, d.blocks, 12_000);
+    });
+    budget('WRITE-1 a page of wiki_read (marked)', xs, 100);
+  });
+
+  it('a one-block edit from a marked read (compared three ways, applied): under 300 ms', () => {
+    const docs = S.documents
+      .filter((d) => paragraphOf(d) !== null && w.document(d).blocks.length > 1)
+      .slice(0, 400);
+    const xs = sample(200, (i) => {
+      const doc = pick(docs);
+      const d = w.document(doc);
+      const p = paragraphOf(doc)!;
+      const mark = w.readMark();
+      const md = blocksToMarkdown(
+        d.blocks.filter((b) => b.uid === p.uid),
+        { ...w.markdownContext(), readMark: mark },
+      ).replace(/\n([^\n]+)$/, (_, t: string) => `\n${t} Marked ${run} ${i}.`);
+      const plan = w.planMarkdown(WIKI, { document: doc, markdown: md }, undefined, undefined, true);
+      const r = w.edit(WIKI, { author: 'mcp:perf/writer' }, plan.ops);
+      w.revisionInWords(r.revision);
+    });
+    budget('WRITE-1 one-block edit from a marked read applied', xs, 300);
   });
 });

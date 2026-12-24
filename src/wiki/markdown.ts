@@ -51,6 +51,12 @@ export interface MarkdownContext {
    */
   dateText?(d: DateSpec): string;
   readDate?(written: string): DateSpec;
+  /**
+   * WRITE-1 (ADR 0164): the moment of an agent's read (the wiki's application sequence), written after each anchor's
+   * uid (`<!-- b_… @48213 -->`), so an edit sent back is compared with what was read. Only `wiki_read` (and a conflict
+   * showing a passage as it now stands) sets it: never stored text, exports, search or the reader's Markdown.
+   */
+  readMark?: number;
 }
 
 type Mode = 'para' | 'heading' | 'cell' | 'item';
@@ -504,7 +510,8 @@ export function blockMarkdown(
     const body = blockBody(content, tctx, html);
     const all: Attrs = body === '' ? { ...attrs, empty: true } : attrs;
     const json = Object.keys(all).length ? ` ${attrsJson(all)}` : '';
-    const anchor = `<!-- ${b.uid}${words ? ` ${words}` : ''}${json} -->`;
+    const mark = ctx.readMark !== undefined ? ` @${ctx.readMark}` : '';
+    const anchor = `<!-- ${b.uid}${mark}${words ? ` ${words}` : ''}${json} -->`;
     return [...opened, anchor, ...(body === '' ? [] : [prefixed(body, depth)])].join('\n');
   };
   const want = normalContent(content);

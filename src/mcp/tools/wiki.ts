@@ -26,6 +26,7 @@ import { authorOf } from './wiki-write.js';
 import type { ArtImports } from '../../wiki/images/art-import.js';
 import type { Thumbnails } from '../../wiki/images/thumbs.js';
 import { errorResult, projectArg, render, withProject, type ProjectDeps, type ToolDeps } from './shape.js';
+import { markUids, stripMarks } from '../../wiki/read-marks.js';
 
 /** The most characters one `wiki_read` call returns (design 5B: never a whole 150,000-character page at once). */
 export const WIKI_READ_MAX_CHARS = 40_000;
@@ -175,8 +176,18 @@ export function wikiTools(
   } = {},
 ): McpToolProvider[] {
   const SHADOW = o.mode === 'primary' ? PRIMARY_NOTE : SHADOW_NOTE;
-  const call = (a: { project?: string | undefined }, fn: (c: Ctx) => unknown) =>
-    wikiCall(deps, wiki, a.project, fn, { access: 'read' });
+  // WRITE-1 (ADR 0164): a uid sent back with its read's mark is read as the uid.
+  const call = (a: { project?: string | undefined }, fn: (c: Ctx) => unknown) => {
+    stripMarks(a);
+    return wikiCall(deps, wiki, a.project, fn, { access: 'read' });
+  };
+  /** WRITE-1: a read whose facts and points carry the moment of the read (`f_…@48213`), for a write to compare with. */
+  const markedCall = (a: { project?: string | undefined }, fn: (c: Ctx) => unknown) =>
+    call(a, (c) => {
+      const mark = c.svc.readMark();
+      const r = fn(c);
+      return r instanceof Promise ? r.then((x: unknown) => markUids(x, mark)) : markUids(r, mark);
+    });
 
   const entity = defineTool({
     name: 'wiki_entity',
@@ -194,7 +205,7 @@ export function wikiTools(
     }),
     annotations: READ_ANNOTATIONS,
     handler: (a) =>
-      call(a, ({ svc, slug }) => {
+      markedCall(a, ({ svc, slug }) => {
         // W2a.2 (ADR 0107): a name several entities share returns them all, labelled by type. W3b.2 (ADR 0117): exact
         // names win: an entity whose name only begins with it (an image's “Soraya bint al-Noor - Portrait”) is “also”.
         const all = svc.matches(slug, a.entity);
@@ -634,7 +645,7 @@ export function wikiTools(
     }),
     annotations: READ_ANNOTATIONS,
     handler: (a) =>
-      call(a, ({ svc, slug }) => {
+      markedCall(a, ({ svc, slug }) => {
         if (a.tag || a.tags) {
           if (
             (a.tag && a.tags) ||
@@ -729,7 +740,7 @@ export function wikiTools(
     }),
     annotations: READ_ANNOTATIONS,
     handler: (a) =>
-      call(a, ({ svc, slug }) => {
+      markedCall(a, ({ svc, slug }) => {
         const r = svc.asOf(slug, a.entity, dateOf(svc, slug, a.date), {
           includeFalse: a.includeFalse === true,
         });
@@ -795,7 +806,7 @@ export function wikiTools(
     inputSchema: z.object({ fact: ref('A fact uid (f_…).'), project: projectArg }),
     annotations: READ_ANNOTATIONS,
     handler: (a) =>
-      call(a, ({ svc }) => {
+      markedCall(a, ({ svc }) => {
         const r = svc.why(a.fact);
         return {
           fact: factLine(r.fact),
@@ -1039,6 +1050,14 @@ function page(
         }
       : {}),
     ...(doc.superseded ? { superseded: doc.superseded } : {}),
-    ...markdownPage(markdownContext(svc), doc.blocks, limit, blocks, previous, at),
+    // WRITE-1 (ADR 0164): each anchor carries the moment of the read (`<!-- b_… @48213 -->`).
+    ...markdownPage(
+      { ...markdownContext(svc), readMark: svc.readMark() },
+      doc.blocks,
+      limit,
+      blocks,
+      previous,
+      at,
+    ),
   };
 }
