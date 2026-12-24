@@ -37,6 +37,8 @@ export type BridgeErrorCode =
   | 'IF_MATCH_REQUIRED'
   | 'INVALID_REQUEST'
   | 'OPERATION_NOT_ALLOWED'
+  /** W6.0b (ADR 0167): a write to anything but a draft page the bridge made (src/lk/draft-guard.ts). */
+  | 'NOT_A_DRAFT'
   | 'BUDGET_WAIT'
   /** v3 F5a (H10): the response's headers arrived, then the connection broke or timed out while its body was read. */
   | 'RESPONSE_INTERRUPTED'

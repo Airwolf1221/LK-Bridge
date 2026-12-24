@@ -708,6 +708,16 @@ const SPECS: readonly Spec[] = [
     type: 'list',
     applies: 'now',
   },
+  {
+    key: 'LK_DRAFT_PROFILES',
+    schema: 'tools',
+    group: 'general',
+    label: 'Profiles that may build drafts in LegendKeeper',
+    description:
+      'W6.0b (ADR 0167): the connection profiles whose agents may build draft pages in your LegendKeeper project with lk_draft, a temporary tool, by name and separated by commas (case is ignored); they need write scope too. It touches only hidden pages it made itself, beneath one hidden page, “Template drafts”, never yours. Empty: nobody, and the tool is off. W6 decides when it goes.',
+    type: 'list',
+    applies: 'now',
+  },
 
   // ---------------------------------------------------------------- Dashboard and auth
   {
