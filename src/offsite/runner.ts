@@ -18,13 +18,14 @@
  * It also verifies the copy (monthly and on request) and pulls it back for a disaster recovery (`restore`).
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, rmSync, type Dirent } from 'node:fs';
+import { createReadStream, createWriteStream, existsSync, rmSync, type Dirent } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { gunzipSync } from 'node:zlib';
+import { pipeline } from 'node:stream/promises';
+import { createGunzip, gunzipSync } from 'node:zlib';
 import Database from 'better-sqlite3';
 import type { Db } from '../db/open.js';
 import { OFFSITE_SCOPE, type SecretStore } from '../secrets/store.js';
@@ -73,7 +74,9 @@ import {
 import { isDue, latestDailySlot, latestMonthlySlot } from './schedule.js';
 import { serverNameOf, type OffsiteSettings } from './settings.js';
 import { hostname } from 'node:os';
-import { checkImageDir } from '../wiki/images/verify.js';
+import { checkImageDir, classifyImages, referencedImages } from '../wiki/images/verify.js';
+import { relativePathOf } from '../wiki/images/store.js';
+import { readWikiRecord } from '../wiki/installation.js';
 import { describeProcess, inspectProcess, isPresent } from '../observability/liveness.js';
 
 export interface RunnerOptions {
@@ -308,6 +311,8 @@ const DB_COPY = /^(nightly|pre-deploy|offsite)-(\d{8}T\d{6}Z)\.db\.gz$/;
 // W2b (ADR 0108): the wiki's database copies (backup.sh), beside the bridge's and never mistaken for them.
 const WIKI_COPY = /^wiki-(nightly|pre-deploy|offsite)-(\d{8}T\d{6}Z)\.db\.gz$/;
 const WIKI_APPLICATION_ID = 0x574b4931;
+// BACKUP-1 (issue #321): an image on Drive, at its fingerprint's path under wiki-images/ (src/wiki/images/store.ts).
+const WIKI_IMAGE_PATH = /^[0-9a-f]{2}\/[0-9a-f]{2}\/[0-9a-f]{64}\.webp$/;
 const DELETED_DIR = /^(\d{4}-\d{2}-\d{2})\/?$/;
 
 interface Session {
@@ -1184,6 +1189,8 @@ export class OffsiteRunner {
           samplePercent: settings.verifySamplePercent,
           sampleMin: settings.verifySampleMin,
           everyObject: false,
+          // BACKUP-1 (issue #321): bridge.db's record that this installation has a wiki.
+          wikiRecorded: readWikiRecord(this.o.db) !== null,
         });
       });
       this.store.addFindings(runId, out.findings);
@@ -1545,8 +1552,75 @@ async function newestDatabase(s: Session, pattern: RegExp = DB_COPY): Promise<st
 
 async function checkRemote(
   s: Session,
-  o: { samplePercent: number; sampleMin: number; everyObject: boolean },
+  o: { samplePercent: number; sampleMin: number; everyObject: boolean; wikiRecorded?: boolean },
 ): Promise<RemoteCheck> {
+  const findings: Finding[] = [];
+  // BACKUP-1 (issue #321): the wiki first (it holds all the canon), and checked whatever the snapshot store's state:
+  // W7b will remove that store.
+  const wiki = await checkRemoteWiki(s, o);
+  findings.push(...wiki.findings);
+  const store = await checkRemoteStore(s, o);
+  findings.push(...store.findings);
+  // The newest database copy, through SQLite's own check.
+  const db = await newestDatabase(s);
+  let bytes = wiki.bytes + store.bytes;
+  let dbResult: string | null = null;
+  if (!db)
+    findings.push({ kind: 'database_missing', path: 'database/', detail: 'no database copy on Drive' });
+  else {
+    const gz = join(s.tmp, db);
+    const r = await s.rc(['copyto', `${CRYPT_REMOTE}:database/${db}`, gz, ...s.common]);
+    bytes += r.stats?.bytes ?? 0;
+    const c =
+      r.code === 0
+        ? await checkDatabaseCopy(gz, join(s.tmp, 'check.db'))
+        : { ok: false, detail: 'could not be downloaded' };
+    await rm(gz, { force: true });
+    await rm(join(s.tmp, 'check.db'), { force: true });
+    dbResult = c.ok ? `${db}: ok` : `${db}: ${c.detail}`;
+    if (!c.ok) findings.push({ kind: 'database_bad', path: `database/${db}`, detail: c.detail });
+    // BACKUP-1: the wiki's copy as fresh as the bridge's: more than a day older is a finding, saying both dates.
+    const wikiAt = wiki.name ? copyTime(wiki.name, WIKI_COPY) : null;
+    const bridgeAt = copyTime(db, DB_COPY);
+    if (wiki.name && wikiAt !== null && bridgeAt !== null && bridgeAt - wikiAt > 86_400_000)
+      findings.push({
+        kind: 'database_missing',
+        path: `database/${wiki.name}`,
+        detail: `the wiki’s newest copy is from ${fmtCopyTime(wikiAt)}, more than a day older than the bridge’s newest (${db}, from ${fmtCopyTime(bridgeAt)}): the wiki’s copies have stopped`,
+      });
+  }
+  return {
+    findings,
+    downloaded: store.downloaded + (db ? 1 : 0) + wiki.downloaded,
+    bytes,
+    counts: {
+      ...wiki.counts,
+      storeOnDrive: store.present ? 'yes' : 'no',
+      objectsOnDrive: store.objects,
+      manifests: store.manifests,
+      piecesNamed: store.referenced,
+      sampled: store.sampled,
+      sampleChecked: store.checked,
+      database: dbResult,
+    },
+  };
+}
+
+/** The snapshot store's part of the verify: every manifest read and its pieces present, a sample re-hashed. */
+async function checkRemoteStore(
+  s: Session,
+  o: { samplePercent: number; sampleMin: number; everyObject: boolean },
+): Promise<{
+  findings: Finding[];
+  present: boolean;
+  objects: number;
+  manifests: number;
+  referenced: number;
+  sampled: number;
+  checked: number;
+  downloaded: number;
+  bytes: number;
+}> {
   const findings: Finding[] = [];
   const list = await s.rc(['lsjson', '-R', '--files-only', `${CRYPT_REMOTE}:store`, ...s.common]);
   if (list.code === 3) {
@@ -1554,9 +1628,14 @@ async function checkRemote(
       findings: [
         { kind: 'store_missing', path: 'store/', detail: 'there is no copy of the store in this folder' },
       ],
+      present: false,
+      objects: 0,
+      manifests: 0,
+      referenced: 0,
+      sampled: 0,
+      checked: 0,
       downloaded: 0,
       bytes: 0,
-      counts: {},
     };
   }
   if (list.code !== 0) throw new Error(`rclone could not list the store (exit ${list.code ?? list.signal}).`);
@@ -1571,17 +1650,14 @@ async function checkRemote(
     else if (MANIFEST_PATH.test(e.Path)) manifests.push(e.Path);
   }
   const all = [...objects.values()];
-  const want = o.everyObject
-    ? all.length
-    : Math.min(all.length, Math.max(o.sampleMin, Math.ceil((all.length * o.samplePercent) / 100)));
-  const sample = pickRandom(all, want);
+  const sample = pickRandom(all, sampleSize(all.length, o));
   const listFile = join(s.tmp, 'files-from.txt');
   await writeFile(listFile, `${[...manifests, ...sample].join('\n')}\n`, { mode: 0o600 });
   const into = join(s.tmp, 'sample');
   await mkdir(into, { mode: 0o700 });
   const dl = await s.rc(['copy', `${CRYPT_REMOTE}:store`, into, '--files-from', listFile, ...s.common]);
   // Whatever arrived is checked; a piece that did not arrive is a finding below.
-  let bytes = dl.stats?.bytes ?? 0;
+  const bytes = dl.stats?.bytes ?? 0;
   let referenced = 0;
   const referencedSet = new Set<string>();
   for (const mp of manifests) {
@@ -1629,35 +1705,207 @@ async function checkRemote(
       });
     }
   }
-  // The newest database copy, through SQLite's own check.
-  const db = await newestDatabase(s);
-  let dbResult: string | null = null;
-  if (!db)
-    findings.push({ kind: 'database_missing', path: 'database/', detail: 'no database copy on Drive' });
-  else {
-    const gz = join(s.tmp, db);
-    const r = await s.rc(['copyto', `${CRYPT_REMOTE}:database/${db}`, gz, ...s.common]);
-    bytes += r.stats?.bytes ?? 0;
-    const c =
-      r.code === 0
-        ? await checkDatabaseCopy(gz, join(s.tmp, 'check.db'))
-        : { ok: false, detail: 'could not be downloaded' };
-    dbResult = c.ok ? `${db}: ok` : `${db}: ${c.detail}`;
-    if (!c.ok) findings.push({ kind: 'database_bad', path: `database/${db}`, detail: c.detail });
-  }
+  await rm(into, { recursive: true, force: true });
   return {
     findings,
-    downloaded: manifests.length + checked + (db ? 1 : 0),
+    present: true,
+    objects: objects.size,
+    manifests: manifests.length,
+    referenced,
+    sampled: sample.length,
+    checked,
+    downloaded: manifests.length + checked,
     bytes,
-    counts: {
-      objectsOnDrive: objects.size,
-      manifests: manifests.length,
-      piecesNamed: referenced,
-      sampled: sample.length,
-      sampleChecked: checked,
-      database: dbResult,
-    },
   };
+}
+
+/** How many of `n` to sample: the percentage, at least the minimum, at most all (every one when asked). */
+function sampleSize(
+  n: number,
+  o: { samplePercent: number; sampleMin: number; everyObject: boolean },
+): number {
+  return o.everyObject ? n : Math.min(n, Math.max(o.sampleMin, Math.ceil((n * o.samplePercent) / 100)));
+}
+
+/**
+ * BACKUP-1 (issue #321): the wiki's part of the verify, when this installation has a wiki (bridge.db's record, or Drive
+ * holds a wiki copy or `wiki-images/`). Its newest database copy downloaded, unpacked (as a stream) and checked as the
+ * restore checks it (integrity_check, the wiki's application_id); `wiki-images/` listed, and every image the copy
+ * refers to there, apart from those deleted for good on purpose (the list on Drive, `deleted-images.json`); and a sample
+ * of those images (the same percentage and minimum as the store's, counted on their own) downloaded and re-hashed.
+ */
+async function checkRemoteWiki(
+  s: Session,
+  o: { samplePercent: number; sampleMin: number; everyObject: boolean; wikiRecorded?: boolean },
+): Promise<{
+  findings: Finding[];
+  name: string | null;
+  downloaded: number;
+  bytes: number;
+  counts: Record<string, number | string | null>;
+}> {
+  const findings: Finding[] = [];
+  const name = await newestDatabase(s, WIKI_COPY);
+  const listed = await s.rc(['lsjson', '-R', '--files-only', `${CRYPT_REMOTE}:wiki-images`, ...s.common]);
+  const onDrive = new Set<string>();
+  let hasList = false;
+  if (listed.code === 0) {
+    let entries: { Path?: unknown }[] = [];
+    try {
+      entries = JSON.parse(listed.stdout || '[]') as typeof entries;
+    } catch {
+      entries = [];
+    }
+    for (const e of entries) {
+      if (typeof e.Path !== 'string') continue;
+      if (e.Path === DELETED_LIST) hasList = true;
+      if (WIKI_IMAGE_PATH.test(e.Path)) onDrive.add(e.Path);
+    }
+  } else if (listed.code !== 3)
+    throw new Error(`rclone could not list the wiki's images (exit ${listed.code ?? listed.signal}).`);
+  const hasWiki = o.wikiRecorded === true || name !== null || onDrive.size > 0 || hasList;
+  if (!hasWiki) return { findings, name: null, downloaded: 0, bytes: 0, counts: { wiki: null } };
+  const counts: Record<string, number | string | null> = {
+    wiki: 'checked',
+    wikiDatabase: null,
+    wikiCopyAt: name
+      ? (() => {
+          const t = copyTime(name, WIKI_COPY);
+          return t === null ? null : new Date(t).toISOString();
+        })()
+      : null,
+    wikiImagesOnDrive: onDrive.size,
+    wikiImagesReferenced: null,
+    wikiImagesSampled: 0,
+    wikiImagesChecked: 0,
+    wikiImagesPassedOver: 0,
+  };
+  if (!name) {
+    findings.push({
+      kind: 'database_missing',
+      path: 'database/wiki-*',
+      detail: 'no copy of the wiki’s database on Drive',
+    });
+    counts.wikiDatabase = 'none';
+    return { findings, name, downloaded: 0, bytes: 0, counts };
+  }
+  const dir = join(s.tmp, 'wiki');
+  await mkdir(dir, { mode: 0o700 });
+  let bytes = 0;
+  let downloaded = 0;
+  try {
+    const gz = join(dir, name);
+    const r = await s.rc(['copyto', `${CRYPT_REMOTE}:database/${name}`, gz, ...s.common]);
+    bytes += r.stats?.bytes ?? 0;
+    if (r.code !== 0) {
+      findings.push({ kind: 'database_bad', path: `database/${name}`, detail: 'could not be downloaded' });
+      counts.wikiDatabase = `${name}: could not be downloaded`;
+      return { findings, name, downloaded, bytes, counts };
+    }
+    downloaded++;
+    const opened = await openWikiCopy(gz, join(dir, 'wiki.db'));
+    await rm(gz, { force: true });
+    if (!opened.ok) {
+      findings.push({ kind: 'database_bad', path: `database/${name}`, detail: opened.detail });
+      counts.wikiDatabase = `${name}: ${opened.detail}`;
+      return { findings, name, downloaded, bytes, counts };
+    }
+    counts.wikiDatabase = `${name}: ok`;
+    let refs: string[];
+    try {
+      refs = referencedImages(opened.db);
+    } finally {
+      opened.db.close();
+    }
+    // The list of images deleted for good, as a restore from Drive would read it.
+    let deleted = new Map<string, DeletedEntry>();
+    if (hasList) {
+      const l = await s.rc([
+        'copyto',
+        `${CRYPT_REMOTE}:wiki-images/${DELETED_LIST}`,
+        join(dir, DELETED_LIST),
+        ...s.common,
+      ]);
+      if (l.code === 0) deleted = readDeletedList(dir);
+    }
+    const c = classifyImages(refs, (sha) => onDrive.has(relativePathOf(sha)), deleted);
+    counts.wikiImagesReferenced = refs.length;
+    counts.wikiImagesPassedOver = c.passedOver;
+    for (const sha of c.missing)
+      findings.push({
+        kind: 'missing',
+        path: `wiki-images/${relativePathOf(sha)}`,
+        detail: `an image the wiki’s copy ${name} refers to, not on Drive`,
+      });
+    const sample = pickRandom(c.present, sampleSize(c.present.length, o));
+    counts.wikiImagesSampled = sample.length;
+    if (sample.length) {
+      const listFile = join(dir, 'images-from.txt');
+      await writeFile(listFile, `${sample.map(relativePathOf).join('\n')}\n`, { mode: 0o600 });
+      const into = join(dir, 'images');
+      await mkdir(into, { mode: 0o700 });
+      const dl = await s.rc([
+        'copy',
+        `${CRYPT_REMOTE}:wiki-images`,
+        into,
+        '--files-from',
+        listFile,
+        ...s.common,
+      ]);
+      bytes += dl.stats?.bytes ?? 0;
+      let checked = 0;
+      for (const sha of sample) {
+        const rel = relativePathOf(sha);
+        try {
+          const got = createHash('sha256')
+            .update(await readFile(join(into, rel)))
+            .digest('hex');
+          checked++;
+          if (got !== sha)
+            findings.push({
+              kind: 'corrupt',
+              path: `wiki-images/${rel}`,
+              detail: `decrypts, but hashes to ${got.slice(0, 16)}…`,
+            });
+        } catch (e) {
+          const gone = (e as NodeJS.ErrnoException).code === 'ENOENT';
+          findings.push({
+            kind: gone ? 'missing' : 'corrupt',
+            path: `wiki-images/${rel}`,
+            detail: gone ? 'listed but could not be downloaded' : shortErr(e),
+          });
+        }
+      }
+      counts.wikiImagesChecked = checked;
+      downloaded += checked;
+    }
+    return { findings, name, downloaded, bytes, counts };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/** The time in a database copy's name (`…-20261113T041500Z.db.gz`), or null. */
+function copyTime(name: string, pattern: RegExp): number | null {
+  const m = pattern.exec(name);
+  if (!m) return null;
+  const t = m[2]!;
+  const at = Date.parse(
+    `${t.slice(0, 4)}-${t.slice(4, 6)}-${t.slice(6, 8)}T${t.slice(9, 11)}:${t.slice(11, 13)}:${t.slice(13, 15)}Z`,
+  );
+  return Number.isFinite(at) ? at : null;
+}
+
+/** A copy's time in words (24 December 2026, 04:15 UTC). */
+function fmtCopyTime(at: number): string {
+  const d = new Date(at);
+  const date = d.toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+  return `${date}, ${d.toISOString().slice(11, 16)} UTC`;
 }
 
 /** Every object under `dir/objects` re-hashed against its name, and every manifest's pieces present. */
@@ -1715,10 +1963,18 @@ async function checkLocalStore(
   return { findings, objects, manifests, referenced };
 }
 
+/**
+ * Unpacks a `.db.gz` copy to `out` as a stream (BACKUP-1: the verify runs under the off-site unit's 768 MB limit, and
+ * the live wiki unpacks to more than 400 MB, so never whole in memory).
+ */
+async function unpackTo(gz: string, out: string): Promise<void> {
+  await pipeline(createReadStream(gz), createGunzip(), createWriteStream(out, { mode: 0o600 }));
+}
+
 /** Unpacks a `.db.gz` copy to `out` and runs SQLite's integrity_check; also checks it is a bridge database. */
 async function checkDatabaseCopy(gz: string, out: string): Promise<{ ok: boolean; detail: string }> {
   try {
-    await writeFile(out, gunzipSync(await readFile(gz)), { mode: 0o600 });
+    await unpackTo(gz, out);
   } catch (e) {
     return { ok: false, detail: `does not unpack: ${shortErr(e)}` };
   }
@@ -1740,6 +1996,39 @@ async function checkDatabaseCopy(gz: string, out: string): Promise<{ ok: boolean
 }
 
 /**
+ * W2b (ADR 0108), shared by the restore and (BACKUP-1) the verify: the wiki's database copy unpacked to `out` and
+ * checked (integrity_check, the wiki's application_id). On success the caller has the database open, read-only, and
+ * closes it.
+ */
+async function openWikiCopy(
+  gz: string,
+  out: string,
+): Promise<{ ok: true; db: Database.Database } | { ok: false; detail: string }> {
+  try {
+    await unpackTo(gz, out);
+  } catch (e) {
+    return { ok: false, detail: `does not unpack: ${shortErr(e)}` };
+  }
+  let db: Database.Database | undefined;
+  try {
+    db = new Database(out, { readonly: true, fileMustExist: true });
+    const r = db.pragma('integrity_check', { simple: true });
+    if (r !== 'ok') {
+      db.close();
+      return { ok: false, detail: `integrity_check: ${String(r).slice(0, 200)}` };
+    }
+    if (db.pragma('application_id', { simple: true }) !== WIKI_APPLICATION_ID) {
+      db.close();
+      return { ok: false, detail: 'not the wiki’s database' };
+    }
+    return { ok: true, db };
+  } catch (e) {
+    db?.close();
+    return { ok: false, detail: `SQLite cannot open it: ${shortErr(e)}` };
+  }
+}
+
+/**
  * W2b (ADR 0108): the wiki's database copy unpacked and checked (integrity_check, the wiki's application_id), then every
  * image it refers to checked in the pulled image directory (present, and hashing to its name).
  */
@@ -1752,18 +2041,10 @@ async function checkWikiCopy(
     findings: [{ kind: 'database_bad' as const, path: gz.split('/').pop() ?? gz, detail }],
     line: `FAILED its check (${detail})`,
   });
+  const opened = await openWikiCopy(gz, out);
+  if (!opened.ok) return bad(opened.detail);
+  const db = opened.db;
   try {
-    await writeFile(out, gunzipSync(await readFile(gz)), { mode: 0o600 });
-  } catch (e) {
-    return bad(`does not unpack: ${shortErr(e)}`);
-  }
-  let db: Database.Database | undefined;
-  try {
-    db = new Database(out, { readonly: true, fileMustExist: true });
-    const r = db.pragma('integrity_check', { simple: true });
-    if (r !== 'ok') return bad(`integrity_check: ${String(r).slice(0, 200)}`);
-    if (db.pragma('application_id', { simple: true }) !== WIKI_APPLICATION_ID)
-      return bad('not the wiki’s database');
     const c = checkImageDir(db, imageDir);
     const findings: Finding[] = [
       ...c.missing.map((p) => ({
@@ -1782,9 +2063,9 @@ async function checkWikiCopy(
       line: `integrity_check ok, unpacked to wiki.db; ${c.referenced} referenced image${c.referenced === 1 ? '' : 's'}: ${c.missing.length} missing, ${c.corrupt.length} corrupt${c.passedOver ? `; ${c.passedOver} deleted for good on purpose passed over` : ''}`,
     };
   } catch (e) {
-    return bad(`SQLite cannot open it: ${shortErr(e)}`);
+    return bad(`SQLite cannot read it: ${shortErr(e)}`);
   } finally {
-    db?.close();
+    db.close();
   }
 }
 
@@ -1859,7 +2140,16 @@ function sumSteps(steps: readonly StepRecord[]): { bytes: number; files: number;
 
 function summarise(c: RemoteCheck): string {
   const k = c.counts;
-  const head = `${k.objectsOnDrive ?? 0} objects and ${k.manifests ?? 0} manifests on Drive; ${k.piecesNamed ?? 0} pieces named, ${k.sampleChecked ?? 0} of ${k.sampled ?? 0} sampled objects re-hashed; database ${k.database ?? 'none'}`;
+  // BACKUP-1 (issue #321): the wiki first: its database copy and date, its images on Drive, how many were sampled.
+  const wiki =
+    k.wiki === 'checked'
+      ? `wiki: database ${k.wikiDatabase ?? 'none'}${k.wikiCopyAt ? ` (taken ${fmtCopyTime(Date.parse(String(k.wikiCopyAt)))})` : ''}, ${k.wikiImagesOnDrive ?? 0} images on Drive${k.wikiImagesReferenced !== null && k.wikiImagesReferenced !== undefined ? ` (${k.wikiImagesReferenced} referenced${k.wikiImagesPassedOver ? `, ${k.wikiImagesPassedOver} deleted for good passed over` : ''})` : ''}, ${k.wikiImagesChecked ?? 0} of ${k.wikiImagesSampled ?? 0} sampled re-hashed; `
+      : '';
+  const store =
+    k.storeOnDrive === 'no'
+      ? 'no snapshot store on Drive'
+      : `${k.objectsOnDrive ?? 0} objects and ${k.manifests ?? 0} manifests on Drive; ${k.piecesNamed ?? 0} pieces named, ${k.sampleChecked ?? 0} of ${k.sampled ?? 0} sampled objects re-hashed`;
+  const head = `${wiki}${store}; database ${k.database ?? 'none'}`;
   if (c.findings.length === 0) return `All good: ${head}.`;
   const by = new Map<string, number>();
   for (const f of c.findings) by.set(f.kind, (by.get(f.kind) ?? 0) + 1);

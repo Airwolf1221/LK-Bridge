@@ -46,6 +46,8 @@ import { checkTargetUrl, fetchToFile, UploadHttpError } from './upload-http.js';
 import { FILE_URL_EXPIRED_HINT, resolveImage, UploadSourceError } from './upload-source.js';
 import { errorResult, render, type ProjectDeps, type ToolDeps } from './shape.js';
 import { authorOf, authorshipOf } from './wiki-write.js';
+import { periodFact } from '../../wiki/gallery-page.js';
+import { isForm, LONG_PERIOD_NOTE } from '../../wiki/period-heading.js';
 
 /** How long a call waits for its batch by default, and at most (as bridge_job_status's wait_seconds). */
 export const ART_WAIT_DEFAULT_S = 15;
@@ -154,7 +156,9 @@ export const importArg = z
       .min(1)
       .max(200)
       .optional()
-      .describe('The period or form shown (a date dates it).'),
+      .describe(
+        'A date (it dates the images) or a form in a few words (vampiric). Leave it out when neither is known.',
+      ),
     authority: z
       .enum(AUTHORITY_ORDER)
       .optional()
@@ -837,6 +841,12 @@ async function batchAnswer(
     authority:
       'Imported images are unreviewed unless a cited ruling set otherwise: they establish nothing until the owner rules (the Gallery’s Unreviewed queue).',
     next: 'Their thumbnails follow, in order. Identify what each shows (depicts, outfit, period: wiki_guide topic gallery); place one in a document with ![words](its uid) in wiki_edit.',
+    // UI-4, part 5: a nudge, never a refusal.
+    ...(b.choices.period &&
+    !isForm(b.choices.period) &&
+    !periodFact(svc, svc.wiki(pd.project.name).id, b.choices.period).start
+      ? { periodNote: LONG_PERIOD_NOTE }
+      : {}),
   };
   const result = render(body, pd);
   return withThumbnails(result, images, thumbs);

@@ -121,9 +121,11 @@ describe('the verify job', () => {
     expect(w.store.run(id)!.message).toMatch(/2 problem\(s\)/);
   });
 
-  it('no copy of the store at all is a red finding', async () => {
+  // BACKUP-1 (issue #321): renamed, and it expects more. The verify used to stop at a missing store; it now goes on to
+  // the database copy (and the wiki), so an empty folder also says that no database copy is there.
+  it('no copy at all: the missing store and the missing database copy are red findings', async () => {
     const id = await w.runner().verify('request');
-    expect(w.store.findings(id).map((x) => x.kind)).toEqual(['store_missing']);
+    expect(w.store.findings(id).map((x) => x.kind)).toEqual(['store_missing', 'database_missing']);
   });
 });
 

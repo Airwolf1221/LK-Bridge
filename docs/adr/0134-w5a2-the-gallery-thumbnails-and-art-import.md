@@ -185,3 +185,26 @@ portrait once with its wearers. Each caption gives the evidence defined in ADR 0
 or image link, enlarge a picture to inspect pinned details, or select two approved references for an uncropped
 side-by-side comparison. Alternatives and mood pieces have separate headings in a closed drawer. Unreviewed and
 retired art stay out of this view. The ordinary Gallery is unchanged.
+
+## UI-4 amendment — grouping by outfit first
+
+The owner's decision, 24 December 2026 (brief #308), after one outfit of 57 pictures showed six headings in a person's
+Gallery tab because the period's words were compared as written.
+
+- **Outfit first.** An entity's Gallery tab has one heading per outfit, or set of outfits worn together, compared by
+  uid (two outfits with the same name stay apart). The heading is the outfit's name. Pictures with no outfit come last,
+  under “No outfit given”.
+- **A period splits an outfit only when it says something.** Dated (a start or an end): a smaller heading giving the
+  dates (“From Malakh 25th, 4A 524”), never the words; pictures with the same dates go together, earliest first. A
+  form (undated, at most 40 characters, “Vampiric”): a smaller heading giving the form, compared without regard to
+  capitals or spaces. Anything else never makes a heading; it stays on the picture's own page. Pictures with neither a
+  date nor a form come first under their outfit, with no smaller heading.
+- **The same rule for a culture's clothes.** Dress and adornment names a dated group by its dates and an undated one by
+  its form, or “Undated”. One shared function (`src/wiki/period-heading.ts`) serves both.
+- **The guide.** A period is a date or a form in a few words, and is left out when neither is known: the `gallery`
+  topic, the image type's fields in the `enrichment` topic, and `wiki_image`'s `period` say so. The field's definition
+  in the live type is unchanged, so no picture returns to the enrichment queue.
+- **A nudge, not a refusal.** A write that sets an undated period of more than 40 characters is saved; its answer's
+  `periodNote` says it will not group pictures, and to leave it out if the picture is only undated.
+
+No migration; nothing in the wiki changes.
