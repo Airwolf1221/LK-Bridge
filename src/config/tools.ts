@@ -149,6 +149,8 @@ export const TOOLS_ENV_SCHEMA = z.object({
   EVENT_LOOP_LAG_WARN_MS: intFrom(2_000, 50, 600_000),
   /** RSS above this fraction of the unit's MemoryHigh (memory.high) is logged as a warning, naming the running tasks. */
   MEMORY_WARN_FRACTION: fraction(0.7),
+  /** BACKUP-1 (issue #321): free space (GB) where the databases live below which the Overview turns amber. */
+  DISK_WARN_GB: intFrom(10, 1, 10_000),
 });
 
 /** v3 F6a.1: the defaults of the watchdog settings (callers built before F6a.1 omit them). */
@@ -184,6 +186,8 @@ export interface ToolsSettings {
   readonly eventLoopLagWarnMs?: number;
   /** v3 F6a.1: MEMORY_WARN_FRACTION. */
   readonly memoryWarnFraction?: number;
+  /** BACKUP-1 (issue #321): DISK_WARN_GB. Optional: the default (10) applies. */
+  readonly diskWarnGb?: number;
   /** I1.2 (ADR 0097): the canon settings below (W7a.4: the wiki's canon check reads them). Optional: their defaults apply. */
   readonly legacyEraMap?: string;
   readonly cleanupHeadingPatterns?: string;
@@ -317,6 +321,7 @@ export function loadToolsConfig(env: NodeJS.ProcessEnv = process.env): ToolsSett
     slowRequestRepeatMs: e.SLOW_REQUEST_REPEAT_MS,
     eventLoopLagWarnMs: e.EVENT_LOOP_LAG_WARN_MS,
     memoryWarnFraction: e.MEMORY_WARN_FRACTION,
+    diskWarnGb: e.DISK_WARN_GB,
     legacyEraMap: e.LEGACY_ERA_MAP,
     cleanupHeadingPatterns: e.CLEANUP_HEADING_PATTERNS,
     cleanupPhrasePatterns: e.CLEANUP_PHRASE_PATTERNS,
