@@ -77,6 +77,7 @@ import {
 import { draftsOf } from '../editor/drafts';
 import { passagesInPage, sectionOf, type SectionInfo } from '../editor/sections';
 import { Link, useRoute } from '../router';
+import { MeasureButton } from './measure';
 import {
   AddDocument,
   DocumentMenu,
@@ -1773,6 +1774,7 @@ function EntityArticle({
             </p>
             <div className="heading-name">
               <h1
+                dir="auto"
                 data-testid="entity-name"
                 tabIndex={page.nameSource ? 0 : undefined}
                 aria-describedby={page.nameSource ? 'name-source' : undefined}
@@ -1820,6 +1822,18 @@ function EntityArticle({
             )}
             <Names page={page} />
             <Identity facts={page.identity} entity={page.uid} name={page.name.name} />
+            {/* UI-3: an event's own page starts or finishes measuring the time to another event. */}
+            {page.type === 'event' && (
+              <p className="entity-measure">
+                <MeasureButton
+                  event={{
+                    uid: page.uid,
+                    name: page.name.name,
+                    href: `/ui/w/${encodeURIComponent(page.address)}`,
+                  }}
+                />
+              </p>
+            )}
           </div>
           {page.portrait && <Portrait portrait={page.portrait} />}
           {writable && !page.person && (
@@ -2451,7 +2465,7 @@ export function WikiDocumentView({ uid }: { uid: string }) {
             `${r.data.kind}${r.data.folder ? ` · ${r.data.folder}` : ''}`
           )}
         </p>
-        <h1>{r.data.name}</h1>
+        <h1 dir="auto">{r.data.name}</h1>
         {r.data.superseded && (
           <p className="note" role="note" data-testid="superseded">
             Superseded: {r.data.superseded.note}

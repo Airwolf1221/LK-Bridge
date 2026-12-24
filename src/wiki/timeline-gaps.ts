@@ -42,7 +42,7 @@ const RANK: Record<GapUnit, number> = { day: 0, month: 1, year: 2 };
 const DETAIL: Record<GapUnit, 1 | 2 | 3> = { day: 3, month: 2, year: 1 };
 
 /** How finely an edge is known, from its width: a day (or finer), a month, a year; wider, not well enough. */
-function unitOfEdge(cal: WikiCalendar, e: Edge | null): GapUnit | null {
+export function unitOfEdge(cal: WikiCalendar, e: Edge | null): GapUnit | null {
   if (!e || !(e.hi > e.lo)) return null;
   const days = (e.hi - e.lo) / cal.perDay;
   if (days <= 1) return 'day';
@@ -249,18 +249,31 @@ export function sameDay(cal: WikiCalendar, a: Placed | null, b: Placed | null): 
   }
 }
 
-/** The time from `a` to `b` (“2 weeks later”, 16 days; “the same month”); null when it cannot be said. */
-export function gapOf(cal: WikiCalendar, a: Placed | null, b: Placed | null): Gap | null {
-  if (!a || !b) return null;
+/**
+ * The time from `a` to `b` (not before it) at the coarser of their precisions, without “later” or “for”: its words
+ * (null: none at all, the same day, month or year), the days elapsed and the unit it was said at. Null when it cannot be
+ * said (outside the calendar). The margin's gaps and UI-3's measuring both say the time through this.
+ */
+export function timeBetween(
+  cal: WikiCalendar,
+  a: Placed,
+  b: Placed,
+): { said: string | null; days: number | null; unit: GapUnit } | null {
   try {
-    const g = between(cal, a.pos, b.pos, coarser(a.unit, b.unit));
-    if (!g) return null;
-    return g.said === null
-      ? { words: `the same ${g.unit}`, days: null }
-      : { words: `${g.said} later`, days: g.days };
+    return between(cal, a.pos, b.pos, coarser(a.unit, b.unit));
   } catch {
     return null; // outside the calendar
   }
+}
+
+/** The time from `a` to `b` (“2 weeks later”, 16 days; “the same month”); null when it cannot be said. */
+export function gapOf(cal: WikiCalendar, a: Placed | null, b: Placed | null): Gap | null {
+  if (!a || !b) return null;
+  const g = timeBetween(cal, a, b);
+  if (!g) return null;
+  return g.said === null
+    ? { words: `the same ${g.unit}`, days: null }
+    : { words: `${g.said} later`, days: g.days };
 }
 
 /** “14 years, 5 months and 1 day later (10,173 days)”, “the same month”: the time from `a` to `b` in one run. */

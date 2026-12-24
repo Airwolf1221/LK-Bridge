@@ -614,6 +614,8 @@ export function wikiWriteTools(
       : {}),
     // WRITE-2: a document or question named for a page merged away, put on the page that survives.
     ...(r.followed?.length ? { followedMerge: r.followed.map((f) => f.words) } : {}),
+    // TOOL-3: a rename's other half: the life the person's name was borne in (or the life's person), or why not.
+    ...(r.lifeNames?.length ? { lifeNames: r.lifeNames.map((n) => n.words) } : {}),
     // W4h (ADR 0147, FB-060): a name whose words a longer name of the same call took, never a refusal.
     ...(r.taken?.length
       ? { namesTaken: r.taken.map((t) => `“${t.name}” in ${t.block}: taken by “${t.by}” in the same call`) }
@@ -1679,7 +1681,7 @@ export function wikiWriteTools(
     title: 'Ask the owner a question',
     access: 'write',
     description:
-      'Leaves the owner an open question (on the dashboard’s Wiki questions page, where they answer it; the answer comes back in wiki_open_questions): the question (at most 200 characters), the sides to choose between (each at most 80), and the context they need (at most 300), naming the entities, facts or blocks it is about. Ask rather than guess. A question is for what the owner must decide; what is merely not established is an unresolved point (record_point). When the work needs a point settled, ask about it (point): the owner’s answer can settle it. Cost: none (the wiki only).',
+      'Leaves the owner an open question (on the dashboard’s Wiki questions page, where they answer it; the answer comes back in wiki_open_questions): the question (at most 200 characters), the sides to choose between (each at most 80), and the context they need (at most 300), naming the entities, facts or blocks it is about. Ask rather than guess. A question is for what the owner must decide; what is merely not established is an unresolved point (record_point). When the work needs a point settled, ask about it (point): the owner’s answer can settle it. The same question about the same pages is refused while one is open, and once answered (with the answer) unless context says what has changed since. Cost: none (the wiki only).',
     inputSchema: z.object({
       question: z.string().min(1).max(200),
       sides: z.array(z.string().min(1).max(80)).max(6).optional(),
