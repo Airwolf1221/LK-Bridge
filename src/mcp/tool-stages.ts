@@ -78,6 +78,7 @@ export const STAGES = [
   'FB-140',
   'FB-134',
   'FB-133',
+  'W6.0',
 ] as const;
 
 export type Stage = (typeof STAGES)[number];
@@ -139,6 +140,8 @@ export const TOOL_STAGES: Readonly<Record<string, Stage>> = {
   // W5c.2 (ADR 0143): maps for agents.
   wiki_map: 'W5c.2',
   wiki_enrichment: 'ADR 0160',
+  // W6.0 (ADR 0166): reading LegendKeeper again, for a while.
+  lk_read: 'W6.0',
 };
 
 /** Options that arrived after their tool, each with its words for a person and its stage. */

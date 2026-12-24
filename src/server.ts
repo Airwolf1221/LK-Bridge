@@ -88,6 +88,8 @@ export interface BuildServerOptions {
   readonly resources?: readonly McpResourceProvider[];
   /** MCP server `instructions` shown to connecting agents. */
   readonly instructions?: string;
+  /** W6.0 (ADR 0166): the instructions for a caller's profile, when they differ (`McpServerInfo.instructionsFor`). */
+  readonly instructionsFor?: (profile: string | null) => string | undefined;
   /** Largest `/mcp` request body (chunk 8, F-05). Defaults to the SDK's 4 MiB; `createBridge` sizes it for uploads. */
   readonly mcpMaxBodyBytes?: number;
   /** Overrides `TRUST_PROXY` (tests only). */
@@ -342,6 +344,7 @@ export async function buildServer(
       name: 'lk-bridge',
       version: BRIDGE_VERSION,
       ...(o.instructions ? { instructions: o.instructions } : {}),
+      ...(o.instructionsFor ? { instructionsFor: o.instructionsFor } : {}),
     },
     // The policy layer's proposal tools, unless the caller's list has them already (the runtime's does).
     tools: o.tools ?? [bridgeInfoStub(bridgeInfo)],
@@ -405,6 +408,8 @@ export interface CreateBridgeOptions {
   readonly googleOAuth?: RuntimeOptions['googleOAuth'];
   readonly uploadGuard?: RuntimeOptions['uploadGuard'];
   readonly projectRetryMs?: RuntimeOptions['projectRetryMs'];
+  /** W6.0 (ADR 0166): a test of the governor itself may widen the LegendKeeper allow-list; nothing else sets it. */
+  readonly lkAllowedOperations?: RuntimeOptions['lkAllowedOperations'];
   /**
    * Wait until every project's key has been checked before returning (default true: tests and the e2e server then
    * start with their projects served). `main` does not wait: the bridge listens at once and serves each project
@@ -442,6 +447,7 @@ export async function createBridge(
     ...(o.googleOAuth ? { googleOAuth: o.googleOAuth } : {}),
     ...(o.uploadGuard ? { uploadGuard: o.uploadGuard } : {}),
     ...(o.projectRetryMs ? { projectRetryMs: o.projectRetryMs } : {}),
+    ...(o.lkAllowedOperations ? { lkAllowedOperations: o.lkAllowedOperations } : {}),
     ...(o.settingsEnv ? { settingsEnv: o.settingsEnv } : {}),
     ...(o.droppedSettings ? { droppedSettings: o.droppedSettings } : {}),
     // The runtime logs (project checks, start-up warnings) go where the server's do.
@@ -459,6 +465,7 @@ export async function createBridge(
     tools: runtime.tools,
     resources: runtime.resources,
     instructions: runtime.instructions,
+    ...(runtime.instructionsFor ? { instructionsFor: runtime.instructionsFor } : {}),
     mcpMaxBodyBytes: mcpMaxBodyBytes(o.toolsSettings.upload.maxBytes),
     policy: runtime.policy,
     toolCalls: runtime.toolCalls,

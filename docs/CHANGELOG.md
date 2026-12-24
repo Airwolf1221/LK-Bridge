@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — Reading LegendKeeper again, for a while (W6.0)
+
+- A Claude connection can read your LegendKeeper project again with `lk_read`, to plan the LegendKeeper tie: the page tree, one page in full (its tabs, infobox, properties and every block, links shown with their own words and their target), several pages' outlines side by side, the templates, and search. It is temporary and read-only, leaves out the old AI REPOSITORY, and says every time that what it reads is your own writing, not canon. Settings → `LK_READ_PROFILES` chooses which profiles may use it; empty turns it off. The bridge can no longer send LegendKeeper anything but reads. See [ADR 0166](adr/0166-w6-0-reading-legendkeeper-again.md).
+
 ## Unreleased — A 768-day year (CAL-1)
 
 - Highsun and Redfall have 30 days, so the Kumikan year has 768 days: exactly 96 eight-day weeks, every date on the same weekday every year and every year beginning on a Hielyth. Dates keep their words; the Ages and the calendar's end keep their days. The first start lists the passages and facts whose counts of days or weekdays may now be wrong, for correcting by hand. See [ADR 0163](adr/0163-cal1-a-768-day-year.md).

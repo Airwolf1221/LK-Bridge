@@ -87,6 +87,11 @@ export interface LiveOverrides {
   set(key: string, value: OverrideValue | null, by: string, nowMs: number): OverrideValue | undefined;
   /** Moves on with every change (what cached derived values compare against). */
   version(): number;
+  /**
+   * W6.0 (ADR 0166): told after every change (the tool lists' watch: LK_READ_PROFILES decides who is shown lk_read).
+   * Returns an unsubscribe function. Optional: a stand-in that never changes needs none.
+   */
+  onChange?(fn: () => void): () => void;
 }
 
 /** Reads the stored values once (the start), then keeps them in memory; every change is written through. */
@@ -94,11 +99,16 @@ export function createLiveOverrides(db: Pick<Db, 'prepare'>): LiveOverrides {
   const start = { ...readConfigOverrides(db).values };
   const current: Record<string, OverrideValue> = { ...start };
   let version = 0;
+  const listeners = new Set<() => void>();
   return {
     get: (k) => current[k],
     atStart: (k) => start[k],
     all: () => ({ ...current }),
     version: () => version,
+    onChange(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
     set(key, value, by, nowMs) {
       const before = current[key];
       if (value === null) {
@@ -113,6 +123,13 @@ export function createLiveOverrides(db: Pick<Db, 'prepare'>): LiveOverrides {
         current[key] = value;
       }
       version++;
+      for (const fn of [...listeners]) {
+        try {
+          fn();
+        } catch {
+          // A listener that fails never stops a setting's change.
+        }
+      }
       return before;
     },
   };
@@ -161,6 +178,8 @@ export const LIVE_TOOL_SETTINGS: Readonly<Record<string, readonly [Section, stri
   // OPS5 (ADR 0148): read by the bridge on each write of the feedback export, and by the off-site runner at each start.
   FEEDBACK_DRIVE_EXPORT: [null, 'feedbackDriveExport'],
   FEEDBACK_DRIVE_FOLDER: [null, 'feedbackDriveFolder'],
+  // W6.0 (ADR 0166): read on every tools/list and every lk_read call.
+  LK_READ_PROFILES: [null, 'lkReadProfiles'],
 };
 
 /** The registry's `now` settings that are read through {@link liveToolsSettings} (the rest are the pre-F8 ones). */

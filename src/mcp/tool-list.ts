@@ -5,15 +5,21 @@
  * Every `tools/list` is worked out afresh for its caller (each MCP request gets its own server instance), so the bridge
  * never serves a stale list; but a connected client caches the list it was given and asks again only when told to. This
  * watches everything that can change a list (a pack's rules or approval, a project served or not, a profile's scope or
- * its low-level switch), compares a fingerprint of what would be listed, and when it moved tells the transport, which
- * sends `notifications/tools/list_changed` to every connected session listening for it (a 2026-07-28
- * `subscriptions/listen` stream). A change that leaves every list as it was sends nothing.
+ * its low-level switch, and since W6.0 whether LK_READ_PROFILES names it), compares a fingerprint of what would be
+ * listed, and when it moved tells the transport, which sends `notifications/tools/list_changed` to every connected
+ * session listening for it (a 2026-07-28 `subscriptions/listen` stream). A change that leaves every list as it was sends nothing.
  */
 export interface ToolListSource {
   /** The tool names listed now for anyone (each tool's own `listed()`, retired tools left out). */
   listed(): readonly string[];
   /** What decides a profile's list besides the tools: each profile's scope and low-level switch. */
-  profiles(): readonly { readonly id: string; readonly scope: string; readonly showLowLevelTools: boolean }[];
+  profiles(): readonly {
+    readonly id: string;
+    readonly scope: string;
+    readonly showLowLevelTools: boolean;
+    /** W6.0 (ADR 0166): whether the profile may read LegendKeeper (LK_READ_PROFILES names it): it is shown lk_read. */
+    readonly lkRead?: boolean;
+  }[];
   /**
    * CR-2026-11-R4 (LD-03, LD-04): each connection's profile. A connection the owner moves to another profile has
    * another list (a scope up or down, the low-level tools), so a move tells its sessions too. A connection made or
@@ -85,7 +91,7 @@ export class ToolListWatch {
     try {
       const tools = [...this.source.listed()].sort();
       const profiles = [...this.source.profiles()]
-        .map((p) => `${p.id}:${p.scope}:${p.showLowLevelTools ? 1 : 0}`)
+        .map((p) => `${p.id}:${p.scope}:${p.showLowLevelTools ? 1 : 0}:${p.lkRead === true ? 1 : 0}`)
         .sort();
       return JSON.stringify([tools, profiles]);
     } catch {

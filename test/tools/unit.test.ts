@@ -41,6 +41,8 @@ describe('tools configuration', () => {
       // OPS5 (ADR 0148): the feedback log's export on Google Drive.
       feedbackDriveExport: true,
       feedbackDriveFolder: 'LK-Bridge feedback',
+      // W6.0 (ADR 0166): the profiles that may read LegendKeeper with lk_read.
+      lkReadProfiles: 'Claude',
       wikiArtImportMaxImages: 20,
       wikiEnrichmentCap: 100,
       wikiImageConcurrency: 2,

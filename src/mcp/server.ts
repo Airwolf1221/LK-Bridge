@@ -136,6 +136,12 @@ export interface McpToolProvider<S extends z.ZodObject = z.ZodObject> {
    * answered (the tool itself refuses a project its pack is not attached to).
    */
   readonly listed?: () => boolean;
+  /**
+   * W6.0 (ADR 0166): asked with the caller's profile (its name; null for an unknown caller) at every `tools/list` and
+   * every call. While it answers false the tool is neither listed nor callable: unlike `listed` and `lowLevel`, hiding
+   * is not enough, so a call is refused before the handler runs.
+   */
+  readonly availableTo?: (profile: string | null) => boolean;
   handler(input: z.output<S>, ctx: McpToolContext): McpToolResult | Promise<McpToolResult>;
 }
 
@@ -242,6 +248,24 @@ export function registerTools(server: McpServerLike, deps: RegisterToolsDeps): v
           };
         }
         const policy = deps.policy;
+        if (tool.availableTo !== undefined && !safeAvailable(tool, policy?.principal.profile ?? null)) {
+          return {
+            isError: true,
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify({
+                  error: {
+                    code: 'TOOL_NOT_AVAILABLE',
+                    message:
+                      `${tool.name} is not available to this connection’s profile. ` +
+                      'The bridge owner decides which profiles may use it, on the LK-Bridge dashboard’s Settings page.',
+                  },
+                }),
+              },
+            ],
+          };
+        }
         if (policy !== undefined && !toolVisible(toolAccess(tool), policy?.scope)) {
           return {
             isError: true,
@@ -289,6 +313,11 @@ export interface McpServerInfo {
   readonly name: string;
   readonly version: string;
   readonly instructions?: string;
+  /**
+   * W6.0 (ADR 0166): the instructions for a caller's profile (its name; null for an unknown caller), worked out for each
+   * request; `instructions` when absent or when it answers undefined.
+   */
+  readonly instructionsFor?: (profile: string | null) => string | undefined;
 }
 
 /** R4 B3: the tools version's inputs (src/mcp/tools-version.ts). */
@@ -323,12 +352,24 @@ export function createMcpServerFactory(
     observeWarned = true;
     log.warn({ component: 'mcp' }, 'MCP SDK internals changed: the tool-call log cannot record calls');
   };
+  /** W6.0: the instructions for a caller's profile, or the bridge's own. */
+  const instructionsOf = (profile: string | null): string | undefined => {
+    try {
+      return info.instructionsFor?.(profile) ?? info.instructions;
+    } catch {
+      return info.instructions;
+    }
+  };
   return (ctx) => {
+    // Per request, so a scope change shows in the very next tools/list. Unknown callers see read tools only.
+    const caller = ctx?.authInfo?.extra?.caller as CallerIdentity | undefined;
+    const policy = access ? (access.resolve(caller) ?? null) : null;
+    const instructions = access ? instructionsOf(policy?.principal.profile ?? null) : info.instructions;
     const server = new McpServer(
       { name: info.name, version: info.version },
       {
         capabilities: { tools: { listChanged: true }, ...(resources.length > 0 ? { resources: {} } : {}) },
-        ...(info.instructions ? { instructions: info.instructions } : {}),
+        ...(instructions ? { instructions } : {}),
       },
     );
     const addResources = (target: McpServer) => {
@@ -343,18 +384,18 @@ export function createMcpServerFactory(
     };
     addResources(server);
     if (!access) {
+      // W6.0: without a policy layer there is no profile, so a tool kept to some profiles is not served at all.
+      const served = tools.filter((t) => t.availableTo === undefined || safeAvailable(t, null));
       const version = toolsVersionOf(
-        tools.filter((t) => t.retired !== true),
+        served.filter((t) => t.retired !== true),
         versioning.build,
       );
-      registerTools(server, { tools, log, toolsVersion: { version, listed: () => null } });
+      registerTools(server, { tools: served, log, toolsVersion: { version, listed: () => null } });
       observe(server, callerOf(null));
       return server;
     }
-    // Per request, so a scope change shows in the very next tools/list. Unknown callers see read tools only.
-    const caller = ctx?.authInfo?.extra?.caller as CallerIdentity | undefined;
-    const policy = access.resolve(caller) ?? null;
     const showLow = policy?.showLowLevelTools === true;
+    const profile = policy?.principal.profile ?? null;
     const visible = new Set(
       tools
         .filter(
@@ -362,7 +403,8 @@ export function createMcpServerFactory(
             t.retired !== true &&
             toolVisible(toolAccess(t), policy?.scope) &&
             (t.lowLevel !== true || showLow) &&
-            (t.listed === undefined || safeListed(t)),
+            (t.listed === undefined || safeListed(t)) &&
+            (t.availableTo === undefined || safeAvailable(t, profile)),
         )
         .map((t) => t.name),
     );
@@ -400,7 +442,7 @@ export function createMcpServerFactory(
       { name: info.name, version: info.version },
       {
         capabilities: { tools: { listChanged: true }, ...(resources.length > 0 ? { resources: {} } : {}) },
-        ...(info.instructions ? { instructions: info.instructions } : {}),
+        ...(instructions ? { instructions } : {}),
       },
     );
     registerTools(strict, { tools: tools.filter((t) => visible.has(t.name)), log, policy, toolsVersion });
@@ -475,6 +517,15 @@ export function tellListChanged(
 function safeListed(t: McpToolProvider): boolean {
   try {
     return t.listed?.() !== false;
+  } catch {
+    return false;
+  }
+}
+
+/** W6.0 (ADR 0166): a tool's `availableTo`, never failing a list or a call open (a predicate that throws refuses). */
+function safeAvailable(t: McpToolProvider, profile: string | null): boolean {
+  try {
+    return t.availableTo?.(profile) !== false;
   } catch {
     return false;
   }

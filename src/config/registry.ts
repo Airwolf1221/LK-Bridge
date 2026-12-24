@@ -698,6 +698,16 @@ const SPECS: readonly Spec[] = [
       'OPS5 (ADR 0148): the top-level Google Drive folder the feedback log’s export goes into, as “LK-Bridge feedback log.md”. One folder name, never the off-site copy’s own folder: the export is the only unencrypted file the bridge puts on Drive. Read at the runner’s next start; a new name starts a new file there (the old one stays).',
     applies: 'now',
   },
+  {
+    key: 'LK_READ_PROFILES',
+    schema: 'tools',
+    group: 'general',
+    label: 'Profiles that may read LegendKeeper',
+    description:
+      'W6.0 (ADR 0166): the connection profiles whose agents may read your LegendKeeper project with lk_read, a temporary, read-only tool, by name and separated by commas (case is ignored). Any other profile is neither shown the tool nor able to call it. Empty: nobody, and the tool is off. W6 decides when it goes.',
+    type: 'list',
+    applies: 'now',
+  },
 
   // ---------------------------------------------------------------- Dashboard and auth
   {
