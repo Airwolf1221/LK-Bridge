@@ -321,6 +321,12 @@ const normName = (s: string) =>
     .toLowerCase()
     .trim();
 
+/**
+ * FB-141: the entities a draft creates, by `$ref`, each with the name a mention or a write tool may find it by (null: a
+ * first life, found by its ref only, as a person and their life share a name).
+ */
+export type DraftEntities = ReadonlyMap<string, string | null>;
+
 /** W3a: a revision as its author and the owner read it. */
 export interface RevisionInWords {
   readonly revision: string;
@@ -762,6 +768,11 @@ export class WikiService {
    * candidates.
    */
   resolveMention(wiki: string, target: string): string {
+    return this.resolveIn(wiki, target, false);
+  }
+
+  /** `resolveMention`, saying where it looked: FB-141, “in the wiki or in this draft” for a draft's target. */
+  private resolveIn(wiki: string, target: string, inDraft: boolean): string {
     const w = this.wiki(wiki);
     const t = target.trim();
     if (/^e_[0-9a-z]{16}$/.test(t)) {
@@ -784,7 +795,7 @@ export class WikiService {
     const near = this.findQualified(w, t).slice(0, 5);
     throw new WikiError(
       'NOT_FOUND',
-      `No entity is or was called “${t}”${near.length ? `; near: ${near.map((e) => `${e.display_name} (${e.uid})`).join(', ')}` : ''}.`,
+      `No entity is or was called “${t}”${inDraft ? ' in the wiki or in this draft' : ''}${near.length ? `; near: ${near.map((e) => `${e.display_name} (${e.uid})`).join(', ')}` : ''}.`,
       { candidates: near.map((e) => ({ uid: e.uid, name: e.display_name })) },
     );
   }
@@ -792,17 +803,39 @@ export class WikiService {
   /**
    * W5a (ADR 0133, FB-014): a mention's target, which may be an entity the same draft creates (its `$ref`): kept as the
    * ref, bound to the new entity's uid when the revision is applied. A `$ref` the draft does not make is refused in words.
+   *
+   * FB-141: or that entity's name (case and accents ignored, as `resolveMention` compares names), kept as its `$ref`. An
+   * existing uid or address still wins; a name that an existing entity also has, or that the draft gives two entities,
+   * is refused as ambiguous, naming each by its uid or ref. Used for Markdown mentions, and by the write tools for a
+   * name's entity and a fact's `{entity}` value in a draft.
    */
-  private mentionOrLocal(wiki: string, target: string, locals?: ReadonlySet<string>): string {
+  resolveInDraft(wiki: string, target: string, draft?: DraftEntities): string {
     const t = target.trim();
     if (t.startsWith('$')) {
-      if (locals?.has(t)) return t;
+      if (draft?.has(t)) return t;
       throw new WikiError(
         'NOT_FOUND',
-        `${t} is not an entity this draft creates${locals?.size ? ` (it creates ${[...locals].join(', ')})` : ''}: name an entity by its uid or name, or create it first in this draft (create_entity with ref ${t}, in this call or an earlier one).`,
+        `${t} is not an entity this draft creates${draft?.size ? ` (it creates ${[...draft.keys()].join(', ')})` : ''}: name an entity by its uid or name, or create it first in this draft (create_entity with ref ${t}, in this call or an earlier one).`,
       );
     }
-    return this.resolveMention(wiki, t);
+    if (!draft?.size || /^e_[0-9a-z]{16}$/.test(t)) return this.resolveMention(wiki, t);
+    const w = this.wiki(wiki);
+    const at = this.store.entityByAddress(w.id, t);
+    if (at && !this.store.follow(at).deleted) return this.resolveMention(wiki, t);
+    const want = normName(t);
+    const made = [...draft].filter(([, name]) => name !== null && normName(name) === want);
+    if (!made.length) return this.resolveIn(wiki, t, true);
+    const existing = this.findByName(w, t);
+    if (made.length === 1 && !existing.length) return made[0]![0];
+    const all = [
+      ...existing.map((e) => ({ uid: e.uid, name: e.name })),
+      ...made.map(([ref, name]) => ({ ref, name: name! })),
+    ];
+    throw new WikiError(
+      'INVALID',
+      `“${t}” names ${all.length} entities: ${all.map((e) => ('uid' in e ? `${e.name} (${e.uid})` : `${e.name} (${e.ref}, made in this draft)`)).join(', ')}. Name the one you mean by its uid or ref.`,
+      { candidates: all },
+    );
   }
 
   /** How a mention of `uid` is written: its current name when that name finds it alone, else its uid. */
@@ -890,8 +923,11 @@ export class WikiService {
     },
     /** W4d.1 (ADR 0128, item 4): the local refs the revision already uses; new blocks' refs avoid them. */
     taken?: Set<string>,
-    /** W5a (ADR 0133, FB-014): entities the draft creates, by their `$ref`: a mention may name one (`[[$ref|words]]`). */
-    locals?: ReadonlySet<string>,
+    /**
+     * W5a (ADR 0133, FB-014): entities the draft creates, by their `$ref`: a mention may name one (`[[$ref|words]]`), or
+     * (FB-141) by its name.
+     */
+    locals?: DraftEntities,
     /**
      * WRITE-1 (ADR 0164): the text is an agent's, read with `wiki_read`: each passage is compared with what its author
      * read (its anchor's mark), never written over a newer edit (src/wiki/edit.ts).
@@ -906,7 +942,7 @@ export class WikiService {
       return planEdit({
         ...input,
         blocks: d.blocks,
-        resolve: (t) => this.mentionOrLocal(wiki, t, locals),
+        resolve: (t) => this.resolveInDraft(wiki, t, locals),
         ctx: this.markdownContext(wiki),
         ...(taken ? { taken } : {}),
         ...(asRead ? { read: this.readCompare(input.block) } : {}),
@@ -975,14 +1011,14 @@ export class WikiService {
     document: string,
     markdown: string,
     prefix = '',
-    locals?: ReadonlySet<string>,
+    locals?: DraftEntities,
   ): EditPlan {
     const plan = planEdit({
       document,
       markdown,
       section: document,
       blocks: [],
-      resolve: (t) => this.mentionOrLocal(wiki, t, locals),
+      resolve: (t) => this.resolveInDraft(wiki, t, locals),
       ctx: this.markdownContext(wiki),
     });
     if (!prefix) return plan;

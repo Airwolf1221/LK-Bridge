@@ -141,7 +141,7 @@ const valueArg = z
       .object({ recurring: z.union([z.string().min(1).max(200), recurringSpecSchema]) })
       .strict()
       .describe(
-        'A recurring date in words or parts. For multi-year cycles use every=year, interval ≥ 2, optional anchorYear (KCY), month id and day.',
+        'A recurring date in words or parts. For multi-year cycles use every=year, interval ≥ 2, optional anchorYear (KCY), month id and day. Leave out a day (or weekday) that is not known.',
       ),
   ])
   .describe('Text, a number, {entity}, {date}, {enum} or {recurring}.');
@@ -317,24 +317,37 @@ export function wikiWriteTools(
   };
 
   /**
+   * W5a (ADR 0133, FB-014): the entities a draft creates (its own and those of this call's operations), by `$ref`, which
+   * a `[[$ref|words]]` mention may name; FB-141: each with its name, by which a mention may name it too (a first life
+   * none: it shares its person's name).
+   */
+  const entityLocals = (c: Ctx, revision: string | undefined, ops: readonly unknown[] = []) => {
+    const out = new Map<string, string | null>();
+    if (revision)
+      for (const r of c.svc.draftRefs(revision))
+        if (r.kind === 'entity') out.set(r.ref, r.type === 'incarnation' ? null : (r.name ?? null));
+    for (const o of ops) {
+      const x = o as { op?: string; ref?: string; firstLife?: string; name?: string; type?: string };
+      if (x.op !== 'create_entity') continue;
+      if (x.ref) out.set(x.ref, x.type === 'incarnation' ? null : (x.name ?? null));
+      if (x.firstLife) out.set(x.firstLife, null);
+    }
+    return out;
+  };
+
+  /**
    * An entity by uid, address or name; in a draft (W3b amendment) also one an earlier call in the same draft created,
    * named by its `$ref` or its name.
    */
   const entityOf = (c: Ctx, x: string, revision?: string) => {
-    if (revision) {
-      const made = c.svc.draftRefs(revision).filter((r) => r.kind === 'entity');
-      const byRef = made.find((r) => r.ref === x);
-      if (byRef) return byRef.ref;
-      const byName = made.filter(
-        (r) => r.name && normName(r.name) === normName(x) && r.type !== 'incarnation',
-      );
-      if (byName.length === 1) return byName[0]!.ref;
-    } else if (x.startsWith('$'))
+    if (!revision && x.startsWith('$'))
       throw new WikiError(
         'INVALID',
         `${x} is a local ref: it means something only inside the draft that made it (give revision).`,
       );
-    return c.svc.resolveMention(c.slug, x);
+    // FB-141: as a Markdown mention finds it: an existing uid or address first, a name the draft and the wiki share
+    // refused as ambiguous.
+    return c.svc.resolveInDraft(c.slug, x, revision ? entityLocals(c, revision) : undefined);
   };
   /** A document by uid; in a draft also one created earlier in it (its `$ref`). */
   const documentOf = (c: Ctx, x: string, revision?: string) => {
@@ -489,20 +502,6 @@ export function wikiWriteTools(
    * W4d.1 (ADR 0128, item 4; BR-004, BR-014): new blocks get local refs no other operation of the revision uses: those
    * of the draft (`revision`), and those of the other edits and operations of the same call (`taken`, shared).
    */
-  /**
-   * W5a (ADR 0133, FB-014): the entities a draft creates (its own and those of this call's operations), by `$ref`, which
-   * a `[[$ref|words]]` mention may name.
-   */
-  const entityLocals = (c: Ctx, revision: string | undefined, ops: readonly unknown[] = []) => {
-    const out = new Set<string>();
-    if (revision) for (const r of c.svc.draftRefs(revision)) if (r.kind === 'entity') out.add(r.ref);
-    for (const o of ops) {
-      const x = o as { op?: string; ref?: string; firstLife?: string };
-      if (x.op === 'create_entity' && x.ref) out.add(x.ref);
-      if (x.op === 'create_entity' && x.firstLife) out.add(x.firstLife);
-    }
-    return out;
-  };
 
   const markdownOps = (
     c: Ctx,
@@ -973,7 +972,7 @@ export function wikiWriteTools(
     title: 'Set facts of a wiki entity',
     access: 'write',
     description:
-      'Sets, changes or retracts facts of one entity: each with its property, value (text, number, {entity}, {date}, or {recurring}: “every year on Azah 16th”, “every 13 years in Azah”), role (and a participant’s side: words or {entity}), the dates it holds from and until, and its canon (established, a deduction citing its sources, or unresolved citing an unresolved point: point, or pointText to record one). Dates are written in the world’s calendar. Applied at once unless revision is given. Cost: none (the wiki only).',
+      'Sets, changes or retracts facts of one entity: each with its property, value (text, number, {entity}, {date}, or {recurring}: “every year on Azah 16th”, “every 13 years in Azah”, or “every year in Azah” when the day is not known), role (and a participant’s side: words or {entity}), the dates it holds from and until, and its canon (established, a deduction citing its sources, or unresolved citing an unresolved point: point, or pointText to record one). Dates are written in the world’s calendar. Applied at once unless revision is given. Cost: none (the wiki only).',
     inputSchema: z.object({
       entity: ref('The entity (uid, address or name) the new facts are about.'),
       facts: z.array(factArg).min(1).max(100),
@@ -1858,7 +1857,7 @@ export const WIKI_GUIDE: Record<string, string> = {
     'Tags are loose groupings that types and facts do not cover. Never substitute a tag for a typed fact. Check wiki_search tags:true or tag, then wiki_edit with entity and tags {add, remove}. Rehome (wiki_rehome) moves a document to another entity, keeping its uid; to {type, name} creates that entity in the same revision; its facts move (the default) or stay. Merge (wiki_merge) says two entities are one: documents, facts, names (as aliases), references (their words kept), links, tags, questions and rulings all go to the target, and the merged uid redirects; Kulu Menkhet’s pages are one person, so they merge. Fold-in (wiki_merge as: documents) says an entity was only ever a page of another: its documents and their facts move, references and links redirect, its uid and addresses redirect, but its names are not added; each document takes its distinguishing title (Devlet’s Census, for example). wiki_delete, only when the owner said so in this conversation, removes an entity with no documents (references need redirect or plainText), or retires a document (preview first; kept in history). Links to it need a redirect (a document, or the entity); its facts move (factsTo, else the entity); findings resolve. Check wiki_impact first. Places nest by contained_in (a fact: the region a place lies in), not by documents; control and sovereignty are separate, dated facts. All of these are revertible. Collections (wiki_collection) are the owner’s lists and saved queries, not structure: read them freely; make or change one only when the owner asked in this conversation.',
   canon:
     'A fact has a status. established: the owner wrote or said it (the default). deduction: a necessary deduction from established facts; give its sources, and a finding opens if they change. unresolved: explicitly not established; it cites an unresolved point (point, or pointText to record one with wiki_set_facts). A point records what isn’t established about an entity (its words, the facts or blocks it concerns where known); a question asks the owner to decide (wiki_ask). They are different things: never open a question just to record that something is unknown, and never invent past a point. When the work needs a point settled, ask about it (wiki_ask with point): the owner’s answer can settle it. Name the subject in the question itself. Points are recorded, reworded (edit_point also corrects settled wording without reopening it), narrowed to the facts or blocks they concern (narrow_point) and settled with what settled them (settle_point: the owner’s ruling, or what canon now establishes) in revisions, each revertible; wiki_entity lists them. Never present a guess as established. A ruling (wiki_ruling) records the owner’s decision, made in this conversation, with its words and the records it settles; an answer the owner marks as settling canon becomes one.',
-  time: 'Use the world’s calendar at known precision: “3A 91”, “Surion, 3A 91”, “Surion 17th, 3A 91”, or with time, “Surion 17th, 3A 91, 14:30” (to the second, “14:30:15”); calendar_date reads and orders them (never assume the months’ order). Arkona’s day has 30 hours (0–29) of 60 minutes, each of 60 seconds; its year 716 days in 21 months; its week eight days. Recurring dates: “every year on Azah 16th”, “every week on Naelia, 08:00–20:00”, “every 25 years”, “every 13 years on Azah 18th (anchor 3A 91)”. Omit unknown anchors. Fact dates limit it. A span lasted from one date to another (“Surion 17th - 27th, 3A 91”: true throughout), while “between A and B” is one moment known only to fall between them. Dates read back as input: “c. 3A 91 (± 5 years)”, “unknown (by 3A 91)” or “by 3A 91”, “at <event>”, “after <event>”, “before <event>”. In wiki_set_facts, a start or event date “after Camue 19th, 4A 628” is unknown, possible only after that day. An end “unknown after 3A 91” means true through that year, possibly afterwards. Set event order only where prose (“then”, “after the battle”, “following”) or the owner gives the order. Never guess.  Write an event that lasted as a span, never as its beginning alone; a fact’s start and end are each one moment, and a birth or a death is a moment. An end known only to come before a date is end “before X”: it ended between start and X. An end on a died fact is its last moment dead before resuscitation. The death stays true, and undone. A life ends at its last death without one. Topic order: names in order, periods, overlaps, as-of.',
+  time: 'Use the world’s calendar at known precision: “3A 91”, “Surion, 3A 91”, “Surion 17th, 3A 91”, with time “Surion 17th, 3A 91, 14:30” (or “14:30:15”); calendar_date reads and orders them (never assume the months’ order). Arkona’s day has 30 hours (0–29) of 60 minutes of 60 seconds; its year 716 days in 21 months; its week eight days. Recurring: “every year on Azah 16th”, “every week on Naelia, 08:00–20:00”, “every 13 years on Azah 18th (anchor 3A 91)”; day unknown: “every year”, “every year in Azah”, “every month”, “every week”. Omit unknown anchors. Fact dates limit it. A span lasted from one date to another (“Surion 17th - 27th, 3A 91”: true throughout), while “between A and B” is one moment known only to fall between them. Dates read back as input: “c. 3A 91 (± 5 years)”, “unknown (by 3A 91)” or “by 3A 91”, “at <event>”, “after <event>”, “before <event>”. In wiki_set_facts, a start or event date “after Camue 19th, 4A 628” is unknown, possible only after that day. An end “unknown after 3A 91” means true through that year, possibly afterwards. Set event order only from prose (“then”, “after the battle”, “following”) or the owner; never guess. Write an event that lasted as a span, never as its beginning alone; a fact’s start and end, a birth and a death are each one moment. An end known only to come before a date is end “before X”: it ended between start and X. An end on a died fact is its last moment dead before resuscitation. The death stays true, and undone. A life ends at its last death without one. Topic order: names in order, periods, overlaps, as-of.',
   // W4g (ADR 0136): split from time (each topic under 1,600 characters).
   order:
     'A name others gave later (a posthumous regnal number) is retrospective (wiki_rename retrospective: true), never lived under; one recorded as lived under is marked so with wiki_set_facts (role retrospective), reopening the name it ended (end null). Values known in order but not dated: order_names {entity, field (default name; or any one-at-a-time field, a culture), names: [earliest … latest]}; no date is written, and an order the dates contradict is refused. Each by its words or fact uid (in a field of entities, also the entity’s uid). The last not ended is current, earlier ones before it (possibly, at a past date: placed only by the order); names show formerly and also known as. A name, given name or surname is one at a time: a new one ends the old the day before (or put undated ones in order with order_names); names used alongside one another are aliases. An undated fact of a lifelong field (species, soul) holds for its subject’s whole life; any other undated fact holds at the present and possibly before (not dated: known only by the present). A period includes its end day: a fact that ends on Isar 1st holds that day, so a reign that ends as the next begins ends the day before. Two overlapping facts of a one-at-a-time property (a name, a sovereign) are warned of in the preview and raised as an overlap finding at apply, never refused; the same value twice is a duplicate: retract one. As of a date (wiki_entity asOf, wiki_as_of) each fact is true, possibly (its dates may or may not reach the date) or false, and nameAsOf is the name it lived under then.',

@@ -44,7 +44,8 @@ const HOLDS: Record<FieldDef['value'], string> = {
   date: 'a date',
   number: 'a number',
   enum: 'one of a vocabulary',
-  recurring: 'a recurring date (every year on Azah 16th)',
+  recurring:
+    'a recurring date (every year on Azah 16th; every week on Naelia; every year in Azah, every month or every week when the day is not known)',
 };
 
 export function typesGuide(store: WikiStore, wikiId: number): TypeGuide[] {
