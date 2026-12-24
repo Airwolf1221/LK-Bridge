@@ -130,8 +130,11 @@ Your decisions of 18 December 2026 ([ADR 0151](adr/0151-r1-a-reader-thats-easier
   in a document) is now a list down a line, one card an item: what it is (a category in its colour, or the kind of
   fact), its title, its date as written, and ⋮ for where it's told, its date to edit and Add to timeline. The chart is
   still a click away (List | Chart).
-- **How long between.** Beside each card, its date and the time since the one before (“571 days later”, “2 years
-  later”), worked out by Arkona's calendar. Where either date is too uncertain, it says nothing rather than guess.
+- **How long between.** Beside each card, its date and the time since the one before, worked out by Arkona's
+  calendar: in years, months, weeks and days, with the days elapsed under it (“14 years, 5 months and 1 day later
+  (10,173 days)”, “2 weeks later (16 days)”). Every month counts, however short. Dates known only to the month or year
+  say years and months, or years, with no day count. A span says how long it lasted the same way (“for 2 months (34
+  days)”). Where either date is too uncertain, it says nothing rather than guess. (UI-2)
 - **Uncertain dates look uncertain.** “c.” and faded for approximate; “between A and B” with a bracket; a span says how
   long it lasted; “possibly” is labelled; a start known only as “by 5A 830” says so; the undated come last, under
   “Undated”, where you can add an event's date.
