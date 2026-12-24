@@ -5,7 +5,7 @@
  * holding the reader's date, and a link followed and Back return to the same place.
  */
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Empty, ErrorNote, Loading } from '../components';
+import { Empty, ErrorNote, Loading, RefreshError } from '../components';
 import type {
   LifeChapter,
   LifeIcon,
@@ -103,7 +103,7 @@ export default function LifeTab({ page }: { page: EntityPageData }) {
         window.scrollTo?.(0, Math.max(0, top));
     }
   }, [r.data, uid]);
-  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (r.error && r.data === undefined) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   const data = r.data;
   if (!data.lives.some((l) => l.chapters.length)) return <Empty>Nothing in this life is dated yet.</Empty>;
@@ -126,6 +126,7 @@ export default function LifeTab({ page }: { page: EntityPageData }) {
           if ((e.target as HTMLElement).closest('a[href]')) keep();
         }}
       >
+        <RefreshError of={r} />
         {data.lives.map((l) =>
           data.lives.length > 1 ? (
             <details key={l.uid} className="life-story" open={l.open}>
