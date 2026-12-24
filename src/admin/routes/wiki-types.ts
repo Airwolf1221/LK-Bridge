@@ -7,10 +7,13 @@
  *   would map each value to (matched, unmatched, ambiguous, with fact counts); nothing changes.
  * - `POST /wiki/types/change` `{operation, summary?}`: one type change (add_type, add_field, change_field, remove_field,
  *   change_type, convert_field), as one revision by the owner, on Review with Revert. Refused (409 `WIKI_SHADOW`) while the wiki is a
- *   shadow; 400 `TYPE_IN_USE` with the counts of facts and where when it would take away what facts use.
+ *   shadow; 400 `TYPE_IN_USE` with the counts of facts and where when it would take away what facts use. FB-145: the
+ *   operation's `enrichAgain` (the Types page's tick box) makes every finished page of the type due again; the answer
+ *   says whether any were made due.
  *
  * No LegendKeeper request.
  */
+import { typeChangeDueWords } from '../../wiki/enrichment-changes.js';
 import { SINGLE_VALUED } from '../../wiki/revisions.js';
 import { WikiError } from '../../wiki/store.js';
 import { typeOpSchema, typeOpWords, typesPage } from '../../wiki/type-changes.js';
@@ -68,9 +71,12 @@ export const registerWikiTypes: Register = (api, ctx) => {
         { author: 'owner', summary: summary ?? `Type change: ${typeOpWords(op.data)}` },
         [op.data],
       );
+      // FB-145: whether any finished pages came back into the enrichment queue.
+      const enrichment = typeChangeDueWords(t.svc, t.svc.revisionOf(t.slug, r.revision).id);
       return {
         revision: r.revision,
-        message: `Done: ${typeOpWords(op.data)} (${r.revision}, on Review with Revert).`,
+        message: `Done: ${typeOpWords(op.data)} (${r.revision}, on Review with Revert).${enrichment ? ` ${enrichment}` : ''}`,
+        ...(enrichment ? { enrichment } : {}),
       };
     } catch (e) {
       if (e instanceof WikiError)

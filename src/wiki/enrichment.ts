@@ -20,6 +20,25 @@ interface Scope {
   type?: string | undefined;
   workstream?: string | undefined;
 }
+/**
+ * FB-145: what is new in the page's type since it was last enriched. Always given for a type change that made it due;
+ * for a page due for another reason, given when the type changed since and something is new (a field added without
+ * asking for every page again included).
+ */
+function whatsNew(
+  svc: WikiService,
+  wikiId: number,
+  p: { type: string; checklist: number; fields: number; previous: Version | null; reasons: Reason[] },
+) {
+  const was = p.previous;
+  if (!was) return {};
+  if (p.reasons.some((r) => r.kind === 'checklist'))
+    return { checklistChanges: checklistChanges(svc, wikiId, p.type, was) };
+  if (p.type === was.type && p.checklist <= was.checklist && p.fields <= was.fields) return {};
+  const changes = checklistChanges(svc, wikiId, p.type, was);
+  return Object.values(changes).some((x) => x.length) ? { checklistChanges: changes } : {};
+}
+
 export class Enrichment {
   constructor(
     readonly svc: WikiService,
@@ -413,9 +432,7 @@ export class Enrichment {
                     },
                   }
                 : {}),
-              ...(p.previous && p.reasons.some((r) => r.kind === 'checklist')
-                ? { checklistChanges: checklistChanges(this.svc, this.wikiId, p.type, p.previous) }
-                : {}),
+              ...whatsNew(this.svc, this.wikiId, p),
             };
           }),
         };

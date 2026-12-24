@@ -5,6 +5,8 @@
  * name more types, remove a field, convert a text field to entities (W4g.2: a preview first, every value mapped), and
  * write a type's enrichment checklist (E1, ADR 0146: up to 1,200 characters; agents read it with the type's fields), and
  * (FB-135, #261) name, change or take away the heading an entity field's facts are listed under on the page they name.
+ * FB-145: adding a field, editing one or the type asks, with a tick box off by default, whether every finished page of
+ * the type is to be enriched again for it (showing how many); unticked, nothing comes due but for the checklist's words.
  * Each change is one revision by the owner, on Review with Revert. A change that would
  * take away what facts use is refused in words, with the counts; a type change never deletes facts.
  */
@@ -45,6 +47,8 @@ interface TypeRow {
   lives: boolean;
   lifecycle: string[];
   entities: number;
+  /** FB-145: its finished pages, which the tick box “Enrich every … again” makes due. */
+  enriched: number;
   fields: FieldRow[];
 }
 
@@ -97,6 +101,34 @@ function Said({ said: s }: { said: { ok: boolean; text: string } | null }) {
     <p className={s.ok ? 'note' : 'note note-warn'} role={s.ok ? 'status' : 'alert'}>
       {s.text}
     </p>
+  );
+}
+
+/**
+ * FB-145: off by default. A new field, new values, a reworded label or line, or a new stage makes no finished page due
+ * by itself (the checklist's own words still do); ticked, every page of the type is enriched again for this change.
+ */
+function EnrichAgain({
+  type: t,
+  checked,
+  onChange,
+}: {
+  type: TypeRow;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <label className="check">
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} /> Enrich every{' '}
+      {t.label.toLowerCase()} again for this{' '}
+      <span className="muted">
+        (
+        {t.enriched
+          ? `${t.enriched.toLocaleString('en-GB')} finished ${t.enriched === 1 ? 'page' : 'pages'} made due`
+          : 'no finished pages yet'}
+        )
+      </span>
+    </label>
   );
 }
 
@@ -279,7 +311,7 @@ function EditType({
   change: ReturnType<typeof useTypeChange>;
   onClose: () => void;
 }) {
-  const [v, setV] = useState({ label: t.label, about: t.about ?? '', stages: '' });
+  const [v, setV] = useState({ label: t.label, about: t.about ?? '', stages: '', again: false });
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     const stages = list(v.stages);
@@ -289,6 +321,7 @@ function EditType({
       ...(v.label.trim() !== t.label ? { label: v.label.trim() } : {}),
       ...(v.about.trim() && v.about.trim() !== (t.about ?? '') ? { about: v.about.trim() } : {}),
       ...(stages.length ? { addLifecycle: stages } : {}),
+      ...(v.again ? { enrichAgain: true } : {}),
     });
     if (ok) onClose();
   };
@@ -303,6 +336,7 @@ function EditType({
       <Labelled label="Add stages (commas)">
         <input value={v.stages} onChange={(e) => setV({ ...v, stages: e.target.value })} />
       </Labelled>
+      <EnrichAgain type={t} checked={v.again} onChange={(again) => setV({ ...v, again })} />
       <p>
         <button type="submit" disabled={c.busy}>
           Save
@@ -380,6 +414,7 @@ function AddField({
     lifelong: false,
     inverse: '',
     about: '',
+    again: false,
   });
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -401,6 +436,7 @@ function AddField({
         ...(v.kind === 'entity' && inverse ? { inverse } : {}),
         about: v.about.trim(),
       },
+      ...(v.again ? { enrichAgain: true } : {}),
     });
     if (ok) onClose();
   };
@@ -476,6 +512,7 @@ function AddField({
       <Labelled label="A line for agents: what it holds and when to record it">
         <input value={v.about} onChange={(e) => setV({ ...v, about: e.target.value })} required />
       </Labelled>
+      <EnrichAgain type={t} checked={v.again} onChange={(again) => setV({ ...v, again })} />
       <p>
         <button type="submit" disabled={c.busy}>
           Add the field
@@ -608,6 +645,7 @@ function EditField({
     types: '',
     lifelong: f.lifelong,
     inverse: f.inverse ?? '',
+    again: false,
   });
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -625,6 +663,7 @@ function EditField({
       ...(v.lifelong !== f.lifelong ? { lifelong: v.lifelong } : {}),
       // FB-135 (#261): sent only when it changed; emptied, it is sent empty and the field is no longer listed there.
       ...(f.kind === 'entity' && inverse !== (f.inverse ?? '') ? { inverse } : {}),
+      ...(v.again ? { enrichAgain: true } : {}),
     });
     if (ok) onClose();
   };
@@ -663,6 +702,7 @@ function EditField({
         />{' '}
         Lifelong (an undated fact holds for the whole life)
       </label>
+      <EnrichAgain type={t} checked={v.again} onChange={(again) => setV({ ...v, again })} />
       <p>
         <button type="submit" disabled={c.busy}>
           Save

@@ -87,8 +87,13 @@ export const addTypeSchema = z
     fields: z.array(typeFieldInputSchema).max(40).optional(),
   })
   .strict();
+/**
+ * FB-145 (ADR 0160): a type change makes the type's finished pages due again only when its checklist's words change,
+ * or when whoever makes it asks for that here. Kept with the change in the journal (`type_changes.enrich_again`).
+ */
+const enrichAgain = z.boolean().optional();
 export const addFieldSchema = z
-  .object({ op: z.literal('add_field'), type: z.string().min(1), field: typeFieldInputSchema })
+  .object({ op: z.literal('add_field'), type: z.string().min(1), field: typeFieldInputSchema, enrichAgain })
   .strict();
 export const changeFieldSchema = z
   .object({
@@ -111,10 +116,11 @@ export const changeFieldSchema = z
     lifelong: z.boolean().optional(),
     /** FB-135: the label its facts are listed under on the page they point at; empty: not listed there. */
     inverse: z.string().max(80).optional(),
+    enrichAgain,
   })
   .strict();
 export const removeFieldSchema = z
-  .object({ op: z.literal('remove_field'), type: z.string().min(1), field: key })
+  .object({ op: z.literal('remove_field'), type: z.string().min(1), field: key, enrichAgain })
   .strict();
 export const changeTypeSchema = z
   .object({
@@ -131,6 +137,7 @@ export const changeTypeSchema = z
       .string()
       .max(CHECKLIST_MAX, `A checklist is at most ${CHECKLIST_MAX.toLocaleString('en-GB')} characters.`)
       .optional(),
+    enrichAgain,
   })
   .strict();
 
@@ -160,6 +167,7 @@ export const convertFieldSchema = z
       )
       .max(1000)
       .optional(),
+    enrichAgain,
   })
   .strict();
 
@@ -337,13 +345,17 @@ export function usesLost(
 
 // ---------------------------------------------------------------------------------------------- applying
 
-/** Records a type's change in the revision and writes it (a new approved version, or every version removed). */
+/**
+ * Records a type's change in the revision and writes it (a new approved version, or every version removed).
+ * `enrichAgain` (FB-145): whoever made the change asked for every page of the type to be enriched again.
+ */
 export function writeType(
   store: WikiStore,
   wikiId: number,
   rev: number,
   type: string,
   next: TypeDefinition | null,
+  enrichAgain = false,
 ): void {
   const before = store.typeDef(wikiId, type);
   if (canonical(before) === canonical(next)) return;
@@ -352,8 +364,17 @@ export function writeType(
       .prepare<[number], { n: number | null }>('SELECT MAX(seq) AS n FROM type_changes WHERE revision_id = ?')
       .get(rev)?.n ?? 0) + 1;
   store.db
-    .prepare('INSERT INTO type_changes (revision_id, seq, type_key, before, after) VALUES (?, ?, ?, ?, ?)')
-    .run(rev, seq, type, before ? JSON.stringify(before) : null, next ? JSON.stringify(next) : null);
+    .prepare(
+      'INSERT INTO type_changes (revision_id, seq, type_key, before, after, enrich_again) VALUES (?, ?, ?, ?, ?, ?)',
+    )
+    .run(
+      rev,
+      seq,
+      type,
+      before ? JSON.stringify(before) : null,
+      next ? JSON.stringify(next) : null,
+      enrichAgain ? 1 : 0,
+    );
   store.scope?.add('types', type);
   if (next) store.defineType(wikiId, type, next, true);
   else store.removeType(wikiId, type);
@@ -475,13 +496,16 @@ function commit(
   type: string,
   next: TypeDefinition,
   change: string,
+  enrichAgain: boolean,
 ): void {
   const parsed = typeDefinitionSchema.parse(next);
   refuseUses(type, usesLost(store, wikiId, type, store.typeDef(wikiId, type), parsed), change);
-  writeType(store, wikiId, rev, type, parsed);
+  writeType(store, wikiId, rev, type, parsed, enrichAgain);
 }
 
 export function applyTypeOp(store: WikiStore, wikiId: number, rev: number, op: TypeOp): void {
+  // FB-145: a new type has no pages to enrich again.
+  const again = op.op !== 'add_type' && op.enrichAgain === true;
   switch (op.op) {
     case 'convert_field':
       // It writes facts too: the revision's applier does it (src/wiki/revisions.ts, convertField).
@@ -511,12 +535,14 @@ export function applyTypeOp(store: WikiStore, wikiId: number, rev: number, op: T
         op.type,
         { ...def, fields: [...def.fields, field] },
         `Adding ${op.field.key}`,
+        again,
       );
       // A life-level field is held by the lives (entities of the type incarnation).
       if (field.level === 'incarnation' && op.type !== 'incarnation') {
         const inc = typeOf(store, wikiId, 'incarnation');
         const there = inc.fields.find((f) => f.key === field.key);
-        if (!there) writeType(store, wikiId, rev, 'incarnation', { ...inc, fields: [...inc.fields, field] });
+        if (!there)
+          writeType(store, wikiId, rev, 'incarnation', { ...inc, fields: [...inc.fields, field] }, again);
         else if (there.value !== field.value)
           throw new WikiError(
             'INVALID',
@@ -554,10 +580,10 @@ export function applyTypeOp(store: WikiStore, wikiId: number, rev: number, op: T
           const incFields = next
             ? inc.fields.map((f) => (f.key === old.key ? next : f))
             : inc.fields.filter((f) => f.key !== old.key);
-          commit(store, wikiId, rev, mirror, { ...inc, fields: incFields }, words);
+          commit(store, wikiId, rev, mirror, { ...inc, fields: incFields }, words, again);
         }
       }
-      commit(store, wikiId, rev, op.type, { ...def, fields }, words);
+      commit(store, wikiId, rev, op.type, { ...def, fields }, words, again);
       return;
     }
     case 'change_type': {
@@ -576,7 +602,7 @@ export function applyTypeOp(store: WikiStore, wikiId: number, rev: number, op: T
         if (text) next.checklist = text;
         else delete next.checklist;
       }
-      commit(store, wikiId, rev, op.type, next, `Changing the type ${op.type}`);
+      commit(store, wikiId, rev, op.type, next, `Changing the type ${op.type}`, again);
       return;
     }
   }
@@ -843,6 +869,13 @@ export function typeChangeWords(store: WikiStore, revisionId: number): string[] 
 
 /** A type operation in words, before it is applied (a draft's `show` and a preview). */
 export function typeOpWords(op: TypeOp): string {
+  // FB-145: said on Review, so the owner sees why the type's pages came due.
+  const again =
+    op.op !== 'add_type' && op.enrichAgain === true ? `, every ${op.type} to be enriched again` : '';
+  return opWords(op) + again;
+}
+
+function opWords(op: TypeOp): string {
   switch (op.op) {
     case 'add_type':
       return `adds the type ${op.key} “${op.label}”${op.lives ? ' (with lives)' : ''}${op.fields?.length ? `, with ${op.fields.map((f) => f.key).join(', ')}` : ''}`;
@@ -910,6 +943,8 @@ export interface TypesPageType {
   readonly lifecycle: readonly string[];
   /** How many entities are of it. */
   readonly entities: number;
+  /** FB-145: its finished (enriched) pages, which a change asking for every page to be enriched again makes due. */
+  readonly enriched: number;
   readonly fields: readonly TypeFieldRow[];
 }
 
@@ -926,6 +961,16 @@ export function typesPage(
     store.db
       .prepare<[number], { t: string; n: number }>(
         'SELECT type_key AS t, COUNT(*) AS n FROM entities WHERE wiki_id = ? AND deleted = 0 GROUP BY type_key',
+      )
+      .all(wikiId)
+      .map((r) => [r.t, r.n]),
+  );
+  // FB-145: the finished pages by type (as src/wiki/enrichment-changes.ts, finishedPages, counts them).
+  const enriched = new Map(
+    store.db
+      .prepare<[number], { t: string; n: number }>(
+        `SELECT e.type_key AS t, COUNT(*) AS n FROM entities e WHERE e.wiki_id = ? AND e.deleted = 0 AND e.person_id IS NULL
+          AND EXISTS (SELECT 1 FROM enrichments WHERE entity_id = e.id AND outcome = 'enriched') GROUP BY e.type_key`,
       )
       .all(wikiId)
       .map((r) => [r.t, r.n]),
@@ -1011,6 +1056,7 @@ export function typesPage(
         lives,
         lifecycle: def.lifecycle ?? [],
         entities: entities.get(key) ?? 0,
+        enriched: enriched.get(key) ?? 0,
         fields,
       },
     ];

@@ -134,8 +134,8 @@ describe('FB-150 a type makes a page due only for an edit its recorded version d
     // A mechanical edit before it: nothing due.
     runUpgrades(w.svc, [addsField('harbour')]);
     expect(await w.reasons()).toEqual([[], []]);
-    // The owner's edit, after both records' versions: both due, citing it.
-    const edit = w.svc.edit(W, OWNER, [{ op: 'add_field', type: 'place', field: port }]);
+    // The owner's edit, after both records' versions: both due, citing it (FB-145: a new field, asked to).
+    const edit = w.svc.edit(W, OWNER, [{ op: 'add_field', type: 'place', field: port, enrichAgain: true }]);
     const due = [{ kind: 'checklist', revision: edit.revision }];
     expect(await w.reasons()).toEqual([due, due]);
     // A mechanical edit after it: still due, still citing the owner's edit.
@@ -168,12 +168,13 @@ describe('FB-150 a type makes a page due only for an edit its recorded version d
       await w.q.record({ handout: h.handout, outcome: 'enriched' });
     expect(await w.reasons()).toEqual([[], []]);
 
-    // The owner's ordinary edit to the new type's fields, after the record.
+    // The owner's ordinary edit to the new type's fields, after the record (FB-145: asked to make pages due).
     const edit = w.svc.edit(W, OWNER, [
       {
         op: 'add_field',
         type: 'polity',
         field: { key: 'seat', label: 'Seat', value: 'text', about: 'Where the polity is ruled from.' },
+        enrichAgain: true,
       },
     ]);
     const versions = (type: string) =>

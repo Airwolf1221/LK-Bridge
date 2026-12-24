@@ -112,8 +112,12 @@ interface TypeEdit {
   seq: number;
   before: string;
   after: string;
+  checklistBefore: string | null;
+  checklistAfter: string | null;
   definition: string | null;
   mechanical: number;
+  /** FB-145: null for a change made before it; 0 or 1 since (whoever made it asked for every page again). */
+  again: number | null;
 }
 // FB-135: a field's reverse label says how the page it names lists it. It
 // asks nothing new of the type's own pages, so a change to it alone (the
@@ -167,6 +171,32 @@ function versionWritten(svc: WikiService, wiki: number, type: string, rows: Type
   }
   return null;
 }
+/**
+ * FB-145: whether one type change makes the type's finished pages due. Never a pass's. A change made before FB-145
+ * (`again` null) keeps the meaning it had: any change to the checklist, fields, lifecycle stages or lives, reverse
+ * labels left out (FB-135). Since then only the checklist's own words do, unless whoever made the change asked for
+ * every page to be enriched again: a new field, new values, a reworded label or line, a new stage make nothing due by
+ * themselves. The handout still says what is new (`checklistChanges`).
+ */
+function makesDue(r: TypeEdit) {
+  if (r.mechanical) return false;
+  if (r.again === 1) return true;
+  if (r.again === null) return comparable(withoutInverses(r.before)) !== comparable(withoutInverses(r.after));
+  return comparable(r.checklistBefore) !== comparable(r.checklistAfter);
+}
+/** The same test in SQL, for the background queue (`t` a row of type_changes); it may let more through, never less. */
+export const typeChangeMakesDue = `(json_extract(t.before,'$.checklist') IS NOT json_extract(t.after,'$.checklist')
+  OR t.enrich_again=1
+  OR (t.enrich_again IS NULL AND json_extract(t.before,'$.checklist','$.fields','$.lifecycle','$.incarnations')
+    IS NOT json_extract(t.after,'$.checklist','$.fields','$.lifecycle','$.incarnations')))`;
+const typeEdits = `
+    SELECT r.uid,r.application_seq seq,r.housekeeping OR r.author GLOB 'bridge (*)' OR r.sweep=1 AS mechanical,
+      json_extract(t.before,'$.checklist','$.fields','$.lifecycle','$.incarnations') AS "before",
+      json_extract(t.after,'$.checklist','$.fields','$.lifecycle','$.incarnations') AS "after",
+      json_extract(t.before,'$.checklist') AS checklistBefore,json_extract(t.after,'$.checklist') AS checklistAfter,
+      t.after AS definition,t.enrich_again AS again,t.type_key AS type
+    FROM type_changes t JOIN revisions r ON r.id=t.revision_id`;
+
 // A start-up pass can add a field. Keep its version for the next handout,
 // but never let that revision alone put the whole type back on the queue.
 // FB-150: `version` is the type's version the edit wrote, so a page's record
@@ -174,22 +204,60 @@ function versionWritten(svc: WikiService, wiki: number, type: string, rows: Type
 export function latestTypeEdit(svc: WikiService, wiki: number, type: string) {
   const rows = svc.db
     .prepare<{ wiki: number; type: string }, TypeEdit>(
-      `
-    SELECT r.uid,r.application_seq seq,r.housekeeping OR r.author GLOB 'bridge (*)' OR r.sweep=1 AS mechanical,
-      json_extract(t.before,'$.checklist','$.fields','$.lifecycle','$.incarnations') AS "before",
-      json_extract(t.after,'$.checklist','$.fields','$.lifecycle','$.incarnations') AS "after",
-      t.after AS definition
-    FROM type_changes t JOIN revisions r ON r.id=t.revision_id
+      `${typeEdits}
     WHERE r.wiki_id=@wiki AND t.type_key=@type AND r.application_seq IS NOT NULL
     ORDER BY r.application_seq DESC,t.seq DESC`,
     )
     .all({ wiki, type });
   if (!rows.length) return undefined; // An imported definition without a revision.
-  const edit = rows.find(
-    (r) => !r.mechanical && comparable(withoutInverses(r.before)) !== comparable(withoutInverses(r.after)),
-  );
+  const edit = rows.find(makesDue);
   if (!edit) return null;
   return { uid: edit.uid, seq: edit.seq, version: versionWritten(svc, wiki, type, rows, edit) };
+}
+/** FB-145: a type's label in the plural, lower case, for a sentence (“2,171 events”). */
+function pluralLabel(label: string, n: number) {
+  const w = label.toLowerCase();
+  if (n === 1) return w;
+  if (/[^aeiou]y$/.test(w)) return `${w.slice(0, -1)}ies`;
+  if (/(s|x|z|ch|sh)$/.test(w)) return `${w}es`;
+  return `${w}s`;
+}
+/**
+ * FB-145: the type's finished pages (enriched, and neither a life nor deleted), which a change that makes them due
+ * puts back in the queue. The Types page shows the count beside its tick box.
+ */
+export function finishedPages(svc: { db: WikiService['db'] }, wiki: number, type: string) {
+  return svc.db
+    .prepare<[number, string], { n: number }>(
+      `SELECT count(*) n FROM entities e WHERE e.wiki_id=? AND e.type_key=? AND e.deleted=0 AND e.person_id IS NULL
+        AND EXISTS (SELECT 1 FROM enrichments WHERE entity_id=e.id AND outcome='enriched')`,
+    )
+    .get(wiki, type)!.n;
+}
+/**
+ * FB-145: what an applied revision's type changes did to enrichment, in words: “No pages were made due.” or
+ * “2,171 events are due again.” Empty when the revision changed no type.
+ */
+export function typeChangeDueWords(svc: WikiService, revision: number) {
+  const rows = svc.db
+    .prepare<[number], TypeEdit & { type: string; wiki: number }>(
+      `${typeEdits.replace('t.type_key AS type', 't.type_key AS type,r.wiki_id AS wiki')}
+    WHERE t.revision_id=? AND r.application_seq IS NOT NULL ORDER BY t.seq`,
+    )
+    .all(revision);
+  if (!rows.length) return '';
+  const types = [...new Set(rows.filter(makesDue).map((r) => r.type))];
+  const due = types
+    .map((type) => {
+      const wiki = rows[0]!.wiki;
+      const label = svc.store.typeDef(wiki, type)?.label ?? type;
+      const n = finishedPages(svc, wiki, type);
+      return n ? `${n.toLocaleString('en-GB')} ${pluralLabel(label, n)}` : '';
+    })
+    .filter(Boolean);
+  if (!due.length) return 'No pages were made due.';
+  const list = due.length === 1 ? due[0]! : `${due.slice(0, -1).join(', ')} and ${due.at(-1)!}`;
+  return `${list} ${due.length === 1 && /^1 /.test(list) ? 'is' : 'are'} due again.`;
 }
 function factContent(f: FactState | null) {
   if (!f || f.deleted) return null;

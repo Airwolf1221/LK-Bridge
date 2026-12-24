@@ -11,6 +11,7 @@ import {
   latestTypeEdit,
   affectedNeighbours,
   ordinary,
+  typeChangeMakesDue,
 } from './enrichment-changes.js';
 import type { Reason, Check } from './enrichment-types.js';
 import type { WikiService } from './service.js';
@@ -197,8 +198,7 @@ function* invalidate(svc: WikiService, revision: number, whole: boolean) {
     UNION ALL
     SELECT e.id FROM type_changes t JOIN revisions r ON r.id=t.revision_id
     JOIN entities e ON e.wiki_id=r.wiki_id AND e.type_key=t.type_key AND e.deleted=0 AND e.person_id IS NULL
-    WHERE t.revision_id=? AND json_extract(t.before,'$.checklist','$.fields','$.lifecycle','$.incarnations')
-      IS NOT json_extract(t.after,'$.checklist','$.fields','$.lifecycle','$.incarnations')`);
+    WHERE t.revision_id=? AND ${typeChangeMakesDue}`);
   const rows = subjects.iterate(revision, revision);
   for (const { id } of svc.db.readonly ? rows : [...rows]) yield id;
   yield* affectedNeighbours(svc, revision, whole);

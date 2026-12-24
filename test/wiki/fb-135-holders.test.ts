@@ -486,12 +486,22 @@ describe('FB-135: the owner’s follow-up, the labels of the live types’ added
     expect(inverseOf('place', 'contained_in')).toBe('Places within it');
     expect(await reasons()).toEqual([[], [], []]);
 
-    // A real new field still makes them due, as before.
+    // FB-145: a real new field makes them due only when the owner asks for every place to be enriched again
+    // (before FB-145 any new field did).
+    svc.edit(W, OWNER, [
+      {
+        op: 'add_field',
+        type: 'place',
+        field: { key: 'harbour', label: 'Harbour', value: 'text', about: 'A sheltered anchorage.' },
+      },
+    ]);
+    expect(await reasons()).toEqual([[], [], []]);
     const port = svc.edit(W, OWNER, [
       {
         op: 'add_field',
         type: 'place',
         field: { key: 'port', label: 'Port', value: 'text', about: 'A port where ships can dock.' },
+        enrichAgain: true,
       },
     ]);
     expect(await reasons()).toEqual(pages.map(() => [{ kind: 'checklist', revision: port.revision }]));
