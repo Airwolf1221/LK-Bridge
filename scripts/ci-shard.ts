@@ -6,6 +6,9 @@
  *   npx tsx scripts/ci-shard.ts files <shard> <of>   the absolute paths of one shard's files, one per line
  *   npx tsx scripts/ci-shard.ts plan <of>            each shard's estimated time and file count
  *   npx tsx scripts/ci-shard.ts refresh <dir>...     rewrite test/ci-timings.json from Vitest JSON reports
+ *   npx tsx scripts/ci-shard.ts perf-files <half> <of>   the same for the wiki's performance budgets (`perf` jobs)
+ *   npx tsx scripts/ci-shard.ts perf-plan <of>
+ *   npx tsx scripts/ci-shard.ts perf-refresh <dir>...    rewrite test/ci-perf-timings.json
  *
  * The files come from Vitest itself (`vitest list --filesOnly --json`), so every file the suite would run is assigned to
  * exactly one shard: the plan is checked for that before anything is printed. A file the timings do not know yet (new
@@ -27,13 +30,24 @@
  *   npx tsx scripts/ci-shard.ts refresh /tmp/timings
  *
  * then commit test/ci-timings.json. Several runs' directories average out a noisy run.
+ *
+ * LEFT-4 (24 December 2026): the wiki's performance budgets (vitest.perf.config.ts, 24 files one after another, about
+ * six minutes of tests after a world build of nearly three) had one job, which took nearly nine minutes while every
+ * other job took under four. They now run in `perf` jobs split the same way: every file is a `timing` file (run alone,
+ * one after another, so the measurements stay fair), from test/ci-perf-timings.json, whose `startup` is the fixture
+ * world's build that every half pays. The files are those vitest.perf.config.ts includes, found by its own globs
+ * (`vitest list` would run its global set-up, the world's build, first). Each `perf` job uploads its JSON report
+ * (`perf-timings-<n>`): `gh run download <run id> --pattern 'perf-timings-*' --dir /tmp/perf` and `perf-refresh` it.
  */
 import { execFileSync } from 'node:child_process';
-import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { globSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import perfConfig from '../vitest.perf.config.js';
 
 export const TIMINGS_FILE = 'test/ci-timings.json';
+/** LEFT-4: the performance budgets' recorded seconds per file (the header). */
+export const PERF_TIMINGS_FILE = 'test/ci-perf-timings.json';
 
 export interface TestFile {
   /** Repository-relative path. */
@@ -138,8 +152,20 @@ export function listFiles(root = process.cwd()): TestFile[] {
   }));
 }
 
-export function readTimings(root = process.cwd()): Timings {
-  return JSON.parse(readFileSync(join(root, TIMINGS_FILE), 'utf8')) as Timings;
+export function readTimings(root = process.cwd(), file = TIMINGS_FILE): Timings {
+  return JSON.parse(readFileSync(join(root, file), 'utf8')) as Timings;
+}
+
+/** LEFT-4: the performance budgets' files, by vitest.perf.config.ts's own globs; each runs alone (`timing`). */
+export function listPerfFiles(root = process.cwd()): TestFile[] {
+  const include = perfConfig.test?.include ?? [];
+  const exclude = perfConfig.test?.exclude ?? [];
+  if (include.length === 0) throw new Error('ci-shard: vitest.perf.config.ts includes no files.');
+  const found = new Set(include.flatMap((g) => globSync(g, { cwd: root, exclude: [...exclude] })));
+  return [...found]
+    .map((f) => f.split('\\').join('/'))
+    .sort()
+    .map((file) => ({ file, project: 'timing' as const }));
 }
 
 /**
@@ -184,33 +210,40 @@ export function timingsFromReports(paths: readonly string[], root = process.cwd(
   );
 }
 
+const USAGE =
+  'usage: ci-shard.ts files <shard> <of> | plan <of> | refresh <dir>... | perf-files <half> <of> | perf-plan <of> | perf-refresh <dir>...';
+
 function main(argv: readonly string[]): void {
-  const [cmd, ...rest] = argv;
+  const [given, ...rest] = argv;
   const root = process.cwd();
+  // LEFT-4: the perf- commands do the same for the performance budgets, from their own files and timings.
+  const perf = given?.startsWith('perf-') ?? false;
+  const cmd = perf ? given!.slice('perf-'.length) : given;
+  const timingsFile = perf ? PERF_TIMINGS_FILE : TIMINGS_FILE;
   if (cmd === 'files' || cmd === 'plan') {
     const n = Number(cmd === 'files' ? rest[1] : rest[0]);
     const k = Number(rest[0]);
     if (!Number.isInteger(n) || n < 1 || (cmd === 'files' && !(Number.isInteger(k) && k >= 1 && k <= n)))
-      throw new Error('usage: ci-shard.ts files <shard> <of> | plan <of>');
-    const shards = plan(listFiles(root), readTimings(root), n);
+      throw new Error(USAGE);
+    const t = readTimings(root, timingsFile);
+    const shards = plan(perf ? listPerfFiles(root) : listFiles(root), t, n);
     if (cmd === 'files') {
       for (const f of shards[k - 1]!.files) console.log(resolve(root, f.file));
       return;
     }
-    const t = readTimings(root);
     shards.forEach((s, i) =>
       console.log(
-        `shard ${i + 1}/${n}: ~${Math.round(shardTime(s, t))} s of tests (suite ${Math.round(s.suite)} s, longest ${Math.round(s.longest)} s; timing ${Math.round(s.timing)} s in ${s.timingFiles} files), ${s.files.length} files`,
+        `${perf ? 'perf half' : 'shard'} ${i + 1}/${n}: ~${Math.round(shardTime(s, t))} s of tests (suite ${Math.round(s.suite)} s, longest ${Math.round(s.longest)} s; timing ${Math.round(s.timing)} s in ${s.timingFiles} files), ${s.files.length} files`,
       ),
     );
     return;
   }
   if (cmd === 'refresh') {
-    if (rest.length === 0) throw new Error('usage: ci-shard.ts refresh <report dir or file>...');
+    if (rest.length === 0) throw new Error(USAGE);
     const files = timingsFromReports(rest, root);
-    const old = readTimings(root);
+    const old = readTimings(root, timingsFile);
     writeFileSync(
-      join(root, TIMINGS_FILE),
+      join(root, timingsFile),
       `${JSON.stringify(
         {
           note: old.note,
@@ -223,10 +256,10 @@ function main(argv: readonly string[]): void {
         1,
       )}\n`,
     );
-    console.log(`${TIMINGS_FILE}: ${Object.keys(files).length} files.`);
+    console.log(`${timingsFile}: ${Object.keys(files).length} files.`);
     return;
   }
-  throw new Error('usage: ci-shard.ts files <shard> <of> | plan <of> | refresh <dir>...');
+  throw new Error(USAGE);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main(process.argv.slice(2));

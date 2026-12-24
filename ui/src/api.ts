@@ -15,7 +15,21 @@ export class ApiError extends Error {
     super(message);
     this.name = 'ApiError';
   }
+
+  /**
+   * DASH-1: the reply to a change was lost or broken, so the change may have been made. The caller looks before it says
+   * anything was not saved.
+   */
+  get maybeSaved(): boolean {
+    return this.extra.maybeSaved === true;
+  }
 }
+
+/** DASH-1: whether a failed change may have been made all the same (its reply was lost or broken). */
+export const maybeSaved = (e: unknown): boolean => e instanceof ApiError && e.maybeSaved;
+
+/** DASH-1: what a lost reply to a change says. */
+export const DROPPED_CHANGE = 'The connection dropped. Your change may have been saved.';
 
 export interface ApiConfig {
   /** Prefix for every request (tests point it at a local server). */
@@ -255,6 +269,9 @@ async function send<T>(
   } catch (e) {
     if (e instanceof ApiError) throw e;
     if (signal?.aborted) throw aborted();
+    // DASH-1: a change whose reply is lost may have been made: never "could not be reached" (nor "not saved").
+    if (method !== 'GET')
+      throw new ApiError(0, 'NETWORK', `${DROPPED_CHANGE} Check before trying again.`, { maybeSaved: true });
     throw new ApiError(0, 'NETWORK', 'The bridge could not be reached. Check your connection.');
   }
   let json: unknown;
@@ -269,6 +286,7 @@ async function send<T>(
         method === 'GET'
           ? 'The bridge returned an invalid response. Try again.'
           : 'The bridge returned an invalid response. Your change may have been saved. Check the current state before trying again.',
+        method === 'GET' ? {} : { maybeSaved: true },
       );
     json = undefined;
   }

@@ -8,7 +8,8 @@
   --line: #dedbd3;
   --accent: #2f5d50;
   --accent-ink: #ffffff;
-  --ok: #2e7d4f;
+  /* DASH-11: 5.6:1 on --ok-bg, the guideline for text (4.5:1); #2e7d4f was 4.4:1. */
+  --ok: #276b43;
   --ok-bg: #e4f2e9;
   --warn: #8a5a00;
   --warn-bg: #fdf0d0;
@@ -2627,13 +2628,14 @@ img.ProseMirror-separator {
 .fact-editable:hover {
   background: var(--panel-2);
 }
+/* DASH-11: quiet but legible: the muted ink (no transparency, which fell below the guideline for text). */
 .fact-edit {
   font-size: 0.8rem;
-  opacity: 0.55;
+  color: var(--muted);
 }
 .fact-editable:hover .fact-edit,
 .fact-edit:focus-visible {
-  opacity: 1;
+  color: var(--accent);
 }
 .fact-editor {
   display: block;
@@ -4892,4 +4894,23 @@ ul.stream-lines > li {
   .measure-search input {
     width: 100%;
   }
+}
+
+/* DASH-11: ids behind “Details”; an error's Dismiss. */
+.id-details {
+  display: inline-block;
+  font-size: 0.8rem;
+}
+.id-details > summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+.id-details .id-list {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
+  margin-left: 0.5rem;
+}
+.toast-dismiss {
+  margin-left: 0.5rem;
 }
