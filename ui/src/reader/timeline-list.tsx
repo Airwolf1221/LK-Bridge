@@ -29,6 +29,8 @@ import { useListPlace } from './list-place';
 import { remembered, Truth, useReaderParams, useReaderInfo, WLink } from './common';
 import { AddFact, EditableFact, EditContext, useEdit, type Saved } from './editable';
 import {
+  AmbiguousLane,
+  lessWords,
   MarkPanel,
   NarrowAll,
   useScale,
@@ -64,6 +66,19 @@ interface Item {
   place: Placed | null;
   sort: number;
   gap: string | null;
+  /**
+   * DASH-9: each lane's own role and side in it (an event two lanes share can have the two opponents' different ones).
+   * After {@link arrange}, only the lanes shown.
+   */
+  as: As[];
+}
+
+/** One lane's role and side in an event. */
+export interface As {
+  lane: number;
+  name: string;
+  role?: string;
+  side?: string;
 }
 
 interface Divider {
@@ -139,9 +154,19 @@ export function buildList(data: ListData, cal: WikiCalendar) {
           m.kind === 'event'
             ? eventTrack(m.category)
             : rowTrack(m.kind === 'life' ? 'life' : row.key, row.label);
+        const as: As | null =
+          m.role || m.side
+            ? {
+                lane: li,
+                name: lane.name,
+                ...(m.role ? { role: m.role } : {}),
+                ...(m.side ? { side: m.side } : {}),
+              }
+            : null;
         const had = byId.get(m.id);
         if (had) {
           if (!had.lanes.includes(li)) had.lanes.push(li);
+          if (as && !had.as.some((x) => x.lane === li)) had.as.push(as);
           continue;
         }
         byId.set(m.id, {
@@ -153,6 +178,7 @@ export function buildList(data: ListData, cal: WikiCalendar) {
           place: placeOf(cal, m.shape),
           sort: m.sequencePos ?? m.sort,
           gap: null,
+          as: as ? [as] : [],
         });
       }
       row.undated.forEach((u, i) =>
@@ -234,7 +260,7 @@ export function arrange(
           ? 'then'
           : 'the same day, order not known';
     }
-    entries.push({ ...item, gap });
+    entries.push({ ...item, gap, as: item.as.filter((x) => laneOn(x.lane)) });
     before = item;
   }
   while (li < lives.length) {
@@ -304,6 +330,25 @@ export interface ListProps {
   onLanes?: (lanes: LaneSpec[]) => void;
   /** Lanes may be removed (the Timelines page). */
   removable?: boolean;
+  /** DASH-9: clears the range (“Show everything”); without it the range is only said (a timeline block's own). */
+  onShowAll?: () => void;
+}
+
+/** DASH-9: the range a list is narrowed to, as written (“Showing 5A 820 to 5A 830”); null when there is none. */
+export function rangeShown(from: string | null | undefined, to: string | null | undefined): string | null {
+  if (!from && !to) return null;
+  return `Showing ${from || 'the beginning'} to ${to || 'the end'}`;
+}
+
+/** DASH-9: how many are undated in the lanes shown: every row's total, not only the page of them loaded. */
+export function undatedCount(
+  data: { lanes: readonly { param: string; rows: readonly { undatedTotal: number }[] }[] },
+  hideLanes: ReadonlySet<string>,
+): number {
+  let n = 0;
+  for (const lane of data.lanes)
+    if (!hideLanes.has(lane.param)) for (const row of lane.rows) n += row.undatedTotal;
+  return n;
 }
 
 /** The vertical timeline. */
@@ -323,6 +368,7 @@ function List({
   embedded = false,
   onLanes,
   removable = false,
+  onShowAll,
   cal,
   ages,
 }: ListProps & { cal: WikiCalendar; ages: readonly AgeBand[] }) {
@@ -410,6 +456,39 @@ function List({
   const anyHidden = filters.hide.length > 0 || filters.hideLanes.length > 0;
   const virtual = shown.entries.length >= VIRTUAL_FROM;
   const items = shown.entries.filter((e) => e.kind === 'item').length;
+  // DASH-9: every undated in the lanes shown, not the first page of them; with tracks hidden, those loaded and shown.
+  const undated = filters.hide.length
+    ? shown.undated.length
+    : Math.max(shown.undated.length, data ? undatedCount(data, hideLanes) : 0);
+  const ranged = rangeShown(from, to);
+  const laneNotes = (data?.lanes ?? []).flatMap((lane, li) => {
+    if (hideLanes.has(lane.param)) return [];
+    const named = (words: string) => (several ? `${lane.name}: ${words}` : words);
+    if (lane.ambiguous)
+      return [
+        <AmbiguousLane
+          key={lane.param}
+          lane={lane}
+          {...(onLanes
+            ? { onChange: (l: LaneSpec) => onLanes(lanes.map((x, i) => (i === li ? l : x))) }
+            : {})}
+        />,
+      ];
+    if (lane.gone)
+      return [
+        <p key={lane.param} className="muted small-text">
+          {named(lane.gone)}
+        </p>,
+      ];
+    const less = lessWords(lane);
+    return less
+      ? [
+          <p key={lane.param} className="muted small-text" data-testid="timeline-vertical-less">
+            {named(less)}
+          </p>,
+        ]
+      : [];
+  });
   return (
     <EditContext.Provider value={edit}>
       <div ref={root} className="tl-list-wrap" data-testid="timeline-vertical">
@@ -455,9 +534,23 @@ function List({
             ))}
           </div>
         )}
+        {ranged && (
+          <p className="tl-range-shown small-text" data-testid="timeline-vertical-range">
+            {ranged}
+            {onShowAll && (
+              <>
+                {' '}
+                <button type="button" className="small link-button" onClick={onShowAll}>
+                  Show everything
+                </button>
+              </>
+            )}
+          </p>
+        )}
+        {laneNotes}
         <p className="muted small-text" aria-live="polite" data-testid="timeline-vertical-count">
           {items === 1 ? '1 item' : `${items.toLocaleString('en-GB')} items`}
-          {shown.undated.length ? `, and ${shown.undated.length.toLocaleString('en-GB')} undated` : ''}
+          {undated ? `, and ${undated.toLocaleString('en-GB')} undated` : ''}
           {anyHidden ? ' shown' : ''}
         </p>
         {virtual ? (
@@ -521,7 +614,10 @@ function List({
         )}
         {problem && <p role="alert">{problem}</p>}
         {!items && !shown.undated.length && (
-          <Empty>Nothing to show{anyHidden ? ' with these filters' : ''}.</Empty>
+          <Empty>
+            Nothing to show{anyHidden ? ' with these filters' : ''}
+            {ranged ? `${anyHidden ? ' and' : ''} in this range` : ''}.
+          </Empty>
         )}
       </div>
     </EditContext.Provider>
@@ -685,13 +781,28 @@ function EntryView({
           {lasted && <span className="muted"> · {lasted}</span>}
           <Truth truth={m.truth} {...(m.reason ? { reason: m.reason } : {})} />
           {m.canon === 'deduction' && <span className="muted"> · a deduction</span>}
-          {m.role && <span className="muted"> · as {m.role}</span>}
-          {m.side && <span className="muted"> · on the side of {m.side}</span>}
+          {asWords(e.as).map((w) => (
+            <span key={w} className="muted">
+              {' '}
+              · {w}
+            </span>
+          ))}
         </div>
         {open && <ItemPanel mark={m} onClose={() => onOpen(false)} embedded={embedded} />}
       </div>
     </li>
   );
+}
+
+/**
+ * DASH-9: the role and side a card gives: those of the lane shown, or, with several, each shown lane's with its name
+ * (“Kael Dorn as defender, on the side of the Ward”).
+ */
+export function asWords(as: readonly As[]): string[] {
+  const one = (x: As) =>
+    [x.role ? `as ${x.role}` : '', x.side ? `on the side of ${x.side}` : ''].filter(Boolean);
+  if (as.length === 1) return one(as[0]!);
+  return as.map((x) => `${x.name} ${one(x).join(', ')}`);
 }
 
 /** The margin's date: at the precision it is known to; an approximate one “c.”; a bounded one its years. */

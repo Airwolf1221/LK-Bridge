@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — Timelines give the right role and side, and say when something is hidden (DASH-9)
+
+- An event two people share gives the role and side of the person shown: with one switched off, the card no longer says the other's. With both shown it gives each, with their names.
+- When a range applies, the list says so above it, “Showing 5A 820 to 5A 830”, with **Show everything**. That covers a saved timeline's own range and one left by zooming the chart. On a saved timeline, “From” and “To” now hold the range.
+- A lane of more than 100 members says on the list, as on the chart, that some are not drawn.
+- A lane typed as a name two pages share says so and offers them to choose from, instead of breaking the whole timeline. The other lanes are drawn.
+- Chronology's undated count is the total, not the number loaded so far.
+
 ## Unreleased — Draft pages in LegendKeeper, for a while (W6.0b)
 
 - Claude can build a draft page in your LegendKeeper with `lk_draft`, so you can judge a template as a real page. Every draft is hidden and sits beneath one hidden page, “Template drafts”. The bridge refuses to write to any page it didn't make itself, so your pages and templates can't be touched. Move a draft elsewhere and it becomes yours: the bridge leaves it alone. Deleted drafts go to LegendKeeper's trash. Settings → `LK_DRAFT_PROFILES` chooses which profiles may use it (they need write scope too); empty turns it off. See [ADR 0167](adr/0167-w6-0b-draft-pages-in-legendkeeper.md).
