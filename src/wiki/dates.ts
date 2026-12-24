@@ -510,7 +510,8 @@ export function spanBounds(cal: WikiCalendar, d: Extract<DateSpec, { kind: 'span
     : { start: supportedPointRange(cal, d.from), through: supportedPointRange(cal, d.to) };
 }
 
-function pointDetail(p: DatePoint) {
+/** How finely a point is written: 1 a year, 2 a month, 3 a day, 4 a time, 5 to the second. */
+export function pointDetail(p: DatePoint) {
   return p.kind === 'year'
     ? 1
     : p.kind === 'month'

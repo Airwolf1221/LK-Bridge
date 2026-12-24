@@ -40,7 +40,8 @@ import {
 } from './asof.js';
 import { LifeSpans } from './checks/live.js';
 import { pronounsAt } from './pronouns.js';
-import { foldTypography, NameDictionary } from './checks/names.js';
+import { NameDictionary } from './checks/names.js';
+import { foldName, foldTypography, ftsSpellings } from './fold.js';
 import {
   isSpan,
   datePointSchema,
@@ -242,6 +243,37 @@ export interface AsOf {
   }[];
 }
 
+/** DASH-10: one row of `searchPage`. */
+export type SearchPageRow =
+  | {
+      readonly kind: 'passage';
+      readonly block: string;
+      readonly document: string;
+      readonly documentName: string;
+      readonly entity: string | null;
+      readonly entityName: string | null;
+      readonly snippet: string;
+    }
+  | {
+      readonly kind: 'feature';
+      readonly feature: string;
+      readonly name: string;
+      readonly type: string;
+      readonly map: string;
+      readonly mapName: string;
+      readonly entity: string | null;
+    }
+  | (FactView & {
+      readonly kind: 'fact';
+      /** The fact as stored, for judging it at a date. */
+      readonly row: FactRow;
+      readonly entityName: string;
+      readonly formerly: boolean;
+      readonly alsoKnownAs?: true;
+      readonly retrospective?: true;
+      readonly stub?: boolean;
+    });
+
 export interface SearchHit {
   readonly blocks: readonly {
     block: string;
@@ -312,15 +344,9 @@ export interface ChronologyView {
 
 /**
  * A name compared as the service compares display names (case, accents and typographic variants ignored, punctuation
- * kept). W4h (ADR 0147, FB-058): it folds through `foldTypography`, the one fold `normName` in checks/names.ts uses too.
+ * kept). DASH-10: `foldName`, the one fold every name lookup shares (`normName` in checks/names.ts builds on it).
  */
-const normName = (s: string) =>
-  foldTypography(s)
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/\s+/g, ' ')
-    .toLowerCase()
-    .trim();
+const normName = foldName;
 
 /**
  * FB-141: the entities a draft creates, by `$ref`, each with the name a mention or a write tool may find it by (null: a
@@ -1805,6 +1831,138 @@ export class WikiService {
     };
   }
 
+  /**
+   * DASH-10: one kind of search hit, a page at a time, with how many there are in all (the reader's “Show more”), in the
+   * order `search` ranks them: `passages` (blocks), `facts` (other than names), `names` (name and alias facts, the best
+   * of each entity's) or `features` (map features). `type` keeps an entity's only; `marks` mark the words found in a
+   * passage's snippet (the reader's are characters prose can't hold, so brackets in it stay as written).
+   */
+  searchPage(
+    wiki: string,
+    text: string,
+    kind: 'passages' | 'facts' | 'names' | 'features',
+    o: {
+      type?: string;
+      offset?: number;
+      limit?: number;
+      marks?: readonly [string, string];
+      /** Names and facts: only these subjects' (entity ids). */
+      among?: readonly number[];
+    } = {},
+  ): { total: number; rows: SearchPageRow[] } {
+    const w = this.wiki(wiki);
+    const q = ftsQuery(text);
+    if (!q) return { total: 0, rows: [] };
+    const offset = Math.max(0, o.offset ?? 0);
+    const limit = Math.min(200, Math.max(1, o.limit ?? 20));
+    const type = o.type ?? null;
+    const params = {
+      q,
+      wiki: w.id,
+      type,
+      open: o.marks?.[0] ?? '[',
+      close: o.marks?.[1] ?? ']',
+      among: o.among ? JSON.stringify(o.among) : null,
+    };
+    const count = (sql: string) =>
+      (this.db.prepare(`SELECT COUNT(*) AS n FROM (${sql})`).get(params) as { n: number }).n;
+    const page = `LIMIT ${limit} OFFSET ${offset}`;
+    if (kind === 'passages') {
+      const from = `FROM blocks_fts JOIN blocks b ON b.id = blocks_fts.rowid
+           JOIN documents d ON d.id = b.document_id LEFT JOIN entities e ON e.id = d.entity_id
+          WHERE blocks_fts MATCH @q AND d.wiki_id = @wiki AND b.deleted = 0 AND d.deleted = 0
+            AND (@type IS NULL OR e.type_key = @type)`;
+      const rows = this.db
+        .prepare(
+          `SELECT b.uid AS buid, d.uid AS duid, d.name AS dname, e.uid AS euid, e.display_name AS ename,
+                  snippet(blocks_fts, 0, @open, @close, '…', 12) AS snip ${from} ORDER BY rank ${page}`,
+        )
+        .all(params) as {
+        buid: string;
+        duid: string;
+        dname: string;
+        euid: string | null;
+        ename: string | null;
+        snip: string;
+      }[];
+      return {
+        total: count(`SELECT 1 ${from}`),
+        rows: rows.map((r) => ({
+          kind: 'passage' as const,
+          block: r.buid,
+          document: r.duid,
+          documentName: r.dname,
+          entity: r.euid,
+          entityName: r.ename,
+          snippet: r.snip,
+        })),
+      };
+    }
+    if (kind === 'features') {
+      // W5c.1 (ADR 0142): a feature has no type of its own to filter by: none when a type is asked for.
+      const from = `FROM map_features_fts JOIN map_features f ON f.id = map_features_fts.rowid
+           JOIN maps m ON m.entity_id = f.map_id JOIN entities me ON me.id = m.entity_id
+           LEFT JOIN entities e ON e.id = f.entity_id
+          WHERE map_features_fts MATCH @q AND f.wiki_id = @wiki AND f.deleted = 0 AND m.deleted = 0
+            AND me.deleted = 0 AND @type IS NULL`;
+      const rows = this.db
+        .prepare(
+          `SELECT f.uid, f.name, f.type, me.uid AS muid, me.display_name AS mname, e.uid AS euid ${from}
+            ORDER BY rank ${page}`,
+        )
+        .all(params) as {
+        uid: string;
+        name: string;
+        type: string;
+        muid: string;
+        mname: string;
+        euid: string | null;
+      }[];
+      return {
+        total: count(`SELECT 1 ${from}`),
+        rows: rows.map((r) => ({
+          kind: 'feature' as const,
+          feature: r.uid,
+          name: r.name,
+          type: r.type,
+          map: r.muid,
+          mapName: r.mname,
+          entity: r.euid,
+        })),
+      };
+    }
+    const names = kind === 'names';
+    // Names: each entity once, by its best-ranked name.
+    const from = `FROM facts_fts JOIN facts f ON f.id = facts_fts.rowid JOIN entities e ON e.id = f.subject_id
+          WHERE facts_fts MATCH @q AND f.wiki_id = @wiki AND f.deleted = 0 AND e.deleted = 0
+            AND (@type IS NULL OR e.type_key = @type)
+            AND f.property ${names ? '' : 'NOT '}IN ('name', 'alias')
+            AND (@among IS NULL OR f.subject_id IN (SELECT value FROM json_each(@among)))`;
+    const ranked = names
+      ? `SELECT f.id, f.subject_id, MIN(rank) AS r ${from} GROUP BY f.subject_id`
+      : `SELECT f.id, rank AS r ${from}`;
+    const ids = this.db.prepare(`SELECT id FROM (${ranked}) ORDER BY r, id ${page}`).all(params) as {
+      id: number;
+    }[];
+    const say = describer(this.store, w.id);
+    return {
+      total: count(ranked),
+      rows: ids.map(({ id }) => {
+        const f = this.store.fact(id);
+        const current = this.store.entity(f.subject_id).display_name;
+        return {
+          kind: 'fact' as const,
+          row: f,
+          ...this.factView(f, say),
+          entityName: current,
+          ...nameReading(this.db, f, current),
+          ...(f.property === 'name' && f.role === 'retrospective' ? { retrospective: true as const } : {}),
+          ...(this.isStub(f.subject_id) ? { stub: true } : {}),
+        };
+      }),
+    };
+  }
+
   search(wiki: string, text: string, o: { limit?: number; stubs?: boolean } = {}): SearchHit {
     const w = this.wiki(wiki);
     const q = ftsQuery(text);
@@ -1850,8 +2008,8 @@ export class WikiService {
         ...(stub ? { stub: true } : {}),
       }));
     // FB-035: a scope is a few lines per document, not indexed: every word searched for, in any of its lines.
-    const words = text
-      .toLowerCase()
+    // DASH-10: case and accents ignored, by the one fold.
+    const words = foldName(text)
       .split(/[^\p{L}\p{N}]+/u)
       .filter((x) => x.length > 1);
     const scopes = words.length
@@ -1866,7 +2024,7 @@ export class WikiService {
           )
           .all(w.id)
           .filter((d) => {
-            const lower = (JSON.parse(d.scope) as string[]).join(' ').toLowerCase();
+            const lower = foldName((JSON.parse(d.scope) as string[]).join(' '));
             return words.every((x) => lower.includes(x));
           })
           .slice(0, limit)
@@ -3850,12 +4008,7 @@ export function nameStanding(
   name: string,
   current: string,
 ): { standing: 'retrospective' | 'former' | 'current' | 'aka'; start: string | null } | null {
-  const norm = (s: string) =>
-    s
-      .normalize('NFKD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase()
-      .trim();
+  const norm = foldName;
   const want = norm(name);
   const rows = db
     .prepare<[number], Pick<FactRow, 'property' | 'end_date' | 'value_text' | 'role' | 'start_date'>>(
@@ -3894,19 +4047,33 @@ export function refsIn(ops: readonly unknown[]): Set<string> {
   return out;
 }
 
-/** A user's words as an FTS5 query: each word quoted (no operators), the last one a prefix. */
+/**
+ * A user's words as an FTS5 query: each word quoted (no operators), the last one a prefix. DASH-10: each word in each
+ * of its spellings (`ftsSpellings`: the index keeps the dotless ı as it is).
+ */
 export function ftsQuery(text: string): string | null {
   const words = text.normalize('NFKC').match(/[\p{L}\p{N}]+/gu) ?? [];
   if (words.length === 0) return null;
   // The last word may be unfinished, so it matches as a prefix, from three letters: a one- or two-letter prefix
   // matches most of the wiki and ranking that many blocks broke the search budget (ADR 0104, the harness).
-  return words.map((w, i) => `"${w}"${i === words.length - 1 && [...w].length >= 3 ? '*' : ''}`).join(' ');
+  return (
+    words
+      .map((w, i) => {
+        const star = i === words.length - 1 && [...w].length >= 3 ? '*' : '';
+        const ways = ftsSpellings(w, 8).map((x) => `"${x}"${star}`);
+        return ways.length === 1 ? ways[0]! : `(${ways.join(' OR ')})`;
+      })
+      // FTS5 reads a bare group beside a phrase as a syntax error: the words are joined by AND, as they were implicitly.
+      .join(' AND ')
+  );
 }
 
-/** A name as an FTS5 phrase (exact words in order). */
+/** A name as an FTS5 phrase (exact words in order), in each of its spellings (DASH-10, `ftsSpellings`). */
 function ftsPhrase(text: string): string | null {
   const words = text.normalize('NFKC').match(/[\p{L}\p{N}]+/gu) ?? [];
-  return words.length ? `"${words.join(' ')}"` : null;
+  if (!words.length) return null;
+  const ways = ftsSpellings(words.join(' '), 16).map((x) => `"${x}"`);
+  return ways.length === 1 ? ways[0]! : `(${ways.join(' OR ')})`;
 }
 
 export { POS_MAX, POS_MIN };
