@@ -20,8 +20,8 @@ import {
 
 const fixture = (name: string): string =>
   readFileSync(new URL(`../fixtures/ci-history/${name}`, import.meta.url), 'utf8');
-const PLAYWRIGHT = fixture('playwright-e2e.log');
-const VITEST = fixture('vitest-shard.log');
+const PLAYWRIGHT = fixture('playwright-e2e.txt');
+const VITEST = fixture('vitest-shard.txt');
 const E2E_TEST =
   'test/e2e/zzzz-image-bin.spec.ts > FB-140 the dialog, the bin and Delete now, at a phone’s width';
 const E2E_ERROR = 'Error: expect(locator).toContainText(expected) failed';
