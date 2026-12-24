@@ -8,6 +8,10 @@
 - A lane typed as a name two pages share says so and offers them to choose from, instead of breaking the whole timeline. The other lanes are drawn.
 - Chronology's undated count is the total, not the number loaded so far.
 
+## Unreleased — Off-site copies on a new server (L-1)
+
+- A server without the old snapshot store (a new installation, since nothing has made one since W7a) now makes its off-site copy: the database copies, the wiki's copy and images, the deleted-images list and the archives all go to Drive, and the run's result says once that there is no snapshot store to copy. The monthly verify no longer reports the store missing when there never was one. A store that was copied before and is now gone, empty or incomplete still stops the copy, so Drive's copy is never overwritten by an empty folder; the message says to restore it from Drive instead of pointing at the old Snapshots page.
+
 ## Unreleased — Backups that say when they stop working (BACKUP-1)
 
 - The monthly off-site verify now checks the wiki first: its newest database copy on Google Drive (unpacked and checked, and no more than a day older than the bridge's), that every image it refers to is on Drive (apart from those deleted for good on purpose), and a sample of those images, re-hashed. It does so even when the snapshot store is missing. The result line and the Verify card say what was checked.
