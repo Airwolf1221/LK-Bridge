@@ -1,9 +1,8 @@
 # Changelog
 
-## Unreleased — A tool refuses a setting it doesn't know (TOOL-1)
+## Unreleased — Off-site copies on a new server (L-1)
 
-- When Claude sends a tool a setting it doesn't have (a misspelling, a setting from an older tool list, or one that belongs to another action of the same tool), the tool now refuses the call and does nothing, saying which setting it didn't know, the nearest one it does, and the ones it takes. Before, the setting was silently dropped and the rest of the call went ahead.
-- `wiki_merge` takes `preview: true`, which says what a merge would change and changes nothing; `wiki_open_questions` reads one question by its id.
+- A server without the old snapshot store (a new installation, since nothing has made one since W7a) now makes its off-site copy: the database copies, the wiki's copy and images, the deleted-images list and the archives all go to Drive, and the run's result says once that there is no snapshot store to copy. The monthly verify no longer reports the store missing when there never was one. A store that was copied before and is now gone, empty or incomplete still stops the copy, so Drive's copy is never overwritten by an empty folder; the message says to restore it from Drive instead of pointing at the old Snapshots page.
 
 ## Unreleased — Backups that say when they stop working (BACKUP-1)
 
