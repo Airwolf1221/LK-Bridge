@@ -10,6 +10,7 @@
     "test/wiki/perf/enrichment.perf.ts": 15.4,
     "test/wiki/perf/fb136.perf.ts": 6.3,
     "test/wiki/perf/fb140.perf.ts": 3.8,
+    "test/wiki/perf/fb146.perf.ts": 24.0,
     "test/wiki/perf/holders.perf.ts": 3.4,
     "test/wiki/perf/perf1.perf.ts": 6.8,
     "test/wiki/perf/perf2.perf.ts": 4.9,
