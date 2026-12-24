@@ -2,7 +2,7 @@ import { useState, useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import type { WikiChange } from '../../../src/wiki/events';
 import type { WikiScope } from '../../../src/wiki/scope-types';
 import { apiConfig, ApiError, maybeSaved } from '../api';
-import { Badge, Button, Empty, ErrorNote, Loading, PageHeader, useAction } from '../components';
+import { Badge, Button, Empty, ErrorNote, IdDetails, Loading, PageHeader, useAction } from '../components';
 import { EntityPicker } from '../reader/facts';
 import { fmtAgo, fmtTime } from '../format';
 import { useNow } from '../hooks';
@@ -619,11 +619,20 @@ function ResetDecision({
   );
 }
 
+/** The ids a question cites that have no record to name them (an unavailable document, an item not found). */
+function unnamedIds(q: QuestionView): string[] {
+  const records = q.records ?? [];
+  return q.items.filter((id) => !records.some((r) => r.uid === id) && !q.passages?.some((p) => p.uid === id));
+}
+
+/** DASH-11: a question's ids, behind “Details”: its own, its passages', the point's and those no record names. */
+function questionIds(q: QuestionView): string[] {
+  return [q.question, ...(q.passages ?? []).map((p) => p.uid), ...unnamedIds(q), q.point?.uid ?? ''];
+}
+
 function Records({ q }: { q: QuestionView }) {
   const records = q.records ?? [];
-  const ids = q.items.filter(
-    (id) => !records.some((r) => r.uid === id) && !q.passages?.some((p) => p.uid === id),
-  );
+  const ids = unnamedIds(q);
   return (
     <>
       {records.map((r) => (
@@ -649,18 +658,14 @@ function Records({ q }: { q: QuestionView }) {
         </span>
       ))}
       {ids.map((id) => (
-        <span key={id}>
-          {' '}
-          · {id.startsWith('d_') && 'Document unavailable '}
-          {id}
-        </span>
+        <span key={id}> · {id.startsWith('d_') ? 'Document unavailable' : 'An item not found'}</span>
       ))}
       {!!q.missingDocuments && <span> · Document unavailable ({q.missingDocuments})</span>}
       {q.passages?.map((p) => (
         <span key={p.uid}>
           {' '}
           <br />
-          Current passage ({p.uid}) “{p.text}”
+          Current passage <span dir="auto">“{p.text}”</span>
         </span>
       ))}
       {!records.length && !ids.length && !q.missingDocuments && '–'}
@@ -685,7 +690,7 @@ function AnswerRow({
           {q.text.length > 95 && <p>{q.text}</p>}
           {q.context && <p>{q.context}</p>}
           {q.sides?.join(' / ')}
-          <div className="muted">{q.question}</div>
+          <IdDetails ids={questionIds(q)} />
         </details>
       </td>
       <td>
@@ -782,12 +787,12 @@ function Question(props: {
         </p>
       )}
       <header className="revision-head">
-        <h3>{q.text}</h3>
+        <h3 dir="auto">{q.text}</h3>
         <Badge tone="warn">{KIND_WORDS[q.kind] ?? q.kind}</Badge>
       </header>
       <p className="muted">
-        {q.question}
-        {q.askedBy && <> · asked by {authorText(q.askedBy)}</>} · {fmtAgo(q.createdAt, props.now)}
+        {q.askedBy && <>asked by {authorText(q.askedBy)} · </>}
+        {fmtAgo(q.createdAt, props.now)}
         {(q.items.length > 0 || !!q.records?.length || !!q.missingDocuments) && (
           <>
             <br />
@@ -798,11 +803,16 @@ function Question(props: {
       </p>
       {q.point && (
         <p className="small-text" data-testid="about-point">
-          About what is not established: “{q.point.text}” ({q.point.uid}
-          {q.point.state === 'settled' ? ', already settled' : ''})
+          About what is not established: <span dir="auto">“{q.point.text}”</span>
+          {q.point.state === 'settled' ? ' (already settled)' : ''}
         </p>
       )}
-      {q.context && <p data-testid="context">{q.context}</p>}
+      <IdDetails ids={questionIds(q)} />
+      {q.context && (
+        <p data-testid="context" dir="auto">
+          {q.context}
+        </p>
+      )}
       {q.sides && q.sides.length > 0 && (
         <div className="actions" aria-label="Sides">
           {q.sides.map((s) => (
