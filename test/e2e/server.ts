@@ -484,6 +484,25 @@ createServer((req, res) => {
         ]);
       }
       res.end(JSON.stringify(names));
+    } else if (url.pathname === '/wiki-dash10-places') {
+      // DASH-10: eighty waymarks within the Waymark Reach, enough to scroll in Browse, Search and Geography, added once.
+      const w = runtime.wiki?.wiki();
+      if (!w) throw new Error('no wiki');
+      if (!w.store.entityByAddress(w.wiki('test').id, 'waymark-reach')) {
+        const ops: unknown[] = [{ op: 'create_entity', ref: '$reach', type: 'place', name: 'Waymark Reach' }];
+        for (let i = 1; i <= 80; i++)
+          ops.push(
+            {
+              op: 'create_entity',
+              ref: `$w${i}`,
+              type: 'place',
+              name: `Waymark ${String(i).padStart(3, '0')}`,
+            },
+            { op: 'link', from: `$w${i}`, property: 'contained_in', to: '$reach' },
+          );
+        w.edit('test', { author: 'importer' }, ops);
+      }
+      res.end('{}');
     } else if (url.pathname === '/wiki-timeline-world') {
       // W5b.1 (ADR 0140): the timeline world's people, places and events (test/wiki/w5b1-timeline-world.ts), added once
       // to the reader's world for the timeline's browser test.

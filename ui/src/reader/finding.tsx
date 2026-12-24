@@ -3,7 +3,18 @@
  * exact names first), browse by type with filters on identity facts and "hide stubs", the geography tree from
  * `contained_in` facts, the wiki-level documents and the generated chronology, in pages.
  */
-import { lazy, Suspense, useState, useRef, useEffect, type FormEvent } from 'react';
+import {
+  createContext,
+  lazy,
+  Suspense,
+  useContext,
+  useState,
+  useRef,
+  useEffect,
+  useMemo,
+  type FormEvent,
+} from 'react';
+import { useListPlace } from './list-place';
 import { useLiveRead, useLiveView, includes } from './live';
 import { api } from '../api';
 import { useProject } from '../project';
@@ -50,8 +61,26 @@ interface SearchData {
     property: string;
     value: string;
     status?: string;
+    /** DASH-10: its dates, as written. */
+    start?: string;
+    end?: string;
+    /** DASH-10: at the reader's date it had ended, or had not yet begun. */
+    when?: 'ended' | 'later';
   }[];
+  /** W5c.1 (ADR 0142): map features by name. */
+  features?: { feature: string; name: string; type: string; map: string; mapName: string; href: string }[];
+  /** DASH-10: how many of each kind there are in all. */
+  totals: Record<SearchKind, number>;
 }
+
+/** DASH-10: the kinds of result, each counted, and shown 20 more at a time. */
+type SearchKind = 'names' | 'passages' | 'facts' | 'features';
+const KINDS: readonly SearchKind[] = ['names', 'passages', 'facts', 'features'];
+const FIRST = 20;
+const MORE = 20;
+/** DASH-10: the server marks the words found with these (control characters, never in prose). */
+const MATCH_OPEN = '\u0002';
+const MATCH_CLOSE = '\u0003';
 
 interface TypeCount {
   type: string;
@@ -59,13 +88,16 @@ interface TypeCount {
   label: string;
 }
 
-/** A search snippet: `[` and `]` mark the words found (the text itself is shown as text, never as HTML). */
-function Snippet({ text }: { text: string }) {
-  const parts = text.split(/(\[[^\]]*\])/g);
+/**
+ * A search snippet: the words found are between `MATCH_OPEN` and `MATCH_CLOSE` (DASH-10: characters prose never holds,
+ * so brackets in it show as written). The text itself is shown as text, never as HTML.
+ */
+export function Snippet({ text }: { text: string }) {
+  const parts = text.split(new RegExp(`(${MATCH_OPEN}[^${MATCH_CLOSE}]*${MATCH_CLOSE})`, 'g'));
   return (
     <>
       {parts.map((p, i) =>
-        p.startsWith('[') && p.endsWith(']') ? (
+        p.startsWith(MATCH_OPEN) && p.endsWith(MATCH_CLOSE) ? (
           <mark key={i}>{p.slice(1, -1)}</mark>
         ) : (
           <span key={i}>{p}</span>
@@ -73,6 +105,14 @@ function Snippet({ text }: { text: string }) {
       )}
     </>
   );
+}
+
+/** DASH-10: a fact's dates in words, as a search result shows them. */
+export function factDates(f: { start?: string; end?: string }): string {
+  if (f.start && f.end) return `${f.start} to ${f.end}`;
+  if (f.start) return `from ${f.start}`;
+  if (f.end) return `until ${f.end}`;
+  return '';
 }
 
 interface Label {
@@ -171,29 +211,91 @@ export function SearchView() {
   const q = query.get('q') ?? '';
   const type = query.get('type') ?? '';
   const go = useGo();
-  const r = useReadApi<SearchData>(
-    q ? `search?q=${encodeURIComponent(q)}${type ? `&type=${encodeURIComponent(type)}` : ''}` : null,
-    {},
-    false,
-  );
+  // DASH-10: how many of each kind are shown (the address keeps it, so Back returns to the same results).
+  const shown = Object.fromEntries(
+    KINDS.map((k) => [k, Math.max(FIRST, Math.floor(Number(query.get(k)) || 0))]),
+  ) as Record<SearchKind, number>;
+  const base = q
+    ? `search?q=${encodeURIComponent(q)}${type ? `&type=${encodeURIComponent(type)}` : ''}`
+    : null;
+  const r = useReadApi<SearchData>(base, {}, false);
+  const extraOf = (k: SearchKind) =>
+    base && shown[k] > FIRST ? `${base}&kind=${k}&offset=${FIRST}&limit=${shown[k] - FIRST}` : null;
+  const extra: Record<SearchKind, ReturnType<typeof useReadApi<SearchData>>> = {
+    names: useReadApi<SearchData>(extraOf('names'), {}, false),
+    passages: useReadApi<SearchData>(extraOf('passages'), {}, false),
+    facts: useReadApi<SearchData>(extraOf('facts'), {}, false),
+    features: useReadApi<SearchData>(extraOf('features'), {}, false),
+  };
   const types = useLiveRead<{ types: TypeCount[] }>('browse?limit=1', (s) => !!s.types);
+  const rowsOf = <K extends SearchKind>(k: K): NonNullable<SearchData[K]> =>
+    [...((r.data?.[k] ?? []) as unknown[]), ...((extra[k].data?.[k] ?? []) as unknown[])] as NonNullable<
+      SearchData[K]
+    >;
+  const names = rowsOf('names');
+  const passages = rowsOf('passages');
+  const facts = rowsOf('facts');
+  const features = rowsOf('features');
   const { labels, chip } = useResultLabels(
     q ? query.toString() : '',
-    r.data
-      ? [
-          ...r.data.names.map((n) => n.uid),
-          ...r.data.passages.flatMap((p) => (p.entity ? [p.entity] : [])),
-          ...r.data.facts.map((f) => f.entity).filter(Boolean),
-        ]
-      : [],
+    [
+      ...names.map((n) => n.uid),
+      ...passages.flatMap((p) => (p.entity ? [p.entity] : [])),
+      ...facts.map((f) => f.entity).filter(Boolean),
+    ],
     () => {
       r.reload();
+      for (const k of KINDS) extra[k].reload();
       types.reload();
     },
   );
+  // DASH-10: Back returns to the same place in the results.
+  const root = useRef<HTMLElement>(null);
+  const content = useMemo(
+    () => (r.data ? [r.data, ...KINDS.map((k) => extra[k].data)] : null),
+    [r.data, extra.names.data, extra.passages.data, extra.facts.data, extra.features.data],
+  );
+  useListPlace(q ? 'search:' + query.toString() : '', root, content);
   const writable = useReaderInfo()?.writable === true;
+  const total = (k: SearchKind) => r.data?.totals?.[k] ?? 0;
+  const more = (k: SearchKind, have: number) => {
+    const left = total(k) - have;
+    if (left <= 0) return null;
+    if (extra[k].error) return <ErrorNote error={extra[k].error} onRetry={extra[k].reload} />;
+    if (extraOf(k) && !extra[k].data) return <Loading what="Loading more…" />;
+    return (
+      <button
+        type="button"
+        className="small show-more"
+        onClick={() => {
+          const keep = Object.fromEntries(
+            KINDS.filter((x) => shown[x] > FIRST).map((x) => [x, String(shown[x])]),
+          );
+          go(
+            '/w/search',
+            { q, ...(type ? { type } : {}), ...keep, [k]: String(shown[k] + MORE) },
+            { replace: true, scroll: 'keep' },
+          );
+        }}
+      >
+        {left <= MORE ? `Show the last ${left}` : `Show ${MORE} more of ${left.toLocaleString('en-GB')}`}
+      </button>
+    );
+  };
+  const heading = (label: string, k: SearchKind, have: number) => (
+    <h2>
+      {label}{' '}
+      {total(k) > 0 && (
+        <span className="muted small-text" data-testid={`search-total-${k}`}>
+          {have < total(k)
+            ? `${have.toLocaleString('en-GB')} of ${total(k).toLocaleString('en-GB')}`
+            : total(k).toLocaleString('en-GB')}
+        </span>
+      )}
+    </h2>
+  );
   return (
-    <article>
+    <article ref={root}>
       {chip}
       <h1>Search{q ? `: “${q}”` : ''}</h1>
       <form
@@ -238,8 +340,8 @@ export function SearchView() {
             <SaveAsCollection query={{ text: q, ...(type ? { type } : {}) }} />
           </div>
           <section>
-            <h2>Names</h2>
-            {r.data.names.length === 0 ? (
+            {heading('Names', 'names', names.length)}
+            {names.length === 0 ? (
               <>
                 <Empty>No entity has had that name.</Empty>
                 {writable && (
@@ -252,10 +354,10 @@ export function SearchView() {
               </>
             ) : (
               <ul className="plain-list">
-                {r.data.names
+                {names
                   .map((n) => ({ ...n, ...labels.get(n.uid) }))
                   .map((n) => (
-                    <li className="entity-entry" key={n.uid}>
+                    <li className="entity-entry" key={n.uid} data-live-row={n.uid}>
                       <WLink href={n.href}>{n.name}</WLink> <Badge>{n.type}</Badge>
                       {n.formerly && <span className="muted small-text"> · formerly “{n.matched}”</span>}
                       {n.retrospective && (
@@ -273,15 +375,16 @@ export function SearchView() {
                   ))}
               </ul>
             )}
+            {more('names', names.length)}
           </section>
           <section>
-            <h2>Passages</h2>
-            {r.data.passages.length === 0 ? (
+            {heading('Passages', 'passages', passages.length)}
+            {passages.length === 0 ? (
               <Empty>No passage has those words.</Empty>
             ) : (
               <ul className="plain-list">
-                {r.data.passages.map((p) => (
-                  <li key={p.block} className="card-lite">
+                {passages.map((p) => (
+                  <li key={p.block} className="card-lite" data-live-row={p.block}>
                     <p className="small-text">
                       <WLink href={p.href}>
                         {labels.get(p.entity ?? '')?.name ?? p.entityName ?? 'Wiki document'} ·{' '}
@@ -295,21 +398,42 @@ export function SearchView() {
                 ))}
               </ul>
             )}
+            {more('passages', passages.length)}
           </section>
-          {r.data.facts.length > 0 && (
+          {facts.length > 0 && (
             <section>
-              <h2>Facts</h2>
+              {heading('Facts', 'facts', facts.length)}
               <ul className="plain-list">
-                {r.data.facts.map((f) => (
-                  <li key={f.fact}>
+                {facts.map((f) => (
+                  <li key={f.fact} data-live-row={f.fact} className={f.when ? 'fact-not-now' : undefined}>
                     <WLink href={labels.get(f.entity)?.href ?? f.href}>
                       {labels.get(f.entity)?.name ?? f.entityName}
                     </WLink>{' '}
                     <span className="muted small-text">{f.property.replace(/_/g, ' ')}:</span> {f.value}
+                    {factDates(f) && <span className="muted small-text"> · {factDates(f)}</span>}
+                    {f.when === 'ended' && <span className="truth"> ended</span>}
+                    {f.when === 'later' && <span className="truth"> not yet</span>}
                     {f.status && <span className="truth"> {f.status}</span>}
                   </li>
                 ))}
               </ul>
+              {more('facts', facts.length)}
+            </section>
+          )}
+          {features.length > 0 && (
+            <section>
+              {heading('On maps', 'features', features.length)}
+              <ul className="plain-list">
+                {features.map((f) => (
+                  <li key={f.feature} data-live-row={f.feature}>
+                    <WLink href={f.href}>{f.name}</WLink>{' '}
+                    <span className="muted small-text">
+                      · {f.type} on {f.mapName}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              {more('features', features.length)}
             </section>
           )}
         </div>
@@ -359,6 +483,9 @@ export function BrowseView() {
     r.reload,
   );
   const enrichment = useEnrichmentList(f.type, r.data?.entities.map((e) => e.uid) ?? []);
+  // DASH-10: Back returns to the same place in the list.
+  const root = useRef<HTMLElement>(null);
+  useListPlace('browse:' + params.toString(), root, r.data);
   const set = (k: (typeof FILTERS)[number], v: string) => {
     // Any change starts at the first page, except a change of page itself: reset first, then apply.
     const next: Record<string, string> = { ...f, offset: '', [k]: v };
@@ -385,7 +512,7 @@ export function BrowseView() {
       </label>
     );
   return (
-    <article>
+    <article ref={root}>
       {chip}
       <h1>Browse{f.type ? `: ${d.types.find((t) => t.type === f.type)?.label ?? f.type}` : ''}</h1>
       <nav className="type-list" aria-label="Types">
@@ -473,7 +600,7 @@ export function BrowseView() {
           {d.entities
             .map((e) => ({ ...e, ...labels.get(e.uid) }))
             .map((e) => (
-              <li className="entity-entry" key={e.uid}>
+              <li className="entity-entry" key={e.uid} data-live-row={e.uid}>
                 <WLink href={e.href}>{e.name}</WLink>
                 {!f.type && <span className="muted small-text"> · {e.type}</span>}
                 {e.stub && <span className="muted small-text"> · stub</span>}
@@ -530,10 +657,32 @@ interface GeoData {
   places: { uid: string; name: string; type: string; href: string; children: number }[];
 }
 
+/**
+ * DASH-10: the branches open in the geography tree, kept with the history entry, so Back returns with the same ones
+ * open (and `useListPlace` to the same place).
+ */
+interface GeoState {
+  open: Record<string, boolean>;
+  toggle: (uid: string) => void;
+  loaded: () => void;
+}
+const GeoContext = createContext<GeoState | null>(null);
+
+function openBranches(): Record<string, boolean> {
+  const saved = (history.state as { geoOpen?: unknown } | null)?.geoOpen;
+  return Array.isArray(saved)
+    ? Object.fromEntries(saved.filter((x): x is string => typeof x === 'string').map((u) => [u, true]))
+    : {};
+}
+
 /** One level of the geography tree, opened on request (the first page loads only the top). */
 function GeoLevel({ parent, depth }: { parent: string | null; depth: number }) {
   const r = useReadApi<GeoData>(`geography${parent ? `?parent=${parent}` : ''}`);
-  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const geo = useContext(GeoContext)!;
+  const { open } = geo;
+  useEffect(() => {
+    if (r.data) geo.loaded();
+  }, [r.data]);
   if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   if (r.data.places.length === 0 && depth === 0)
@@ -541,13 +690,18 @@ function GeoLevel({ parent, depth }: { parent: string | null; depth: number }) {
   return (
     <ul className="tree" role={depth === 0 ? 'tree' : 'group'}>
       {r.data.places.map((p) => (
-        <li key={p.uid} role="treeitem" aria-expanded={p.children ? open[p.uid] === true : undefined}>
+        <li
+          key={p.uid}
+          role="treeitem"
+          data-live-row={`${parent ?? ''}/${p.uid}`}
+          aria-expanded={p.children ? open[p.uid] === true : undefined}
+        >
           {p.children > 0 ? (
             <button
               type="button"
               className="tree-toggle"
               aria-label={`${open[p.uid] ? 'Close' : 'Open'} ${p.name}`}
-              onClick={() => setOpen({ ...open, [p.uid]: !open[p.uid] })}
+              onClick={() => geo.toggle(p.uid)}
             >
               {open[p.uid] ? '▾' : '▸'}
             </button>
@@ -567,11 +721,34 @@ function GeoLevel({ parent, depth }: { parent: string | null; depth: number }) {
 
 export function GeographyView() {
   useTabTitle('Geography');
+  const [open, setOpen] = useState<Record<string, boolean>>(openBranches);
+  const [loads, setLoads] = useState(0);
+  const root = useRef<HTMLElement>(null);
+  const geo = useMemo<GeoState>(
+    () => ({
+      open,
+      toggle: (uid) => {
+        const next = { ...open, [uid]: !open[uid] };
+        setOpen(next);
+        try {
+          history.replaceState({ ...history.state, geoOpen: Object.keys(next).filter((u) => next[u]) }, '');
+        } catch {
+          /* storage unavailable */
+        }
+      },
+      loaded: () => setLoads((n) => n + 1),
+    }),
+    [open],
+  );
+  // Each level that loads may move the rows, so the place is put right again after each.
+  useListPlace('geography', root, loads || null);
   return (
-    <article>
+    <article ref={root}>
       <h1>Geography</h1>
       <p className="muted small-text">What is within what at this date, from the wiki’s facts.</p>
-      <GeoLevel parent={null} depth={0} />
+      <GeoContext.Provider value={geo}>
+        <GeoLevel parent={null} depth={0} />
+      </GeoContext.Provider>
     </article>
   );
 }

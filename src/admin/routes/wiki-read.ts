@@ -47,6 +47,7 @@ import {
   relationshipsTab,
   resolve,
   search,
+  SEARCH_KINDS,
   timelineTab,
 } from '../../wiki/reader.js';
 import { mapComparison, comparisonEvents } from '../../wiki/maps/comparison.js';
@@ -239,8 +240,21 @@ export const registerWikiRead: Register = (api, ctx) => {
     '/wiki/read/search',
     read(({ svc, slug, q }) => {
       const text = q.q?.trim() ?? '';
-      if (!text) return { names: [], passages: [], facts: [] };
-      return search(svc, slug, text, { ...(q.type ? { type: q.type } : {}), limit: int(q.limit, 20) });
+      if (!text)
+        return {
+          names: [],
+          passages: [],
+          facts: [],
+          totals: { names: 0, passages: 0, facts: 0, features: 0 },
+        };
+      // DASH-10: one kind at a time past the first page (“Show more”); a fact's standing at the reader's date.
+      const kind = SEARCH_KINDS.find((k) => k === q.kind);
+      return search(svc, slug, text, {
+        ...(q.type ? { type: q.type } : {}),
+        limit: int(q.limit, 20),
+        ...(kind ? { kind, offset: int(q.offset, 0) } : {}),
+        date: dateOf(svc, slug, q),
+      });
     }),
   );
 
