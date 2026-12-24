@@ -20,7 +20,9 @@ import userEvent from '@testing-library/user-event';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { checkColour, SEED_CATEGORIES } from '../../src/wiki/categories.js';
 import { seededRandom } from '../../src/wiki/ids.js';
+import type { DateSpec } from '../../src/wiki/dates.js';
 import { factForm, fieldsFor } from '../../src/wiki/owner-facts.js';
+import { cleanTextDate } from '../../src/wiki/written-dates.js';
 import { Ambiguous, entityPage, readDate } from '../../src/wiki/reader.js';
 import { renderDocument } from '../../src/wiki/render.js';
 import { WikiService } from '../../src/wiki/service.js';
@@ -69,6 +71,23 @@ beforeAll(() => {
       content: { type: 'timeline', lanes: [{ kind: 'entity', entity: t.kael }], caption: 'The Ford years' },
     },
   ]);
+  // UI-2: a person whose events are known to the day, two of them timed and one not, all on the same day.
+  const cal = svc.calendar(W);
+  const day = (text: string) => cleanTextDate(cal, text) as DateSpec & { kind: 'exact' };
+  const at = (text: string, hour: number) => ({ ...day(text), hour, minute: 0 });
+  const event = (ref: string, name: string, date: DateSpec) => [
+    { op: 'create_entity', ref, type: 'event', name },
+    { op: 'set_fact', subject: ref, property: 'date', value: { date } },
+    { op: 'link', from: ref, property: 'participant', to: '$il' },
+  ];
+  svc.edit(W, { author: 'owner', summary: 'Ilsa Vane’s days' }, [
+    { op: 'create_entity', ref: '$i', type: 'character', name: 'Ilsa Vane', firstLife: '$il' },
+    ...event('$o', 'Oath of Ilsa', day('Isar 3rd, 5A 821')),
+    ...event('$f', 'Feast of Ilsa', day('Isar 19th, 5A 821')),
+    ...event('$d', 'Dawn Vigil', at('Isar 19th, 5A 821', 6)),
+    ...event('$n', 'Noon Muster', at('Isar 19th, 5A 821', 12)),
+    ...event('$r', 'Return of Ilsa', day('Selaphos 9th, 5A 822')),
+  ] as Parameters<WikiService['edit']>[2]);
 });
 
 const params = (c: Call) => new URLSearchParams(c.query);
@@ -210,11 +229,13 @@ describe('the vertical timeline', () => {
     );
   });
 
-  it('says the gap since the item before, at the coarser precision, and none where a date is too uncertain', async () => {
+  it('says the gap since the item before, at the coarser precision, and none where a date is too uncertain (UI-2: months as well as years between months)', async () => {
     const { list } = await openKael();
     const when = (title: string) => card(list, title).querySelector('.tl-when')!;
     expect(when('Founding of the Ward')).toHaveTextContent(/^Isar 3rd, 5A 821$/);
-    expect(when('Muster of Isar')).toHaveTextContent(/years later$/);
+    // Known only to the month: years and months, and no day count (UI-2).
+    expect(when('Muster of Isar')).toHaveTextContent(/^Isar 5A 825\s*4 years later$/);
+    expect(when('Muster of Isar').querySelector('.tl-gap-days')).toBeNull();
     // Approximate: “c.” and faded; bounded: its years and a bracket; neither has a gap after it.
     expect(when('The Long Ride')).toHaveTextContent(/^c\. 5A 840$/);
     expect(card(list, 'The Long Ride')).toHaveClass('tl-faded');
@@ -225,6 +246,37 @@ describe('the vertical timeline', () => {
     // A span: from and to, and how long it lasted .
     expect(card(list, 'Siege of the Ford')).toHaveTextContent('5A 846 – 5A 848');
     expect(card(list, 'Siege of the Ford')).toHaveTextContent('for 2 years');
+  });
+
+  it('UI-2 the margin says the gap in years, months, weeks and days, with the days elapsed under it', async () => {
+    installApi(routes());
+    renderApp('/ui/w/Ilsa%20Vane/timeline');
+    const list = await screen.findByTestId('timeline-vertical', {}, { timeout: 4000 });
+    await waitFor(() => expect(list.querySelectorAll('.tl-item').length).toBe(5));
+    expect(titles(list)).toEqual([
+      'Oath of Ilsa',
+      'Feast of Ilsa',
+      'Dawn Vigil',
+      'Noon Muster',
+      'Return of Ilsa',
+    ]);
+    const gapOf = (title: string) => card(list, title).querySelector('.tl-gap')?.textContent ?? null;
+    const daysOf = (title: string) => card(list, title).querySelector('.tl-gap-days')?.textContent ?? null;
+    expect(gapOf('Oath of Ilsa')).toBeNull();
+    // The words, then the days elapsed on their own line.
+    expect(gapOf('Feast of Ilsa')).toBe('2 weeks later');
+    expect(daysOf('Feast of Ilsa')).toBe('(16 days)');
+    expect(card(list, 'Feast of Ilsa').querySelector('.tl-when')).toHaveTextContent(
+      /^Isar 19th, 5A 821\s*2 weeks later\s*\(16 days\)$/,
+    );
+    // The same day is unchanged: in order where it is known, else said not to be.
+    expect(gapOf('Dawn Vigil')).toBe('the same day, order not known');
+    expect(daysOf('Dawn Vigil')).toBeNull();
+    expect(gapOf('Noon Muster')).toBe('then');
+    expect(daysOf('Noon Muster')).toBeNull();
+    // From Isar 19th: a year later is Isar 19th, and Selaphos 9th is before Selaphos 19th, so days only.
+    expect(gapOf('Return of Ilsa')).toBe('1 year and 32 days later');
+    expect(daysOf('Return of Ilsa')).toBe('(748 days)');
   });
 
   it('marks each item with its track: a category in its colour, uncategorised neutral', async () => {

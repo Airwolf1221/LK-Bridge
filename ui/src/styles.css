@@ -4100,6 +4100,13 @@ img.ProseMirror-separator {
   color: var(--muted);
   font-size: 0.75rem;
 }
+/* UI-2: the days elapsed, on one line of its own under the gap's words. */
+.tl-gap-days {
+  display: block;
+  color: var(--muted);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
 .tl-marker {
   justify-self: center;
   margin-top: 0.6rem;
@@ -4286,6 +4293,7 @@ img.ProseMirror-separator {
     padding: 0 0 0.25rem;
   }
   .tl-when .tl-gap,
+  .tl-when .tl-gap-days,
   .tl-when .tl-when-date {
     display: inline;
     margin-right: 0.5rem;
