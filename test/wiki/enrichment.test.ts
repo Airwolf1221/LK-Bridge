@@ -2348,3 +2348,42 @@ it.each(['record', 'resolve'] as const)(
     expect(q.recover().handouts).toHaveLength(0);
   },
 );
+
+it('UI-1 the reasons are counted per type', async () => {
+  const { svc, q, a, b, bb } = world();
+  await finish(q);
+  // Bay is edited and flagged (two reasons, one page), Arch only flagged, Delta never enriched.
+  svc.edit(WIKI, OWNER, [write(bb, 'The lighthouse was rebuilt.')]);
+  q.flag({ entity: b }, true);
+  q.flag({ entity: a }, true);
+  svc.edit(WIKI, OWNER, [make('$d', 'Delta')]);
+  svc.edit(WIKI, OWNER, [make('$k', 'Keep', 'character')]);
+  await settle(q);
+  const tools = toolsOf(svc);
+  const status = async (type: string) =>
+    (await call(tools, 'wiki_enrichment', { action: 'status', type })).body as {
+      reasons: Record<string, number>;
+      total: number;
+      due: number;
+    };
+  const check = async () => {
+    for (const t of q.overview()) {
+      const s = await status(t.type);
+      expect(t.reasons, t.type).toEqual(s.reasons);
+      expect(t.total, t.type).toBe(s.total);
+    }
+  };
+  const place = () => q.overview().find((t) => t.type === 'place')!;
+  expect(place()).toMatchObject({ due: 3, total: 4, reasons: { owner: 2, never: 1, checklist: 0 } });
+  expect(place().reasons.own).toBeGreaterThan(0);
+  expect(q.overview().find((t) => t.type === 'character')).toMatchObject({
+    due: 1,
+    total: 1,
+    reasons: { owner: 0, never: 1, own: 0, checklist: 0 },
+  });
+  await check();
+  // A page handed out counts as in progress, not under its reasons, on both sides.
+  q.next({ type: 'place', limit: 1 });
+  expect(place()).toMatchObject({ inProgress: 1, total: 4 });
+  await check();
+});
