@@ -30,30 +30,27 @@
 import type { Db } from '../../db/open.js';
 import { runsOf, type BlockContent, type Inline } from '../content.js';
 import { isPlaceholderName } from '../placeholder-names.js';
+import { foldName, foldTypography } from '../fold.js';
 
-/** A name normalised for comparison: case, diacritics, hyphens, apostrophes and spacing ignored (“al-” = “Al ”). */
 /**
  * W4h (ADR 0147, FB-058): typographic variants written as one character: apostrophes (’ ‘ ʼ ′ ‛ and ') as ', dashes
  * (– — ‐ ‑ ‒ ― and -) as -, and non-breaking and other fixed-width spaces as a space. Every name lookup folds through
- * this (by way of `normName`), so “Ak’thar” finds “Ak'thar”; what is written in prose is never changed by it.
+ * this (by way of `normName`), so “Ak’thar” finds “Ak'thar”; what is written in prose is never changed by it. It lives
+ * in ../fold.ts with `foldName` (DASH-10).
  */
-export function foldTypography(s: string): string {
-  return s.replace(APOSTROPHES, "'").replace(DASHES, '-').replace(SPACES, ' ');
-}
-const APOSTROPHES = /[’‘ʼ′‛]/gu;
-const DASHES = /[–—‐‑‒―]/gu;
-const SPACES = /[\u00A0\u2007\u202F\u2000-\u200A\u205F\u3000]/gu;
+export { foldTypography };
 /** W4h: a regular-expression class for each folded character, for finding a name's words as written. */
 export const TYPOGRAPHIC_CLASS: Readonly<Record<string, string>> = {
   "'": "['’‘ʼ′‛]",
   '-': '[-–—‐‑‒―]',
 };
 
+/** A name normalised for comparison: case, diacritics, hyphens, apostrophes and spacing ignored (“al-” = “Al ”). */
 export function normName(s: string): string {
-  return foldTypography(s)
+  // DASH-10: the shared fold first (the dotless ı and its kin too), then every mark in any script.
+  return foldName(s)
     .normalize('NFKD')
     .replace(/\p{M}/gu, '')
-    .toLowerCase()
     .replace(/['`ʿʾ]/gu, '')
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();

@@ -16,6 +16,7 @@ import { useLiveRead } from './live';
 import { useProjectApi } from '../project';
 import { useTabTitle, WLink } from './common';
 import { EventCategories } from './categories';
+import { useChanged, useUnsaved } from '../unsaved';
 
 type Kind = 'text' | 'entity' | 'date' | 'number' | 'vocabulary' | 'recurring';
 const KINDS: readonly Kind[] = ['text', 'entity', 'date', 'number', 'vocabulary', 'recurring'];
@@ -71,6 +72,15 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 /** FB-135 (src/wiki/types.ts): the longest a heading on the page a field names may be. */
 const INVERSE_MAX = 80;
 const HEADING = 'Heading on the page it names';
+
+/** The Add a type form with nothing in it. */
+const NO_TYPE = { key: '', label: '', about: '', lives: false };
+
+/** DASH-2: a form changed and not saved asks before the owner leaves. */
+function useAskBeforeLeaving(value: unknown, what: string): void {
+  const { changed } = useChanged(value);
+  useUnsaved(changed ? `${what} is not saved. Leave anyway?` : null);
+}
 
 /** Posts one type change; says back what happened, or why it was refused. */
 function useTypeChange(onDone: () => void) {
@@ -174,7 +184,9 @@ export function TypesPage() {
 function AddType({ onDone }: { onDone: () => void }) {
   const [open, setOpen] = useState(false);
   const c = useTypeChange(onDone);
-  const [v, setV] = useState({ key: '', label: '', about: '', lives: false });
+  const [v, setV] = useState(NO_TYPE);
+  // DASH-2: an open form with nothing typed in it never asks; the comparison is with the empty form.
+  useAskBeforeLeaving(open ? v : NO_TYPE, 'The new type');
   if (!open)
     return (
       <p>
@@ -193,7 +205,10 @@ function AddType({ onDone }: { onDone: () => void }) {
       about: v.about.trim(),
       ...(v.lives ? { lives: true } : {}),
     });
-    if (ok) setOpen(false);
+    if (ok) {
+      setOpen(false);
+      setV(NO_TYPE);
+    }
   };
   return (
     <form className="types-form" aria-label="Add a type" onSubmit={(e) => void submit(e)}>
@@ -313,6 +328,7 @@ function EditType({
   onClose: () => void;
 }) {
   const [v, setV] = useState({ label: t.label, about: t.about ?? '', stages: '', again: false });
+  useAskBeforeLeaving(v, `The change to ${t.label}`);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     const stages = list(v.stages);
@@ -361,6 +377,7 @@ function EditChecklist({
   onClose: () => void;
 }) {
   const [text, setText] = useState(t.checklist ?? '');
+  useAskBeforeLeaving(text, `The checklist of ${t.label}`);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     const ok = await c.send({ op: 'change_type', type: t.key, checklist: text.trim() });
@@ -417,6 +434,7 @@ function AddField({
     about: '',
     again: false,
   });
+  useAskBeforeLeaving(v, 'The new field');
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     const values = list(v.values);
@@ -648,6 +666,7 @@ function EditField({
     inverse: f.inverse ?? '',
     again: false,
   });
+  useAskBeforeLeaving(v, `The change to ${f.label}`);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     const values = list(v.values);
@@ -748,6 +767,7 @@ function ConvertField({
 }) {
   const api = useProjectApi();
   const [types, setTypes] = useState(f.key);
+  useAskBeforeLeaving(types, `The conversion of ${f.label}`);
   const [preview, setPreview] = useState<ConvertPreview | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [choice, setChoice] = useState<Record<string, Choice>>({});
