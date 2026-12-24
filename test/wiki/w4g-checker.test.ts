@@ -140,7 +140,7 @@ describe('FB-049 and the owner’s decision 1: what the checker reads as a claim
     const { check, r } = world();
     expect(check(t('In 4A 175 she was named '), m(r.$k!, 'Koharu'), t('.'))).toEqual([
       expect.stringMatching(
-        /says Koharu was called “Koharu” in 4A 175, a name not held then \(f_\w+\); then the name was “Maria”\.$/,
+        /says Koharu was called “Koharu” in 4A 175, a name not held then \(f_\w+\); then the name was “Maria”\. If the sentence is right, leave it and say so: tell the owner it stands \(only the owner dismisses this finding\)\.$/,
       ),
     ]);
   });

@@ -102,9 +102,49 @@ export function nameWords(name: string): Set<string> {
   );
 }
 
+/**
+ * TOOL-7 (issue #340, rule 9): the words that number an event among others of its name: ordinals (“First”, “2nd”),
+ * Roman numerals (“II”) and numbers. Read from the plain words, so “Second Siege” is `second`.
+ */
+const ORDINAL =
+  /^(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|twentieth|last|final|\d+(?:st|nd|rd|th)?|[ivx]+)$/u;
+const ORDINAL_VALUE = new Map(
+  'first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth'
+    .split(' ')
+    .map((w, i) => [w, i + 1]),
+);
+function roman(s: string): number | null {
+  if (s === '' || !/^x{0,3}(?:ix|iv|v?i{0,3})$/u.test(s)) return null;
+  const v: Record<string, number> = { i: 1, v: 5, x: 10 };
+  let n = 0;
+  for (let k = 0; k < s.length; k++) {
+    const a = v[s[k]!]!;
+    const b = v[s[k + 1] ?? ''] ?? 0;
+    n += a < b ? -a : a;
+  }
+  return n;
+}
+/** A name's ordinals, each as its number (“Second” and “II” are both 2), or as its word (“last”). */
+export function ordinalsOf(words: ReadonlySet<string>): Set<string> {
+  const out = new Set<string>();
+  for (const w of words) {
+    if (!ORDINAL.test(w)) continue;
+    const n =
+      ORDINAL_VALUE.get(w) ?? (/^\d/u.test(w) ? parseInt(w, 10) : /^[ivx]+$/u.test(w) ? roman(w) : null);
+    if (n === null && /^[ivx]+$/u.test(w)) continue;
+    out.add(n === null ? w : String(n));
+  }
+  return out;
+}
+
 /** Whether two names are similar enough to be one event's (the same name; or two words in common, most of them). */
 export function similarNames(a: ReadonlySet<string>, b: ReadonlySet<string>, pa = '', pb = ''): boolean {
   if (pa !== '' && pa === pb) return true;
+  // TOOL-7 (rule 9): names that number their events differently (“First Siege”, “Second Siege”; “I”, “II”) are not
+  // similar for that reason; the same ordinal, or none, is judged as before.
+  const oa = ordinalsOf(a);
+  const ob = ordinalsOf(b);
+  if (oa.size && ob.size && ![...oa].some((x) => ob.has(x))) return false;
   let shared = 0;
   for (const w of a) if (b.has(w)) shared++;
   return shared >= 2 && (2 * shared) / (a.size + b.size) >= 0.6;

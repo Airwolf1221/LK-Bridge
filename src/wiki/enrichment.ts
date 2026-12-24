@@ -110,19 +110,28 @@ export class Enrichment {
       inProgress,
     };
   }
-  overview() {
+  overview(): EnrichmentCounts[] {
+    // UI-1: the reasons come from the stored mask in the same query, counted as status() counts them.
     return this.db
-      .prepare<[number, number], EnrichmentCounts>(
+      .prepare<
+        [number, number],
+        Omit<EnrichmentCounts, 'reasons'> & Record<`r_${(typeof priority)[number]}`, number>
+      >(
         `SELECT d.type_key type,count(*) FILTER(WHERE h.entity_id IS NULL AND d.priority IS NOT NULL) due,
         count(*) FILTER(WHERE h.entity_id IS NULL AND d.state='never') never,
         count(*) FILTER(WHERE h.entity_id IS NULL AND d.state='enriched') enriched,
-        count(h.entity_id) inProgress,sum(check_count) checks,
+        count(h.entity_id) inProgress,sum(check_count) checks,count(*) total,
+        ${priority.map((key, i) => `count(*) FILTER(WHERE h.entity_id IS NULL AND d.mask & ${1 << i}) AS "r_${key}"`).join(',')},
         coalesce((SELECT definition ->> 'label' FROM types
         WHERE wiki_id=d.wiki_id AND key=d.type_key ORDER BY approved DESC,version DESC LIMIT 1),d.type_key) label
       FROM enrichment_due d LEFT JOIN enrichment_handed h ON ${activeHold}
       WHERE d.wiki_id=? GROUP BY d.type_key ORDER BY d.type_key`,
       )
-      .all(this.svc.store.now(), this.wikiId);
+      .all(this.svc.store.now(), this.wikiId)
+      .map(({ r_owner, r_never, r_own, r_checklist, ...t }) => ({
+        ...t,
+        reasons: { owner: r_owner, never: r_never, own: r_own, checklist: r_checklist },
+      }));
   }
   private stored(entities: string[], type?: string) {
     return this.db

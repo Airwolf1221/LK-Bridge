@@ -4,7 +4,7 @@
  * begins on Isar 1st share that day. This is a warning in the preview and the apply result, never a refusal: an
  * overlap can be right (a day of two claimants), and the author decides.
  */
-import { SINGLE_VALUED } from '../revisions.js';
+import { ONE_DATE_ADVICE, SINGLE_VALUED } from '../revisions.js';
 import { describeDate, POS_MAX, POS_MIN, type DateSpec, type WikiCalendar } from '../dates.js';
 import { recurringWords, type RecurringSpec } from '../recurring.js';
 import type { FactRow, WikiStore } from '../store.js';
@@ -157,6 +157,12 @@ export function undatedOverlapText(
   [f, g]: readonly [FactRow, FactRow],
   store: WikiStore,
 ): string {
+  // TOOL-2: an event's two dates are never put in an order, nor given periods: it has one.
+  if (property === 'date' && store.entity(f.subject_id).type_key === 'event')
+    return (
+      `${subjectName} has two dates: fact ${f.uid} (${valueWords(store, f)}) and fact ${g.uid} ` +
+      `(${valueWords(store, g)}). ${ONE_DATE_ADVICE}`
+    );
   return (
     `${subjectName}’s ${prop} is one at a time, but fact ${f.uid} (${valueWords(store, f)}) and fact ${g.uid} ` +
     `(${valueWords(store, g)}) are both undated, so both hold by the present, at once. If one came before the other, ` +

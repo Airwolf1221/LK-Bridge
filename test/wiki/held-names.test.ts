@@ -82,7 +82,7 @@ describe('a name not held then (ADR 0114, amended: the held names)', () => {
     const { w, r } = world();
     expect(flags(w, r.$doc!, p(t('In 3A 91 she was known as '), m(r.$b!, 'Alvina'), t('.')))).toEqual([
       expect.stringMatching(
-        /says Yue Bailu was called “Alvina” in 3A 91, a name not held then \(f_\w+, f_\w+\); then the name was “Yue Bailu”\.$/,
+        /says Yue Bailu was called “Alvina” in 3A 91, a name not held then \(f_\w+, f_\w+\); then the name was “Yue Bailu”\. If the sentence is right, leave it and say so: tell the owner it stands \(only the owner dismisses this finding\)\.$/,
       ),
     ]);
   });
@@ -91,7 +91,7 @@ describe('a name not held then (ADR 0114, amended: the held names)', () => {
     const { w, r } = world();
     expect(flags(w, r.$doc!, p(t('In 3A 30 she was called '), m(r.$b!, 'Bailu'), t('.')))).toEqual([
       expect.stringMatching(
-        /says Yue Bailu was called “Bailu” in 3A 30, a name not held then \(f_\w+, f_\w+\); then the name was “Alvina”\.$/,
+        /says Yue Bailu was called “Bailu” in 3A 30, a name not held then \(f_\w+, f_\w+\); then the name was “Alvina”\. If the sentence is right, leave it and say so: tell the owner it stands \(only the owner dismisses this finding\)\.$/,
       ),
     ]);
   });
