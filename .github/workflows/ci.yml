@@ -87,16 +87,43 @@ jobs:
   # (WIKI_PERF_MULTIPLIER); the raw numbers are in the job summary either way. W7a.3 (ADR 0145): the import's budgets
   # and its image pass's (W2b, ADR 0108, which had their own job, `perf-images`, run only when the image code changed)
   # went with the importer.
+  #
+  # LEFT-4 (24 December 2026): one `perf` job took 8 m 52 s of a 9 m 9 s run (run 51649843451: a world build of 160 s,
+  # then 24 files one after another), so the budgets run in two halves on separate runners, balanced by each file's
+  # recorded time (scripts/ci-shard.ts perf-files, test/ci-perf-timings.json). Each half builds its own world and runs
+  # its files one at a time, as before, so the measurements stay fair; every file is in exactly one half.
   perf:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [1, 2]
+    name: perf (half ${{ matrix.half }}/2)
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
-      - name: Wiki performance budgets (fixture world, no LegendKeeper)
+      - name: This half's budget files (balanced by duration)
+        run: |
+          set -euo pipefail
+          npx tsx scripts/ci-shard.ts perf-files ${{ matrix.half }} 2 > "$RUNNER_TEMP/perf-files.txt"
+          test -s "$RUNNER_TEMP/perf-files.txt"
+          echo "$(wc -l < "$RUNNER_TEMP/perf-files.txt") files"
+      - name: Wiki performance budgets, half ${{ matrix.half }} of 2 (fixture world, no LegendKeeper)
         env:
           WIKI_PERF_MULTIPLIER: '2'
-        run: npm run test:perf
+        run: |
+          set -euo pipefail
+          mapfile -t files < "$RUNNER_TEMP/perf-files.txt"
+          npm run test:perf -- --reporter=default --reporter=json --outputFile.json=test-results/vitest-perf-${{ matrix.half }}.json "${files[@]}"
+      # The per-file durations, for refreshing test/ci-perf-timings.json (scripts/ci-shard.ts perf-refresh).
+      - name: Keep this half's timings
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-timings-${{ matrix.half }}
+          path: test-results/vitest-perf-${{ matrix.half }}.json
+          retention-days: 14
 
   e2e:
     runs-on: ubuntu-latest
@@ -138,6 +165,7 @@ jobs:
 
   # The status a branch rule requires: green only when every job above succeeded (a failed, cancelled or skipped one
   # fails it). (W2b.1's exception, ADR 0109, a skipped `perf-images`, went with that job in W7a.3, ADR 0145.)
+  # A matrix job's result in `needs` is the whole matrix's: `test` is every shard, and `perf` both halves (LEFT-4).
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 30

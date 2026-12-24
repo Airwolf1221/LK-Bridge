@@ -7,8 +7,11 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { globSync } from 'node:fs';
 import {
   listFiles,
+  listPerfFiles,
+  PERF_TIMINGS_FILE,
   plan,
   readTimings,
   reportKey,
@@ -82,5 +85,30 @@ describe('the duration-balanced shards', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  // LEFT-4: the performance budgets in two `perf` jobs, each running its files alone, one after another.
+  it('LEFT-4 splits the performance budgets in two halves by recorded time, every budget file in exactly one', () => {
+    const all = listPerfFiles();
+    // Every file vitest.perf.config.ts would run, found without running its global set-up (the world's build).
+    expect(all.map((f) => f.file)).toEqual(globSync('test/wiki/perf/**/*.perf.ts').sort());
+    expect(all.length).toBeGreaterThanOrEqual(24);
+    expect(all.every((f) => f.project === 'timing')).toBe(true);
+    const t = readTimings(process.cwd(), PERF_TIMINGS_FILE);
+    // Every budget file has a recorded time (a new one counts as the median until the next refresh).
+    expect(all.filter((f) => t.files[f.file] === undefined).map((f) => f.file)).toEqual([]);
+    const halves = plan(all, t, 2);
+    const placed = halves.flatMap((h) => h.files.map((f) => f.file));
+    expect(placed.sort()).toEqual(all.map((f) => f.file));
+    // The three largest files (w3a, w5c, perf3) are not all on one side, and the halves are within a minute.
+    const largest = [
+      'test/wiki/perf/w3a.perf.ts',
+      'test/wiki/perf/w5c.perf.ts',
+      'test/wiki/perf/perf3.perf.ts',
+    ];
+    expect(halves.every((h) => h.files.some((f) => largest.includes(f.file)))).toBe(true);
+    const [a, b] = halves.map((h) => shardTime(h, t));
+    expect(Math.abs(a! - b!)).toBeLessThan(60);
+    expect(plan(all, t, 2)).toEqual(halves);
   });
 });
