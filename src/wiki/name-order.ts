@@ -17,6 +17,7 @@
  * An entity with no order keeps the rules it had (src/wiki/service.ts, isFormerName).
  */
 import type { Db } from '../db/open.js';
+import { foldName } from './fold.js';
 import { WikiError } from './store.js';
 
 export const AFTER = 'after:';
@@ -195,8 +196,7 @@ export function namesGiven(
   field = 'name',
 ): NameRow[] {
   if (field !== 'name') return valuesGiven(rows, given, who, field);
-  const norm = (s: string) =>
-    s.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const norm = foldName;
   const out = given.map((g) => {
     if (/^f_/.test(g)) {
       const r = rows.find((x) => x.uid === g);
@@ -242,8 +242,7 @@ function valuesGiven(
   who: string,
   field: string,
 ): NameRow[] {
-  const norm = (s: string) =>
-    s.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const norm = foldName;
   const out = given.map((g) => {
     if (/^f_/.test(g)) {
       const r = rows.find((x) => x.uid === g);

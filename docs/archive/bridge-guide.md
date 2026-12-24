@@ -1,8 +1,6 @@
 # The LK-Bridge guide for agents
 
-> **Withdrawn in W7a.2 ([ADR 0145](adr/0145-w7a-retiring-the-legendkeeper-era-code.md)).** This guide was served to
-> agents by `get_bridge_guide`, which is withdrawn with every tool it describes. Agents now read `wiki_guide`, and
-> [tools.md](tools.md) lists the tools there are. The text below is kept as history.
+> **Archived.** This guide was served to agents by `get_bridge_guide`, withdrawn in W7a with every tool it describes ([ADR 0145](../adr/0145-w7a-retiring-the-legendkeeper-era-code.md)); it is kept as history. Agents now read `wiki_guide`; the tools there are: [tools.md](../tools.md). What the bridge is now: [now.md](../now.md).
 
 This guide is for agents (Claude, ChatGPT) that use LK-Bridge to work with LegendKeeper worlds. **Read "How to decide" first**
 (it is short: `get_bridge_guide` with `section: "How to decide"`), then the section for your task before you do it. The

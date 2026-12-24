@@ -129,7 +129,13 @@ describe('the read endpoints', () => {
     expect((await stack.get(`${R}/holders?ref=${x.ashar}&section=nothing`)).status).toBe(400);
     const s = await stack.get(`${R}/search?q=${encodeURIComponent('Mehrana al-Khalid')}`);
     expect(s.json.names[0]).toMatchObject({ uid: x.mehrana, formerly: true });
-    expect((await stack.get(`${R}/search?q=`)).json).toEqual({ names: [], passages: [], facts: [] });
+    // DASH-10: with each kind's total, nothing of any.
+    expect((await stack.get(`${R}/search?q=`)).json).toEqual({
+      names: [],
+      passages: [],
+      facts: [],
+      totals: { names: 0, passages: 0, facts: 0, features: 0 },
+    });
     const br = await stack.get(`${R}/browse?type=character&hideStubs=1`);
     expect(br.json.entities.map((e: any) => e.name)).toEqual(['Mehrana the Twice-Born']);
     const geo = await stack.get(`${R}/geography`);

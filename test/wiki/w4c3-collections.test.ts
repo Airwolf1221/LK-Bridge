@@ -127,14 +127,17 @@ describe('a list', () => {
 });
 
 describe('a saved query', () => {
-  it('is Browse’s filters, said in words, and follows the reader’s date', () => {
+  // DASH-10 changed it on purpose: Mehrana's page at the present shows her second life, a djinn, so the humans are
+  // Tarek alone now; in her first life (5A 890) she is one of them.
+  it('is Browse’s filters, said in words, and follows the reader’s date, as each page reads it', () => {
     const made = makeCollection(svc, W, {
       title: 'Humans',
       query: { type: 'character', species: 'Human', hideStubs: false },
     });
     const uid = made.collection!.uid;
     expect(read(uid).words).toBe('Character · race Human');
-    expect(uids(uid).sort()).toEqual([x.mehrana, x.tarek].sort());
+    expect(uids(uid)).toEqual([x.tarek]);
+    expect(uids(uid, '5A 890').sort()).toEqual([x.mehrana, x.tarek].sort());
     // Words in any name.
     const voss = makeCollection(svc, W, { title: 'Voss', query: { type: 'character', text: 'voss' } })
       .collection!.uid;

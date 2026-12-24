@@ -139,7 +139,7 @@ Each finding links to the page on the Repository Tree page (`/ui/tree?node=<id>`
 
 ## The page lifecycle (v2 C2c)
 
-ADR 0035; the tools are in [tools.md](../tools.md#the-page-lifecycle-v2-c2c).
+ADR 0035; the tools are in tools.md.
 
 - **Kinds.** The tree classifies `[BWRK] ` (kind `bwrk`, Working) and `[BARC] ` (kind `barc`, Archived) pages as it
   does `[BSRC] ` ones: same name handling (exactly one prefix, then the display name), same group in the sibling order

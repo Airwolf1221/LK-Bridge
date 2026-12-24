@@ -25,7 +25,7 @@ kept last snapshot: [legendkeeper.md](legendkeeper.md).
 
 ## The dashboard
 
-The owner's dashboard at `/ui` ([dashboard.md](dashboard.md); parts of that page still describe removed pages):
+The owner's dashboard at `/ui` ([dashboard.md](dashboard.md)):
 
 - **Overview**, **Read the wiki** (the reader, with its Gallery and timelines), **Review** (every revision, with
   Revert), **Workstreams**, **Enrichment**, **Wiki Questions** and **Feedback** (agents' reports on the tools), at the
