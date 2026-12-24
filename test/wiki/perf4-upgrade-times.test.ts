@@ -37,8 +37,9 @@ describe('PERF-4: start-up passes and their time', () => {
     // The stored report: the counts, and the time beside them.
     const stored = (name: string) =>
       JSON.parse(
-        w.db.prepare<[string], { report: string }>('SELECT report FROM wiki_upgrades WHERE name = ?').get(name)!
-          .report,
+        w.db
+          .prepare<[string], { report: string }>('SELECT report FROM wiki_upgrades WHERE name = ?')
+          .get(name)!.report,
       ) as Record<string, unknown>;
     expect(stored('perf4-slow')).toEqual({ spun: 1, ms: slow!.ms });
     expect(stored('perf4-quick')).toEqual({ done: 0, ms: quick!.ms });

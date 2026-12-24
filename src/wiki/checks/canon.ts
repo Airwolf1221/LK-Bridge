@@ -179,7 +179,8 @@ export function checkCanonDocuments(
         );
         // An approval is of one passage at one version: applied after what its words gave, never remembered.
         const inBlock = type === 'heading' ? undefined : approved.get(b.uid);
-        if (inBlock) history.push(...designPhrases(phrases, text, inBlock).map((h) => ({ block: b.uid, ...h })));
+        if (inBlock)
+          history.push(...designPhrases(phrases, text, inBlock).map((h) => ({ block: b.uid, ...h })));
         else for (const h of hits.history) history.push({ block: b.uid, ...h });
         for (const h of hits.dates) dates.push({ block: b.uid, ...h });
       }

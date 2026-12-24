@@ -38,7 +38,12 @@ function world() {
     { op: 'insert_block', ref: '$b2', document: '$d', content: h('Design provenance') },
     { op: 'insert_block', ref: '$b3', document: '$d', content: p('This is the former dating of the fall.') },
     { op: 'insert_block', ref: '$b4', document: '$d', content: p(EXCLUSION) },
-    { op: 'insert_block', ref: '$b5', document: '$d', content: p('The appendix describes System mechanics.') },
+    {
+      op: 'insert_block',
+      ref: '$b5',
+      document: '$d',
+      content: p('The appendix describes System mechanics.'),
+    },
     { op: 'insert_block', ref: '$b6', document: '$d', content: p('The comet returns in 5A 932.') },
     // The same words in two blocks: remembered once, found in both.
     { op: 'insert_block', ref: '$b7', document: '$d', content: p('This is the former dating of the fall.') },

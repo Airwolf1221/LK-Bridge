@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unsafe-member-access -- route JSON */
+/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment -- route JSON */
 /**
  * PERF-4 (issue #279, part 3): LegendKeeper is frozen and the wiki is the primary, so loading the Overview never sends
  * LegendKeeper anything and never waits for it. The Health card shows the last known state, or "not checked", and

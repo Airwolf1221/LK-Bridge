@@ -23,7 +23,8 @@ export function startupPasses(svc: WikiService, log?: StartupLog, ctx: UpgradeCo
   try {
     upgrades = runUpgrades(svc, undefined, ctx);
     // PERF-4 (issue #279, part 4): each pass's time (`ms`) on its line, so the owner can see what the start spends.
-    for (const u of upgrades) log?.info({ upgrade: u.name, ...u.counts, ms: u.ms }, `wiki upgrade: ${u.words}`);
+    for (const u of upgrades)
+      log?.info({ upgrade: u.name, ...u.counts, ms: u.ms }, `wiki upgrade: ${u.words}`);
   } catch (e) {
     log?.warn(
       { err: e instanceof Error ? e.message : String(e) },
