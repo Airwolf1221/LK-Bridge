@@ -1726,7 +1726,7 @@ export function wikiWriteTools(
     title: 'Ask the owner a question',
     access: 'write',
     description:
-      'Leaves the owner an open question (on the dashboard’s Wiki questions page, where they answer it; the answer comes back in wiki_open_questions): the question (at most 200 characters), the sides to choose between (each at most 80), and the context they need (at most 300), naming the entities, facts or blocks it is about. Ask rather than guess. A question is for what the owner must decide; what is merely not established is an unresolved point (record_point). When the work needs a point settled, ask about it (point): the owner’s answer can settle it. Cost: none (the wiki only).',
+      'Leaves the owner an open question (on the dashboard’s Wiki questions page, where they answer it; the answer comes back in wiki_open_questions): the question (at most 200 characters), the sides to choose between (each at most 80), and the context they need (at most 300), naming the entities, facts or blocks it is about. Ask rather than guess. A question is for what the owner must decide; what is merely not established is an unresolved point (record_point). When the work needs a point settled, ask about it (point): the owner’s answer can settle it. The same question about the same pages is refused while one is open, and once answered (with the answer) unless context says what has changed since. Cost: none (the wiki only).',
     inputSchema: z.object({
       question: z.string().min(1).max(200),
       sides: z.array(z.string().min(1).max(80)).max(6).optional(),
