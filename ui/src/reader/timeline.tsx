@@ -48,7 +48,7 @@ import {
   type TimelineSummary,
   type ViewData,
 } from './timeline-common';
-import { Empty, ErrorNote, Loading } from '../components';
+import { Empty, ErrorNote, Loading, RefreshError } from '../components';
 import { useProjectApi } from '../project';
 import { BASE, useRoute } from '../router';
 import type { WikiCalendar } from '../../../src/wiki/dates';
@@ -1048,10 +1048,11 @@ export function TimelinesPage() {
   useTabTitle('Timelines');
   const r = useLiveRead<{ timelines: TimelineSummary[] }>('timelines', (s) => !!s.timelines);
   const writable = useReaderInfo()?.writable === true;
-  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (r.error && r.data === undefined) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   return (
     <article>
+      <RefreshError of={r} />
       <h1>Timelines</h1>
       <p className="muted small-text">
         Lanes of entities, lives, collections, saved searches or the whole wiki, drawn over the world’s
@@ -1405,7 +1406,7 @@ export function SavedTimelinePage({ slug }: { slug: string }) {
     () => !!document.querySelector('[data-timeline-draft=true]'),
   );
   useTabTitle(r.data ? r.data.title : undefined);
-  if (r.error)
+  if (r.error && (r.data === undefined || r.error.code === 'NOT_FOUND'))
     return r.error.code === 'NOT_FOUND' ? (
       <article>
         <h1>Timelines</h1>
@@ -1417,7 +1418,12 @@ export function SavedTimelinePage({ slug }: { slug: string }) {
       <ErrorNote error={r.error} onRetry={r.reload} />
     );
   if (!r.data) return <Loading />;
-  return <Saved key={r.data.version} t={r.data} reload={r.reload} />;
+  return (
+    <>
+      <RefreshError of={r} />
+      <Saved key={r.data.version} t={r.data} reload={r.reload} />
+    </>
+  );
 }
 
 function Saved({ t, reload }: { t: SavedData; reload: () => void }) {
@@ -1602,7 +1608,8 @@ function AddToTimelinePanel({
       data-testid="add-to-timeline"
     >
       <h2 className="small-heading">Add {name} to a timeline</h2>
-      {r.error ? (
+      <RefreshError of={r} />
+      {r.error && r.data === undefined ? (
         <ErrorNote error={r.error} onRetry={r.reload} />
       ) : !r.data ? (
         <Loading />

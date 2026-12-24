@@ -1,13 +1,15 @@
 # Audits
 
+> **Archived.** This page describes a feature withdrawn in W7a ([ADR 0145](../adr/0145-w7a-retiring-the-legendkeeper-era-code.md)); it is kept as history. What the bridge is now: [now.md](../now.md).
+
 Audits report what is inconsistent in a project's repository. They **never change anything**: they read the newest
 complete full snapshot and the change snapshots after it, never LegendKeeper, so a run costs no API requests. The design
-is [ADR 0044](adr/0044-audits.md); the owner's later decisions are in [ADR 0046](adr/0046-e4-owner-decisions.md)
+is [ADR 0044](../adr/0044-audits.md); the owner's later decisions are in [ADR 0046](../adr/0046-e4-owner-decisions.md)
 decision 12. The findings are on the dashboard's **Audits** page and, read-only, through the `audit_findings` tool.
 
 This page documents how three checks decide what to flag, because their rules are the owner's settings.
 
-**Fixes (v3 F12, [ADR 0081](adr/0081-v3-f12-direct-writes-review-safety-net.md)).** The dashboard's fix button, named
+**Fixes (v3 F12, [ADR 0081](../adr/0081-v3-f12-direct-writes-review-safety-net.md)).** The dashboard's fix button, named
 **Propose a fix** before F12, is **Apply fix…**: a dialog (**Apply this fix?**, **Apply fix**) says what the fix does,
 and once confirmed it runs at once as ONE job, every guard judging it (no proposal to approve next). Below, "the fix"
 is that job. The automation still makes ONE proposal per finding for a code at Propose, and an agent's handed-over fix
@@ -157,7 +159,7 @@ everywhere. A page outside a listed index still needs `CANON`.
 
 ## The lifecycle tag leads (`lifecycle_tag_not_leading`, category Lifecycle; v3 F3d)
 
-[ADR 0053](adr/0053-v3-f3d-lifecycle-tag-leads-au-in-the-lifecycle-routing-lines.md). Only on a project whose approved
+[ADR 0053](../adr/0053-v3-f3d-lifecycle-tag-leads-au-in-the-lifecycle-routing-lines.md). Only on a project whose approved
 setting pack says the lifecycle tag leads (`lifecycleTagPosition`: Arkona). A `[BWRK]` or `[BARC]` page is reported when
 its lifecycle tag (`Working` or `Archived`) is not its first tag, or when it still carries a status tag (`CANON`, or `AU`
 under the AU ruling). The evidence gives its tags, whether the lifecycle tag is first, and the status tags found.
@@ -182,7 +184,7 @@ one it expects; `AU` on a Working or Archived page is a `lifecycle_inconsistent`
 
 ## Duplicate asset folders (`duplicate_asset_folders`, category Asset library; v3 F2)
 
-[ADR 0049](adr/0049-v3-f2-last-major-revision-default-project-and-staging.md) decision 9. Read-only, from the bridge's
+[ADR 0049](../adr/0049-v3-f2-last-major-revision-default-project-and-staging.md) decision 9. Read-only, from the bridge's
 asset tree (no request): two or more sibling folders with exactly the same name (byte for byte, as LegendKeeper stores
 names). The finding gives each set's path and, for each folder, how many assets it holds (and which is the earliest the
 bridge saw). Before v3 F2, two placements planned while a folder chain was missing could each create it.
@@ -200,7 +202,7 @@ any move and delete (a deleted folder's bytes are kept).
 
 ## The art layout (`art_layout`: six codes, category Asset library; v3 F7)
 
-[ADR 0070](adr/0070-v3-f7-guided-character-art.md) decision 7 (design G7). Read-only, from the bridge's asset tree and
+[ADR 0070](../adr/0070-v3-f7-guided-character-art.md) decision 7 (design G7). Read-only, from the bridge's asset tree and
 the snapshots (no request), per character folder (a folder under the library's top-level Characters folder that holds a
 Wardrobe, a Forms, Outfits or Details folder, or an asset named after it), against the layout: design pieces in the
 character's folder (`<Character> - <Label>`), single-piece outfits loose in `Wardrobe`, outfits of two or more pieces in
@@ -217,8 +219,8 @@ character's folder (`<Character> - <Label>`), single-piece outfits loose in `War
 
 Every fix reads its targets live first (`FIX_STALE` when they changed) and runs only when the owner confirms it (or, in
 the automation, as a proposal): the bridge never moves, renames or deletes an asset on its own initiative. The five codes with a fix are proposal-only in the automation (Off or
-Propose, never Apply; Propose by default): see [ADR 0070](adr/0070-v3-f7-guided-character-art.md) and the Automation
-section of [dashboard.md](dashboard.md).
+Propose, never Apply; Propose by default): see [ADR 0070](../adr/0070-v3-f7-guided-character-art.md) and the Automation
+section of [dashboard.md](../dashboard.md).
 
 ## Chronology: an event in a tie (`chronology_event_in_tie`; v3 F2.1)
 
@@ -238,7 +240,7 @@ its row's Date cell says although the date agrees (the cell's wording changed). 
 
 ## The appraisal reuses the audits (v3 F3c)
 
-[ADR 0054](adr/0054-arkona-appraisal-tools-and-full-text-search.md). The Arkona pack's owner appraisal
+[ADR 0054](../adr/0054-arkona-appraisal-tools-and-full-text-search.md). The Arkona pack's owner appraisal
 (`arkona_appraise_owner`, A2) **gathers** a page's open audit findings from the audits' store and adds only the checks
 the audits do not cover; it never runs an audit check again, and a finding is never reported twice (a missing sidebar
 row the template audit reports is the audit's, not a second appraisal finding).
@@ -261,7 +263,7 @@ row the template audit reports is the audit's, not a second appraisal finding).
 
 ## Tags from the retag engine (v3 F3f)
 
-[ADR 0060](adr/0060-v3-f3f-retag-audit-and-apply.md). On a project whose approved pack has retag rules (Arkona with
+[ADR 0060](../adr/0060-v3-f3f-retag-audit-and-apply.md). On a project whose approved pack has retag rules (Arkona with
 `arkona-2026-11-19-f3f`), the tags audit asks the same engine as `arkona_retag_audit`, so the two cannot disagree; the
 tag-definition document is not consulted there (a project without retag rules keeps it exactly as before). For every
 current Authoritative page (Main CANON, or AU) the engine's verdict becomes:
@@ -300,7 +302,7 @@ the app". LegendKeeper's API cannot change a mention's custom label (ADR 0058 am
 
 ## Governance drift (category Governance; v3 F4a)
 
-[ADR 0063](adr/0063-v3-f4a-governance-drift-names-and-briefs.md). On a project whose pack has drift rules (Arkona with
+[ADR 0063](../adr/0063-v3-f4a-governance-drift-names-and-briefs.md). On a project whose pack has drift rules (Arkona with
 `arkona-2026-11-19-f4a`, once approved), every run also reads the **governance documents**: every tab of the page the
 pack's governance sources sit on (Arkona's AI REPOSITORY root), the pinned sections included, from the snapshots like
 every other page, and compares them with the bridge. Report only: no finding offers "Apply fix"; governance edits are
@@ -341,7 +343,7 @@ leaves every other category's findings exactly as they were.
 
 ## Consistency (category Consistency; v3 F4b)
 
-[ADR 0064](adr/0064-v3-f4b-consistency-and-as-of.md). Only **Contradictory** pairs become findings: a birth, a death, an
+[ADR 0064](../adr/0064-v3-f4b-consistency-and-as-of.md). Only **Contradictory** pairs become findings: a birth, a death, an
 identity fact or a chronology row's date that two Authoritative pages state differently (spans that cannot both be true;
 values compared normalised). Stable codes: `consistency_birth`, `consistency_death`, `consistency_identity`,
 `consistency_chronology` (all `warning`), each keyed by its consistency id (`cf_…`, the same in `arkona_consistency`), on
@@ -355,7 +357,7 @@ confirmed, runs ONE job editing every page that disagrees (v3 F12; before, ONE p
 
 ## Retired descriptions
 
-Category `retired_descriptions` (I1, [ADR 0094](adr/0094-i1-inconsistencies.md)). The owner declares, on the
+Category `retired_descriptions` (I1, [ADR 0094](../adr/0094-i1-inconsistencies.md)). The owner declares, on the
 Inconsistencies page, that some terms no longer describe a subject ("blonde", "blue-violet" for Mehrana I al-Khalid),
 naming the authority pages that say so and, optionally, what replaced them. Each nightly audit then reports every
 sentence about that subject that still uses a term:
@@ -388,7 +390,7 @@ Computed from the full-text index of the snapshots: no LegendKeeper request.
 
 ## Stale page-name citations (`stale_page_name`, category References)
 
-I1.4 ([ADR 0103](adr/0103-i14-lessons-of-the-first-full-sweep.md), part 6). A page's text names another page by a title
+I1.4 ([ADR 0103](../adr/0103-i14-lessons-of-the-first-full-sweep.md), part 6). A page's text names another page by a title
 it no longer has: "founded under the charter in Azar-Shahr - Founding Polity & Succession Reform" after that page was
 renamed "Azar-Shahr - Polity Reference".
 
@@ -406,7 +408,7 @@ renamed "Azar-Shahr - Polity Reference".
 
 ## Narratives (category Narratives; v3 F4c)
 
-[ADR 0065](adr/0065-v3-f4c-fiction.md), design E4 and E8: the Narrative Integrity audit, Repository Automation's
+[ADR 0065](../adr/0065-v3-f4c-fiction.md), design E4 and E8: the Narrative Integrity audit, Repository Automation's
 diagnostic that had no tool. Read-only, from the snapshots, while the project's APPROVED pack version has narrative rules.
 Narrative pages (everything under the one Narratives index) are left out of the rules, tags, lifecycle and unclassified
 checks; the ordering check uses the narrative order there (the Story Map first, acts and chapters by number), and a Story
@@ -438,13 +440,13 @@ ONE proposal at Propose and ONE direct job at Apply, ADR 0081 amendment 2): re-r
 compared with what the audit saw (`FIX_STALE` otherwise). A dateline fix replaces the chapter's first block only when its
 text before the separator reads whole as a calendar date, and otherwise puts the dateline before it (an epigraph is
 kept), echoing every other block exactly as read. Never the prose. The tags fix only adds the narrative tags: every tag
-the page holds is kept, a status tag included (CR-2026-11-R4, [ADR 0065 amendment 2](adr/0065-v3-f4c-fiction.md)). A page
+the page holds is kept, a status tag included (CR-2026-11-R4, [ADR 0065 amendment 2](../adr/0065-v3-f4c-fiction.md)). A page
 carrying a lifecycle signal is reported (`narrative_lifecycle_page`) and is never read as a story's map, act, plan or
 chapter.
 
 ## Writes with an unknown outcome (`write_outcome_unknown`, category Writes; v3 F5a)
 
-[ADR 0067](adr/0067-v3-f5a-supplementary-tags-rulings-bulk-actions-and-unknown-outcomes.md) (H10). Every write whose
+[ADR 0067](../adr/0067-v3-f5a-supplementary-tags-rulings-bulk-actions-and-unknown-outcomes.md) (H10). Every write whose
 outcome the journal records as unknown is reconciled by the bridge: settled as applied, not applied or superseded (later
 writes to the same target were applied), by reading the target back with back-off for about five minutes and comparing
 it with what the job sent. One that still cannot be told is this finding (error): the journal entry, the operation, the
@@ -454,7 +456,7 @@ needed. It goes when the entry is settled (the job's own recovery, a Resume, or 
 
 ## Reference Types (v3 F6a)
 
-Category `taxonomy`, from the snapshots ([ADR 0076](adr/0076-v3-f6a-reference-type-vocabulary.md)); the Legacy Canon
+Category `taxonomy`, from the snapshots ([ADR 0076](../adr/0076-v3-f6a-reference-type-vocabulary.md)); the Legacy Canon
 Archive, Design References, Working, Archived and Narratives pages are out of scope.
 
 - `reference_type_noncanonical` (info): the Reference Type is not in the vocabulary in force. With the owner's mapping
@@ -464,7 +466,7 @@ Archive, Design References, Working, Archived and Narratives pages are out of sc
   the value's row; rejected values and approved specialist types give no finding. Automation: proposal-only with Apply
   allowed, default Off.
 - `reference_type_category_mismatch` (info): the value is another primary category's type; no fix.
-- v3 F6b ([ADR 0079](adr/0079-v3-f6b-navigation-and-subject-indexes.md)), only for indexes the owner approved on the
+- v3 F6b ([ADR 0079](../adr/0079-v3-f6b-navigation-and-subject-indexes.md)), only for indexes the owner approved on the
   Index Classification page (each fix is stale once the owner's decision on the page no longer gives the role, or the
   subject, it acted on): `index_prefix` (warning): the prefix disagrees with the approved role; the fix renames the
   prefix only (`[INDEX] X` ↔ `[NAV] X`; display name, id and links kept). `index_tags` (warning): the tags differ from
@@ -473,7 +475,7 @@ Archive, Design References, Working, Archived and Narratives pages are out of sc
   governs story, continuity and act indexes there, the owner's ruling); the fix goes through the retag engine's write path, and taking CANON off is canon: the owner's confirmed fix makes it
   directly (F12), and so does the automation at Apply (the owner's ruling, F6d follow-up: the Apply setting is the approval; at Propose, a canonical proposal). Automation: proposal-first, Apply allowed, default Propose. `out_of_order` applies T11's order ([NAV], then
   [INDEX], then sources) once the approved pack carries it.
-- v3 F6c ([ADR 0080](adr/0080-v3-f6c-territories-nations-and-subindexes.md)), under the approved pack's nation roles,
+- v3 F6c ([ADR 0080](../adr/0080-v3-f6c-territories-nations-and-subindexes.md)), under the approved pack's nation roles,
   never under Working, Archive, the Legacy Canon Archive, the Design References or Narratives, each switchable per project
   on the Projects page: `nation_subindex_nonstandard` (warning): a nation subindex you accepted or mapped on the Nation
   Subindexes page whose name is not `<Nation> <Role>` (never a collision, never into a sibling's name); the fix renames
@@ -486,7 +488,7 @@ Archive, Design References, Working, Archived and Narratives pages are out of sc
   subindex or subject index counts as the nearest home above it; a subject in its own index is judged by the index;
   see docs/packs.md); the fix is a move to the nearest allowed home; **Keep it here…** (with a reason) silences it until the page's
   tags or parent change.
-- v3 F6d ([ADR 0082](adr/0082-v3-f6d-templated-names.md)), under the approved pack's templated names, switchable per
+- v3 F6d ([ADR 0082](../adr/0082-v3-f6d-templated-names.md)), under the approved pack's templated names, switchable per
   project on the Projects page (`checkTemplatedNames`, default on): `name_nontemplated` (info): a source ([BSRC],
   [BWRK], [BARC]) whose name is not `<Subject> - <Role>` (its Subject as written, the role word of its canonical
   Reference Type in the published vocabulary), when the rename is known and free. Only `rename` rows of the Templated
@@ -500,7 +502,7 @@ Archive, Design References, Working, Archived and Narratives pages are out of sc
 
 ## Map pages (category Maps; M1)
 
-[ADR 0093](adr/0093-m1-map-pages.md). From the snapshots (the reader keeps the map documents of map pages: their
+[ADR 0093](../adr/0093-m1-map-pages.md). From the snapshots (the reader keeps the map documents of map pages: their
 settings and features), under the **approved** pack's map rules (Source Formatting, "Maps"); nothing runs until the
 owner approves the pack version that carries them. Report only: no fix is offered, and none is automated.
 
