@@ -23,4 +23,8 @@ export interface EnrichmentCounts {
   waiting: number;
   checks: number;
   inProgress: number;
+  /** Every page of the type, in progress included. */
+  total: number;
+  /** UI-1: pages due for each reason, from the stored mask (a page can have several). */
+  reasons: Record<'owner' | 'never' | 'own' | 'checklist', number>;
 }

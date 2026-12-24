@@ -255,17 +255,32 @@ describe('FB-142', () => {
 });
 
 describe('FB-143', () => {
-  it('FB-143 an overlap between two dates names them in the calendar’s words', () => {
+  it('FB-143 an overlap between two dates names them in the calendar’s words', async () => {
     const w = importTypedWiki();
     const cal = w.calendar(WIKI);
     const d = (text: string) => cleanTextDate(cal, text)!;
+    // TOOL-2: an event's own date is never two (a second is refused), so a one-at-a-time date field of its own.
+    const added = await typeCall(w, {
+      change: {
+        op: 'add_field',
+        type: 'event',
+        field: {
+          key: 'proclaimed',
+          label: 'Proclaimed',
+          value: 'date',
+          single: true,
+          about: 'When it was proclaimed.',
+        },
+      },
+    });
+    expect(added.isError, added.text).toBe(false);
     const r = w.edit(WIKI, OWNER, [
       { op: 'create_entity', ref: '$e', type: 'event', name: 'The Siege of Qadir' },
       {
         op: 'set_fact',
         ref: '$a',
         subject: '$e',
-        property: 'date',
+        property: 'proclaimed',
         value: { date: d('Jehet 24th, 4A 435') },
       },
     ]).refs as Record<string, string>;
@@ -274,7 +289,7 @@ describe('FB-143', () => {
         op: 'set_fact',
         ref: '$b',
         subject: r.$e!,
-        property: 'date',
+        property: 'proclaimed',
         value: { date: d('Jehet 26th, 4A 435') },
       },
     ]);
