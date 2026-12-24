@@ -3,7 +3,7 @@
   "version": "1.0.2",
   "private": true,
   "type": "module",
-  "description": "LegendKeeper v3 API bridge with rate governor, job engine and MCP surface",
+  "description": "Arkona's own wiki, with a dashboard for the owner and MCP tools for agents; LegendKeeper is read-only, apart from temporary draft pages",
   "engines": {
     "node": ">=24"
   },
@@ -21,6 +21,7 @@
     "check:drift": "tsx scripts/check-spec-drift.ts",
     "check:quick": "tsx scripts/check-quick.ts",
     "ci:wait": "tsx scripts/ci-wait.ts",
+    "ci:history": "tsx scripts/ci-history.ts",
     "review:facts": "tsx scripts/review-facts.ts",
     "ci": "npm run typecheck && npm run lint && npm run format && npm run gen:registry -- --check && npm run check:drift && npm test && npm run test:e2e -- --trace off",
     "start": "node dist/server.js",
@@ -36,6 +37,7 @@
     "wiki:measure": "node dist/wiki/measure.js",
     "wiki:images": "node dist/wiki/images/cli.js",
     "wiki:roundtrip": "node dist/wiki/roundtrip.js",
+    "wiki:start-empty": "node dist/wiki/installation.js",
     "secrets": "node dist/secrets/cli.js",
     "build:ui": "vite build --config ui/vite.config.ts",
     "dev:ui": "vite --config ui/vite.config.ts",

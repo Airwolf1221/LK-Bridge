@@ -203,7 +203,7 @@ makes `listFeatures` refuse the whole map. The label size is now never sent. The
 
 Arkona's first audit gave 1,609 findings. Two checks of ADR 0044 decision 17 and 18 were too loose or too strict for a
 real repository. No new ADR and no migration; the detail is in ADR 0044's note of 15 November and in
-[docs/audits.md](../audits.md).
+[docs/archive/audits.md](../archive/audits.md).
 
 **`unknown_reference_type` flagged 588 of 589 Facts warnings with strict mode off.** A value counted as resembling a
 registry value when it shared any word of three or more letters, so the generic "reference" made every "… Reference"

@@ -1,4 +1,4 @@
-/** Public surface of `src/projects` (v2 A1, docs/projects.md): the project registry and its store. */
+/** Public surface of `src/projects` (v2 A1, docs/legendkeeper.md): the project registry and its store. */
 export {
   ProjectRegistry,
   createProjectRegistry,

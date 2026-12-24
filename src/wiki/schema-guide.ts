@@ -171,6 +171,10 @@ export interface EnrichmentPage {
 }
 
 /** E1 (ADR 0146): topic enrichment for one type: the owner's checklist, then the type's definition in lines. */
+/** UI-4: an image's period, for agents enriching images. */
+export const IMAGE_PERIOD_GUIDE =
+  'A date, or a form in a few words (vampiric); left out when neither is known, never a sentence that it is undated.';
+
 export function enrichmentTopic(store: WikiStore, wikiId: number, type: string, page = 1): EnrichmentPage {
   const all = typesGuide(store, wikiId);
   const t = all.find((x) => x.type === type);
@@ -203,7 +207,11 @@ export function enrichmentTopic(store: WikiStore, wikiId: number, type: string, 
   ].join('\n\n');
   const pages: string[][] = [[]];
   let size = head.length;
-  for (const line of t.fields.map(fieldLine)) {
+  // UI-4 (ADR 0134): what an image's period holds, said here rather than in the live type (which would re-queue
+  // every picture for enrichment).
+  const lineOf = (f: FieldGuide) =>
+    t.type === 'image' && f.field === 'period' ? `${fieldLine(f)} ${IMAGE_PERIOD_GUIDE}` : fieldLine(f);
+  for (const line of t.fields.map(lineOf)) {
     if (size + line.length + 1 > ENRICHMENT_PAGE_CHARS && pages[pages.length - 1]!.length) {
       pages.push([]);
       size = 0;

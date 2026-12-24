@@ -145,6 +145,31 @@ export function wikiFeedbackTool(
       limit: z.number().int().min(1).max(100).optional(),
       project: projectArg,
     }),
+    // TOOL-1: the settings each action takes; any other is refused, naming the one that takes it.
+    settingsByAction: {
+      key: 'action',
+      takes: {
+        report: [
+          'title',
+          'kind',
+          'severity',
+          'did',
+          'happened',
+          'expected',
+          'canon',
+          'workaround',
+          'confidence',
+          'workstream',
+          'items',
+          'differentFrom',
+        ],
+        note: ['entry', 'text', 'items'],
+        status: ['entry', 'text', 'status', 'ownerWords', 'fixedIn', 'of', 'items'],
+        edit: ['entry', 'title', 'kind', 'severity', 'items', 'ownerWords'],
+        read: ['entry'],
+        list: ['open', 'status', 'kind', 'tool', 'item', 'offset', 'limit'],
+      },
+    },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     handler: (a, ctx) => {
       const reads = a.action === 'list' || a.action === 'read';

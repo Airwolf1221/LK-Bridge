@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { qs } from '../api';
-import { Button, ErrorNote, Loading, PageHeader } from '../components';
+import { Button, ErrorNote, Loading, PageHeader, RefreshError } from '../components';
 import { fmtTime } from '../format';
 import { useApi } from '../hooks';
 import type { AuditEntry } from '../types';
@@ -38,9 +38,10 @@ export function AuditLogPage() {
         </div>
         <Button type="submit">Filter</Button>
       </form>
+      <RefreshError of={log} />
       {log.loading ? (
         <Loading />
-      ) : log.error ? (
+      ) : log.error && log.data === undefined ? (
         <ErrorNote error={log.error} onRetry={log.reload} />
       ) : log.data?.entries.length ? (
         <div className="table-wrap">

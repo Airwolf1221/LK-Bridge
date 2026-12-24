@@ -1,5 +1,7 @@
 import {
+  Component,
   createContext,
+  Suspense,
   useCallback,
   useContext,
   useEffect,
@@ -7,9 +9,11 @@ import {
   useRef,
   useState,
   type ButtonHTMLAttributes,
+  type ErrorInfo,
   type ReactNode,
 } from 'react';
-import { ApiError } from './api';
+import { api, ApiError, apiConfig } from './api';
+import { useHeldFocus } from './focus';
 import {
   PROJECT_STATUS_LABELS,
   STATUS_LABELS,
@@ -31,6 +35,9 @@ interface Toast {
 const ToastContext = createContext<(kind: Toast['kind'], text: string) => void>(() => undefined);
 export const useToast = () => useContext(ToastContext);
 
+/** At most this many messages show at once; a success makes room before an error does. */
+const MAX_TOASTS = 4;
+
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const next = useRef(1);
@@ -44,18 +51,29 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       live.clear();
     };
   }, []);
-  const push = useCallback((kind: Toast['kind'], text: string) => {
-    const id = next.current++;
-    setToasts((t) => [...t.slice(-3), { id, kind, text }]);
-    const timer = setTimeout(
-      () => {
+  const dismiss = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), []);
+  const push = useCallback(
+    (kind: Toast['kind'], text: string) => {
+      const id = next.current++;
+      setToasts((t) => {
+        const out = [...t, { id, kind, text }];
+        // The oldest success goes first; only when every message is an error does the oldest error go.
+        while (out.length > MAX_TOASTS) {
+          const ok = out.findIndex((x) => x.kind === 'ok');
+          out.splice(ok >= 0 ? ok : 0, 1);
+        }
+        return out;
+      });
+      // DASH-11 (the owner's decision): an error stays until it is dismissed; a success goes by itself.
+      if (kind === 'error') return;
+      const timer = setTimeout(() => {
         timers.current.delete(timer);
-        setToasts((t) => t.filter((x) => x.id !== id));
-      },
-      kind === 'error' ? 9000 : 4000,
-    );
-    timers.current.add(timer);
-  }, []);
+        dismiss(id);
+      }, 4000);
+      timers.current.add(timer);
+    },
+    [dismiss],
+  );
   return (
     <ToastContext.Provider value={push}>
       {children}
@@ -63,6 +81,19 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         {toasts.map((t) => (
           <div key={t.id} className={`toast toast-${t.kind}`}>
             {t.text}
+            {t.kind === 'error' && (
+              <>
+                {' '}
+                <button
+                  type="button"
+                  className="small toast-dismiss"
+                  aria-label={`Dismiss: ${t.text}`}
+                  onClick={() => dismiss(t.id)}
+                >
+                  Dismiss
+                </button>
+              </>
+            )}
           </div>
         ))}
       </div>
@@ -86,13 +117,14 @@ const ConfirmContext = createContext<Confirm>(() => Promise.resolve(false));
 export const useConfirm = () => useContext(ConfirmContext);
 
 export function ConfirmProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<(ConfirmOptions & { resolve: (ok: boolean) => void }) | null>(null);
-  const [acknowledged, setAcknowledged] = useState(false);
+  const [state, setState] = useState<(ConfirmOptions & { resolve: (ok: boolean) => void; n: number }) | null>(
+    null,
+  );
+  const n = useRef(0);
   const confirm = useCallback<Confirm>(
     (o) =>
       new Promise((resolve) => {
-        setAcknowledged(false);
-        setState({ ...o, resolve });
+        setState({ ...o, resolve, n: ++n.current });
       }),
     [],
   );
@@ -103,40 +135,68 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   return (
     <ConfirmContext.Provider value={confirm}>
       {children}
-      {state && (
-        <div className="overlay" onKeyDown={(e) => e.key === 'Escape' && done(false)}>
-          <div className="dialog" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title">
-            <h2 id="confirm-title">{state.title}</h2>
-            <div className="dialog-body">{state.message}</div>
-            {state.acknowledge && (
-              <label className="inline" htmlFor="confirm-acknowledge">
-                <input
-                  id="confirm-acknowledge"
-                  type="checkbox"
-                  checked={acknowledged}
-                  onChange={(e) => setAcknowledged(e.target.checked)}
-                />{' '}
-                {state.acknowledge}
-              </label>
-            )}
-            <div className="actions">
-              <button type="button" onClick={() => done(false)}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                className={state.danger ? 'danger' : 'primary'}
-                autoFocus={!state.acknowledge}
-                disabled={Boolean(state.acknowledge) && !acknowledged}
-                onClick={() => done(true)}
-              >
-                {state.confirmLabel ?? 'Confirm'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {state && <ConfirmDialog key={state.n} options={state} done={done} />}
     </ConfirmContext.Provider>
+  );
+}
+
+/**
+ * DASH-11: the confirmation holds focus as the reader's `Dialog` does (`useHeldFocus`): Tab and Shift-Tab stay inside,
+ * Escape cancels, and focus goes back to what opened it. A dangerous one starts on Cancel, so Enter does not confirm it
+ * (the owner's decision); one with a tick box starts on the tick box; any other starts on its confirm button.
+ */
+function ConfirmDialog({ options, done }: { options: ConfirmOptions; done: (ok: boolean) => void }) {
+  const [acknowledged, setAcknowledged] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const ok = useRef<HTMLButtonElement>(null);
+  const tick = useRef<HTMLInputElement>(null);
+  const onKey = useHeldFocus(
+    box,
+    () => done(false),
+    options.danger ? cancel : options.acknowledge ? tick : ok,
+  );
+  return (
+    <div className="overlay">
+      <div
+        ref={box}
+        className="dialog"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="confirm-title"
+        tabIndex={-1}
+        onKeyDown={onKey}
+      >
+        <h2 id="confirm-title">{options.title}</h2>
+        <div className="dialog-body">{options.message}</div>
+        {options.acknowledge && (
+          <label className="inline" htmlFor="confirm-acknowledge">
+            <input
+              ref={tick}
+              id="confirm-acknowledge"
+              type="checkbox"
+              checked={acknowledged}
+              onChange={(e) => setAcknowledged(e.target.checked)}
+            />{' '}
+            {options.acknowledge}
+          </label>
+        )}
+        <div className="actions">
+          <button ref={cancel} type="button" onClick={() => done(false)}>
+            Cancel
+          </button>
+          <button
+            ref={ok}
+            type="button"
+            className={options.danger ? 'danger' : 'primary'}
+            disabled={Boolean(options.acknowledge) && !acknowledged}
+            onClick={() => done(true)}
+          >
+            {options.confirmLabel ?? 'Confirm'}
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -277,6 +337,35 @@ export function CopyButton({ text, label = 'Copy', what }: { text: string; label
   );
 }
 
+/**
+ * DASH-11 (the owner's decision): the ids on the owner's pages (`q_…`, `b_…`, `e_…`) wait behind “Details”: one click
+ * shows them, each with its Copy button. The ids the owner needs to talk to an agent stay in sight elsewhere: a
+ * revision's on Review, a feedback entry's number, and a message that names what it refused.
+ */
+export function IdDetails({
+  ids,
+  label = 'Details',
+}: {
+  ids: readonly (string | null | undefined)[];
+  label?: string;
+}) {
+  const shown = [...new Set(ids.filter((x): x is string => !!x))];
+  if (!shown.length) return null;
+  return (
+    <details className="id-details" data-testid="id-details">
+      <summary>{label}</summary>
+      <span className="id-list">
+        {shown.map((id) => (
+          <span key={id} className="id-item">
+            <code>{id}</code> <CopyButton text={id} what={id} />
+          </span>
+        ))}
+        {shown.length > 1 && <CopyButton text={shown.join(' ')} label="Copy all" what="the ids" />}
+      </span>
+    </details>
+  );
+}
+
 export function ErrorNote({ error, onRetry }: { error: Error | undefined; onRetry?: () => void }) {
   if (!error) return null;
   return (
@@ -292,6 +381,20 @@ export function ErrorNote({ error, onRetry }: { error: Error | undefined; onRetr
       )}
     </div>
   );
+}
+
+/**
+ * DASH-3: a refresh that failed while the page already holds its data. The error stands above what is held, with Try
+ * again, and the page (and any form being filled in on it) stays. With nothing held yet, the page is the error itself:
+ * `if (r.error && r.data === undefined) return <ErrorNote …/>`, never the error alone while data is held.
+ */
+export function RefreshError({
+  of: r,
+}: {
+  of: { readonly data: unknown; readonly error: Error | undefined; readonly reload: () => void };
+}) {
+  if (!r.error || r.data === undefined) return null;
+  return <ErrorNote error={r.error} onRetry={r.reload} />;
 }
 
 export const Loading = ({ what = 'Loading…' }: { what?: string }) => (
@@ -438,5 +541,86 @@ export function Sparkline({
       <line className="spark-base" x1="0" y1={height - 1} x2={width} y2={height - 1} />
       <polyline className="spark-line" points={pts.join(' ')} fill="none" />
     </svg>
+  );
+}
+
+// ------------------------------------------------------------------------------------- parts that fail (DASH-3)
+
+/** DASH-3: what a part that failed says. */
+export const PART_FAILED = "This part didn't load.";
+export const DASHBOARD_UPDATED =
+  'The dashboard has been updated since this page was opened, so this part is no longer there.';
+
+interface BoundaryState {
+  failed: boolean;
+  updated: boolean;
+}
+
+/**
+ * DASH-3: an error boundary. A part that fails to load (a dropped connection; a deploy, after which a tab left open asks
+ * for files that have gone) or to draw says so in its place, and the rest of the page stands. It never reloads by
+ * itself: the owner may have unsaved work elsewhere on the page, so Reload waits for the owner.
+ */
+export class PartBoundary extends Component<
+  {
+    children: ReactNode;
+    whole?: boolean;
+    /** A change clears a failure (the page's path, say). */ resetKey?: string;
+  },
+  BoundaryState
+> {
+  override state: BoundaryState = { failed: false, updated: false };
+
+  // Moving to another page clears a failed one without remounting what stands: the reader keeps its search box.
+  override componentDidUpdate(before: { resetKey?: string }): void {
+    if (this.state.failed && before.resetKey !== this.props.resetKey)
+      this.setState({ failed: false, updated: false });
+  }
+
+  static getDerivedStateFromError(): Partial<BoundaryState> {
+    return { failed: true };
+  }
+
+  override componentDidCatch(error: unknown, info: ErrorInfo): void {
+    console.error('A part of the dashboard failed:', error, info.componentStack);
+    // Is the bridge running a newer build? `/session` checks (`checkBuild`), and marks the dashboard out of date.
+    if (apiConfig.outdated) this.setState({ updated: true });
+    else
+      void api
+        .get('/session', { own: true })
+        .catch(() => undefined)
+        .then(() => {
+          if (apiConfig.outdated) this.setState({ updated: true });
+        });
+  }
+
+  override render(): ReactNode {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div className="note note-bad part-failed" role="alert" data-testid="part-failed">
+        {this.state.updated ? `${DASHBOARD_UPDATED} ` : ''}
+        {PART_FAILED}{' '}
+        <button type="button" className="small" onClick={() => window.location.reload()}>
+          Reload
+        </button>
+        {this.props.whole && (
+          <p className="muted small-text">
+            Copy anything unsaved on the page first: reloading starts it afresh.
+          </p>
+        )}
+      </div>
+    );
+  }
+}
+
+/**
+ * DASH-3: a part loaded when first used (`lazy(…)`), behind its own error boundary. Every lazy part is drawn inside one
+ * (a test refuses a bare `<Suspense>` in ui/src), so a part that fails never blanks the page.
+ */
+export function Part({ fallback, children }: { fallback: ReactNode; children: ReactNode }) {
+  return (
+    <PartBoundary>
+      <Suspense fallback={fallback}>{children}</Suspense>
+    </PartBoundary>
   );
 }

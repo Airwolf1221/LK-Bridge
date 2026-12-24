@@ -82,6 +82,9 @@ test('FB-140 the dialog, the bin and Delete now, at a phone’s width', async ({
   await shoot(page, 'dialog');
   await dialog.getByRole('button', { name: 'Put in the bin (seven days)' }).click();
   await expect(dialog.getByTestId('delete-images-done')).toContainText('are in the bin until');
+  // DASH-5: one revision for each, so each has its own Revert, and all of them can be taken out at once.
+  await expect(dialog.getByTestId('delete-images-done')).toContainText('each with its own Revert on Review');
+  await expect(dialog.getByRole('button', { name: 'Take all of these out' })).toBeVisible();
   await dialog.getByRole('button', { name: 'Close' }).click();
   await expect(page.locator('.gallery-name').filter({ hasText: 'Spare sketch north' })).toHaveCount(0);
 

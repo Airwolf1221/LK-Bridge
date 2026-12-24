@@ -608,6 +608,16 @@ const SPECS: readonly Spec[] = [
     unit: UNITS.percent,
     applies: 'now',
   },
+  {
+    key: 'DISK_WARN_GB',
+    schema: 'tools',
+    group: 'general',
+    label: 'Disk space warning',
+    description:
+      'BACKUP-1: free space where the databases live below which the Overview shows an amber disk line (it turns red below the larger of 2 GB and twice the two databases’ size, what a night’s backup needs while it runs). Other programs share the disk, so it can fill without the bridge being the cause; the bridge also logs it, at most once a day. A report only: nothing is stopped.',
+    unit: UNITS.gigabytes,
+    applies: 'now',
+  },
 
   // ---------------------------------------------------------------- Wiki
   {
@@ -972,7 +982,7 @@ const SPECS: readonly Spec[] = [
     group: 'server',
     label: 'Database copies directory',
     description:
-      'Where deploy/backup.sh writes the database copies (nightly, pre-deploy, off-site), which the off-site copy and the Snapshots page read. Unset: backups/ next to the database.',
+      'Where deploy/backup.sh writes the database copies (nightly, pre-deploy, off-site), which the off-site copy reads and the Off-site copy page lists. Unset: backups/ next to the database.',
     ...B(
       'Read from the env file by deploy/backup.sh and deploy/offsite.sh as well as by the bridge (a value stored by the dashboard would not reach them); and a directory: systemd lets the service write only under /var/lib/lk-bridge.',
     ),

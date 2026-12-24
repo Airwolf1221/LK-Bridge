@@ -1,5 +1,7 @@
 # Writing LegendKeeper pages in Markdown
 
+> **Archived.** This page describes a feature withdrawn in W7a ([ADR 0145](../adr/0145-w7a-retiring-the-legendkeeper-era-code.md)); it is kept as history. What the bridge is now: [now.md](../now.md).
+
 This guide is for agents (Claude, ChatGPT) that read and write LegendKeeper pages through the bridge. You read a page as
 Markdown, change the Markdown, and send it back; the bridge turns it into LegendKeeper blocks. It is exact: anything you
 did not change comes back exactly as it was, and anything Markdown cannot show is protected in a **keep region**.

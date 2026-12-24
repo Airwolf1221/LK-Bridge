@@ -10,6 +10,7 @@ import {
   useAction,
   useConfirm,
   useToast,
+  RefreshError,
 } from '../components';
 import { fmtAgo, fmtBytes, fmtDuration, fmtInt, fmtTime } from '../format';
 import { useApi, useNow } from '../hooks';
@@ -179,7 +180,7 @@ export function OffsitePage() {
     return () => clearInterval(t);
   }, [running, s.data?.pending.length, s.reload]);
 
-  if (s.error)
+  if (s.error && s.data === undefined)
     return (
       <>
         <ErrorNote error={s.error} onRetry={s.reload} />
@@ -190,6 +191,7 @@ export function OffsitePage() {
   const d = s.data;
   return (
     <>
+      <RefreshError of={s} />
       <PageHeader title="Off-site copy">
         <button type="button" className="small" onClick={s.reload}>
           Refresh
@@ -250,13 +252,14 @@ interface LocalCopies {
 function CopiesCard() {
   const r = useApi<LocalCopies>('/offsite/backups');
   const now = useNow(60_000);
-  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (r.error && r.data === undefined) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return null;
   const b = r.data;
   const newest = b.files.find((f) => f.label === 'nightly');
   const stale = !newest || now - newest.at > 36 * 3_600_000;
   return (
     <section className="card table-wrap" aria-labelledby="off-copies-h" data-testid="copies-card">
+      <RefreshError of={r} />
       <h2 id="off-copies-h">Database copies on the server</h2>
       <p className="muted">
         The nightly and pre-deploy copies of the bridge’s database (deploy/backup.sh), which the off-site copy
@@ -750,9 +753,12 @@ function VerifyCard({ d, onChanged }: { d: OffsiteStatus; onChanged: () => void 
     >
       <h2 id="verify-h">Verify</h2>
       <p className="small-text muted">
-        Downloads and decrypts every manifest and a sample of the pieces ({d.settings.verifySamplePercent}% of
-        them, at least {d.settings.verifySampleMin}), re-hashes each against its name, checks every manifest’s
-        pieces are on Drive, and runs SQLite’s integrity check on the newest database copy.
+        The wiki first: downloads its newest database copy and runs SQLite’s integrity check on it, checks it
+        is no more than a day older than the bridge’s, checks that every image it refers to is on Drive (apart
+        from those deleted for good on purpose), and re-hashes a sample of those images (
+        {d.settings.verifySamplePercent}% of them, at least {d.settings.verifySampleMin}). Then the snapshot
+        store: every manifest and the same share of the pieces, each re-hashed against its name, and every
+        manifest’s pieces on Drive. Last, SQLite’s integrity check on the bridge’s newest database copy.
       </p>
       <dl className="facts">
         <dt>Last verify</dt>

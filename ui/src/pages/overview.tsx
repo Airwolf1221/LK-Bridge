@@ -4,7 +4,15 @@ import { api, inBackground } from '../api';
 import { useStream } from '../stream';
 import type { WikiChange } from '../../../src/wiki/events';
 import type { Resource } from '../hooks';
-import { Badge, ErrorNote, Gauge, Loading, PageHeader, ProjectStatusBadge } from '../components';
+import {
+  Badge,
+  ErrorNote,
+  Gauge,
+  Loading,
+  PageHeader,
+  ProjectStatusBadge,
+  RefreshError,
+} from '../components';
 import { fmtAgo, fmtInt, fmtTime } from '../format';
 import { useNow } from '../hooks';
 import { useLiveBudget, useProject, useScopedApi } from '../project';
@@ -111,6 +119,26 @@ function OffsiteAdvice({ offsite }: { offsite: Overview['offsite'] }) {
       <p className="small-text">
         <Link to="/offsite">Open the Off-site copy page</Link>
       </p>
+    </section>
+  );
+}
+
+/**
+ * BACKUP-1 (issue #321): the disk where the databases live, beside the off-site health: amber below the disk warning
+ * setting, red below what a night's backup needs. Nothing while there is room.
+ */
+function DiskAdvice({ disk }: { disk: Overview['disk'] }) {
+  if (!disk || disk.state === 'ok' || disk.messages.length === 0) return null;
+  return (
+    <section className="card card-alert" aria-labelledby="disk-advice-h" data-testid="disk-advice">
+      <h2 id="disk-advice-h">
+        {disk.state === 'bad' ? 'The disk is nearly full' : 'The disk is filling up'}
+      </h2>
+      <ul className="plain">
+        {disk.messages.map((m) => (
+          <li key={m}>{m}</li>
+        ))}
+      </ul>
     </section>
   );
 }
@@ -344,7 +372,7 @@ function OverviewContent({ primary, live }: { primary: boolean; live: ReturnType
 
   const now = useNow();
 
-  if (o.error) return <ErrorNote error={o.error} onRetry={o.reload} />;
+  if (o.error && o.data === undefined) return <ErrorNote error={o.error} onRetry={o.reload} />;
   if (!o.data) return <Loading />;
   const d = o.data;
   const budget = d.budget;
@@ -356,6 +384,7 @@ function OverviewContent({ primary, live }: { primary: boolean; live: ReturnType
 
   return (
     <>
+      <RefreshError of={o} />
       <PageHeader title="Overview" project={selected}>
         <button type="button" className="small" onClick={o.reload}>
           Refresh
@@ -365,6 +394,7 @@ function OverviewContent({ primary, live }: { primary: boolean; live: ReturnType
       {d.wiki && <WikiCard wiki={d.wiki} />}
       <SecurityAdvice security={d.security} />
       <OffsiteAdvice offsite={d.offsite} />
+      <DiskAdvice disk={d.disk} />
       <ProjectsAttention projects={d.projects ?? []} />
 
       <div className="grid">

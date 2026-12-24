@@ -491,3 +491,67 @@ it('P-02 pages both findings lists independently, filters by kind and steps back
   await userEvent.selectOptions(screen.getByLabelText('Finding kind'), 'prose');
   await waitFor(() => expect(api.find('GET', '/wiki/findings').at(-1)?.query).toContain('kind=prose'));
 });
+
+it('DASH-6 Review shows a same-sentence fact once with what changed, a note’s difference, and the links that moved', async () => {
+  const detail = routes()['GET /wiki/review/r_a'];
+  installApi(
+    routes({
+      'GET /wiki/review/r_a': {
+        ...detail,
+        prose: [
+          {
+            document: { uid: 'd_core', name: 'Character Core' },
+            entity: { uid: 'e_tarek', name: 'Tarek Voss' },
+            textChanges: [],
+            diff: null,
+            links: ['“the captain” now links to Kael Dorn (was Tarek Voss)'],
+          },
+        ],
+        facts: [
+          {
+            fact: 'f_1',
+            subject: { uid: 'e_b', name: 'Battle of the Reed Ford' },
+            what: 'changed',
+            before: 'Battle of the Reed Ford’s participant was Tarek Voss.',
+            after: 'Battle of the Reed Ford’s participant is Tarek Voss.',
+            same: true,
+            note: 'From the [-chronicle-]{+annals+} of the ford.',
+            fields: ['note', 'sources: added f_2'],
+          },
+        ],
+      },
+    }),
+  );
+  renderApp('/ui/review');
+  await screen.findByText('Sharpen Tarek');
+  await userEvent.click(within(row('r_a')).getByRole('button', { name: 'Show the changes' }));
+  const d = within(await screen.findByTestId('review-detail'));
+  expect(d.getByTestId('link-changes')).toHaveTextContent(
+    '“the captain” now links to Kael Dorn (was Tarek Voss)',
+  );
+  expect(d.queryByText(/No change of words/)).toBeNull();
+  const facts = d.getByTestId('fact-changes');
+  expect(facts).not.toHaveTextContent('participant was Tarek Voss');
+  expect(facts.querySelector('del:not([data-testid="fact-note"] del)')).toBeNull();
+  expect(within(facts).getByTestId('fact-fields')).toHaveTextContent('Changed: note; sources: added f_2');
+  const note = within(facts).getByTestId('fact-note');
+  expect(note.querySelector('del')).toHaveTextContent('chronicle');
+  expect(note.querySelector('ins')).toHaveTextContent('annals');
+});
+
+it('DASH-6 a passage with no change of words or links says formatting or order only', async () => {
+  const detail = routes()['GET /wiki/review/r_a'];
+  installApi(
+    routes({
+      'GET /wiki/review/r_a': {
+        ...detail,
+        prose: [{ ...detail.prose[0]!, textChanges: [], diff: null, links: [] }],
+      },
+    }),
+  );
+  renderApp('/ui/review');
+  await screen.findByText('Sharpen Tarek');
+  await userEvent.click(within(row('r_a')).getByRole('button', { name: 'Show the changes' }));
+  const d = within(await screen.findByTestId('review-detail'));
+  expect(d.getByText('No change of words (formatting or order only).')).toBeInTheDocument();
+});

@@ -4,7 +4,8 @@
  * Reads (as of the reader's date: an image whose period is dated shows only within those dates):
  *
  * - {@link entityGallery}: an entity's Gallery tab. Approved references first, then alternatives, then mood, each
- *   grouped by outfit and by period; a person's includes its lives' images, labelled by life; couple art is listed in
+ *   grouped by outfit, then split only by a dated period or a short form (UI-4, src/wiki/period-heading.ts); a person's
+ *   includes its lives' images, labelled by life; couple art is listed in
  *   each depicted entity's gallery (the same image, never a copy). Unreviewed images come in a section of their own
  *   (shown collapsed, with a count); retired ones only when asked.
  * - {@link imagePage}: an image's own page: the image, what it depicts (and whose main portrait it is), its outfits and
@@ -40,6 +41,7 @@ import { imageNoteState, noteVersion, regionSchema, IMAGE_LINK_RELS, type Region
 import { imageUrlOf } from './images/store.js';
 import { thumbUrlOf } from './images/thumbs.js';
 import { cleanTextDate } from './written-dates.js';
+import { byHeading, outfitHeading, type PeriodHeading } from './period-heading.js';
 import { applyOwner, dateInputSchema, readDateInput } from './owner-facts.js';
 import { readerHref } from './render.js';
 import { resolve } from './reader.js';
@@ -97,21 +99,54 @@ export function tileOf(svc: WikiService, g: GalleryImage): GalleryTile {
   };
 }
 
-const groupKey = (g: GalleryImage): { key: string; label: string } => {
-  const outfit = g.outfits.map((o) => o.name).join(' & ');
-  const period = g.periods.map((p) => p.text).join('; ');
-  if (!outfit && !period) return { key: '', label: 'No outfit or period given' };
-  return {
-    key: `${outfit}|${period}`,
-    label: [outfit && `Outfit: ${outfit}`, period && `Period: ${period}`].filter(Boolean).join(' · '),
-  };
-};
+/** UI-4: a smaller heading under an outfit (null label: the pictures whose periods give none, shown first). */
+export interface GalleryPart {
+  readonly key: string;
+  readonly label: string | null;
+  readonly images: readonly GalleryTile[];
+}
+
+/** UI-4: one outfit (or set worn together), its pictures in order, split by period only where the period says something. */
+export interface GalleryGroup {
+  readonly key: string;
+  readonly label: string;
+  readonly images: readonly GalleryTile[];
+  readonly parts: readonly GalleryPart[];
+}
 
 export interface GallerySection {
   readonly authority: AuthorityLevel;
   readonly label: string;
   readonly count: number;
-  readonly groups: readonly { key: string; label: string; images: readonly GalleryTile[] }[];
+  readonly groups: readonly GalleryGroup[];
+}
+
+/** UI-4 (ADR 0134): pictures grouped by outfit, by uid; named outfits by name, “No outfit given” last. */
+export function groupByOutfit(svc: WikiService, imgs: readonly GalleryImage[]): GalleryGroup[] {
+  type Part = { h: PeriodHeading | null; images: GalleryTile[] };
+  const groups = new Map<string, { key: string; label: string; parts: Map<string, Part> }>();
+  for (const g of imgs) {
+    const o = outfitHeading(g.outfits);
+    const grp = groups.get(o.key) ?? { ...o, parts: new Map<string, Part>() };
+    const pk = g.period?.key ?? '';
+    const part = grp.parts.get(pk) ?? { h: g.period, images: [] };
+    part.images.push(tileOf(svc, g));
+    grp.parts.set(pk, part);
+    groups.set(o.key, grp);
+  }
+  return [...groups.values()]
+    .sort(
+      (x, y) =>
+        Number(x.key === '') - Number(y.key === '') ||
+        x.label.localeCompare(y.label) ||
+        x.key.localeCompare(y.key),
+    )
+    .map((grp) => {
+      const parts = [...grp.parts.entries()]
+        .sort(([, a], [, b]) => byHeading(a.h, b.h))
+        .map(([key, p]) => ({ key, label: p.h?.label ?? null, images: p.images }));
+      return { key: grp.key, label: grp.label, images: parts.flatMap((p) => p.images), parts };
+    });
 }
 
 /** An entity's Gallery tab, as of `q`. */
@@ -138,17 +173,7 @@ export function entityGallery(
   const sections: GallerySection[] = (['approved_reference', 'alternative', 'mood'] as const)
     .map((a) => {
       const imgs = of(a);
-      const groups = new Map<string, { key: string; label: string; images: GalleryTile[] }>();
-      for (const g of imgs) {
-        const k = groupKey(g);
-        const grp = groups.get(k.key) ?? { ...k, images: [] };
-        grp.images.push(tileOf(svc, g));
-        groups.set(k.key, grp);
-      }
-      // Named groups in order of their words; the ungrouped last.
-      const ordered = [...groups.values()].sort(
-        (x, y) => Number(x.key === '') - Number(y.key === '') || x.label.localeCompare(y.label),
-      );
+      const ordered = groupByOutfit(svc, imgs);
       return { authority: a, label: AUTHORITY_LABELS[a], count: imgs.length, groups: ordered };
     })
     .filter((s) => s.count > 0);

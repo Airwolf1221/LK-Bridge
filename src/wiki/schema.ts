@@ -68,6 +68,11 @@ export function safeHref(href: string): string | null {
 // ------------------------------------------------------------------------------------------------------ the schema
 
 const uidAttrs = { uid: { default: null } };
+/**
+ * DASH-11 (the owner's decision): each block of prose decides its own direction from its words, so a heading or passage
+ * in Arabic or another right-to-left script is laid out right to left. Not an attribute of the node: nothing stored.
+ */
+const PROSE = { dir: 'auto' } as const;
 /** A block's element attributes: its uid as the element id (`b_…`), when it has one. */
 const idOf = (n: PMNode, extra: Record<string, string | null | undefined> = {}) => {
   const out: Record<string, string> = {};
@@ -86,21 +91,21 @@ const nodes: Record<string, NodeSpec> = {
     group: 'block top',
     content: 'inline*',
     attrs: uidAttrs,
-    toDOM: (n) => ['p', idOf(n), 0],
+    toDOM: (n) => ['p', idOf(n, PROSE), 0],
   },
   heading: {
     group: 'block top',
     content: 'inline*',
     attrs: { ...uidAttrs, level: { default: 1 } },
     defining: true,
-    toDOM: (n) => [`h${Math.min(6, Math.max(1, Number(n.attrs.level)))}`, idOf(n), 0],
+    toDOM: (n) => [`h${Math.min(6, Math.max(1, Number(n.attrs.level)))}`, idOf(n, PROSE), 0],
   },
   /** A quote block (one run of words; a quote that holds other blocks is a frame). */
   quote: {
     group: 'block top',
     content: 'inline*',
     attrs: uidAttrs,
-    toDOM: (n) => ['blockquote', idOf(n, { class: 'wiki-quote' }), ['p', 0]],
+    toDOM: (n) => ['blockquote', idOf(n, { class: 'wiki-quote', ...PROSE }), ['p', 0]],
   },
   list: {
     group: 'block top',
@@ -123,7 +128,7 @@ const nodes: Record<string, NodeSpec> = {
         return [
           'div',
           idOf(n, { class: 'wiki-collection' }),
-          ['p', { class: 'wiki-collection-title' }, collection.title || 'Collection'],
+          ['p', { class: 'wiki-collection-title', ...PROSE }, collection.title || 'Collection'],
           [tag, listAttrs, 0],
         ];
       return [tag, { ...idOf(n), ...listAttrs }, 0];
@@ -135,12 +140,13 @@ const nodes: Record<string, NodeSpec> = {
     defining: true,
     toDOM: (n): DOMOutputSpec =>
       n.attrs.checked === null
-        ? ['li', 0]
+        ? ['li', { ...PROSE }, 0]
         : [
             'li',
             {
               class: n.attrs.checked ? 'wiki-task wiki-task-done' : 'wiki-task',
               'data-checked': String(n.attrs.checked),
+              ...PROSE,
             },
             ['span', { class: 'wiki-task-box', 'aria-hidden': 'true' }, n.attrs.checked ? '☑' : '☐'],
             ['div', { class: 'wiki-task-body' }, 0],
@@ -154,8 +160,8 @@ const nodes: Record<string, NodeSpec> = {
     toDOM: (n) => ['div', idOf(n, { class: 'wiki-table', tabindex: '0' }), ['table', ['tbody', 0]]],
   },
   table_row: { content: '(table_cell | table_header)+', toDOM: () => ['tr', 0] },
-  table_cell: { content: 'inline*', toDOM: () => ['td', 0] },
-  table_header: { content: 'inline*', toDOM: () => ['th', { scope: 'col' }, 0] },
+  table_cell: { content: 'inline*', toDOM: () => ['td', { ...PROSE }, 0] },
+  table_header: { content: 'inline*', toDOM: () => ['th', { scope: 'col', ...PROSE }, 0] },
   code_block: {
     group: 'block top',
     content: 'text*',

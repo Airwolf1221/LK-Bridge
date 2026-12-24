@@ -1,6 +1,16 @@
 import { useEffect, useId, createContext, useContext, useState, type ReactNode } from 'react';
 import { qs } from '../api';
-import { Badge, Button, Empty, ErrorNote, Loading, PageHeader, useAction, useConfirm } from '../components';
+import {
+  Badge,
+  Button,
+  Empty,
+  ErrorNote,
+  Loading,
+  PageHeader,
+  useAction,
+  useConfirm,
+  RefreshError,
+} from '../components';
 import { fmtAgo, fmtTime } from '../format';
 import { useNow } from '../hooks';
 import { useListFilter, useActivity, questionsChanged } from './wiki-live';
@@ -155,6 +165,8 @@ interface ProseChange {
   entity: { uid: string; name: string } | null;
   textChanges: TextChange[];
   diff: MarkdownDiff | null;
+  /** DASH-6: the words that now link elsewhere, or gained or lost a link. */
+  links?: string[];
 }
 
 interface FactChange {
@@ -163,6 +175,12 @@ interface FactChange {
   what: 'new' | 'changed' | 'retracted' | 'restored';
   before: string | null;
   after: string | null;
+  /** DASH-6: a rewritten note as a word-level difference. */
+  note?: string;
+  /** DASH-6: what changed that the sentences don't say. */
+  fields?: string[];
+  /** DASH-6: the two sentences say the same: one is shown, with the fields that changed. */
+  same?: boolean;
 }
 
 interface DetailPayload {
@@ -532,7 +550,8 @@ export function WikiReviewPage() {
         </section>
       )}
 
-      {list.error ? (
+      <RefreshError of={list} />
+      {list.error && list.data === undefined ? (
         <ErrorNote error={list.error} onRetry={list.reload} />
       ) : !d ? (
         <Loading />
@@ -971,7 +990,7 @@ function ItemDetail(props: {
       !!data?.findings.some((f) => includes(s.findings, f.finding)),
     () => !!document.querySelector('.review-item [data-drafting=true]'),
   );
-  if (d.error) return <ErrorNote error={d.error} onRetry={d.reload} />;
+  if (d.error && d.data === undefined) return <ErrorNote error={d.error} onRetry={d.reload} />;
   if (!d.data) return <Loading />;
   const first = d.data;
   const extra = pages.filter((p) => p.revision === first.revision);
@@ -990,6 +1009,7 @@ function ItemDetail(props: {
       ...group[0]!,
       textChanges: group.flatMap((p) => p.textChanges),
       passages: group.flatMap((p) => p.passages ?? []),
+      links: group.flatMap((p) => p.links ?? []),
       diffs: group.flatMap((p) => (p.diff ? [p.diff] : [])),
     })),
     facts: parts.flatMap((p) => p.facts),
@@ -1012,6 +1032,7 @@ function ItemDetail(props: {
   const nothing = !x.prose.length && !x.facts.length && !x.other.length;
   return (
     <div className="review-detail" data-testid="review-detail">
+      <RefreshError of={d} />
       <div className="review-position">
         <strong>
           {x.revision} · {x.reviewed ? 'Reviewed' : 'Unreviewed'}
@@ -1032,8 +1053,19 @@ function ItemDetail(props: {
               changes={p.textChanges}
               label={`Words that changed in ${p.document.name}`}
             />
-          ) : p.diffs.length ? null : (
-            <p className="muted small-text">No change of words (formatting, links or order only).</p>
+          ) : p.diffs.length || p.links.length ? null : (
+            <p className="muted small-text">No change of words (formatting or order only).</p>
+          )}
+          {p.links.length > 0 && (
+            <ul
+              className="changes"
+              data-testid="link-changes"
+              aria-label={`Links that changed in ${p.document.name}`}
+            >
+              {p.links.map((l, i) => (
+                <li key={i}>{l}</li>
+              ))}
+            </ul>
           )}
           {p.passages.length > 0 && (
             <details>
@@ -1066,14 +1098,31 @@ function ItemDetail(props: {
           {x.facts.map((f) => (
             <li key={f.fact}>
               <Badge tone="neutral">{FACT_WORDS[f.what]}</Badge> {f.subject.name}:{' '}
-              {f.before && f.after ? (
+              {f.before && f.after && !f.same ? (
                 <>
                   <del>{f.before}</del> <ins>{f.after}</ins>
                 </>
               ) : f.after ? (
-                <ins>{f.after}</ins>
+                f.before ? (
+                  // DASH-6: the same sentence is never printed twice; what changed is named below.
+                  <span>{f.after}</span>
+                ) : (
+                  <ins>{f.after}</ins>
+                )
               ) : (
                 <del>{f.before}</del>
+              )}
+              {f.note !== undefined && (
+                <span className="small-text" data-testid="fact-note">
+                  {' '}
+                  · Note: <WordDiff text={f.note} />
+                </span>
+              )}
+              {f.fields && f.fields.length > 0 && (
+                <span className="muted small-text" data-testid="fact-fields">
+                  {' '}
+                  · Changed: {f.fields.join('; ')}
+                </span>
               )}
             </li>
           ))}

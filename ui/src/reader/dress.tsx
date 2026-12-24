@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { Empty, ErrorNote, Loading } from '../components';
+import { Empty, ErrorNote, Loading, RefreshError } from '../components';
 import { useReaderParams, WLink } from './common';
 import { Lightbox, type Tile } from './gallery';
 import { useLiveApi } from './live';
@@ -14,9 +14,14 @@ export default function DressTab({ uid }: { uid: string }) {
   const query = new URLSearchParams({ ref: uid });
   if (asOf) query.set('asOf', asOf);
   const r = useLiveApi<Group[]>('/wiki/gallery/dress?' + query.toString(), () => true);
-  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (r.error && r.data === undefined) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
-  return <Wardrobe key={query.toString()} groups={r.data} />;
+  return (
+    <>
+      <RefreshError of={r} />
+      <Wardrobe key={query.toString()} groups={r.data} />
+    </>
+  );
 }
 
 function Wardrobe({ groups }: { groups: Group[] }) {

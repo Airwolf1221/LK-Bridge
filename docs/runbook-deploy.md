@@ -92,7 +92,7 @@ built in place while the bridge was stopped. A fresh install still starts that w
   reject names that resolve to private or CGNAT addresses. Do **not** add an `AAAA` record unless this server's IPv6 is
   fully working. Check from your own computer: `dig +short A lk.ottomoons.co.uk`.
 - **LegendKeeper.** An API key (ADMIN role) for each project the bridge will serve: the test world's to start with
-  (v2 A1: one bridge serves several projects, each with its own key; [projects.md](projects.md)). Project ids are not
+  (v2 A1: one bridge serves several projects, each with its own key; [legendkeeper.md](legendkeeper.md)). Project ids are not
   needed: the bridge learns each project's id from its key. Keep the keys somewhere you can copy from in step 6; do not
   email or message them.
 - **GitHub.** You will add a deploy key to the repository in step 3 (repository _Settings → Deploy keys_).
@@ -260,7 +260,7 @@ Fill in:
 | `OWNER_PASSWORD_HASH`               | step 7 gives you this line                                                                                                      |
 
 `LK_API_KEY`, `LK_PROJECT_ID` (the v1 single-project form) and `LK_SANDBOX_API_KEY`, `LK_SANDBOX_PROJECT_ID` are no longer
-used in a new file ([projects.md](projects.md)). An existing file moves to the new form as in
+used in a new file ([legendkeeper.md](legendkeeper.md)). An existing file moves to the new form as in
 [Moving to several projects (v2 A1)](#moving-to-several-projects-v2-a1).
 
 Already set for production: `BRIDGE_PUBLIC_URL=https://lk.ottomoons.co.uk`, `TRUST_PROXY=loopback`,
@@ -797,6 +797,19 @@ sudo ls -l /etc/lk-bridge/
   v2 E4: each off-site copy run starts with `backup.sh offsite` (`offsite-…` copies, newest 3, separate again), so the copy
   on Google Drive always carries a database as new as its snapshot store; a failure is noted on the run and the store is
   still copied. The off-site verify and `offsite-restore.sh` take the newest copy of any of the three labels.
+- **The wiki's database (BACKUP-1).** Each run copies `wiki.db` the same way, as `wiki-<label>-<UTC time>.db.gz`. The two
+  databases are copied a moment apart, one after the other. That is harmless, as neither points into the other, but a
+  restore should use the bridge's and the wiki's copies **from the same run** (they carry the same time in their names).
+  `bridge.db` records that this installation has a wiki (since the BACKUP-1 deploy, at each start). When it does and
+  `wiki.db` is missing, `backup.sh` still copies the bridge's database, then prints an **ERROR** and exits non-zero (the
+  Overview shows it as an off-site warning), and the bridge **refuses to start** rather than create an empty wiki, saying
+  what is missing, that nothing was changed, and where the restore steps are. Only if you want an empty wiki on purpose:
+  stop the bridge, run `sudo -u lkbridge /opt/lk-bridge/app/deploy/lk-run.sh npm run wiki:start-empty` (it clears the
+  record and says so), and start it again.
+- **The disk (BACKUP-1).** The Overview shows a disk line beside the off-site health when free space where the databases
+  live is low: **amber** below `DISK_WARN_GB` (10 GB, on the Settings page), **red** below the larger of 2 GB and twice
+  the two databases' size, roughly what one night's backup needs while it runs. Other programs share the disk, so it can
+  fill without the bridge being the cause. The bridge logs it too, at most once a day.
 - **Check:**
 
   ```bash
@@ -835,6 +848,8 @@ sudo ls -l /etc/lk-bridge/
   `/var/lib/lk-bridge/restore-aside-<UTC time>/` (a stale `-wal` next to a restored database would corrupt it); then puts
   the backup in place with mode 0600. Nothing is deleted: remove the `restore-aside-…` directory when you are sure. A
   backup from an older release is fine: the bridge applies the missing migrations when it starts.
+  BACKUP-1: after the bridge's database alone, if the wiki's is missing, it says so and gives the `restore.sh --wiki`
+  command for the wiki's copy of the same run.
 
 ## Archiving LegendKeeper's history (OPS4, once) ✋
 
@@ -1615,8 +1630,10 @@ sudo -u lkbridge /opt/lk-bridge/app/deploy/markdown-roundtrip.sh --project arkon
 
 ## Tests and CI (CI1)
 
-The whole suite is about 92 minutes of test time (`test/ci-timings.json`). GitHub runs it in nine shards in about 8
-minutes (`.github/workflows/ci.yml`), at no cost: the repository is public, and standard hosted runners are free for
+The unit and contract tests are about 9 minutes of test time (`test/ci-timings.json`), and the wiki's speed tests
+(`npm run test:perf`) about 6 after a world build of 1½ to 2½. GitHub runs the first in four shards and the second in
+two `perf` halves balanced by recorded time (`test/ci-perf-timings.json`; LEFT-4), so a whole run takes 5 to 7
+minutes when runners are free (`.github/workflows/ci.yml`), at no cost: the repository is public, and standard hosted runners are free for
 public repositories. So a coding session does **not** run the suite in its own container
 ([ADR 0118](adr/0118-ci1-checks-run-on-github-not-in-the-session.md)). It uses two scripts, on a computer or in a session,
 never on the server:
@@ -1624,6 +1641,7 @@ never on the server:
 ```bash
 npm run check:quick   # while working: typecheck, eslint and prettier on the files changed against origin/main, then the test files you changed and the tests that depend on your source changes
 npm run ci:wait       # after pushing: wait for CI's `check` on HEAD (or `npm run ci:wait <sha>`), then print each job and any failure's log
+npm run ci:history    # a failure that looks unrelated: is it a known intermittent failure? (or `npm run ci:history -- <run id | PR number>`)
 ```
 
 - **`check:quick`** ends by printing what ran and what it left to CI. If the related tests add up to more than 5 minutes
@@ -1637,6 +1655,16 @@ npm run ci:wait       # after pushing: wait for CI's `check` on HEAD (or `npm ru
 - A failure: read the log tail, rerun only the failing files (`npx vitest run test/path/one.test.ts`), fix, push and wait
   again. A session finishes when `check` is green; it opens the pull request to `main` as a draft, marks it ready for
   review then, and links the run in its report.
+- **`ci:history [run id | PR number]`** (FLAKE-2; default: the current branch's newest CI run) reads the failed tests
+  in that run's failed jobs (Vitest's and Playwright's logs), then the CI runs of the last seven days (at most 60, every
+  attempt): it counts the passes of each job of the same name and reads the logs of its failures (cached in the
+  system's temporary folder). For each failed test it prints where else it failed and when, whether the error's first
+  line is the same (numbers, ids and times ignored), whether one commit both passed and failed, and a verdict: **known
+  intermittent failure** (the same test and error on two other branches, or a pass and a failure on one commit of
+  another), **seen once before** (one other branch) or **new here** (treat it as the change's own). A failure a branch's
+  next commit fixed for good was that branch's bug and is not counted. It stops after two minutes and says how far back
+  it got, and ends with a line to paste in the pull request. Run it before re-running anything; a known intermittent
+  failure still gets an issue, never a retry setting or a looser test.
 - **`npm run ci` stays** for a person who wants everything on their own machine (typecheck, lint, format, the registry
   and drift checks, the whole suite, the browser tests; see "Browser tests" below for Chromium).
 
@@ -1890,6 +1918,16 @@ From then on: a copy every day at 04:45 London time (after the 04:15 database co
 and a verify on the 1st of each month at 05:30; both times are settings on the page. The Overview turns red if the
 connection breaks or no good copy is younger than 2 days.
 
+What the verify covers (BACKUP-1), the wiki first: the wiki's newest database copy on Drive is downloaded, unpacked and
+run through `integrity_check` and the wiki's `application_id` check; it must be no more than a day older than the
+bridge's newest copy; every image it refers to must be in `wiki-images/` on Drive (apart from those deleted for good on
+purpose, listed in `deleted-images.json`); and a sample of those images (the same percentage and minimum as the store's,
+counted on their own) is downloaded and re-hashed. Each failure is a finding. The wiki is checked whenever this
+installation has one (bridge.db's record, or a wiki copy or `wiki-images/` on Drive), even when the snapshot store is
+missing or fails its own check. Then the snapshot store (every manifest and a sample of its pieces) and the bridge's
+newest database copy. The result line says what was checked, wiki first: its database copy and date, how many images
+are on Drive and how many were sampled.
+
 ### How big, how long
 
 The first upload is about the size of what is copied, plus a fraction of a per cent for the encryption:
@@ -1957,6 +1995,12 @@ check.
 - **"rclone is not installed" / "too old"** on the last run: step 1 above.
 - **"already holds a copy this database did not make"**: the database is new (a recovery) but the Drive folder is not.
   Restore from it first (below); or, if you mean to keep copying into it, **Use this folder** on the page.
+- **"There is no snapshot store to copy"** in a copy's result: normal on a server installed after W7a, where nothing
+  makes a snapshot store. Everything else (the database copies, the wiki's copy and images, the archives) was copied,
+  and the verify does not look for a store. **"the Drive folder holds one (store/STORE.json)"**, or **"holds no
+  manifests"**, or **"no STORE.json beside its contents"**: a store was copied before and the local one is gone, empty
+  or incomplete, so the copy refuses rather than mirror it over Drive's. Restore the store from Drive (below), then copy
+  again ([issue #347](https://github.com/Airwolf1221/LK-Bridge/issues/347)).
 - **A verify found problems**: run **Copy now** (it uploads what is missing again), then **Verify now**. A piece that is
   damaged on Drive but fine locally is replaced by the next copy only if its size or time differs; delete it on Drive
   (the verify names it) or start a new folder by changing the folder setting.
@@ -2054,7 +2098,7 @@ page's verify after the restore instead).
 
 ## Moving to several projects (v2 A1)
 
-Since v2 A1 one bridge serves several LegendKeeper projects, each with its own key ([projects.md](projects.md),
+Since v2 A1 one bridge serves several LegendKeeper projects, each with its own key ([legendkeeper.md](legendkeeper.md),
 [ADR 0023](adr/0023-project-model.md)). The release adds migration **`0600_projects.sql`**, which gives every stored row a
 project and assigns all existing rows (jobs, journal, proposals, errors, budget history, mappings, maintenance runs, the
 governor's saved counts) to the project the bridge serves today: the one in `LK_PROJECT_ID`, named `test` (or
