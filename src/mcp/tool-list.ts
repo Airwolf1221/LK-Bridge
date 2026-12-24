@@ -19,6 +19,8 @@ export interface ToolListSource {
     readonly showLowLevelTools: boolean;
     /** W6.0 (ADR 0166): whether the profile may read LegendKeeper (LK_READ_PROFILES names it): it is shown lk_read. */
     readonly lkRead?: boolean;
+    /** W6.0b (ADR 0167): whether LK_DRAFT_PROFILES names it: it is shown lk_draft. */
+    readonly lkDraft?: boolean;
   }[];
   /**
    * CR-2026-11-R4 (LD-03, LD-04): each connection's profile. A connection the owner moves to another profile has
@@ -91,7 +93,10 @@ export class ToolListWatch {
     try {
       const tools = [...this.source.listed()].sort();
       const profiles = [...this.source.profiles()]
-        .map((p) => `${p.id}:${p.scope}:${p.showLowLevelTools ? 1 : 0}:${p.lkRead === true ? 1 : 0}`)
+        .map(
+          (p) =>
+            `${p.id}:${p.scope}:${p.showLowLevelTools ? 1 : 0}:${p.lkRead === true ? 1 : 0}:${p.lkDraft === true ? 1 : 0}`,
+        )
         .sort();
       return JSON.stringify([tools, profiles]);
     } catch {

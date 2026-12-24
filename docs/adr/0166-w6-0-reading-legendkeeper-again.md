@@ -5,7 +5,8 @@ TEMPORARILY to the bridge is the ability for agents to read LK again.”). Tempo
 the tool or removing it. Amends [ADR 0145](0145-w7a-retiring-the-legendkeeper-era-code.md) (LegendKeeper's tools
 withdrawn: one read tool comes back, for a while) and puts to use the allow-list of
 [ADR 0046](0046-e4-owner-decisions.md), which the bridge had never set. No migration, no start-up pass. One new setting,
-`LK_READ_PROFILES`.
+`LK_READ_PROFILES`. Amended by [ADR 0167](0167-w6-0b-draft-pages-in-legendkeeper.md): decision 3's allow-list now also
+holds the writes that build the bridge's own hidden drafts.
 
 ## Context
 
