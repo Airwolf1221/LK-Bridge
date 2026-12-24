@@ -1,0 +1,40 @@
+2026-12-24T11:02:53.6543675Z   ✓  53 test/e2e/zz-reader-place.spec.ts:70:1 › FLAKE-1 an open form stays put when the document beside it grows (2.5s)
+2026-12-24T11:03:12.5391008Z   ✓  54 test/e2e/zz-reader-place.spec.ts:148:1 › FLAKE-1 a late image doesn’t move the saved place (18.9s)
+2026-12-24T11:03:14.6502905Z   ✓  55 test/e2e/zz-reader-place.spec.ts:176:1 › FLAKE-1 a small real scroll is still remembered (2.1s)
+2026-12-24T11:03:22.1263495Z   ✓  56 test/e2e/zz-workstreams.spec.ts:4:1 › Workstreams follow the agent, keep drafts and link Review. Marking the group refreshes both counts. (7.5s)
+2026-12-24T11:03:24.2788031Z   ✓  57 test/e2e/zzz-enrichment.spec.ts:4:1 › Browse, history, live owner flags and inferred workstreams (2.1s)
+2026-12-24T11:03:26.7727206Z   ✓  58 test/e2e/zzz-map-start.spec.ts:3:1 › Start this map uses the main portrait and opens the same entity in the editor (2.5s)
+2026-12-24T11:03:31.6021632Z   ✓  61 test/e2e/zzz-questions.spec.ts:5:1 › the owner can reach the oldest answer, combine filters and see a live mark in place (3.1s)
+2026-12-24T11:03:40.7468545Z   ✘  62 test/e2e/zzzz-image-bin.spec.ts:46:1 › FB-140 the dialog, the bin and Delete now, at a phone’s width (9.1s)
+2026-12-24T11:03:45.5835899Z   ✓  63 test/e2e/zzzzz-image-credits.spec.ts:53:1 › FB-148 the Credits section, the viewer’s line, the filter and the bulk change, at a phone’s width (4.4s)
+2026-12-24T11:03:45.6762632Z 
+2026-12-24T11:03:45.6767367Z 
+2026-12-24T11:03:45.6775507Z   1) test/e2e/zzzz-image-bin.spec.ts:46:1 › FB-140 the dialog, the bin and Delete now, at a phone’s width 
+2026-12-24T11:03:45.6776081Z 
+2026-12-24T11:03:45.6776339Z     Error: expect(locator).toContainText(expected) failed
+2026-12-24T11:03:45.6776657Z 
+2026-12-24T11:03:45.6777491Z     Locator: getByTestId('delete-images-dialog').getByTestId('delete-images-done')
+2026-12-24T11:03:45.6778230Z     Expected substring: "Spare sketch north was deleted for good."
+2026-12-24T11:03:45.6778691Z     Timeout: 5000ms
+2026-12-24T11:03:45.6779003Z     Error: element(s) not found
+2026-12-24T11:03:45.6779216Z 
+2026-12-24T11:03:45.6787273Z     Call log:
+2026-12-24T11:03:45.6788406Z       - Expect "toContainText" getByTestId('delete-images-dialog').getByTestId('delete-images-done') with timeout 5000ms
+2026-12-24T11:03:45.6789583Z       - waiting for getByTestId('delete-images-dialog').getByTestId('delete-images-done')
+2026-12-24T11:03:45.6790020Z 
+2026-12-24T11:03:45.6790028Z 
+2026-12-24T11:03:45.6790487Z       126 |   await expect(own.getByTestId('delete-now-confirm')).toContainText('This cannot be undone.');
+2026-12-24T11:03:45.6791285Z       127 |   await own.getByRole('button', { name: 'Delete for good now' }).click();
+2026-12-24T11:03:45.6791986Z     > 128 |   await expect(own.getByTestId('delete-images-done')).toContainText(
+2026-12-24T11:03:45.6792551Z           |                                                       ^
+2026-12-24T11:03:45.6793053Z       129 |     'Spare sketch north was deleted for good.',
+2026-12-24T11:03:45.6793472Z       130 |   );
+2026-12-24T11:03:45.6793932Z       131 |   await own.getByRole('button', { name: 'Close' }).click();
+2026-12-24T11:03:45.6794604Z         at /home/runner/work/LK-Bridge/LK-Bridge/test/e2e/zzzz-image-bin.spec.ts:128:55
+2026-12-24T11:03:45.6795010Z 
+2026-12-24T11:03:45.6795709Z     Error Context: test-results/zzzz-image-bin-FB-140-the--9aa0c-lete-now-at-a-phone’s-width/error-context.md
+2026-12-24T11:03:45.6796246Z 
+2026-12-24T11:03:45.6796361Z   1 failed
+2026-12-24T11:03:45.6797086Z     test/e2e/zzzz-image-bin.spec.ts:46:1 › FB-140 the dialog, the bin and Delete now, at a phone’s width 
+2026-12-24T11:03:45.6797702Z   62 passed (2.9m)
+2026-12-24T11:03:45.6995432Z ##[error]Process completed with exit code 1.

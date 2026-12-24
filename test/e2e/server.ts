@@ -312,7 +312,8 @@ createServer((req, res) => {
         live.answerQuestion('test', answer, { answer: 'The light is visible at low tide.' });
         res.end('{}');
       } else if (mark) {
-        const revision = live.edit('test', { author, summary: 'Record the sheltered anchorage' }, [
+        // TOOL-6: the revision cited has to do with the question (it names it).
+        const revision = live.edit('test', { author, summary: `Record the sheltered anchorage (${mark})` }, [
           { op: 'create_entity', type: 'place', name: 'Sheltered Anchorage', distinct: true },
         ]).revision;
         live.markAnswer('test', mark, {

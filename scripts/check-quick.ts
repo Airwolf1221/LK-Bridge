@@ -1,6 +1,7 @@
 /**
- * CI1 (ADR 0118): what a session runs while it works. The whole suite is about 92 minutes of test time (test/ci-timings.json);
- * CI's nine shards take about 8, a session's 4-core container 30 to 60. So a session checks only what it changed and
+ * CI1 (ADR 0118): what a session runs while it works. The whole suite is about 9 minutes of recorded test time
+ * (test/ci-timings.json; 92 when CI1 came in), and a CI run 5 to 7 (LEFT-4: four shards and two `perf` halves); a
+ * session's 4-core container took 30 to 60. So a session checks only what it changed and
  * lets CI (free here: the repository is public) run the rest.
  *
  *   npm run check:quick
