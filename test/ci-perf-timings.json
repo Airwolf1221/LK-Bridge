@@ -1,0 +1,32 @@
+{
+  "note": "Seconds per performance-budget file (vitest.perf.config.ts) on a GitHub-hosted ubuntu-latest runner, from CI run 51649843451 (24 December 2026, the single perf job before LEFT-4). Every file runs alone, one after another (the timing model of scripts/ci-shard.ts); startup is the fixture world's build at three times Arkona's size (160 s in that run) and Vitest's own start, which each perf job pays. Refresh with scripts/ci-shard.ts perf-refresh.",
+  "parallelism": 1,
+  "startup": 165,
+  "timingFileOverhead": 0,
+  "files": {
+    "test/wiki/perf/budgets.perf.ts": 26.9,
+    "test/wiki/perf/cal1.perf.ts": 5.0,
+    "test/wiki/perf/due.perf.ts": 10.2,
+    "test/wiki/perf/enrichment.perf.ts": 15.4,
+    "test/wiki/perf/fb136.perf.ts": 6.3,
+    "test/wiki/perf/fb140.perf.ts": 3.8,
+    "test/wiki/perf/holders.perf.ts": 3.4,
+    "test/wiki/perf/perf1.perf.ts": 6.8,
+    "test/wiki/perf/perf2.perf.ts": 4.9,
+    "test/wiki/perf/perf3.perf.ts": 34.3,
+    "test/wiki/perf/startup.perf.ts": 17.1,
+    "test/wiki/perf/store-dont-rederive.perf.ts": 3.4,
+    "test/wiki/perf/sweep.perf.ts": 3.4,
+    "test/wiki/perf/w3a.perf.ts": 58.0,
+    "test/wiki/perf/w3b.perf.ts": 20.6,
+    "test/wiki/perf/w4a.perf.ts": 4.7,
+    "test/wiki/perf/w4c.perf.ts": 8.2,
+    "test/wiki/perf/w4e.perf.ts": 7.1,
+    "test/wiki/perf/w4g2.perf.ts": 14.6,
+    "test/wiki/perf/w5a.perf.ts": 27.5,
+    "test/wiki/perf/w5b.perf.ts": 5.6,
+    "test/wiki/perf/w5b2.perf.ts": 4.8,
+    "test/wiki/perf/w5b3.perf.ts": 10.5,
+    "test/wiki/perf/w5c.perf.ts": 41.3
+  }
+}

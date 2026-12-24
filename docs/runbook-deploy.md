@@ -1633,8 +1633,10 @@ sudo -u lkbridge /opt/lk-bridge/app/deploy/markdown-roundtrip.sh --project arkon
 
 ## Tests and CI (CI1)
 
-The whole suite is about 92 minutes of test time (`test/ci-timings.json`). GitHub runs it in nine shards in about 8
-minutes (`.github/workflows/ci.yml`), at no cost: the repository is public, and standard hosted runners are free for
+The unit and contract tests are about 9 minutes of test time (`test/ci-timings.json`), and the wiki's speed tests
+(`npm run test:perf`) about 6 after a world build of 1½ to 2½. GitHub runs the first in four shards and the second in
+two `perf` halves balanced by recorded time (`test/ci-perf-timings.json`; LEFT-4), so a whole run takes 5 to 7
+minutes when runners are free (`.github/workflows/ci.yml`), at no cost: the repository is public, and standard hosted runners are free for
 public repositories. So a coding session does **not** run the suite in its own container
 ([ADR 0118](adr/0118-ci1-checks-run-on-github-not-in-the-session.md)). It uses two scripts, on a computer or in a session,
 never on the server:
@@ -1642,6 +1644,7 @@ never on the server:
 ```bash
 npm run check:quick   # while working: typecheck, eslint and prettier on the files changed against origin/main, then the test files you changed and the tests that depend on your source changes
 npm run ci:wait       # after pushing: wait for CI's `check` on HEAD (or `npm run ci:wait <sha>`), then print each job and any failure's log
+npm run ci:history    # a failure that looks unrelated: is it a known intermittent failure? (or `npm run ci:history -- <run id | PR number>`)
 ```
 
 - **`check:quick`** ends by printing what ran and what it left to CI. If the related tests add up to more than 5 minutes
@@ -1655,6 +1658,16 @@ npm run ci:wait       # after pushing: wait for CI's `check` on HEAD (or `npm ru
 - A failure: read the log tail, rerun only the failing files (`npx vitest run test/path/one.test.ts`), fix, push and wait
   again. A session finishes when `check` is green; it opens the pull request to `main` as a draft, marks it ready for
   review then, and links the run in its report.
+- **`ci:history [run id | PR number]`** (FLAKE-2; default: the current branch's newest CI run) reads the failed tests
+  in that run's failed jobs (Vitest's and Playwright's logs), then the CI runs of the last seven days (at most 60, every
+  attempt): it counts the passes of each job of the same name and reads the logs of its failures (cached in the
+  system's temporary folder). For each failed test it prints where else it failed and when, whether the error's first
+  line is the same (numbers, ids and times ignored), whether one commit both passed and failed, and a verdict: **known
+  intermittent failure** (the same test and error on two other branches, or a pass and a failure on one commit of
+  another), **seen once before** (one other branch) or **new here** (treat it as the change's own). A failure a branch's
+  next commit fixed for good was that branch's bug and is not counted. It stops after two minutes and says how far back
+  it got, and ends with a line to paste in the pull request. Run it before re-running anything; a known intermittent
+  failure still gets an issue, never a retry setting or a looser test.
 - **`npm run ci` stays** for a person who wants everything on their own machine (typecheck, lint, format, the registry
   and drift checks, the whole suite, the browser tests; see "Browser tests" below for Chromium).
 
@@ -1995,6 +2008,12 @@ check.
 - **"rclone is not installed" / "too old"** on the last run: step 1 above.
 - **"already holds a copy this database did not make"**: the database is new (a recovery) but the Drive folder is not.
   Restore from it first (below); or, if you mean to keep copying into it, **Use this folder** on the page.
+- **"There is no snapshot store to copy"** in a copy's result: normal on a server installed after W7a, where nothing
+  makes a snapshot store. Everything else (the database copies, the wiki's copy and images, the archives) was copied,
+  and the verify does not look for a store. **"the Drive folder holds one (store/STORE.json)"**, or **"holds no
+  manifests"**, or **"no STORE.json beside its contents"**: a store was copied before and the local one is gone, empty
+  or incomplete, so the copy refuses rather than mirror it over Drive's. Restore the store from Drive (below), then copy
+  again ([issue #347](https://github.com/Airwolf1221/LK-Bridge/issues/347)).
 - **A verify found problems**: run **Copy now** (it uploads what is missing again), then **Verify now**. A piece that is
   damaged on Drive but fine locally is replaced by the next copy only if its size or time differs; delete it on Drive
   (the verify names it) or start a new folder by changing the folder setting.

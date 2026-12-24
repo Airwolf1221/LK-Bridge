@@ -865,18 +865,21 @@ export class OffsiteRunner {
     let dbCopyNote: string | null = null;
     let dbCopyMissed: string | null = null;
     try {
-      const marker = join(this.o.snapshotDir, 'STORE.json');
-      if (!(await exists(marker))) {
+      // L-1 (issue #347): nothing has made a snapshot store since W7a, so a new installation has none. Without one the
+      // store's steps are left out and everything else is copied; a store that should be here and is not still refuses
+      // (decided on Drive, in the session below).
+      const local = await localStore(this.o.snapshotDir);
+      if (local === 'empty') {
         throw new RunnerRefusal(
-          `There is no snapshot store at ${this.o.snapshotDir} yet: take a full snapshot first (Snapshots page).`,
+          `The local snapshot store at ${this.o.snapshotDir} holds no manifests. Refusing to mirror an empty store over the Drive copy: restore the store from Drive first (runbook, "Disaster recovery from Google Drive").`,
         );
       }
-      const manifests = await countFiles(join(this.o.snapshotDir, 'manifests'));
-      if (manifests === 0) {
+      if (local === 'incomplete') {
         throw new RunnerRefusal(
-          'The local snapshot store holds no manifests. Refusing to mirror an empty store over the Drive copy (take a full snapshot first, or restore the store).',
+          `The local snapshot store at ${this.o.snapshotDir} has no STORE.json beside its contents. Refusing to copy an incomplete store over the Drive copy: restore the store from Drive first (runbook, "Disaster recovery from Google Drive").`,
         );
       }
+      let noStoreNote: string | null = null;
       // v2 E4 (backlog 3): a fresh database copy first, so the store and the database on Drive are of one time. A
       // failure is reported with the run but does not stop the copy of the store (the older database copies still go).
       const dbStarted = this.now();
@@ -918,11 +921,24 @@ export class OffsiteRunner {
       const result = await this.session(folder.path, async (s) => {
         version = s.version;
         await this.refuseForeign(s, folder);
+        // L-1: with no local store, "there was one" is decided by Drive: `store/STORE.json` there means an earlier run
+        // copied a store into this folder, and it cannot vanish with the local folder. Then the copy refuses, so an
+        // empty folder is never mirrored over it. Otherwise there never was a store, and its steps are left out.
+        if (local === 'none') {
+          if (await remoteStoreMarker(s)) {
+            throw new RunnerRefusal(
+              `There is no snapshot store at ${this.o.snapshotDir}, but the Drive folder holds one (store/STORE.json). Refusing to copy without it, so the copy on Drive is kept: restore the store from Drive first (runbook, "Disaster recovery from Google Drive").`,
+            );
+          }
+          noStoreNote =
+            'There is no snapshot store to copy (none was ever made here); everything else was copied.';
+          this.log(`  store: ${noStoreNote}`);
+        }
         const day = new Date(t0).toISOString().slice(0, 10);
         const backup = (sub: string) => ['--backup-dir', `${CRYPT_REMOTE}:deleted/${day}/${sub}`];
         const snap = this.o.snapshotDir;
         const minAge = () => `${Math.max(1, Math.ceil((this.now() - t0) / 1000))}s`;
-        const plan: { name: string; args: () => string[]; optional?: boolean }[] = [
+        const storePlan: { name: string; args: () => string[]; optional?: boolean }[] = [
           { name: 'objects', args: () => ['copy', join(snap, 'objects'), `${CRYPT_REMOTE}:store/objects`] },
           {
             name: 'manifests',
@@ -949,6 +965,7 @@ export class OffsiteRunner {
             args: () => ['copyto', join(snap, 'STORE.json'), `${CRYPT_REMOTE}:store/STORE.json`],
           },
         ];
+        const plan = local === 'present' ? storePlan : [];
         if (await exists(this.o.backupDir)) {
           plan.push({
             name: 'database',
@@ -1064,7 +1081,7 @@ export class OffsiteRunner {
         return {
           ok: true,
           exitCode: 0,
-          message: [removedNote, purge.message].filter(Boolean).join(' ') || null,
+          message: [noStoreNote, removedNote, purge.message].filter(Boolean).join(' ') || null,
           purged: purge.purged,
           purgeErrors: purge.errors,
         };
@@ -1106,6 +1123,21 @@ export class OffsiteRunner {
       this.log(`Off-site copy ${runId} ${refused ? 'refused' : 'FAILED'}: ${message}`);
     }
     return runId;
+  }
+
+  /** L-1 (issue #347): whether a successful copy into this folder generation sent the store's marker. */
+  private sentStore(generation: number): boolean {
+    return this.store
+      .runs({ kind: 'copy', limit: 500 })
+      .some(
+        (r) =>
+          r.generation === generation &&
+          r.state === 'succeeded' &&
+          Array.isArray((r.detail as { steps?: unknown } | null)?.steps) &&
+          (r.detail as { steps: StepRecord[] }).steps.some(
+            (st) => st.name === 'store-marker' && st.code === 0,
+          ),
+      );
   }
 
   /** A folder this database never copied into, that already holds something, is not overwritten unless adopted. */
@@ -1183,9 +1215,14 @@ export class OffsiteRunner {
     this.log(`Off-site verify ${runId} of "${folder.path}" ...`);
     let version: string | null = null;
     try {
+      // L-1 (issue #347): a store missing from Drive is a finding only when there should be one there: a store here
+      // to copy, or a copy this runner recorded as having sent one into this folder. Otherwise there never was one.
+      const storeExpected =
+        (await localStore(this.o.snapshotDir)) !== 'none' || this.sentStore(folder.generation);
       const out = await this.session(folder.path, async (s) => {
         version = s.version;
         return checkRemote(s, {
+          storeExpected,
           samplePercent: settings.verifySamplePercent,
           sampleMin: settings.verifySampleMin,
           everyObject: false,
@@ -1552,7 +1589,14 @@ async function newestDatabase(s: Session, pattern: RegExp = DB_COPY): Promise<st
 
 async function checkRemote(
   s: Session,
-  o: { samplePercent: number; sampleMin: number; everyObject: boolean; wikiRecorded?: boolean },
+  o: {
+    samplePercent: number;
+    sampleMin: number;
+    everyObject: boolean;
+    wikiRecorded?: boolean;
+    /** L-1 (issue #347): false when there never was a store, so none on Drive is no finding. Default true. */
+    storeExpected?: boolean;
+  },
 ): Promise<RemoteCheck> {
   const findings: Finding[] = [];
   // BACKUP-1 (issue #321): the wiki first (it holds all the canon), and checked whatever the snapshot store's state:
@@ -1595,7 +1639,7 @@ async function checkRemote(
     bytes,
     counts: {
       ...wiki.counts,
-      storeOnDrive: store.present ? 'yes' : 'no',
+      storeOnDrive: store.present ? 'yes' : o.storeExpected === false ? 'none made' : 'no',
       objectsOnDrive: store.objects,
       manifests: store.manifests,
       piecesNamed: store.referenced,
@@ -1609,7 +1653,7 @@ async function checkRemote(
 /** The snapshot store's part of the verify: every manifest read and its pieces present, a sample re-hashed. */
 async function checkRemoteStore(
   s: Session,
-  o: { samplePercent: number; sampleMin: number; everyObject: boolean },
+  o: { samplePercent: number; sampleMin: number; everyObject: boolean; storeExpected?: boolean },
 ): Promise<{
   findings: Finding[];
   present: boolean;
@@ -1625,9 +1669,16 @@ async function checkRemoteStore(
   const list = await s.rc(['lsjson', '-R', '--files-only', `${CRYPT_REMOTE}:store`, ...s.common]);
   if (list.code === 3) {
     return {
-      findings: [
-        { kind: 'store_missing', path: 'store/', detail: 'there is no copy of the store in this folder' },
-      ],
+      findings:
+        o.storeExpected === false
+          ? []
+          : [
+              {
+                kind: 'store_missing',
+                path: 'store/',
+                detail: 'there is no copy of the store in this folder',
+              },
+            ],
       present: false,
       objects: 0,
       manifests: 0,
@@ -2146,9 +2197,11 @@ function summarise(c: RemoteCheck): string {
       ? `wiki: database ${k.wikiDatabase ?? 'none'}${k.wikiCopyAt ? ` (taken ${fmtCopyTime(Date.parse(String(k.wikiCopyAt)))})` : ''}, ${k.wikiImagesOnDrive ?? 0} images on Drive${k.wikiImagesReferenced !== null && k.wikiImagesReferenced !== undefined ? ` (${k.wikiImagesReferenced} referenced${k.wikiImagesPassedOver ? `, ${k.wikiImagesPassedOver} deleted for good passed over` : ''})` : ''}, ${k.wikiImagesChecked ?? 0} of ${k.wikiImagesSampled ?? 0} sampled re-hashed; `
       : '';
   const store =
-    k.storeOnDrive === 'no'
-      ? 'no snapshot store on Drive'
-      : `${k.objectsOnDrive ?? 0} objects and ${k.manifests ?? 0} manifests on Drive; ${k.piecesNamed ?? 0} pieces named, ${k.sampleChecked ?? 0} of ${k.sampled ?? 0} sampled objects re-hashed`;
+    k.storeOnDrive === 'none made'
+      ? 'no snapshot store (none was ever made)'
+      : k.storeOnDrive === 'no'
+        ? 'no snapshot store on Drive'
+        : `${k.objectsOnDrive ?? 0} objects and ${k.manifests ?? 0} manifests on Drive; ${k.piecesNamed ?? 0} pieces named, ${k.sampleChecked ?? 0} of ${k.sampled ?? 0} sampled objects re-hashed`;
   const head = `${wiki}${store}; database ${k.database ?? 'none'}`;
   if (c.findings.length === 0) return `All good: ${head}.`;
   const by = new Map<string, number>();
@@ -2193,6 +2246,32 @@ async function walk(dir: string, prefix = ''): Promise<string[]> {
     else if (d.isFile()) out.push(rel);
   }
   return out;
+}
+
+/**
+ * L-1 (issue #347): the local snapshot store's state. `present`: STORE.json and at least one manifest. `empty`:
+ * STORE.json with no manifest. `incomplete`: objects or manifests without STORE.json. `none`: nothing at all (a new
+ * installation, since W7a nothing makes a store).
+ */
+async function localStore(dir: string): Promise<'present' | 'empty' | 'incomplete' | 'none'> {
+  const manifests = await countFiles(join(dir, 'manifests'));
+  if (await exists(join(dir, 'STORE.json'))) return manifests > 0 ? 'present' : 'empty';
+  return manifests > 0 || (await countFiles(join(dir, 'objects'))) > 0 ? 'incomplete' : 'none';
+}
+
+/** L-1: whether the Drive folder holds the store's marker, `store/STORE.json` (an earlier run copied a store there). */
+async function remoteStoreMarker(s: Session): Promise<boolean> {
+  const r = await s.rc(['lsjson', '--files-only', '--max-depth', '1', `${CRYPT_REMOTE}:store`, ...s.common]);
+  if (r.code === 3) return false; // no store/ at all
+  if (r.code !== 0)
+    throw new Error(
+      `rclone could not list the store on Drive (exit ${r.code ?? r.signal}): ${r.logTail.slice(-2).join(' | ')}`,
+    );
+  try {
+    return (JSON.parse(r.stdout || '[]') as { Name?: unknown }[]).some((e) => e.Name === 'STORE.json');
+  } catch {
+    throw new Error('rclone listed the store on Drive in a form that could not be read.');
+  }
 }
 
 async function countFiles(dir: string): Promise<number> {
