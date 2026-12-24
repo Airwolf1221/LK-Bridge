@@ -34,9 +34,11 @@ const tool = (name: string) =>
 
 /** Earlier stages exclude tools added since. W6.0b (ADR 0167): lk_draft is the newest tool; W6.0 (ADR 0166): lk_read. */
 /** TOOL-1 (brief #334): the later options before it, for the stages the tests below look back to. */
-// TOOL-5 came after TOOL-1; looking back past TOOL-1 leaves out both.
+/** FB-147: the options before FB-147's (wiki_entity life). */
+/** TOOL-5 (brief #338) came after FB-147; looking back past FB-147 leaves out both. */
 const BEFORE_TOOL_5 = LATER_OPTIONS.filter((o) => o.stage !== 'TOOL-5');
-const BEFORE_TOOL_1 = BEFORE_TOOL_5.filter((o) => o.stage !== 'TOOL-1');
+const BEFORE_FB_147 = BEFORE_TOOL_5.filter((o) => o.stage !== 'FB-147');
+const BEFORE_TOOL_1 = BEFORE_FB_147.filter((o) => o.stage !== 'TOOL-1');
 const beforeW6b = () => everyTool().filter((t) => t.name !== 'lk_draft');
 const beforeW6 = () => beforeW6b().filter((t) => t.name !== 'lk_read');
 const beforeEnrichment = () => beforeW6().filter((t) => t.name !== 'wiki_enrichment');
@@ -81,17 +83,7 @@ describe('the stage each tool arrived in', () => {
     }
   });
 
-  // TOOL-1 (brief #334) came after W6.0b: its options of wiki_merge and wiki_open_questions are now the newest.
-  it('TOOL-1: before TOOL-5, wiki_merge preview and wiki_open_questions question are the newest options, for every connection', () => {
-    const words = [
-      'wiki_merge preview (what it would change, changing nothing)',
-      'wiki_open_questions question (one question by its id)',
-    ];
-    expect(newestOfAll(everyTool(), BEFORE_TOOL_5)).toEqual({ stage: 'TOOL-1', words });
-    expect(newestOfAll(beforeW6(), BEFORE_TOOL_5)).toEqual({ stage: 'TOOL-1', words });
-  });
-
-  // TOOL-5 (brief #338) came after TOOL-1: its options of wiki_enrichment and the write tools are now the newest.
+  // TOOL-5 (brief #338) came after FB-147: its options of wiki_enrichment and the write tools are now the newest.
   it('TOOL-5: wiki_enrichment retry and the write tools’ workstream are the newest options, for every connection', () => {
     const words = [
       'wiki_enrichment next retry (skipped and partly done pages)',
@@ -99,6 +91,23 @@ describe('the stage each tool arrived in', () => {
     ];
     expect(newestOfAll(everyTool())).toEqual({ stage: 'TOOL-5', words });
     expect(newestOfAll(beforeW6())).toEqual({ stage: 'TOOL-5', words });
+  });
+
+  // FB-147 came after TOOL-1: before TOOL-5, its option of wiki_entity is the newest to every connection.
+  it('FB-147: before TOOL-5, wiki_entity life is the newest option, for every connection', () => {
+    const words = ['wiki_entity life and lifeFrom (a person’s life in chapters)'];
+    expect(newestOfAll(everyTool(), BEFORE_TOOL_5)).toEqual({ stage: 'FB-147', words });
+    expect(newestOfAll(beforeW6(), BEFORE_TOOL_5)).toEqual({ stage: 'FB-147', words });
+  });
+
+  // TOOL-1 (brief #334) came after W6.0b: before FB-147, its options of wiki_merge and wiki_open_questions are the newest.
+  it('TOOL-1: before FB-147, wiki_merge preview and wiki_open_questions question are the newest options, for every connection', () => {
+    const words = [
+      'wiki_merge preview (what it would change, changing nothing)',
+      'wiki_open_questions question (one question by its id)',
+    ];
+    expect(newestOfAll(everyTool(), BEFORE_FB_147)).toEqual({ stage: 'TOOL-1', words });
+    expect(newestOfAll(beforeW6(), BEFORE_FB_147)).toEqual({ stage: 'TOOL-1', words });
   });
 
   it('W6.0b: before TOOL-1, lk_draft is the newest tool, for a connection shown it', () => {
@@ -210,7 +219,7 @@ describe('the stage each tool arrived in', () => {
         "wiki_delete document documentName entity factsTo images ownerWords plainText preview project redirect revision summary ",
         "wiki_edit after before block description document documentOrder entity markdown names project revision section summary tags workstream ",
         "wiki_enrichment action entity handout limit neighbour note outcome project reason retry revisions type workstream {"type":"string","enum":["next","record","release","status","checks","resolve","recover"]}",
-        "wiki_entity asOf entity project questions ",
+        "wiki_entity asOf entity life lifeFrom project questions ",
         "wiki_feedback action canon confidence did differentFrom entry expected fixedIn happened item items kind limit of offset open ownerWords project severity status text title tool workaround workstream {"type":"string","enum":["report","note","status","edit","list","read"]}",
         "wiki_findings action entity finding group kind limit offset project reason revision revisions state {"description":"list (the default) or resolve (a sweep or same_event finding).","type":"string","enum":["list","resolve"]}",
         "wiki_guide page project topic type ",

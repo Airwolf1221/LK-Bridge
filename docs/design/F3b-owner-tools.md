@@ -159,7 +159,7 @@ The fix:
 
 Everything above is the approved design, kept as approved. This section records how session F3b built it; the full
 record is [ADR 0052](../adr/0052-arkona-pack-owners-relationships-art-and-the-brief.md), and the tools' reference is in
-[tools.md](../tools.md#setting-packs-owners-relationships-art-and-the-brief-v3-f3b). Nothing was run against Arkona or
+tools.md. Nothing was run against Arkona or
 any live system: every test uses the mock LegendKeeper and fixtures built from the shapes quoted above (the ten-row
 sidebar, Salahad, Races of Arkona, the Bestiary, Characters / Beastkin / Qishen).
 

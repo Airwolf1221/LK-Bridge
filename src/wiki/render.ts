@@ -15,6 +15,7 @@
  * show a fact, and a serve is still well under its 20 ms budget (the perf job measures it).
  */
 import { createHash } from 'node:crypto';
+import { foldName } from './fold.js';
 import { blocksToDoc, docToHtml, escapeAttr, escapeHtml } from './schema.js';
 import type { BlockContent } from './content.js';
 import type { WikiService } from './service.js';
@@ -187,7 +188,8 @@ const unescape = (s: string): string =>
   s.replace(/&(amp|lt|gt|quot|#39);/g, (_, e: string) =>
     e === 'amp' ? '&' : e === 'lt' ? '<' : e === 'gt' ? '>' : e === 'quot' ? '"' : "'",
   );
-const norm = (s: string) => s.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+/** DASH-10: names compared by the one fold. */
+const norm = foldName;
 
 /** The reader's address of an entity. */
 export const readerHref = (slug: string): string => `/ui/w/${encodeURIComponent(slug).replace(/%2F/g, '/')}`;

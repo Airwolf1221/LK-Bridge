@@ -9,7 +9,7 @@
  *   deleted uid lands on its target); `{ambiguous}` when a name means several. R1.1 (ADR 0151): a life's address opens
  *   its person's page on that life (`arrival.life`), and `life=` chooses a person's open life.
  * - `document?uid=`: a document's HTML (cached per version, its references filled in as they stand).
- * - `relationships|timeline|questions|mentions|holders?ref=`: the generated tabs (FB-135: holders takes `section`,
+ * - `life|relationships|timeline|questions|mentions|holders?ref=`: the generated tabs (FB-135: holders takes `section`,
  *   `offset` and `limit`, a section's page).
  * - `search?q=&type=`, `browse?type=&species=&culture=&lifeState=&memberOf=&hideStubs=1`, `geography?parent=`,
  *   `documents` (wiki-level), `chronology?offset=&limit=`.
@@ -30,6 +30,7 @@
  * - W5c.2 (ADR 0143): `map-tiles?ref=`: how far the cutting of a map's images has gone (the editor's progress).
  */
 import { compareLives } from '../../wiki/life-relationships.js';
+import { lifeTab } from '../../wiki/life-tab.js';
 import { tilingOf } from '../../wiki/maps/editor.js';
 import { categoriesOf } from '../../wiki/categories.js';
 import {
@@ -47,6 +48,7 @@ import {
   relationshipsTab,
   resolve,
   search,
+  SEARCH_KINDS,
   timelineTab,
 } from '../../wiki/reader.js';
 import { mapComparison, comparisonEvents } from '../../wiki/maps/comparison.js';
@@ -200,6 +202,11 @@ export const registerWikiRead: Register = (api, ctx) => {
     '/wiki/read/compare-lives',
     read(({ svc, slug, q }) => compareLives(svc, slug, resolve(svc, slug, needRef(q)).uid)),
   );
+  // FB-147: a person's life told in chapters.
+  api.get(
+    '/wiki/read/life',
+    read(({ svc, slug, q }) => lifeTab(svc, slug, needRef(q), dateOf(svc, slug, q))),
+  );
   api.get(
     '/wiki/read/relationships',
     read(({ svc, slug, q }) => relationshipsTab(svc, slug, needRef(q), dateOf(svc, slug, q), q.life)),
@@ -239,8 +246,21 @@ export const registerWikiRead: Register = (api, ctx) => {
     '/wiki/read/search',
     read(({ svc, slug, q }) => {
       const text = q.q?.trim() ?? '';
-      if (!text) return { names: [], passages: [], facts: [] };
-      return search(svc, slug, text, { ...(q.type ? { type: q.type } : {}), limit: int(q.limit, 20) });
+      if (!text)
+        return {
+          names: [],
+          passages: [],
+          facts: [],
+          totals: { names: 0, passages: 0, facts: 0, features: 0 },
+        };
+      // DASH-10: one kind at a time past the first page (“Show more”); a fact's standing at the reader's date.
+      const kind = SEARCH_KINDS.find((k) => k === q.kind);
+      return search(svc, slug, text, {
+        ...(q.type ? { type: q.type } : {}),
+        limit: int(q.limit, 20),
+        ...(kind ? { kind, offset: int(q.offset, 0) } : {}),
+        date: dateOf(svc, slug, q),
+      });
     }),
   );
 

@@ -82,6 +82,7 @@ export const STAGES = [
   'FB-145',
   'W6.0b',
   'TOOL-1',
+  'FB-147',
   'TOOL-5',
 ] as const;
 
@@ -274,6 +275,12 @@ export const LATER_OPTIONS: readonly {
     tool: 'wiki_open_questions',
     words: 'wiki_open_questions question (one question by its id)',
     stage: 'TOOL-1',
+  },
+  // FB-147: a person's life told in chapters, the reader's Life tab as text.
+  {
+    tool: 'wiki_entity',
+    words: 'wiki_entity life and lifeFrom (a person’s life in chapters)',
+    stage: 'FB-147',
   },
   // TOOL-5 (ADR 0160): skipped pages wait (retry takes them), and a change applied at once can name its workstream.
   {

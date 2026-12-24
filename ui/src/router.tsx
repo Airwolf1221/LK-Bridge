@@ -9,6 +9,7 @@ import {
   type AnchorHTMLAttributes,
   type ReactNode,
 } from 'react';
+import { mayLeave } from './unsaved';
 
 /** A very small history-API router for the dashboard, mounted under `/ui`. */
 
@@ -24,31 +25,10 @@ interface RouteState {
 const RouterContext = createContext<RouteState | null>(null);
 
 /**
- * W4c.1 (ADR 0122): what stops leaving a page (an editor with unsaved changes): each returns the question to ask, or
- * null. Leaving within the dashboard asks it; the browser's own leaving is `beforeunload`, which the editor sets.
+ * W4c.1 (ADR 0122), DASH-2: what stops leaving a page (any form with unsaved work) is in `unsaved.ts`; leaving within
+ * the dashboard asks once for them all.
  */
-const leaveGuards = new Set<() => string | null>();
-
-/** Whether the owner may leave the page now (asked once for each guard that objects). */
-export function mayLeave(): boolean {
-  for (const g of leaveGuards) {
-    const question = g();
-    if (question && !window.confirm(question)) return false;
-  }
-  return true;
-}
-
-/** While `question` is set, leaving the page within the dashboard asks it first. */
-export function useLeaveGuard(question: string | null): void {
-  useEffect(() => {
-    if (!question) return;
-    const g = () => question;
-    leaveGuards.add(g);
-    return () => {
-      leaveGuards.delete(g);
-    };
-  }, [question]);
-}
+export { mayLeave, useLeaveGuard, useUnsaved } from './unsaved';
 
 const read = () => {
   const { pathname, search } = window.location;

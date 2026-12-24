@@ -11,7 +11,7 @@ timeline is a view of it, and the Main count is the table's row count. The decis
 amendments: ties, links by choice, `create_new`, more forms) and
 [ADR 0051](../adr/0051-v3-f3c-major-revisions-same-day-ties-and-image-restore.md) (same-day pairing without guessing; Last
 Major Revision only for a row's date or description). The tools are in
-[tools.md](../tools.md), the dashboard's Chronology page in [dashboard.md](../dashboard.md#chronology-v2-d1).
+[tools.md](../tools.md), the dashboard's Chronology page in dashboard.md.
 
 ## Plain dates
 

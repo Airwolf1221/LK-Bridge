@@ -12,6 +12,7 @@ import { useRef, useMemo, useState, type FormEvent } from 'react';
 import { ApiError } from '../api';
 import { Empty, ErrorNote, Loading, RefreshError } from '../components';
 import { useProjectApi } from '../project';
+import { useUnsaved } from '../unsaved';
 import { useLiveRead, includes, entityChanged } from './live';
 import { useListPlace } from './list-place';
 import { DescriptionLine, TYPE_NAMES, useGo, useReadApi, useReaderInfo, useTabTitle, WLink } from './common';
@@ -390,8 +391,10 @@ export function CollectionView({ uid }: { uid: string }) {
       setSavedNote(`${x.message}`);
       setEditing(null);
       r.reload();
+      return true;
     } catch (err) {
       setError(err instanceof ApiError && err.status === 409 ? err.message : said(err));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -516,7 +519,7 @@ export function CollectionView({ uid }: { uid: string }) {
                     onUp={() => move(i, i - 1)}
                     onDown={() => move(i, i + 1)}
                     onNote={(note) =>
-                      void change({
+                      change({
                         list: items.map((x, j) =>
                           j === i ? { entity: x.entity, ...(note ? { note } : {}) } : x,
                         ),
@@ -579,11 +582,13 @@ function MemberEdit({
   busy: boolean;
   onUp: () => void;
   onDown: () => void;
-  onNote: (note: string) => void;
+  onNote: (note: string) => Promise<boolean>;
   onRemove: () => void;
 }) {
   const [text, setText] = useState(note);
   const [open, setOpen] = useState(false);
+  // DASH-2: the note is closed only once it is saved; leaving with it changed asks first.
+  useUnsaved(open && text !== note ? `The note on ${name} is not saved. Leave anyway?` : null);
   return (
     <div className="member-edit">
       {open ? (
@@ -591,8 +596,7 @@ function MemberEdit({
           className="member-note-form"
           onSubmit={(e) => {
             e.preventDefault();
-            onNote(text.trim());
-            setOpen(false);
+            void onNote(text.trim()).then((ok) => ok && setOpen(false));
           }}
         >
           <label>

@@ -287,6 +287,117 @@ describe('deploy/offsite-restore.sh: the pull-and-check of a disaster recovery',
   });
 });
 
+describe('L-2 (issue #381): a full restore on a server with no snapshot store', () => {
+  /** A copy made as L-1 makes it on a server without a store: the database copies and the wiki, no `store/`. */
+  async function copyWithoutStore(): Promise<void> {
+    rmSync(w.snapshotDir, { recursive: true, force: true });
+    const path = join(w.dir, 'data', 'wiki.db');
+    const svc = WikiService.open(path);
+    svc.createWiki('arkona', 'Arkona', ARKONA_CALENDAR);
+    svc.close();
+    writeFileSync(join(w.backupDir, 'wiki-nightly-20261113T041600Z.db.gz'), gzipSync(readFileSync(path)), {
+      mode: 0o600,
+    });
+    expect(w.store.run(await w.runner().copy('request'))!.state).toBe('succeeded');
+    expect(existsSync(join(w.remote, 'store'))).toBe(false);
+  }
+
+  it('L-2 a full restore from a copy made without a store succeeds', async () => {
+    await copyWithoutStore();
+    const s = scripted(w);
+    const dest = join(w.dir, 'restored');
+    const r = await s.run('offsite-restore.sh', ['--dest', dest]);
+    expect(r.out).toMatch(/RESTORE CHECK PASSED/);
+    expect(r.status).toBe(0);
+    // Said once, with no flag needed; the summary has its own short line.
+    expect(
+      r.out.match(/The copy holds no snapshot store \(none was made on the server it came from\)/g),
+    ).toHaveLength(1);
+    expect(r.out).toMatch(/no snapshot store in the copy, so none pulled: all good/);
+    expect(r.out).not.toMatch(/pulling the snapshot store/);
+    expect(r.out).toMatch(/database copy nightly-20261113T041500Z\.db\.gz: integrity_check ok/);
+    expect(existsSync(join(dest, 'bridge.db'))).toBe(true);
+    expect(existsSync(join(dest, 'wiki.db'))).toBe(true);
+    expect(existsSync(join(dest, 'snapshots'))).toBe(false);
+    // The printed commands put the databases in place and neither move nor replace a store.
+    expect(r.out).toMatch(/Everything pulled from Drive checked out/);
+    expect(r.out).toMatch(/mv .*restored\/bridge\.db /);
+    expect(r.out).toMatch(/mv .*restored\/wiki\.db /);
+    expect(r.out).not.toMatch(/snapshots/);
+    const pulls = readFileSync(join(w.dir, 'rclone.log'), 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as { cmd: string; argv: string[] })
+      .filter((c) => c.argv[1]?.startsWith('lkcrypt:') && ['copy', 'copyto'].includes(c.cmd))
+      .map((c) => c.argv[1]);
+    expect(pulls.some((p) => p?.startsWith('lkcrypt:store'))).toBe(false);
+  });
+
+  it('L-2 a recorded store that is missing still stops the restore', async () => {
+    // A copy sends the store (recorded on the run as its store-marker step); then the store vanishes from Drive.
+    expect(w.store.run(await w.runner().copy('request'))!.state).toBe('succeeded');
+    rmSync(join(w.remote, 'store'), { recursive: true, force: true });
+    const lines: string[] = [];
+    const r = await w.runner({ log: (l) => lines.push(l) }).restore({ dest: join(w.dir, 'restored') });
+    expect(r.ok).toBe(false);
+    expect(r.report.join('\n')).toMatch(
+      /FAILED: The Drive folder has no snapshot store \(store\/STORE\.json\), but copy run \d+ sent one there/,
+    );
+    expect(w.store.run(r.runId)!.state).toBe('failed');
+    expect(lines.join('\n')).not.toMatch(/holds no snapshot store/);
+    expect(existsSync(join(w.dir, 'restored', 'bridge.db'))).toBe(false);
+  });
+});
+
+describe('L-2 follow-up: a missing or unfinished store stops a restore on a fresh server', () => {
+  /**
+   * A copy that sends the store, and a database copy taken after it (so the copy run is recorded in it), sent to Drive by
+   * a second copy; then the local off-site records are cleared, as on the fresh database a disaster recovery restores
+   * with (runbook, "Disaster recovery from Google Drive", step 4).
+   */
+  async function copiedWithStoreThenFresh(): Promise<void> {
+    expect(w.store.run(await w.runner().copy('request'))!.state).toBe('succeeded');
+    const raw = join(w.dir, 'bridge-copy.db');
+    w.db.exec(`VACUUM INTO '${raw}'`);
+    writeFileSync(join(w.backupDir, 'nightly-20261114T041500Z.db.gz'), gzipSync(readFileSync(raw)), {
+      mode: 0o600,
+    });
+    rmSync(raw);
+    expect(w.store.run(await w.runner().copy('request'))!.state).toBe('succeeded');
+    expect(existsSync(join(w.remote, 'database/nightly-20261114T041500Z.db.gz'))).toBe(true);
+    w.db.exec('DELETE FROM offsite_findings; DELETE FROM offsite_runs; DELETE FROM offsite_folders;');
+  }
+
+  it('L-2 a recorded store that is missing stops the restore on a fresh database', async () => {
+    await copiedWithStoreThenFresh();
+    rmSync(join(w.remote, 'store'), { recursive: true, force: true });
+    const lines: string[] = [];
+    const r = await w.runner({ log: (l) => lines.push(l) }).restore({ dest: join(w.dir, 'restored') });
+    expect(r.ok).toBe(false);
+    expect(r.report.join('\n')).toMatch(
+      /FAILED: The Drive folder has no snapshot store \(store\/STORE\.json\), but copy run \d+ \(recorded in the database copy nightly-20261114T041500Z\.db\.gz\) sent one there/,
+    );
+    expect(w.store.run(r.runId)!.state).toBe('failed');
+    // It never says there was no store to restore.
+    expect(lines.join('\n')).not.toMatch(/The copy holds no snapshot store/);
+  });
+
+  it('L-2 store objects on Drive without STORE.json stop the restore', async () => {
+    await copiedWithStoreThenFresh();
+    rmSync(join(w.remote, 'store/STORE.json'));
+    rmSync(join(w.remote, 'store/manifests'), { recursive: true, force: true });
+    expect(readdirSync(join(w.remote, 'store/objects')).length).toBeGreaterThan(0);
+    const lines: string[] = [];
+    const r = await w.runner({ log: (l) => lines.push(l) }).restore({ dest: join(w.dir, 'restored') });
+    expect(r.ok).toBe(false);
+    expect(r.report.join('\n')).toMatch(
+      /FAILED: The Drive folder holds part of a snapshot store \(objects or manifests under store\/\) but no store\/STORE\.json/,
+    );
+    expect(lines.join('\n')).not.toMatch(/The copy holds no snapshot store/);
+    expect(existsSync(join(w.dir, 'restored', 'bridge.db'))).toBe(false);
+  });
+});
+
 describe('deploy/offsite.sh', () => {
   it('check-rclone and status work without printing a secret', async () => {
     const s = scripted(w);

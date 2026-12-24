@@ -19,6 +19,7 @@ import { createBridge } from '../../src/server.js';
 import { Enrichment } from '../../src/wiki/enrichment.js';
 import { ENRICHMENT_INFERRED } from '../../src/wiki/enrichment-inference.js';
 import { addLifeWorld } from '../wiki/life-world.js';
+import { addLifeTabWorld } from '../wiki/life-tab-world.js';
 import { WikiService } from '../../src/wiki/service.js';
 import {
   addLargeDocument,
@@ -67,6 +68,7 @@ const dir = mkdtempSync(join(tmpdir(), 'lkb-e2e-'));
 let readerWorld: ReaderWorld | null = null;
 let shaForReader: string;
 let lifeWorld: ReturnType<typeof addLifeWorld> | undefined;
+let lifeTabWorld: ReturnType<typeof addLifeTabWorld> | undefined;
 let lifeArt: { sha: string; bytes: number };
 let timelineWorld: TimelineWorld | null = null;
 let timelineBlock: { document: string; saved: string; slug: string } | null = null;
@@ -227,6 +229,12 @@ createServer((req, res) => {
       if (!w) throw new Error('no wiki');
       lifeWorld ??= addLifeWorld(w, 'test', lifeArt.sha, lifeArt.bytes);
       res.end(JSON.stringify(lifeWorld));
+    } else if (url.pathname === '/wiki-life-tab-world') {
+      // FB-147: a person whose life is told in chapters (test/e2e/zzz-life-tab.spec.ts).
+      const w = runtime.wiki?.wiki();
+      if (!w) throw new Error('no wiki');
+      lifeTabWorld ??= addLifeTabWorld(w, 'test');
+      res.end(JSON.stringify({ ...lifeTabWorld, address: w.store.entity(lifeTabWorld.aria).slug }));
     } else if (url.pathname === '/wiki-empty-map') {
       const image = live.resolveMention('test', 'The Salahad, painted');
       const result = live.edit('test', { author: 'owner' }, [
@@ -485,6 +493,25 @@ createServer((req, res) => {
         ]);
       }
       res.end(JSON.stringify(names));
+    } else if (url.pathname === '/wiki-dash10-places') {
+      // DASH-10: eighty waymarks within the Waymark Reach, enough to scroll in Browse, Search and Geography, added once.
+      const w = runtime.wiki?.wiki();
+      if (!w) throw new Error('no wiki');
+      if (!w.store.entityByAddress(w.wiki('test').id, 'waymark-reach')) {
+        const ops: unknown[] = [{ op: 'create_entity', ref: '$reach', type: 'place', name: 'Waymark Reach' }];
+        for (let i = 1; i <= 80; i++)
+          ops.push(
+            {
+              op: 'create_entity',
+              ref: `$w${i}`,
+              type: 'place',
+              name: `Waymark ${String(i).padStart(3, '0')}`,
+            },
+            { op: 'link', from: `$w${i}`, property: 'contained_in', to: '$reach' },
+          );
+        w.edit('test', { author: 'importer' }, ops);
+      }
+      res.end('{}');
     } else if (url.pathname === '/wiki-timeline-world') {
       // W5b.1 (ADR 0140): the timeline world's people, places and events (test/wiki/w5b1-timeline-world.ts), added once
       // to the reader's world for the timeline's browser test.
