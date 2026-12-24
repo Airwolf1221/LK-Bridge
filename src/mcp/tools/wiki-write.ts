@@ -16,6 +16,7 @@ import { opSchema, type ApplyResult } from '../../wiki/revisions.js';
 import { recurringSpecSchema } from '../../wiki/recurring.js';
 import { AGENT_BIN_MAX, binImages, binPreview } from '../../wiki/images/bin.js';
 import { WikiError } from '../../wiki/store.js';
+import { stripMarks, withReadMarks } from '../../wiki/read-marks.js';
 import { defineTool } from './define.js';
 import { errorResult, projectArg, render, withProject, type ToolDeps } from './shape.js';
 import { dateOf, wikiCall, type Ctx } from './wiki.js';
@@ -104,7 +105,7 @@ const namesArg = z
           .optional()
           .describe('It is not an entity: why (remembered, so it is never asked again).'),
         blocks: z
-          .array(z.string().regex(/^b_[0-9a-z]{16}$/))
+          .array(z.string().regex(/^b_[0-9a-z]{16}(?:[ \t]*@\d+)?$/))
           .min(1)
           .max(500)
           .optional()
@@ -204,6 +205,8 @@ export function authorshipOf(ctx: McpToolContext | undefined) {
 }
 
 const CHANGES_SHOWN = 12;
+/** WRITE-1 (ADR 0164): the new marks a write's answer gives, at most. */
+const MARKS_SHOWN = 100;
 // FB-081, FB-093: keep recorded and withdrawn points visible in long revisions.
 function shownChanges(changes: string[], limit: number) {
   return changes.filter((line, i) => i < limit || /^(Recorded|Withdrew) point u_/.test(line));
@@ -216,16 +219,22 @@ export function wikiWriteTools(
 ): McpToolProvider[] {
   // W3b (ADR 0114): in primary the wiki holds the canon and takes the writes; in shadow they are refused.
   const primary = o.mode === 'primary';
-  const write = (a: { project?: string | undefined }, fn: (c: Ctx) => unknown) =>
-    primary
-      ? wikiCall(deps, wiki, a.project, fn, { access: 'write' })
+  // WRITE-1 (ADR 0164): a uid may come with its read's mark (`f_…@48213`); the call's operations are based on what
+  // was read at that mark (src/wiki/read-marks.ts).
+  const write = (a: { project?: string | undefined }, fn: (c: Ctx) => unknown) => {
+    const marks = stripMarks(a);
+    return primary
+      ? wikiCall(deps, wiki, a.project, (c) => withReadMarks(marks, () => fn(c)), { access: 'write' })
       : withProject(deps, a.project, 'write', (pd) =>
           errorResult({ code: 'WIKI_SHADOW', message: SHADOW_REFUSAL }, pd),
         );
+  };
 
   /** W4b.1: a read by a write tool (the wiki, the only one). */
-  const readWritten = (a: { project?: string | undefined }, fn: (c: Ctx) => unknown) =>
-    wikiCall(deps, wiki, a.project, fn, { access: 'read' });
+  const readWritten = (a: { project?: string | undefined }, fn: (c: Ctx) => unknown) => {
+    stripMarks(a);
+    return wikiCall(deps, wiki, a.project, fn, { access: 'read' });
+  };
 
   /** Applies operations at once (a revision of their own), or adds them to a draft. */
   const run = (
@@ -285,7 +294,23 @@ export function wikiWriteTools(
       // W4h (ADR 0147, FB-062): the questions the reverted revision asked: withdrawn, or kept because answered.
       ...(r.revert?.withdrawn?.length ? { questionsWithdrawn: r.revert.withdrawn } : {}),
       ...(r.revert?.notWithdrawn?.length ? { questionsKept: r.revert.notWithdrawn.map((q) => q.why) } : {}),
+      ...newMarks(c, r.revision),
       revert: `wiki_revert ${r.revision} undoes it`,
+    };
+  };
+
+  /**
+   * WRITE-1 (ADR 0164): the marks of what an applied write changed, so the author's next edit from the same read is
+   * not refused because of its own last one.
+   */
+  const newMarks = (c: Ctx, revision: string) => {
+    const m = c.svc.marksOf(revision);
+    if (!m.marks.length) return {};
+    const shown = m.marks.slice(0, MARKS_SHOWN);
+    return {
+      marks: shown,
+      ...(m.marks.length > shown.length ? { moreMarks: m.marks.length - shown.length } : {}),
+      marksNote: `In a further edit from the same read, send these with their mark (a block's anchor as <!-- b_… @${m.mark} -->): what this changed is then compared with what it says now.`,
     };
   };
 
@@ -483,6 +508,7 @@ export function wikiWriteTools(
     revision?: string,
     taken: Set<string> = new Set(),
     also: readonly unknown[] = [],
+    asRead = true,
   ) => {
     if (revision) for (const r of c.svc.draftRefsUsed(revision)) taken.add(r);
     return c.svc.planMarkdown(
@@ -497,6 +523,8 @@ export function wikiWriteTools(
       },
       taken,
       entityLocals(c, revision, also),
+      // WRITE-1 (ADR 0164): the agent's text is compared with what it read; a description is written whole (below).
+      asRead,
     );
   };
 
@@ -850,7 +878,15 @@ export function wikiWriteTools(
                 )
                 .get(who);
           if (had) {
-            const plan = markdownOps(c, { document: had.uid, section: had.uid, markdown }, a.revision);
+            // A description is sent whole, without anchors: it is not text read with wiki_read.
+            const plan = markdownOps(
+              c,
+              { document: had.uid, section: had.uid, markdown },
+              a.revision,
+              new Set(),
+              [],
+              false,
+            );
             return run(c, ctx, [...plan.ops, ...order, ...names], a);
           }
           const taken = new Set<string>();
@@ -1742,7 +1778,7 @@ export const WIKI_GUIDE: Record<string, string> = {
   finding:
     'wiki_search finds passages and facts by any name an entity has ever had (earlier ones marked formerly); stubs: false leaves stubs out. With type and no text, wiki_search lists entities by name. Use {type: "event", missing: "category"} for uncategorised events. A current fact has no end date and has not been deleted. For a life field, {type: "character", missing: "culture"} lists each character once if any life lacks a current culture. total counts all matches. Pass next as after with the same filters until next is null. wiki_entity takes a uid or any name and gives the entity as of a date (asOf; default the world’s present): the facts true then, the names it went by, a person’s lives. wiki_as_of says which facts hold at a date and why; wiki_why says why a fact stands (the rulings it cites, what a deduction follows from, every revision that changed it); wiki_impact shows what depends on an entity, fact or block, plus the text naming it without a link. Pages imported from LegendKeeper (its tagging standards, tool guides) that name its withdrawn tools (arkona_*, write_page, lk_api_*) are history: never look for those tools; this guide says how to work now.',
   markdown:
-    'Use a spaced ASCII hyphen ( - ) for separators. The wiki replaces em dashes and spaced en dashes, keeps ranges (1990–1995) and fenced code, and escapes dialogue lines. Read wiki_read first. Keep each <!-- b_… --> anchor with its JSON attributes. Edit a block (block: b_…) or section (section: heading or whole document). Kept anchors edit changed words, unanchored blocks are new, reordering moves blocks and omissions in section edits delete them. Mentions: [[Entity name|words written]] or [[e_…|words]]; [[Name]] alone when the words are the name; |follow makes the words follow renames. Mention words are plain text. Never nest, overlap or escape mentions. For ambiguous or unknown names use the uid from the candidates. Fact references {{f_…|value}} keep the fact; the value is regenerated. Containers are block quotes opened by > [!NOTE] (a callout; also INFO, WARNING, …), > **▸ Title** (an expand) or > **Secret**; a new block written inside one continues it. A table read by rows (<!-- b_… rows 3–40 of 900 -->) is edited by those rows only. A block read in parts by character cannot be edited from a part. An image: ![caption](e_… the image’s uid), a paragraph of its own (topic art). A timeline, on a line of its own: ::timeline {"timeline":"tl_…","caption":"…"} (a saved one) or {"lanes":["e:Name","all:type=person"],"from":"5A 800","to":"5A 900"}. A map likewise: ::map {"map":"e_…","caption":"…","date":"4A 300"} (topic maps).',
+    'Use a spaced ASCII hyphen ( - ) for separators. The wiki replaces em dashes and spaced en dashes, keeps ranges (1990–1995) and fenced code, and escapes dialogue lines. Read wiki_read first. Keep each <!-- b_… @N --> anchor (@N: when you read it, as in f_…@N) with its JSON attributes. A passage changed since your read refuses the edit, shown as it stands: redo it there. Edit a block (block: b_…) or section (section: heading or whole document). Kept anchors edit changed words, unanchored blocks are new, reordering moves blocks and omissions in section edits delete them. Mentions: [[Entity name|words written]] or [[e_…|words]]; [[Name]] alone when the words are the name; |follow makes the words follow renames. Mention words are plain text. Never nest, overlap or escape mentions. For ambiguous or unknown names use the uid from the candidates. Fact references {{f_…|value}} keep the fact; the value is regenerated. Containers are block quotes opened by > [!NOTE] (a callout; also INFO, WARNING, …), > **▸ Title** (an expand) or > **Secret**; a new block written inside one continues it. A table read by rows (<!-- b_… rows 3–40 of 900 -->) is edited by those rows only. A block read in parts by character cannot be edited from a part. An image: ![caption](e_… the image’s uid), a paragraph of its own (topic art). A timeline, on a line of its own: ::timeline {"timeline":"tl_…","caption":"…"} (a saved one) or {"lanes":["e:Name","all:type=person"],"from":"5A 800","to":"5A 900"}. A map likewise: ::map {"map":"e_…","caption":"…","date":"4A 300"} (topic maps).',
   names:
     'Use a spaced ASCII hyphen ( - ) for separators. The wiki replaces em dashes and spaced en dashes, keeps ranges (1990–1995) and fenced code, and escapes dialogue lines. Set nameKind on a name fact (wiki_set_facts or wiki_rename) only from evidence, never spelling. Names marked personal and unset names are checked against given name and surname held on the same day in that life (on the person without lives). regnal, title and assumed skip this check. naming_culture governs names, falling back to culture (belonging). Mention ([[…]]) each new or changed proper name or resolve it in the revision with names: [{name, entity}] (link it), {name, stub: type} (a new stub, linked; draw out a named figure this way) or {name, notEntity: reason} (a month, a title, a phrase; remembered for the wiki). Preview lists unresolved names and candidates. Apply refuses them. Unchanged names are advisory (alsoUnlinked). Re-pointing mentions alone leaves prose unchanged. Best candidates first, with type and why. A possessive ends a name (Alvina Su’s name is two people), but one inside a name stays (Tarihm’s Honour). Ranks alone, document labels (Biography), adjectives (Tianluan) and Ages are not asked about. A new entity whose name is near an existing one is refused (say distinct: true if it really is another). After a split, toLink lists mentions and unlinked text to link in a later edit. To link a name already in blocks’ words, never resend them: names {name, entity, blocks: [b_…]} links it in place (wiki_edit with no markdown), keeping its bold; a call’s longest names go first.',
   // R2.2 (ADR 0152, part 8).

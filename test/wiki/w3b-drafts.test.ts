@@ -203,7 +203,8 @@ describe('previews, conflicts and reverts in words', () => {
     expect(back.housekeeping).toBe(false);
   });
 
-  it('a conflict reads the same in preview and apply, with the block as it stands now', async () => {
+  // WRITE-1 (ADR 0164): the block is shown with the mark of the moment, to send back with the redone edit.
+  it('a conflict reads the same in preview and apply, with the block as it stands now and its new mark', async () => {
     const rev = await open();
     const md = (await call('wiki_read', { document: r.$ov })).body.markdown as string;
     const anchor = md.split('\n').find((l: string) => l.includes(r.$b!))!;
@@ -220,7 +221,7 @@ describe('previews, conflicts and reverts in words', () => {
     expect(preview.body.error.code).toBe('CONFLICT');
     expect(preview.body.error.message).toBe(apply.body.error.message);
     expect(apply.body.error.message).toMatch(
-      /nothing was applied\. block b_\w+ now reads:\n<!-- b_\w+ -->\nA land of salt and sun\./,
+      /nothing was applied\. block b_\w+ now reads:\n<!-- b_\w+ @\d+ -->\nA land of salt and sun\./,
     );
   });
 

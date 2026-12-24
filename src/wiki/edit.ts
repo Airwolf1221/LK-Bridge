@@ -18,7 +18,7 @@ import { anchoredContent, quoteDepth, sameContent, segmentLeaves, segments } fro
 import { mapReferences, mapTimeline, type BlockContent, type Frame } from './content.js';
 import { blockMarkdown, type MarkdownContext } from './markdown.js';
 import { readAnchor, type Attrs, type Leaf, type LevelOpener } from './mdparse.js';
-import { WikiError } from './store.js';
+import { WikiError, type BlockState } from './store.js';
 
 export interface DocBlock {
   readonly uid: string;
@@ -51,6 +51,37 @@ export interface EditRequest {
    * one revision never collide.
    */
   readonly taken?: Set<string>;
+  /**
+   * WRITE-1 (ADR 0164): an agent's text, compared with what its author read. Each passage is taken as it stood at its
+   * anchor's mark: one sent as it was read is left as it is now; one changed is applied only if nobody has changed it
+   * since; both changed refuses the whole edit (`CONFLICT`). A section edit deletes a left-out passage only if the read
+   * showed it and it has not changed since. Text without a mark is accepted only where nothing it touches changed in
+   * the last 24 hours. Absent (the service's own callers): the text is compared with the document as it stands.
+   */
+  readonly read?: ReadCompare;
+}
+
+/** WRITE-1: the history an agent's edit is compared with (the service's {@link ReadHistory}, for one document). */
+export interface ReadCompare {
+  /** A block as it stood at a mark: `unchanged` (as now), null (it did not exist), undefined (no such block). */
+  at(uid: string, mark: number): BlockState | null | 'unchanged' | undefined;
+  /** A block's place now. */
+  position(uid: string): string;
+  /** What changed a block in the last 24 hours. */
+  recent(uid: string): { added: boolean; changed: boolean };
+  /** The mark a one-block edit's block carried (`block: b_…@48213`), for Markdown written without its anchor. */
+  readonly blockMark?: number | undefined;
+}
+
+/** WRITE-1: why a passage refuses an agent's edit. */
+export type ConflictWhy = 'changed' | 'deleted' | 'unread' | 'unmarked' | 'left-out' | 'left-out-unmarked';
+
+export interface EditConflict {
+  readonly kind: 'block';
+  readonly uid: string;
+  readonly why: ConflictWhy;
+  /** The mark the passage was read at (absent: none). */
+  readonly mark?: number;
 }
 
 export type PlannedOp =
@@ -181,8 +212,28 @@ export function planEdit(req: EditRequest): EditPlan {
     leaf: Leaf | null;
     attrs: Attrs | null;
     rows?: [number, number, number];
+    mark?: number;
   }[] = [];
   const seen = new Set<string>();
+  const conflicts: EditConflict[] = [];
+  // WRITE-1 (ADR 0164): each marked passage as it was read (one deleted or moved away since is absent from byUid).
+  const readAt = new Map<string, { content: BlockContent; position: string }>();
+  const readOf = (uid: string, mark: number): boolean => {
+    const s = req.read!.at(uid, mark);
+    if (s === 'unchanged') {
+      const now = byUid.get(uid);
+      if (!now) return false;
+      readAt.set(uid, { content: now.b.content, position: req.read!.position(uid) });
+      return true;
+    }
+    if (s === null) {
+      conflicts.push({ kind: 'block', uid, why: 'unread', mark });
+      return true;
+    }
+    if (s === undefined || s.deleted || s.document !== req.document) return false;
+    readAt.set(uid, { content: s.content, position: s.position });
+    return true;
+  };
   for (const seg of segs) {
     const leaves = segmentLeaves(seg);
     if (seg.anchor === null) {
@@ -191,10 +242,16 @@ export function planEdit(req: EditRequest): EditPlan {
     }
     const uid = seg.anchor.uid!;
     const note = seg.anchor.note;
-    if (!byUid.has(uid)) {
+    const mark = req.read ? seg.anchor.mark : undefined;
+    const known = mark !== undefined && !seen.has(uid) ? readOf(uid, mark) : byUid.has(uid);
+    if (!known) {
       problems.push(
         `${uid} is not a block of ${req.document}: an anchor is kept only on the block it names.`,
       );
+      continue;
+    }
+    if (conflicts.some((c) => c.uid === uid)) {
+      seen.add(uid);
       continue;
     }
     if (seen.has(uid)) {
@@ -216,16 +273,20 @@ export function planEdit(req: EditRequest): EditPlan {
       ...(rows
         ? { rows: [Number(rows[1]), Number(rows[2]), Number(rows[3])] as [number, number, number] }
         : {}),
+      ...(mark !== undefined ? { mark } : {}),
     });
     for (const l of leaves.slice(1)) raw.push({ uid: null, leaf: l, attrs: l.attrs });
   }
   // A one-block edit written without its anchor: the first block written is that block.
   if (req.block !== undefined && seen.size === 0) {
-    if (!byUid.has(req.block))
+    // WRITE-1: the block's mark, given with its uid (`block: b_…@48213`).
+    const mark = req.read?.blockMark;
+    if (mark !== undefined ? !readOf(req.block, mark) : !byUid.has(req.block))
       throw new WikiError('NOT_FOUND', `Block ${req.block} is not in ${req.document}.`);
     const first = raw.findIndex((r) => r.uid === null);
-    if (first >= 0) raw[first] = { ...raw[first]!, uid: req.block, attrs: raw[first]!.attrs };
-    else raw.push({ uid: req.block, leaf: null, attrs: null });
+    const marked = mark !== undefined ? { mark } : {};
+    if (first >= 0) raw[first] = { ...raw[first]!, uid: req.block, attrs: raw[first]!.attrs, ...marked };
+    else raw.push({ uid: req.block, leaf: null, attrs: null, ...marked });
     seen.add(req.block);
   }
   if (problems.length) throw new WikiError('INVALID', problems.join(' '), { problems });
@@ -252,13 +313,18 @@ export function planEdit(req: EditRequest): EditPlan {
   const items: Item[] = [];
   const framesAt: (readonly Frame[])[] = [];
   // The stored frames of each anchored item, for the containers of new blocks next to it.
+  // The block an anchored passage is read against: as it was read (WRITE-1, a mark), else as it is now.
+  const baseOf = (uid: string): DocBlock => {
+    const was = readAt.get(uid);
+    return was ? { uid, content: was.content } : byUid.get(uid)!.b;
+  };
   for (let n = 0; n < raw.length; n++) {
     const r = raw[n]!;
     if (r.uid === null) {
       framesAt.push([]);
       continue;
     }
-    const stored = byUid.get(r.uid)!.b;
+    const stored = baseOf(r.uid);
     const attrs = r.attrs ?? (r.rows ? null : writtenAttrs(stored, req.ctx));
     framesAt.push(framesOf(attrs) ?? stored.content.frames ?? []);
   }
@@ -266,7 +332,7 @@ export function planEdit(req: EditRequest): EditPlan {
     const r = raw[n]!;
     let content: BlockContent;
     if (r.uid !== null) {
-      const stored = byUid.get(r.uid)!.b;
+      const stored = baseOf(r.uid);
       if (r.rows) content = tableRows(stored, r, req.ctx, problems);
       else {
         const attrs = r.attrs ?? writtenAttrs(stored, req.ctx);
@@ -309,16 +375,58 @@ export function planEdit(req: EditRequest): EditPlan {
   let range: DocBlock[] | null = null;
   if (req.section !== undefined)
     range = req.section === req.document ? [...req.blocks] : sectionRange(req.blocks, req.section);
-  const deleted = range ? range.filter((b) => !seen.has(b.uid)).map((b) => b.uid) : [];
+  const left = range ? range.filter((b) => !seen.has(b.uid)) : [];
+  const deleted = req.read ? leftOut(req.read, req.document, left, raw, conflicts) : left.map((b) => b.uid);
 
-  // 4. Moves: the anchored blocks in the longest run already in document order stay; the rest move.
-  const anchored = items.filter((it) => it.uid !== null).map((it) => it.uid!);
-  const stay = new Set(longestOrdered(anchored.map((u) => byUid.get(u)!.i)).map((k) => anchored[k]!));
+  // WRITE-1: each passage sent, compared with what was read and with what stands now.
+  const edits = new Set<string>();
+  const dropped = new Set<string>();
+  for (let n = 0; n < items.length; n++) {
+    const it = items[n]!;
+    if (it.uid === null) continue;
+    const now = byUid.get(it.uid)?.b.content;
+    if (!req.read) {
+      if (!sameContent(now!, it.content)) edits.add(it.uid);
+      continue;
+    }
+    if (conflicts.some((c) => c.uid === it.uid)) continue;
+    const was = readAt.get(it.uid);
+    const mark = raw[n]!.mark;
+    if (was) {
+      // Sent as read: left as it is now (whatever another change made of it, or its deletion).
+      if (sameContent(was.content, it.content) || (now !== undefined && sameContent(now, it.content))) {
+        if (now === undefined) dropped.add(it.uid);
+      } else if (now !== undefined && sameContent(now, was.content)) edits.add(it.uid);
+      else
+        conflicts.push({
+          kind: 'block',
+          uid: it.uid,
+          why: now === undefined ? 'deleted' : 'changed',
+          ...(mark !== undefined ? { mark } : {}),
+        });
+    } else if (!sameContent(now!, it.content)) {
+      if (req.read.recent(it.uid).changed) conflicts.push({ kind: 'block', uid: it.uid, why: 'unmarked' });
+      else edits.add(it.uid);
+    }
+  }
+  if (conflicts.length)
+    throw new WikiError(
+      'CONFLICT',
+      `Another change has touched ${conflicts.map((c) => `block ${c.uid}`).join(', ')} since this text was read; nothing was applied.`,
+      { conflicts },
+    );
+  const kept = items.filter((it) => it.uid === null || !dropped.has(it.uid));
+
+  // 4. Moves: the anchored blocks in the longest run already in document order stay; the rest move. WRITE-1: the
+  // order is the one that was read, so another change's moves are kept and only the author's own are made.
+  const anchored = kept.filter((it) => it.uid !== null).map((it) => it.uid!);
+  const order = req.read ? readOrder(req.read, anchored, readAt) : anchored.map((u) => byUid.get(u)!.i);
+  const stay = new Set(longestOrdered(order).map((k) => anchored[k]!));
 
   // Where the first blocks go when nothing before them in the Markdown places them.
   const gone = new Set(deleted);
   let lead: { after?: string; before?: string } | null = null;
-  const firstStay = items.find((it) => it.uid !== null && stay.has(it.uid));
+  const firstStay = kept.find((it) => it.uid !== null && stay.has(it.uid));
   if (firstStay) lead = { before: firstStay.uid! };
   else if (req.after !== undefined) lead = { after: req.after };
   else if (req.before !== undefined) lead = { before: req.before };
@@ -330,7 +438,7 @@ export function planEdit(req: EditRequest): EditPlan {
   } else if (req.blocks.length === 0)
     // W4d.3 (ADR 0130, BR-005): an empty document has one place for its first blocks, its start.
     lead = {};
-  else if (items.some((it) => it.uid === null))
+  else if (kept.some((it) => it.uid === null))
     throw new WikiError(
       'INVALID',
       'Blocks without anchors need a place: keep an anchor next to them, or say after or before which block they go.',
@@ -343,7 +451,7 @@ export function planEdit(req: EditRequest): EditPlan {
   let unchanged = 0;
   let prevRef: string | null = null;
   let k = 0;
-  for (const it of items) {
+  for (const it of kept) {
     const place = (): { after?: string | null; before?: string | null } =>
       prevRef !== null ? { after: prevRef } : lead && (lead.after || lead.before) ? lead : {};
     if (it.uid === null) {
@@ -355,18 +463,61 @@ export function planEdit(req: EditRequest): EditPlan {
       prevRef = ref;
       continue;
     }
-    const stored = byUid.get(it.uid)!.b;
     if (!stay.has(it.uid)) {
       ops.push({ op: 'move_block', block: it.uid, ...place() });
       moved.push(it.uid);
     }
-    if (!sameContent(stored.content, it.content)) {
+    if (edits.has(it.uid)) {
       ops.push({ op: 'edit_block', block: it.uid, content: it.content });
       edited.push(it.uid);
     } else if (stay.has(it.uid)) unchanged++;
     prevRef = it.uid;
   }
   return { ops, edited, inserted, deleted, moved, unchanged };
+}
+
+/**
+ * WRITE-1 (ADR 0164): the blocks a section edit leaves out that it deletes. With marks, a block is deleted only if the
+ * earliest read showed it (it was in the document then) and it has not changed since; one added since is kept, one
+ * changed since refuses the edit. Without any mark, one added in the last 24 hours is kept and one changed then refuses.
+ */
+function leftOut(
+  read: ReadCompare,
+  document: string,
+  left: readonly DocBlock[],
+  raw: readonly { mark?: number }[],
+  conflicts: EditConflict[],
+): string[] {
+  const marks = raw.map((r) => r.mark).filter((m): m is number => m !== undefined);
+  const first = marks.length ? Math.min(...marks) : undefined;
+  const out: string[] = [];
+  for (const b of left) {
+    if (first === undefined) {
+      const r = read.recent(b.uid);
+      if (r.added) continue;
+      if (r.changed) conflicts.push({ kind: 'block', uid: b.uid, why: 'left-out-unmarked' });
+      else out.push(b.uid);
+      continue;
+    }
+    const was = read.at(b.uid, first);
+    if (was === 'unchanged') out.push(b.uid);
+    else if (was === null || was === undefined || was.deleted || was.document !== document) continue;
+    else if (sameContent(was.content, b.content)) out.push(b.uid);
+    else conflicts.push({ kind: 'block', uid: b.uid, why: 'left-out', mark: first });
+  }
+  return out;
+}
+
+/** WRITE-1: each anchored block's rank in the order the author read (a marked block's place then, else now). */
+function readOrder(
+  read: ReadCompare,
+  anchored: readonly string[],
+  readAt: ReadonlyMap<string, { position: string }>,
+): number[] {
+  const pos = anchored.map((u) => readAt.get(u)?.position ?? read.position(u));
+  const sorted = [...new Set(pos)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const rank = new Map(sorted.map((p, i) => [p, i]));
+  return pos.map((p) => rank.get(p)!);
 }
 
 /** A table edited by a range of its rows (served as `rows A–B of T` under its head): the rows put back in place. */

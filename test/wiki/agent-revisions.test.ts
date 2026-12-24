@@ -226,7 +226,8 @@ describe('a preview in words', () => {
 });
 
 describe('a conflict', () => {
-  it('names the one block changed since it was read and shows how it reads now; nothing is applied', () => {
+  // WRITE-1 (ADR 0164): the block is shown with the mark of the moment, to send back with the redone edit.
+  it('names the one block changed since it was read and shows how it reads now, with its new mark; nothing is applied', () => {
     const { w, r } = seeded();
     const rev = w.openRevision(WIKI, { author: 'mcp:claude-desktop/writer' });
     w.addOperations(rev, [
@@ -246,7 +247,7 @@ describe('a conflict', () => {
     const msg = (err as Error).message;
     expect(msg).toContain(`block ${r.$b2}`);
     expect(msg).not.toContain(`fact ${r.$title}`);
-    expect(msg).toContain(`<!-- ${r.$b2} -->\nShe rode north at dawn.`);
+    expect(msg).toContain(`<!-- ${r.$b2} @${w.readMark()} -->\nShe rode north at dawn.`);
     expect(w.factView(w.store.fact(r.$title!)).value).toBe('Sultana');
   });
 

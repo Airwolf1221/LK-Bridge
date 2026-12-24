@@ -142,6 +142,7 @@ import { narrativeSchema, supersededSchema } from './narrative.js';
 import { isHousekeeping } from './wording.js';
 import { collecting, wikiChanged } from './events.js';
 import { RevisionScope } from './scope.js';
+import { fingerprint, ReadHistory, readMarkOf } from './read-marks.js';
 import { stillCompeting } from './contests.js';
 import { checkMapFeatures, featuresConcerned, missingMaps } from './maps/findings.js';
 import { overlapFindings, overlapsOf, type Overlap } from './checks/overlaps.js';
@@ -1180,15 +1181,7 @@ export class Revisions {
         );
     }
     const bases = JSON.parse(rev.bases) as Record<string, number>;
-    for (const op of parsed)
-      for (const [kind, u] of touchedBy(op)) {
-        if (u.startsWith('$')) continue;
-        const key = `${kind}:${u}`;
-        if (key in bases) continue;
-        const v = this.store.versionOf(kind, u);
-        if (v === null) throw new WikiError('NOT_FOUND', `No ${kind} ${u}.`);
-        bases[key] = v;
-      }
+    this.recordBases(bases, parsed);
     // W3b amendment (ADR 0114): a draft an agent builds up is checked as each operation is added, not first at preview:
     // the records it creates get their uids now (so a preview shows the uids apply makes), a name already created
     // earlier in the draft is refused, and the draft so far is tried (fields, value kinds, local refs; nothing kept).
@@ -1201,6 +1194,108 @@ export class Revisions {
     }
     this.saveDraft(rev, all, bases, o.principalId);
     return { operations: all.length, refs: localRefs(all), ...(newTags.length ? { newTags } : {}) };
+  }
+
+  /**
+   * The base of every existing record operations touch, the first time it is touched: the version its author read.
+   * WRITE-1 (ADR 0164): a uid that came with a read's mark (`f_…@48213`) is based on its version at that mark, so a
+   * change made since the read is a conflict however long ago it was read; without a mark, on its version now (the
+   * operation is added now: a draft is still checked against what stood when each operation went in). Unresolved
+   * points have a base too, and a document retired or an entity deleted is based on what it holds (its passages, its
+   * facts), so a draft conflicts if either gained some since.
+   */
+  private recordBases(bases: Record<string, number>, ops: readonly Op[]): void {
+    for (const op of ops)
+      for (const [kind, u] of [...touchedBy(op), ...heldBy(op)]) {
+        if (u.startsWith('$')) continue;
+        const key = `${kind}:${u}`;
+        if (key in bases) continue;
+        const v = this.baseAt(kind, u, readMarkOf(u));
+        if (v === null) throw new WikiError('NOT_FOUND', `No ${kind} ${u}.`);
+        bases[key] = v;
+      }
+  }
+
+  private history?: ReadHistory;
+  private get readHistory(): ReadHistory {
+    return (this.history ??= new ReadHistory(this.db, () => this.store.now()));
+  }
+
+  /** A base: what a record (or what it holds) is now, or at a read's mark (-1: it has changed since). */
+  private baseAt(kind: BaseKind, uid: string, mark?: number): number | null {
+    if (kind === 'point') {
+      const p = this.db.prepare<[string], { id: number }>('SELECT id FROM points WHERE uid = ?').get(uid);
+      if (!p) return null;
+      if (mark !== undefined && this.readHistory.pointChangedSince(p.id, mark)) return -1;
+      return this.pointBase(p.id);
+    }
+    if (kind === 'passages' || kind === 'facts') {
+      const held = this.heldNow(kind, uid);
+      if (held === null) return null;
+      if (mark !== undefined && held.since(mark)) return -1;
+      return held.base;
+    }
+    if (mark !== undefined) return this.readHistory.versionAt(kind, uid, mark);
+    return this.store.versionOf(kind, uid);
+  }
+
+  /** WRITE-1: a point's state as a number (points carry no version): its words, state, settlement and items. */
+  private pointBase(id: number): number {
+    const p = this.db
+      .prepare<[number], Record<string, unknown>>(
+        'SELECT text, state, settlement, ruling_id, entity_id FROM points WHERE id = ?',
+      )
+      .get(id);
+    const items = this.db
+      .prepare<[number], { item_kind: string; item_id: number }>(
+        'SELECT item_kind, item_id FROM point_items WHERE point_id = ? ORDER BY item_kind, item_id',
+      )
+      .all(id);
+    return fingerprint([p, items]);
+  }
+
+  /**
+   * WRITE-1: what a document (or an entity, with its lives' and its documents') holds now: its live passages, or an
+   * entity's live facts, as a number; and whether any of them was added since a mark.
+   */
+  private heldNow(
+    kind: 'passages' | 'facts',
+    uid: string,
+  ): { base: number; since: (mark: number) => boolean } | null {
+    const where =
+      kind === 'facts'
+        ? uid.startsWith('e_')
+          ? `FROM facts x WHERE x.deleted = 0 AND x.subject_id IN (SELECT id FROM entities WHERE uid = @uid
+               UNION SELECT id FROM entities WHERE person_id = (SELECT id FROM entities WHERE uid = @uid))`
+          : null
+        : uid.startsWith('d_')
+          ? 'FROM blocks x WHERE x.deleted = 0 AND x.document_id = (SELECT id FROM documents WHERE uid = @uid)'
+          : uid.startsWith('e_')
+            ? `FROM blocks x WHERE x.deleted = 0 AND x.document_id IN (SELECT d.id FROM documents d WHERE d.deleted = 0
+                 AND d.entity_id IN (SELECT id FROM entities WHERE uid = @uid
+                   UNION SELECT id FROM entities WHERE person_id = (SELECT id FROM entities WHERE uid = @uid)))`
+            : null;
+    if (where === null) return null;
+    const table = kind === 'facts' ? 'entities' : uid.startsWith('d_') ? 'documents' : 'entities';
+    if (!this.db.prepare<[string], { x: number }>(`SELECT 1 AS x FROM ${table} WHERE uid = ?`).get(uid))
+      return null;
+    const row = this.db
+      .prepare<{ uid: string }, { n: number; top: number | null }>(
+        `SELECT count(*) AS n, max(x.id) AS top ${where}`,
+      )
+      .get({ uid })!;
+    return {
+      base: fingerprint([row.n, row.top]),
+      since: (mark) =>
+        this.db
+          .prepare<{ uid: string; mark: number }, { x: number }>(
+            `SELECT 1 AS x ${where} AND EXISTS (SELECT 1 FROM changes c JOIN revisions r ON r.id = c.revision_id
+               WHERE c.item_kind = '${kind === 'facts' ? 'fact' : 'block'}' AND c.item_id = x.id
+                 AND r.application_seq > @mark AND (c.before IS NULL OR json_extract(c.before, '$.deleted') = 1))
+             LIMIT 1`,
+          )
+          .get({ uid, mark }) !== undefined,
+    };
   }
 
   private saveDraft(rev: RevisionRow, ops: Op[], bases: Record<string, number>, principalId?: string) {
@@ -1251,13 +1346,7 @@ export class Revisions {
         );
     }
     const bases = JSON.parse(rev.bases) as Record<string, number>;
-    for (const op of parsed)
-      for (const [kind, u] of touchedBy(op)) {
-        if (u.startsWith('$') || `${kind}:${u}` in bases) continue;
-        const v = this.store.versionOf(kind, u);
-        if (v === null) throw new WikiError('NOT_FOUND', `No ${kind} ${u}.`);
-        bases[`${kind}:${u}`] = v;
-      }
+    this.recordBases(bases, parsed);
     this.refuseDraftDuplicates([], next);
     let stillFails: string | undefined;
     try {
@@ -1489,8 +1578,8 @@ export class Revisions {
     const bases = JSON.parse(rev.bases) as Record<string, number>;
     const conflicts: { kind: string; uid: string; based: number; now: number | null }[] = [];
     for (const [key, v] of Object.entries(bases)) {
-      const [kind, u] = key.split(':') as [ItemKind, string];
-      const now = this.store.versionOf(kind, u);
+      const [kind, u] = key.split(':') as [BaseKind, string];
+      const now = this.baseAt(kind, u);
       if (now !== v) conflicts.push({ kind, uid: u, based: v, now });
     }
     if (conflicts.length > 0)
@@ -2175,6 +2264,31 @@ export function alsoUnlinkedWords(list: readonly AlsoUnlinked[], max = 8): strin
 }
 
 /** The existing records an operation touches (its bases). */
+/** WRITE-1 (ADR 0164): what a base is kept of: a versioned record, an unresolved point, or what a record holds. */
+type BaseKind = ItemKind | 'point' | 'passages' | 'facts';
+
+/**
+ * WRITE-1: the points an operation changes, and what a document retired or an entity deleted holds (a draft doing
+ * either conflicts if it gained passages or facts since the operation was added).
+ */
+function heldBy(op: Op): [BaseKind, string][] {
+  switch (op.op) {
+    case 'edit_point':
+    case 'narrow_point':
+    case 'settle_point':
+      return [['point', op.point]];
+    case 'retire_document':
+      return [['passages', op.document]];
+    case 'delete_entity':
+      return [
+        ['passages', op.entity],
+        ['facts', op.entity],
+      ];
+    default:
+      return [];
+  }
+}
+
 function touchedBy(op: Op): [ItemKind, string][] {
   switch (op.op) {
     case 'add_tag':

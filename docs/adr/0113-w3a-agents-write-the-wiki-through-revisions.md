@@ -108,3 +108,9 @@ the identity-copy findings; the findings column is empty until then. The switch-
 - Agents can try every write on real data now, with nothing reaching the live wiki or LegendKeeper.
 - `wiki_read`'s Markdown is now a contract: the writer and the parser must stay each other's inverse
   (`test/wiki/markdown-roundtrip.test.ts`, property-tested, and `npm run wiki:roundtrip` on a real file).
+
+## Amendment 1 (24 December 2026): an edit is compared with what its author read
+
+[ADR 0164](0164-write1-an-agents-edit-never-puts-older-words-back.md) (WRITE-1, the owner's decision of 23 December 2026) amends decisions 2 and 3: what `wiki_read` prints carries the moment of the read (`<!-- b_… @48213 -->`), and an
+agent's edit is compared with what was read at that mark, not with what stands when it arrives; a conflict shows the
+passage with its new mark.
