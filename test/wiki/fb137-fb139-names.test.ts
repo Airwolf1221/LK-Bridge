@@ -21,6 +21,7 @@ import {
   planNamesLinks,
   runNamesLinksRepaired,
 } from '../../src/wiki/names-links-repaired.js';
+import { createWikiRuntime } from '../../src/wiki/runtime.js';
 import { importTypedWiki, WIKI } from './helpers.js';
 import { call, toolsOf } from './w5a-tools.js';
 
@@ -429,6 +430,31 @@ describe('the once-only pass names-links-repaired', () => {
     expect(Object.fromEntries(Object.values(blocks).map((b) => [b, contentOf(w, b)]))).toEqual(after);
     w.revert(WIKI, c.revisions[0]!, agent);
     expect(Object.fromEntries(Object.values(blocks).map((b) => [b, contentOf(w, b)]))).toEqual(before);
+  });
+
+  it('runs once when the bridge attaches the wiki, after start, and logs its one line', async () => {
+    const { w, ids, blocks } = broken();
+    const logged: { o: object; m: string }[] = [];
+    const rt = createWikiRuntime({
+      mode: 'primary',
+      log: { info: (o, m) => logged.push({ o, m }), warn: (o, m) => logged.push({ o, m }) },
+    });
+    rt.attach(w);
+    // Read in steps after the start: nothing is written while attach runs.
+    expect(mentions(w, blocks.$b1!)).toEqual([
+      { type: 'mention', entity: uidOf(w, ids.$tamae!), words: 'Tamae' },
+    ]);
+    for (let i = 0; i < 50 && !logged.some((l) => /names-links-repaired/u.test(l.m)); i++)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    const line = logged.find((l) => /names-links-repaired/u.test(l.m))!;
+    expect(line.m).toMatch(
+      /a\. examined 4, changed 2, left 2; b\. examined 2, changed 1, left 1; c\. examined 2/u,
+    );
+    expect(line.o).toMatchObject({ upgrade: 'names-links-repaired', blocks: 3 });
+    expect(mentions(w, blocks.$b1!)).toEqual([
+      { type: 'mention', entity: uidOf(w, ids.$hoshi!), words: 'Tamae no-Hoshi' },
+    ]);
+    rt.attach(null);
   });
 
   it('leaves a block changed between its reading and its writing', async () => {

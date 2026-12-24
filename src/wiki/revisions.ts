@@ -774,7 +774,8 @@ export const opSchema = z.discriminatedUnion('op', [
   /**
    * W3b (ADR 0114; the names check): resolves a proper name in this revision's prose. `entity` links it (its plain words
    * become mentions of that entity, or of a stub this revision creates); `notEntity` marks it not an entity, with the
-   * reason, remembered for the wiki so it is never asked about again.
+   * reason, remembered for the wiki so it is never asked about again. FB-137 (ADR 0129, amendment 1): `entity` links it
+   * whatever was remembered and forgets the decision; `notEntity` on a name an entity holds settles this revision only.
    */
   z
     .object({

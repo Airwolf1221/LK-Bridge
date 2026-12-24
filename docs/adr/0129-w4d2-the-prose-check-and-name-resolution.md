@@ -103,3 +103,40 @@ that name`), in the preview's `mayBe`, the refusal and the owner's editor.
 
 - Historical toponyms as dated aliases (BR-011) are content: a place's former name is recorded with `rename_entity`
   dated, or an alias; the recogniser then finds it.
+
+## Amendment 1 (24 December 2026, FB-137 and FB-139, issue #263): remembered decisions, block links, whole names
+
+The owner's brief of 22 December 2026. A “not an entity” decision is remembered for the whole wiki, and an agent's stock
+answer to a short name its block already linked (“already linked”) silenced real names everywhere; the candidates put a
+relationship's page first for one of its people, and a short name was linked inside a longer one.
+
+1. **An explicit choice wins.** An `entity` or `stub` given in a revision links the name whatever was remembered, and
+   forgets the remembered decision (a side effect with its undo: reverting the revision restores it). A choice that
+   links nothing is said (`notLinked`), never reported as made.
+2. **A remembered decision applies only while no entity holds the name**: as a name, an alias or a given name, or, for
+   one word, as a word of a person's name (a life counts as its person) that is not only their surname (a `surname`
+   fact says so). Tested when reading, so the decisions stored apply no longer without a migration, and one made before
+   its entity existed stops when the entity is created.
+3. **`notEntity` on a name an entity holds** settles that revision's blocks only: accepted, not stored; the preview says
+   “for this revision only: <entity> holds this name” (`notEntityOnce`, and the draft's operations in words).
+4. **A name already linked in its block is not asked about again.** When the block links exactly one entity that holds
+   the name (any of its names, or one word of a person's name), the bridge links the words the revision added or
+   changed to it (`linkedByBridge`). Two that fit: asked as before. Words that were there before: untouched.
+5. **Candidates.** Only a person or a life is offered, as the document's subject, for a part of its name; any other
+   subject for its whole name only (so a ship's own profile no longer offers the ship for “Viceroy”: §3 above is
+   amended). A relationship or an event, wherever it stands, is offered for its whole name only, and on its own page
+   its parties or participants whose name fits come first, each saying so as its why.
+6. **Whole names.** A run goes on over a lower-case prefix joined to a capital (“Tamae no-Hoshi”) when the dictionary
+   holds the whole run. Linking never links a short name inside a longer name the dictionary holds for another entity
+   (one of the same entity does not stop it); linking in place that finds the name only there says so.
+7. The names phase, the editor's offer (`offerNames`), the unlinked-name findings (`unlinkedNames`) and their recheck
+   (`unlinkedNameKeys`) share one set of rules (`NameRules`, `src/wiki/checks/live.ts`).
+
+**Once at start**, the pass `names-links-repaired` (`src/wiki/names-links-repaired.ts`) reads every block in steps that
+give the event loop a turn (at least every 20 ms), then writes one revision by `bridge (names-links-repaired)`, with
+Revert: (a) on a relationship's or an event's page, a mention of the page itself whose words are not its name is pointed
+at the one party or participant whose name holds them; (b) a mention whose words and the plain text straight after them
+make a name exactly one other entity holds becomes one mention of that entity; (c) in descriptions only, a plain full
+name (never one word) exactly one entity holds is linked, never the description's own entity. A block changed between
+the reading and the writing is left. It logs one line with each part's examined, changed and left, and is recorded in
+`wiki_upgrades`. No migration.
