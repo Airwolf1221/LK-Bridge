@@ -30,7 +30,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { flushSync } from 'react-dom';
-import { ApiError } from '../api';
+import { ApiError, DROPPED_CHANGE, maybeSaved } from '../api';
 import {
   boundsOf,
   changesOf,
@@ -44,6 +44,7 @@ import {
   rebased,
   TilingProgress,
   withDrafts,
+  afterSave,
   type Draft,
   type Tool,
 } from './map-editor';
@@ -552,6 +553,8 @@ function Viewer({
 
   // -------------------------------------------------- the owner's drafts (W5c.2): drawn in place of the server's
   const [drafts, setDrafts] = useState<Map<string, Draft>>(() => new Map());
+  const draftsRef = useRef(drafts);
+  draftsRef.current = drafts;
   const [tool, setTool] = useState<Tool>('select');
   const [sketch, setSketch] = useState<Pixel[]>([]);
   const [form, setForm] = useState<'moment' | 'painted' | null>(null);
@@ -642,14 +645,17 @@ function Viewer({
       setDrafts(new Map());
       return;
     }
+    // DASH-1: the drafts as sent: the reply settles these only (drawing goes on meanwhile).
+    const sent = drafts;
     setSaving(true);
     setSaid(null);
     try {
-      await api.post('/wiki/edit/map/save', { map: data.uid, changes });
-      setDrafts(new Map());
+      const r = await api.post<{ added?: string[] }>('/wiki/edit/map/save', { map: data.uid, changes });
+      const left = afterSave(draftsRef.current, sent, r.added ?? []).size;
+      setDrafts((d) => afterSave(d, sent, r.added ?? []));
       setSaid({
         bad: false,
-        text: `Saved: ${changes.length} change${changes.length === 1 ? '' : 's'}, one revision (on Review, with Revert).`,
+        text: `Saved: ${changes.length} change${changes.length === 1 ? '' : 's'}, one revision (on Review, with Revert).${left ? " What you've drawn since isn't saved yet." : ''}`,
       });
       reload();
     } catch (e) {
@@ -657,11 +663,13 @@ function Viewer({
         bad: true,
         text: isConflict(e)
           ? 'A feature changed since this page read it (an agent may have linked, dated or renamed it). The map is read again and your changes are kept over it: look, then Save again.'
-          : e instanceof Error
-            ? e.message
-            : String(e),
+          : maybeSaved(e)
+            ? `${DROPPED_CHANGE} The map is read again: look at it before saving again.`
+            : e instanceof Error
+              ? e.message
+              : String(e),
       });
-      if (isConflict(e)) reload();
+      if (isConflict(e) || maybeSaved(e)) reload();
     } finally {
       setSaving(false);
     }

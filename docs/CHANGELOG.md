@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — Off-site copies on a new server (L-1)
+
+- A server without the old snapshot store (a new installation, since nothing has made one since W7a) now makes its off-site copy: the database copies, the wiki's copy and images, the deleted-images list and the archives all go to Drive, and the run's result says once that there is no snapshot store to copy. The monthly verify no longer reports the store missing when there never was one. A store that was copied before and is now gone, empty or incomplete still stops the copy, so Drive's copy is never overwritten by an empty folder; the message says to restore it from Drive instead of pointing at the old Snapshots page.
+
 ## Unreleased — Backups that say when they stop working (BACKUP-1)
 
 - The monthly off-site verify now checks the wiki first: its newest database copy on Google Drive (unpacked and checked, and no more than a day older than the bridge's), that every image it refers to is on Drive (apart from those deleted for good on purpose), and a sample of those images, re-hashed. It does so even when the snapshot store is missing. The result line and the Verify card say what was checked.
@@ -125,8 +129,11 @@ Your decisions of 18 December 2026 ([ADR 0151](adr/0151-r1-a-reader-thats-easier
   in a document) is now a list down a line, one card an item: what it is (a category in its colour, or the kind of
   fact), its title, its date as written, and ⋮ for where it's told, its date to edit and Add to timeline. The chart is
   still a click away (List | Chart).
-- **How long between.** Beside each card, its date and the time since the one before (“571 days later”, “2 years
-  later”), worked out by Arkona's calendar. Where either date is too uncertain, it says nothing rather than guess.
+- **How long between.** Beside each card, its date and the time since the one before, worked out by Arkona's
+  calendar: in years, months, weeks and days, with the days elapsed under it (“14 years, 5 months and 1 day later
+  (10,173 days)”, “2 weeks later (16 days)”). Every month counts, however short. Dates known only to the month or year
+  say years and months, or years, with no day count. A span says how long it lasted the same way (“for 2 months (34
+  days)”). Where either date is too uncertain, it says nothing rather than guess. (UI-2)
 - **Uncertain dates look uncertain.** “c.” and faded for approximate; “between A and B” with a bracket; a span says how
   long it lasted; “possibly” is labelled; a start known only as “by 5A 830” says so; the undated come last, under
   “Undated”, where you can add an event's date.

@@ -20,7 +20,7 @@ import { newMoment, saveMap } from '../../src/wiki/maps/editor.js';
 import { mapsList, mapView } from '../../src/wiki/maps/read.js';
 import { readDate } from '../../src/wiki/reader.js';
 import { WikiError } from '../../src/wiki/store.js';
-import { changesOf, moved, rebased, withDrafts, type Draft } from '../../ui/src/reader/map-editor';
+import { afterSave, changesOf, moved, rebased, withDrafts, type Draft } from '../../ui/src/reader/map-editor';
 import type { MapFeature } from '../../ui/src/reader/map-viewer';
 import { mapWorld, WIKI, type FrozenMapWorld } from '../wiki/maps/map-world.js';
 import type { Call } from './helpers';
@@ -373,5 +373,74 @@ describe('DASH-2 a map drawing comes back after a reload', () => {
     expect(kept()).toHaveLength(1);
     await user.click(screen.getByRole('button', { name: 'Start again' }));
     await waitFor(() => expect(kept()).toHaveLength(0));
+  });
+});
+
+describe('DASH-1 a map save settles only what it sent', () => {
+  const pin = (uid: string, name: string, at: [number, number]): MapFeature => ({
+    uid,
+    version: 0,
+    type: 'pin',
+    name,
+    geometry: { point: at },
+    style: {},
+    group: '',
+    entity: null,
+    meaning: null,
+    period: { start: null, end: null, certainty: 'throughout' },
+    spans: [],
+    truth: 'true',
+    bounds: [at[0], at[1], at[0], at[1]],
+  });
+  const view = () =>
+    mapView(w.svc, WIKI, MAP(), readDate(w.svc, WIKI, undefined), { hidden: true }) as unknown as {
+      uid: string;
+      features: MapFeature[];
+    };
+
+  it('DASH-1 a pin placed during a map save is kept', () => {
+    const sent = new Map<string, Draft>([['new-1', { kind: 'add', f: pin('new-1', 'DASH Sent', [40, 40]) }]]);
+    const r = saveMap(w.svc, WIKI, { map: MAP(), changes: changesOf(sent) } as never);
+    expect(r.added).toHaveLength(1);
+    expect(r.added[0]).toMatch(/^mf_/);
+    // Placed while the save was on its way.
+    const now = new Map(sent).set('new-2', { kind: 'add', f: pin('new-2', 'DASH Meanwhile', [44, 44]) });
+    const left = afterSave(now, sent, r.added);
+    expect([...left.keys()]).toEqual(['new-2']);
+    expect(changesOf(left)).toEqual([expect.objectContaining({ op: 'add', name: 'DASH Meanwhile' })]);
+  });
+
+  it('DASH-1 a change to a feature being saved for the first time goes to it: one feature results, not two', () => {
+    const first = pin('new-1', 'DASH First', [50, 50]);
+    const sent = new Map<string, Draft>([['new-1', { kind: 'add', f: first }]]);
+    const r = saveMap(w.svc, WIKI, { map: MAP(), changes: changesOf(sent) } as never);
+    // Renamed and moved while the save was on its way.
+    const now = new Map<string, Draft>([
+      ['new-1', { kind: 'add', f: { ...first, name: 'DASH First, renamed', geometry: { point: [52, 50] } } }],
+    ]);
+    const left = afterSave(now, sent, r.added);
+    expect([...left.keys()]).toEqual([r.added[0]]);
+    // Drawn where it stands until the map is read again.
+    expect(withDrafts([], left).map((f) => f.name)).toEqual(['DASH First, renamed']);
+    // The map read again: the draft is carried onto the stored feature and saved as a change of it.
+    const again = rebased(view().features, left);
+    expect(changesOf(again)).toEqual([
+      expect.objectContaining({ op: 'change', feature: r.added[0], name: 'DASH First, renamed' }),
+    ]);
+    saveMap(w.svc, WIKI, { map: MAP(), changes: changesOf(again) } as never);
+    expect(rows('DASH First').filter((x) => !x.deleted)).toHaveLength(0);
+    expect(rows('DASH First, renamed').filter((x) => !x.deleted)).toHaveLength(1);
+    expect(stateOf(rows('DASH First, renamed')[0]!).geometry.point).toEqual([52, 50]);
+  });
+
+  it('DASH-1 a new feature removed during its save becomes a deletion of what was saved', () => {
+    const first = pin('new-1', 'DASH Removed', [60, 60]);
+    const sent = new Map<string, Draft>([['new-1', { kind: 'add', f: first }]]);
+    const r = saveMap(w.svc, WIKI, { map: MAP(), changes: changesOf(sent) } as never);
+    const left = afterSave(new Map(), sent, r.added);
+    const again = rebased(view().features, left);
+    expect(changesOf(again)).toEqual([expect.objectContaining({ op: 'delete', feature: r.added[0] })]);
+    saveMap(w.svc, WIKI, { map: MAP(), changes: changesOf(again) } as never);
+    expect(rows('DASH Removed').filter((x) => !x.deleted)).toHaveLength(0);
   });
 });
