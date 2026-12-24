@@ -139,7 +139,16 @@ export interface EntityPageData {
     text: string;
   }[];
   generated: {
-    key: 'relationships' | 'timeline' | 'questions' | 'mentions' | 'holders' | 'gallery' | 'dress' | 'image';
+    key:
+      | 'life'
+      | 'relationships'
+      | 'timeline'
+      | 'questions'
+      | 'mentions'
+      | 'holders'
+      | 'gallery'
+      | 'dress'
+      | 'image';
     label: string;
   }[];
   sidebar: {

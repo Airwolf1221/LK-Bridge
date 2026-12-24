@@ -1,0 +1,139 @@
+/* FB-147: a person's Life tab. One column, generous spacing; a page to read, not a form. */
+.life-tab {
+  max-width: 46rem;
+  overflow-wrap: anywhere;
+}
+.life-story {
+  border-top: 1px solid var(--line);
+  padding: 0.6rem 0;
+}
+.life-story > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 0.8rem;
+  cursor: pointer;
+  list-style: none;
+}
+.life-story > summary::-webkit-details-marker {
+  display: none;
+}
+.life-story > summary::before {
+  content: '▸';
+  color: var(--accent);
+  align-self: center;
+  transition: transform 0.15s;
+}
+.life-story[open] > summary::before {
+  transform: rotate(90deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .life-story > summary::before {
+    transition: none;
+  }
+}
+.life-story > summary .life-heading {
+  display: inline;
+  margin: 0;
+  font-size: 1.25rem;
+}
+.life-chapters {
+  display: flex;
+  flex-direction: column;
+  gap: 2rem;
+  margin: 1.2rem 0 1.6rem;
+}
+.life-chapter-head {
+  display: flex;
+  gap: 1rem;
+  align-items: flex-start;
+}
+.life-chapter-head h3 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+.life-dates,
+.life-now {
+  margin: 0.15rem 0 0;
+}
+.life-now {
+  color: var(--accent);
+  font-weight: 600;
+  font-size: 0.9rem;
+  margin: 0 0 0.2rem;
+}
+.life-chapter[data-now] {
+  border-left: 3px solid var(--accent);
+  padding-left: 0.9rem;
+  margin-left: -1.05rem;
+}
+.life-portrait {
+  order: 2;
+  margin-left: auto;
+  flex: none;
+}
+.life-portrait img {
+  width: 5.5rem;
+  height: 7rem;
+  object-fit: cover;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+}
+.life-still {
+  margin: 0.8rem 0 0;
+}
+.life-part h4,
+.life-part h5 {
+  margin: 1rem 0 0.2rem;
+}
+.life-part h5 {
+  font-weight: 600;
+  color: var(--muted);
+}
+.life-lines {
+  list-style: none;
+  padding: 0;
+  margin: 0.7rem 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+.life-lines li {
+  display: grid;
+  grid-template-columns: 1.6rem 1fr auto;
+  gap: 0 0.6rem;
+  align-items: baseline;
+  line-height: 1.5;
+}
+.life-icon {
+  text-align: center;
+  color: var(--accent);
+}
+.life-when {
+  white-space: nowrap;
+  font-size: 0.9rem;
+}
+.life-foot,
+.life-aka {
+  margin: 0.8rem 0 0 2.2rem;
+}
+@media (max-width: 640px) {
+  .life-chapter-head {
+    flex-direction: column;
+  }
+  /* On a phone the portrait goes above the heading. */
+  .life-portrait {
+    order: -1;
+    margin-left: 0;
+  }
+  .life-lines li {
+    grid-template-columns: 1.4rem 1fr;
+  }
+  .life-when {
+    grid-column: 2;
+    white-space: normal;
+  }
+  .life-chapter[data-now] {
+    margin-left: 0;
+  }
+}

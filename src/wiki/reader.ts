@@ -13,6 +13,7 @@
  *   `geography`.
  */
 import { junctions, lifeHasRelationship, relationshipDates } from './life-relationships.js';
+import { hasLifeLines } from './life-tab.js';
 import type { NameKind } from './name-kind.js';
 import { OPEN_QUESTION } from './question-state.js';
 import { eventSequence } from './sequence.js';
@@ -396,7 +397,16 @@ export interface EntityPage {
    */
   readonly descriptions: readonly PageDescription[];
   readonly generated: readonly {
-    key: 'relationships' | 'timeline' | 'questions' | 'mentions' | 'holders' | 'gallery' | 'dress' | 'image';
+    key:
+      | 'life'
+      | 'relationships'
+      | 'timeline'
+      | 'questions'
+      | 'mentions'
+      | 'holders'
+      | 'gallery'
+      | 'dress'
+      | 'image';
     label: string;
   }[];
   readonly sidebar: {
@@ -766,10 +776,16 @@ export function generatedTabs(
     ...ids,
   );
   const holders = hasHolders(svc, wikiId, ids);
+  // FB-147: a person's life told in chapters, when it has at least two dated lines to show.
+  const life =
+    (svc.store.typeDef(wikiId, e.type_key)?.incarnations === true || e.person_id !== null) &&
+    e.type_key !== 'image' &&
+    hasLifeLines(svc, e.person_id !== null ? selfAndLives(svc, e.person_id) : ids);
   return [
     // W5a.2 (ADR 0134): an image's own page first (its facts, notes and links).
     ...(e.type_key === 'image' ? [{ key: 'image' as const, label: 'Image' }] : []),
     ...(e.type_key === 'culture' ? [{ key: 'dress' as const, label: 'Dress and adornment' }] : []),
+    ...(life ? [{ key: 'life' as const, label: 'Life' }] : []),
     ...(gallery ? [{ key: 'gallery' as const, label: 'Gallery' }] : []),
     ...(e.type_key !== 'relationship' && hasRelationships
       ? [{ key: 'relationships' as const, label: 'Relationships' }]

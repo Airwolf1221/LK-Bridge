@@ -9,7 +9,7 @@
  *   deleted uid lands on its target); `{ambiguous}` when a name means several. R1.1 (ADR 0151): a life's address opens
  *   its person's page on that life (`arrival.life`), and `life=` chooses a person's open life.
  * - `document?uid=`: a document's HTML (cached per version, its references filled in as they stand).
- * - `relationships|timeline|questions|mentions|holders?ref=`: the generated tabs (FB-135: holders takes `section`,
+ * - `life|relationships|timeline|questions|mentions|holders?ref=`: the generated tabs (FB-135: holders takes `section`,
  *   `offset` and `limit`, a section's page).
  * - `search?q=&type=`, `browse?type=&species=&culture=&lifeState=&memberOf=&hideStubs=1`, `geography?parent=`,
  *   `documents` (wiki-level), `chronology?offset=&limit=`.
@@ -30,6 +30,7 @@
  * - W5c.2 (ADR 0143): `map-tiles?ref=`: how far the cutting of a map's images has gone (the editor's progress).
  */
 import { compareLives } from '../../wiki/life-relationships.js';
+import { lifeTab } from '../../wiki/life-tab.js';
 import { tilingOf } from '../../wiki/maps/editor.js';
 import { categoriesOf } from '../../wiki/categories.js';
 import {
@@ -199,6 +200,11 @@ export const registerWikiRead: Register = (api, ctx) => {
   api.get(
     '/wiki/read/compare-lives',
     read(({ svc, slug, q }) => compareLives(svc, slug, resolve(svc, slug, needRef(q)).uid)),
+  );
+  // FB-147: a person's life told in chapters.
+  api.get(
+    '/wiki/read/life',
+    read(({ svc, slug, q }) => lifeTab(svc, slug, needRef(q), dateOf(svc, slug, q))),
   );
   api.get(
     '/wiki/read/relationships',
