@@ -426,7 +426,10 @@ sudo journalctl -u caddy -n 30 --no-pager        # look for: certificate obtaine
 
 `reload` is graceful: the other sites keep serving. Before the reload, also look at the file once (`sudo less
 /etc/caddy/Caddyfile`) and check that no shared snippet that turns on `encode` is imported into the new block; the block
-as shipped imports nothing. If you ever need to undo this step, restore the backup and `reload` again.
+as shipped imports nothing. Its own `encode` (PERF-4, issue #279) compresses only GET answers that are scripts, style
+sheets, SVG, HTML or JSON, and never the live stream (`/api/admin/stream`), `/mcp`, `/.well-known/*` or the sign-in and
+OAuth routes, whatever their type: those paths are named in the block. If you ever need to undo this step, restore the
+backup and `reload` again.
 
 ## 11. Health check
 
@@ -1370,7 +1373,7 @@ appear with the default `LOG_LEVEL=info` (chunk 8). Auth events keep their level
 | Certificate error on the new name                            | DNS not pointing here yet, or ports 80/443 blocked: `journalctl -u caddy`                                                                       |
 | Claude cannot connect, "redirect" or "401 without header"    | `healthcheck.sh` (a failing line names the cause); then checklist section 1                                                                     |
 | Everyone locked out of sign-in at once                       | the log shows `127.0.0.1` as the client: `TRUST_PROXY` or Caddy's forwarding (checklist 1.7)                                                    |
-| Dashboard live data stalls                                   | something is buffering `/api/admin/stream`: the Caddy block must be exactly as shipped (no `encode`)                                            |
+| Dashboard live data stalls                                   | something is buffering `/api/admin/stream`: the Caddy block must be exactly as shipped (its one `encode` leaves the stream out)                                            |
 | `deploy.sh` says the checkout has local changes              | something edited files under `/opt/lk-bridge/build`; `sudo -u lkbuild git -C /opt/lk-bridge/build status`, then restore or remove them as `lkbuild` |
 | `deploy.sh` says "Run this as root, from the installed copy" | since v1.0.1: `sudo /opt/lk-bridge/bin/deploy.sh` (not `sudo -u lkbridge …`, not the copy in the checkout)                                      |
 | a health-check permission line FAILs                         | it names the path and the fix; then run the health check again                                                                                  |

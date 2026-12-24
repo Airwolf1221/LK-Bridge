@@ -694,14 +694,28 @@ describe('Caddyfile.lk-bridge', () => {
     .map((l) => l.trim())
     .filter((l) => l !== '' && !l.startsWith('#'));
 
+  /** PERF-4: the lines of the `encode` block (its `match` of response types), apart from the rest. */
+  const encodeAt = directives.findIndex((d) => d.startsWith('encode '));
+  const encodeEnd =
+    encodeAt + directives.slice(encodeAt).findIndex((d, i, xs) => d === '}' && xs[i + 1] === '}');
+  const encodeBlock = directives.slice(encodeAt, encodeEnd + 2);
+  const matcherAt = directives.indexOf('@compressible {');
+  const matcherEnd = matcherAt + directives.slice(matcherAt).indexOf('}');
+  const matcher = directives.slice(matcherAt, matcherEnd + 1);
+  const rest = directives.filter(
+    (_, i) => (i < encodeAt || i > encodeEnd + 1) && (i < matcherAt || i > matcherEnd),
+  );
+
   it('is one site block that proxies to the loopback port with flushing on', () => {
     expect(directives[0]).toBe('lk.ottomoons.co.uk {');
     expect(directives).toContain('reverse_proxy 127.0.0.1:8787 {');
     expect(directives).toContain('flush_interval -1');
-    expect(directives.filter((d) => d.endsWith('{'))).toHaveLength(2);
+    // The site, the proxy, and PERF-4's matcher, encode and its match.
+    expect(directives.filter((d) => d.endsWith('{'))).toHaveLength(5);
+    expect(rest.filter((d) => d.endsWith('{'))).toHaveLength(2);
   });
 
-  it('adds no redirect, rewrite, compression or header directive', () => {
+  it('adds no redirect, rewrite or header directive, and no compression outside its one encode', () => {
     for (const forbidden of [
       'redir',
       'rewrite',
@@ -713,10 +727,45 @@ describe('Caddyfile.lk-bridge', () => {
       'file_server',
     ]) {
       expect(
-        directives.filter((d) => d === forbidden || d.startsWith(`${forbidden} `)),
+        rest.filter((d) => d === forbidden || d.startsWith(`${forbidden} `)),
         forbidden,
       ).toEqual([]);
     }
+  });
+
+  it('PERF-4 compresses only GET answers of five types, never a stream, MCP, discovery or sign-in path', () => {
+    expect(encodeBlock[0]).toBe('encode @compressible zstd gzip {');
+    expect(encodeBlock).toEqual([
+      'encode @compressible zstd gzip {',
+      'match {',
+      'header Content-Type text/javascript*',
+      'header Content-Type application/javascript*',
+      'header Content-Type text/css*',
+      'header Content-Type image/svg+xml*',
+      'header Content-Type text/html*',
+      'header Content-Type application/json*',
+      '}',
+      '}',
+    ]);
+    expect(matcher[1]).toBe('method GET');
+    const excluded = matcher
+      .filter((d) => d.startsWith('not path '))
+      .flatMap((d) => d.slice('not path '.length).split(/\s+/u));
+    for (const path of [
+      '/mcp',
+      '/mcp/*',
+      '/.well-known/*',
+      '/api/admin/stream',
+      '/oauth/*',
+      '/authorize',
+      '/token',
+      '/register',
+      '/api/admin/session',
+      '/api/admin/security/*',
+    ])
+      expect(excluded, path).toContain(path);
+    // Nothing else in the matcher can widen it.
+    expect(matcher.slice(2, -1).every((d) => d.startsWith('not path '))).toBe(true);
   });
 });
 
