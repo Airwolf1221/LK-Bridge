@@ -10,7 +10,6 @@ import {
   useCallback,
   useLayoutEffect,
   useMemo,
-  Suspense,
   useEffect,
   useRef,
   useState,
@@ -21,7 +20,7 @@ import { useLiveRead, affectsDocument, affectsPage, includes, useLiveView } from
 import { draw, reuseParagraphHeights, OWNER_FORMS, Places, usePlace, type Place } from './place';
 import { createPortal } from 'react-dom';
 import { laneFromParam, type LaneSpec } from '../../../src/wiki/timeline-lanes';
-import { Badge, Empty, ErrorNote, Loading } from '../components';
+import { Badge, Empty, ErrorNote, Loading, RefreshError, Part } from '../components';
 import {
   FactValue,
   NoteMarker,
@@ -117,7 +116,7 @@ function AddImage({ entity, name }: { entity: string; name: string }) {
         An image
       </button>
       {open && (
-        <Suspense fallback={null}>
+        <Part fallback={null}>
           <ImportDialog
             depicting={{ uid: entity, name }}
             onClose={() => {
@@ -126,7 +125,7 @@ function AddImage({ entity, name }: { entity: string; name: string }) {
               refresh?.();
             }}
           />
-        </Suspense>
+        </Part>
       )}
     </div>
   );
@@ -420,7 +419,7 @@ export function DocumentView({
   };
   if (editing?.mode === 'whole' && writable)
     return (
-      <Suspense fallback={<Loading what="Opening the editor…" />}>
+      <Part fallback={<Loading what="Opening the editor…" />}>
         {notice}
         <DocumentEditor
           onRevision={onRevision}
@@ -430,7 +429,7 @@ export function DocumentView({
           startAt={editing}
           onClose={close}
         />
-      </Suspense>
+      </Part>
     );
   const onClick = (e: MouseEvent<HTMLDivElement>) => {
     const a = (e.target as HTMLElement).closest('a');
@@ -528,9 +527,9 @@ export function DocumentView({
       />
       {slots.map((t, i) =>
         createPortal(
-          <Suspense fallback={<Loading what="Drawing the timeline…" />}>
+          <Part fallback={<Loading what="Drawing the timeline…" />}>
             <TimelineBlock lanes={t.lanes} from={t.from} to={t.to} title={t.title} href={t.href} />
-          </Suspense>,
+          </Part>,
           t.el,
           `timeline-${i}`,
         ),
@@ -539,7 +538,7 @@ export function DocumentView({
         writable &&
         mountAt &&
         createPortal(
-          <Suspense fallback={<Loading what="Opening the editor…" />}>
+          <Part fallback={<Loading what="Opening the editor…" />}>
             <DocumentEditor
               onRevision={onRevision}
               onSaving={onSaving}
@@ -555,7 +554,7 @@ export function DocumentView({
               onWhole={() => whole(editing.clicked)}
               onClose={close}
             />
-          </Suspense>,
+          </Part>,
           mountAt,
         )}
     </>
@@ -729,11 +728,12 @@ function RelationshipsTab({ page }: { page: EntityPageData }) {
   });
   usePanelReady(r.data !== undefined || r.error !== undefined);
   const edit = useTabEdit(r.reload);
-  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (r.error && r.data === undefined) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   if (r.data.relationships.length === 0) return <Empty>No relationship holds at this date.</Empty>;
   return (
     <EditContext.Provider value={edit}>
+      <RefreshError of={r} />
       {(page.openLife || page.type === 'character') && (
         <button
           type="button"
@@ -822,9 +822,9 @@ function RelationshipsTab({ page }: { page: EntityPageData }) {
  */
 function TimelineTab({ uid, name }: { uid: string; name: string; address: string }) {
   return (
-    <Suspense fallback={<Loading />}>
+    <Part fallback={<Loading />}>
       <EntityTimeline uid={uid} name={name} />
-    </Suspense>
+    </Part>
   );
 }
 
@@ -882,7 +882,7 @@ function QuestionsTab({ uid }: { uid: string }) {
     blocked: () => !!document.querySelector('.fact-editor'),
   });
   usePanelReady(r.data !== undefined || r.error !== undefined);
-  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (r.error && r.data === undefined) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   const points = r.data.points ?? [];
   const open = points.filter((p) => p.state === 'open');
@@ -893,6 +893,7 @@ function QuestionsTab({ uid }: { uid: string }) {
     return <Empty>Nothing is recorded as unresolved about it, and no question about it waits for you.</Empty>;
   return (
     <div className="unresolved-tab">
+      <RefreshError of={r} />
       <section aria-label="Unresolved points">
         <h3>Not established</h3>
         {open.length === 0 ? (
@@ -1002,11 +1003,12 @@ export function MentionsTab({ uid }: { uid: string }) {
     blocked: () => !!document.querySelector('.fact-editor'),
   });
   usePanelReady(r.data !== undefined || r.error !== undefined);
-  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (r.error && r.data === undefined) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   if (r.data.total === 0) return <Empty>No passage elsewhere mentions it yet.</Empty>;
   return (
     <>
+      <RefreshError of={r} />
       <p className="muted small-text">
         {r.data.total} passage{r.data.total === 1 ? '' : 's'} elsewhere mention{r.data.total === 1 ? 's' : ''}{' '}
         it.
@@ -1203,11 +1205,12 @@ export function HoldersTab({ uid }: { uid: string }) {
     refresh: r.backgroundReload,
   });
   usePanelReady(r.data !== undefined || r.error !== undefined);
-  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (r.error && r.data === undefined) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   if (r.data.sections.length === 0) return <Empty>No other page names it as a holder or member yet.</Empty>;
   return (
     <div data-testid="holders">
+      <RefreshError of={r} />
       {r.data.sections.map((s) => (
         <HolderSection key={s.key} uid={uid} first={s} />
       ))}
@@ -1412,7 +1415,7 @@ function Portrait({ portrait: p }: { portrait: NonNullable<EntityPageData['portr
         <img src={p.large} alt={p.name} loading="lazy" />
       </a>
       {open && (
-        <Suspense fallback={null}>
+        <Part fallback={null}>
           <Lightbox
             images={[
               {
@@ -1435,7 +1438,7 @@ function Portrait({ portrait: p }: { portrait: NonNullable<EntityPageData['portr
             onIndex={() => undefined}
             onClose={() => setOpen(false)}
           />
-        </Suspense>
+        </Part>
       )}
     </figure>
   );
@@ -1857,14 +1860,14 @@ function EntityArticle({
             <h2>No map yet</h2>
             {writable &&
               (startingMap ? (
-                <Suspense fallback={null}>
+                <Part fallback={null}>
                   <NewMapForm
                     key={page.uid}
                     map={page.uid}
                     portrait={page.portrait?.chosen ? page.portrait : null}
                     onCancel={() => setStartingMap(false)}
                   />
-                </Suspense>
+                </Part>
               ) : (
                 <button type="button" onClick={() => setStartingMap(true)}>
                   Start map
@@ -1873,23 +1876,23 @@ function EntityArticle({
           </section>
         )}
         {deletingEntity && page.type === 'image' && (
-          <Suspense fallback={null}>
+          <Part fallback={null}>
             <DeleteImagesDialog
               images={[page.uid]}
               onClose={() => setDeletingEntity(false)}
               leave="/w/gallery?view=bin"
             />
-          </Suspense>
+          </Part>
         )}
         {deletingEntity && page.type !== 'image' && (
-          <Suspense fallback={null}>
+          <Part fallback={null}>
             <DeleteEntityDialog
               entity={page.uid}
               name={page.name.name}
               onClose={() => setDeletingEntity(false)}
               onDeleted={() => go('/w/browse')}
             />
-          </Suspense>
+          </Part>
         )}
 
         {/* R2.2 (ADR 0152): the descriptions stand where the stub notice was (which is gone). */}
@@ -2091,17 +2094,17 @@ function EntityArticle({
                 ) : current.key === 'holders' ? (
                   <HoldersTab uid={page.uid} />
                 ) : current.key === 'dress' ? (
-                  <Suspense fallback={<Loading />}>
+                  <Part fallback={<Loading />}>
                     <DressTab key={page.uid} uid={page.uid} />
-                  </Suspense>
+                  </Part>
                 ) : current.key === 'gallery' ? (
-                  <Suspense fallback={<Loading />}>
+                  <Part fallback={<Loading />}>
                     <GalleryTab uid={page.uid} />
-                  </Suspense>
+                  </Part>
                 ) : current.key === 'image' ? (
-                  <Suspense fallback={<Loading />}>
+                  <Part fallback={<Loading />}>
                     <ImageTab uid={page.uid} />
-                  </Suspense>
+                  </Part>
                 ) : (
                   <DocumentView uid={current.key} />
                 )}
@@ -2372,9 +2375,9 @@ function Sidebar({
           )}
           <AddLink entity={page.uid} />
           <AddToCollection entity={page.uid} name={name} />
-          <Suspense fallback={null}>
+          <Part fallback={null}>
             <AddToTimeline entity={page.uid} name={name} />
-          </Suspense>
+          </Part>
           {/* R2.2 (ADR 0152, part 7): what a hidden tab would have offered stays here. */}
           <AddImage entity={page.uid} name={name} />
           {newDocument && <AddDocument entity={page.uid} onMade={newDocument} inAdd />}
@@ -2450,11 +2453,12 @@ export function WikiDocumentView({ uid }: { uid: string }) {
   }>(`document?uid=${encodeURIComponent(uid)}`, (s) => includes(s.tabs, uid));
   // W4f: the tab names the document's entity as of the reader's date; a document of no entity by its story or itself.
   useTabTitle(r.data ? (r.data.entityName ?? r.data.narrative?.story?.title ?? r.data.name) : undefined);
-  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (r.error && r.data === undefined) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   // R1.1 (ADR 0151): its contents beside it.
   return (
     <WithContents contentsKey={uid}>
+      <RefreshError of={r} />
       <article>
         <p className="entity-type">
           {r.data.entityAddress ? (

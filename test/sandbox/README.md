@@ -13,6 +13,6 @@ What stays, for W6 (the tie to LegendKeeper, which syncs the wiki back to it):
   in public CI). Until W6 adds its sync tests, a run finds no tests and passes (`--passWithNoTests`).
 - `deploy/sandbox-test.sh`, the wrapper that runs it as the service user with the env file's path.
 - The rule that the target project is marked as a sandbox in the bridge's database
-  (`npm run projects -- sandbox <name> on`; [docs/projects.md](../../docs/projects.md)), never Baisheng or Arkona.
+  (`npm run projects -- sandbox <name> on`; [docs/legendkeeper.md](../../docs/legendkeeper.md)), never Baisheng or Arkona.
 
 The old README, with every check's history and the owner's runs, is in git history: see this file before W7a.2.

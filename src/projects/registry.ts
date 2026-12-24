@@ -1,5 +1,5 @@
 /**
- * The project registry (v2 A1, docs/projects.md): which LegendKeeper projects this bridge serves, each with its OWN
+ * The project registry (v2 A1, docs/legendkeeper.md): which LegendKeeper projects this bridge serves, each with its OWN
  * governor (its key's tiers and its project tier), and whether each may be served right now.
  *
  * Start-up check, per configured project (`verifyAll`): its key must authenticate, and the project the key belongs to

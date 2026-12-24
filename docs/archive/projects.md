@@ -1,12 +1,14 @@
 # Projects (v2 A1)
 
+> **Archived.** This page describes a feature withdrawn in W7a ([ADR 0145](../adr/0145-w7a-retiring-the-legendkeeper-era-code.md)); it is kept as history. What the bridge is now: [now.md](../now.md); what is still true of this page: [legendkeeper.md](../legendkeeper.md).
+
 One bridge serves several LegendKeeper projects, for example `arkona` (the live world) and `test` (the test world). Each project has its own API key, so its own rate budget, and its own jobs, journal, proposals, errors, budget history and mapping sets. Nothing of one project ever appears in another's tools or dashboard pages.
 
-Design: [ADR 0023](adr/0023-project-model.md) and, for managing projects and keys on the dashboard,
-[ADR 0028](adr/0028-secrets-on-the-dashboard.md). Source: `src/projects/`, `src/secrets/`. Tools:
-[tools.md](tools.md#projects). Moving the live server to this form:
-[runbook-deploy.md](runbook-deploy.md#moving-to-several-projects-v2-a1); managing projects from the dashboard:
-[runbook-deploy.md](runbook-deploy.md#managing-projects-from-the-dashboard-ops2).
+Design: [ADR 0023](../adr/0023-project-model.md) and, for managing projects and keys on the dashboard,
+[ADR 0028](../adr/0028-secrets-on-the-dashboard.md). Source: `src/projects/`, `src/secrets/`. Tools:
+[tools.md](../tools.md#projects). Moving the live server to this form:
+[runbook-deploy.md](../runbook-deploy.md#moving-to-several-projects-v2-a1); managing projects from the dashboard:
+[runbook-deploy.md](../runbook-deploy.md#managing-projects-from-the-dashboard-ops2).
 
 ## Managing projects on the dashboard (OPS2)
 
@@ -24,7 +26,7 @@ saved, only its **last four characters** are ever shown.
 
 Adding, replacing and removing need a **step-up** within the window (ADR 0081: `AUTH_STEP_UP_WINDOW_SECONDS`, 12 hours
 by default; the authenticator code when it is on, else the password), on top of the session, Origin and CSRF checks of every admin change
-([auth.md](auth.md#managing-the-owner-account-from-the-dashboard-ops2)). Every action is audited with the project's name
+([auth.md](../auth.md#managing-the-owner-account-from-the-dashboard-ops2)). Every action is audited with the project's name
 and the key's last four characters: `project.key_check` (refused checks too), `project.add`, `project.replace_key`,
 `project.drain`, `project.undrain`, `project.remove`, and `project.key_import` (by the system, at start-up).
 
@@ -71,7 +73,7 @@ The bridge listens at once; each project is served from the moment its own check
 
 ## The `project` argument
 
-Every MCP tool takes an optional `project` (a name, any case, or a LegendKeeper id). Reads without it use the default project; writes without it are refused while several projects are visible to agents (P1: a sandbox project is not counted, so with Arkona alone `project` is optional). Every result names its project, and the budget line is that project's: `budget (arkona): …`. `list_projects` lists the projects an agent may name; a sandbox project is not one of them (see [Sandbox projects](#sandbox-projects)). Details and error codes: [tools.md](tools.md#projects).
+Every MCP tool takes an optional `project` (a name, any case, or a LegendKeeper id). Reads without it use the default project; writes without it are refused while several projects are visible to agents (P1: a sandbox project is not counted, so with Arkona alone `project` is optional). Every result names its project, and the budget line is that project's: `budget (arkona): …`. `list_projects` lists the projects an agent may name; a sandbox project is not one of them (see [Sandbox projects](#sandbox-projects)). Details and error codes: [tools.md](../tools.md#projects).
 
 ## Dashboard
 
@@ -98,9 +100,9 @@ sudo -u lkbridge /opt/lk-bridge/app/deploy/lk-run.sh npm run projects -- sandbox
 sudo -u lkbridge /opt/lk-bridge/app/deploy/lk-run.sh npm run projects -- list
 ```
 
-The scripts then take `--project test` and refuse any project not marked (`deploy/sandbox-test.sh`, `deploy/soak-sandbox.sh`, `deploy/spike-v2.sh`; [runbook-deploy.md](runbook-deploy.md)). Never mark Arkona.
+The scripts then take `--project test` and refuse any project not marked (`deploy/sandbox-test.sh`, `deploy/soak-sandbox.sh`, `deploy/spike-v2.sh`; [runbook-deploy.md](../runbook-deploy.md)). Never mark Arkona.
 
-**A sandbox project is kept in the background (P1, [ADR 0095](adr/0095-p1-test-world-background-sandbox.md)).** Marking a project as a sandbox does three more things:
+**A sandbox project is kept in the background (P1, [ADR 0095](../adr/0095-p1-test-world-background-sandbox.md)).** Marking a project as a sandbox does three more things:
 
 - **Agents cannot see it.** `list_projects` omits it, and every tool refuses it (by name or id) as an unknown project, word for word as for a project that does not exist. A write must name its project only while more than one project is visible to agents, so with Arkona alone `project` is optional and defaults to Arkona. The parameter stays.
 - **No background work runs for it.** No scheduled or manual maintenance job (**Run now** for every project skips it; for the sandbox alone it is refused, `PROJECT_IS_SANDBOX`), no budget sample, change snapshot, nightly full snapshot, audit, full-text index update, inconsistency sweep queue or chronology automation. What a script needs at run time stays: the repository tree and asset tree it builds or re-reads to verify a write. The bridge-wide image sweeps and the offsite backup are not per project and carry on. Snapshots, findings and backups it already has are left to expire; nothing is deleted.
@@ -114,18 +116,18 @@ sudo -u lkbridge /opt/lk-bridge/app/deploy/lk-run.sh npm run projects -- set tes
 
 `npm run projects -- list` shows, for a sandbox project, whether agents can see it and when the tooling last used it.
 
-The one exception is the Markdown round trip (`deploy/markdown-roundtrip.sh`, v2 E5 hotfix, [ADR 0046](adr/0046-e4-owner-decisions.md)): it only reads, so it accepts any registered project that has not been removed, sandbox or not, for example `--project arkona`. Its runtime is read-only by construction, whatever the project's own flags: `LK_READ_ONLY=true` in its own runtime, and an allow-list in its governor (`listProjects`, `listResources`, `getDocumentBlocks`; any other operation is refused before a request), and it sends only GET. It still refuses a project that is not registered or was removed, and a key whose own project is not the registered one. It shares the project's hourly budget, at the lowest priority (P3).
+The one exception is the Markdown round trip (`deploy/markdown-roundtrip.sh`, v2 E5 hotfix, [ADR 0046](../adr/0046-e4-owner-decisions.md)): it only reads, so it accepts any registered project that has not been removed, sandbox or not, for example `--project arkona`. Its runtime is read-only by construction, whatever the project's own flags: `LK_READ_ONLY=true` in its own runtime, and an allow-list in its governor (`listProjects`, `listResources`, `getDocumentBlocks`; any other operation is refused before a request), and it sends only GET. It still refuses a project that is not registered or was removed, and a key whose own project is not the registered one. It shares the project's hourly budget, at the lowest priority (P3).
 
 They find the project's key exactly as the bridge does: the key in the encrypted store (opened with `SECRETS_MASTER_KEY`
 from the env file); only when nothing is stored for the project, the env file's `LK_PROJECT_<NAME>_API_KEY`; never the
 env file's key in place of a stored key that cannot be opened. So they keep working after
 `env-sync.sh --retire-imported-keys`. A project with a key in neither place is refused, with a pointer to the
 **Projects** page. The wrappers export only `DB_PATH` and the env file's path, and the scripts read just the names they
-need from that file ([ADR 0030](adr/0030-sandbox-scripts-find-keys-as-the-bridge-does.md)).
+need from that file ([ADR 0030](../adr/0030-sandbox-scripts-find-keys-as-the-bridge-does.md)).
 
 ## Project settings
 
-Stored as JSON on the project row and read through `projectSetting()` (`src/projects/settings.ts`): `aiRepositoryRootId`, `charactersRootId`, `chronologyResourceId`, `templateIds`, and (v2 A2) the repository tree's `treePropertiesName`, `treeReferenceTypeRow`, `treeScopeRow`, `treeIndexScopeRow`, `treeCanonicalNameRow` and `treeSweepEnabled` ([tree.md](tree.md#settings-per-project)), and (v2 A4) the asset tree's `assetRefreshEnabled` (default on; [assets.md](assets.md#how-it-stays-current)), and (v2 C2a) `factsPropertyName` (the key-value property `set_facts` writes to, default `PROPERTIES`), `canonicalRules` (the protected canonical facts; edited in the Projects page's Canon section, [policy.md](policy.md#protected-canonical-facts-v2-c2a)) and `agentDefaultStatus` (the Status of pages agents create, default `Working`), and (P1, [ADR 0095](adr/0095-p1-test-world-background-sandbox.md)) `visibleToAgents` (default off; sandbox projects only: agents can see and use the test world while it is on), and (v2 D1.1, [ADR 0039](adr/0039-date-styles-timeline-repair-and-etag-versions.md)) `useEtagVersions` (default on: a row write or a delete that gives no version in its body but sends an `ETag` has that ETag used as the next chained If-Match, saving a read each; switch it off, on the Projects page or with `npm run projects -- set <project> useEtagVersions off`, and the bridge re-reads instead, with no deploy; the sandbox's B12 check says whether to).
+Stored as JSON on the project row and read through `projectSetting()` (`src/projects/settings.ts`): `aiRepositoryRootId`, `charactersRootId`, `chronologyResourceId`, `templateIds`, and (v2 A2) the repository tree's `treePropertiesName`, `treeReferenceTypeRow`, `treeScopeRow`, `treeIndexScopeRow`, `treeCanonicalNameRow` and `treeSweepEnabled` ([tree.md](tree.md#settings-per-project)), and (v2 A4) the asset tree's `assetRefreshEnabled` (default on; [assets.md](assets.md#how-it-stays-current)), and (v2 C2a) `factsPropertyName` (the key-value property `set_facts` writes to, default `PROPERTIES`), `canonicalRules` (the protected canonical facts; edited in the Projects page's Canon section, [policy.md](../policy.md#protected-canonical-facts-v2-c2a)) and `agentDefaultStatus` (the Status of pages agents create, default `Working`), and (P1, [ADR 0095](../adr/0095-p1-test-world-background-sandbox.md)) `visibleToAgents` (default off; sandbox projects only: agents can see and use the test world while it is on), and (v2 D1.1, [ADR 0039](../adr/0039-date-styles-timeline-repair-and-etag-versions.md)) `useEtagVersions` (default on: a row write or a delete that gives no version in its body but sends an `ETag` has that ETag used as the next chained If-Match, saving a read each; switch it off, on the Projects page or with `npm run projects -- set <project> useEtagVersions off`, and the bridge re-reads instead, with no deploy; the sandbox's B12 check says whether to).
 
 **Editing (v2 A2).** Every setting but `templateIds` can be changed, one key at a time, on the Projects page (audited as `project.set_setting`, with the old and new value) or from the server's shell:
 
@@ -149,7 +151,7 @@ The bridge's per-page and per-resource locks are in-process, and LegendKeeper's 
 
 ## The default project (v3 F2)
 
-[ADR 0049](adr/0049-v3-f2-last-major-revision-default-project-and-staging.md) decision 3. The default project (the one
+[ADR 0049](../adr/0049-v3-f2-last-major-revision-default-project-and-staging.md) decision 3. The default project (the one
 tools and pages use when no project is named) is stored in the bridge's database. **Make default** on a project's row of
 the Projects page stores it (audited `project.make_default`; ADR 0081: no fresh code); it applies at once, with no
 restart. `LK_DEFAULT_PROJECT` in the env file is an override: while it is set and names another served project, it wins,
@@ -165,7 +167,7 @@ v3 F3c; `lmrWritePage`,
 `lmrBlockEdits`, `lmrChronologyTable`, `lmrRestore`, `lmrPackTools`, `lmrFacts`: on by default; `lmrNamesTagsMoves`,
 `lmrLinkCollections`, `lmrTimelineMap`, `lmrAuditSplit`: off) and its housekeeping keys (`lmrHousekeepingKeys`, a
 `;`-separated list, default `Last Major Revision; Reference Type; Supersedes; Status`); see
-[tools.md](tools.md#last-major-revision-only-for-real-revisions-v3-f2-v3-f3c). `imageStagingMaxDays` (default
+[tools.md](../tools.md#last-major-revision-only-for-real-revisions-v3-f2-v3-f3c). `imageStagingMaxDays` (default
 `IMAGE_STAGING_MAX_DAYS`, 90) is how long an unplaced staged image is kept on the server. `imageStagingFolder` now only
 names the old LegendKeeper staging folder for `npm run images -- migrate-staging`, and can be cleared once that folder is
 gone. `fileSourceEnabled` (on by default; ADR 0057 decision 7) says whether ChatGPT's attached `file` is downloaded for

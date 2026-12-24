@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { laneParam } from '../../../src/wiki/timeline-lanes';
-import { ErrorNote, Loading } from '../components';
+import { ErrorNote, Loading, RefreshError } from '../components';
 import { WLink, Truth, dateWords, type EntityPageData } from './common';
 import { entityChanged, touches, useLiveRead } from './live';
 import type { WikiScope } from '../../../src/wiki/scope-types';
@@ -143,11 +143,12 @@ export function CompareLives({ uid }: { uid: string }) {
       }
     return entityChanged(ids, s) || touches(ids, s.entities, s.depicted);
   });
-  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (r.error && r.data === undefined) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   const { person, lives } = r.data;
   return (
     <section className="life-comparison" aria-label="Compare lives">
+      <RefreshError of={r} />
       <header>
         <h2>Compare lives</h2>
         <span className="muted small-text">All dates · as written</span>
@@ -288,11 +289,12 @@ function Further({
   const r = useLiveRead<Relationships>('relationships?ref=' + who.uid, (s, data) =>
     relationshipChange(s, who.uid, data),
   );
-  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (r.error && r.data === undefined) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   const groups = r.data.relationships.filter((rel) => !skip.has(rel.uid));
   return (
     <section className="further" aria-label={'Around ' + who.name}>
+      <RefreshError of={r} />
       <h3>
         Around <WLink href={who.href}>{who.name}</WLink>
       </h3>
