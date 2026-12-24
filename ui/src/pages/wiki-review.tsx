@@ -1,6 +1,16 @@
 import { useEffect, useId, createContext, useContext, useState, type ReactNode } from 'react';
 import { qs } from '../api';
-import { Badge, Button, Empty, ErrorNote, Loading, PageHeader, useAction, useConfirm } from '../components';
+import {
+  Badge,
+  Button,
+  Empty,
+  ErrorNote,
+  Loading,
+  PageHeader,
+  useAction,
+  useConfirm,
+  RefreshError,
+} from '../components';
 import { fmtAgo, fmtTime } from '../format';
 import { useNow } from '../hooks';
 import { useListFilter, useActivity, questionsChanged } from './wiki-live';
@@ -540,7 +550,8 @@ export function WikiReviewPage() {
         </section>
       )}
 
-      {list.error ? (
+      <RefreshError of={list} />
+      {list.error && list.data === undefined ? (
         <ErrorNote error={list.error} onRetry={list.reload} />
       ) : !d ? (
         <Loading />
@@ -979,7 +990,7 @@ function ItemDetail(props: {
       !!data?.findings.some((f) => includes(s.findings, f.finding)),
     () => !!document.querySelector('.review-item [data-drafting=true]'),
   );
-  if (d.error) return <ErrorNote error={d.error} onRetry={d.reload} />;
+  if (d.error && d.data === undefined) return <ErrorNote error={d.error} onRetry={d.reload} />;
   if (!d.data) return <Loading />;
   const first = d.data;
   const extra = pages.filter((p) => p.revision === first.revision);
@@ -1021,6 +1032,7 @@ function ItemDetail(props: {
   const nothing = !x.prose.length && !x.facts.length && !x.other.length;
   return (
     <div className="review-detail" data-testid="review-detail">
+      <RefreshError of={d} />
       <div className="review-position">
         <strong>
           {x.revision} · {x.reviewed ? 'Reviewed' : 'Unreviewed'}

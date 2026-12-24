@@ -32,8 +32,10 @@
  * - `POST gallery/bin` `{images, now?, confirmNow?}`: into the bin, one owner revision (at most 200 at once); with
  *   `now` and the second confirmation `confirmNow`, deleted for good at once.
  * - `GET gallery/bin`: the Bin view: what waits, what was deleted (by name and date) and the leftovers.
- * - `POST gallery/bin/restore` `{bin}`: "Take out of the bin" (its revision reverted).
- * - `POST gallery/bin/delete-now` `{bins, confirm}` and `POST gallery/bin/empty` `{confirm}`: deleted for good now.
+ * - `POST gallery/bin/restore` `{bin}`: "Take out of the bin" (its revision reverted); `{bins}`: "Take all of these
+ *   out", after several were put in the bin together (DASH-5: each one's own revision reverted, and only those).
+ * - `POST gallery/bin/delete-now` `{bins, confirm}` and `POST gallery/bin/empty` `{bins, confirm}`: deleted for good
+ *   now; "Empty the bin" sends the images the Bin view listed, and only those go (DASH-5).
  * - `POST gallery/bin/leftovers`: files whose image was deleted before the bin, and that nothing uses, put in it.
  */
 import { existsSync } from 'node:fs';
@@ -63,8 +65,11 @@ import {
   binPreview,
   binView,
   dueNow,
+  EMPTY_BIN_MAX,
+  emptyListed,
   OWNER_BIN_MAX,
   readDeletedList,
+  takeAllOutOfBin,
   takeOutOfBin,
 } from '../../wiki/images/bin.js';
 import { relativePathOf } from '../../wiki/images/store.js';
@@ -78,6 +83,9 @@ import type { Register } from './util.js';
 import { liveWiki, ownerWritable, requireWritable, type WikiTarget } from './wiki-target.js';
 
 type Q = Record<string, string | undefined>;
+
+/** A bin row's uid. */
+const BIN_UID = z.string().regex(/^bn_[0-9a-z]{16}$/);
 
 /** The content type of one file of an art import (the body is streamed, never parsed or buffered). */
 export const ART_CONTENT_TYPE = 'application/x-wiki-art';
@@ -357,7 +365,15 @@ export const registerWikiGallery: Register = (api, ctx) => {
   api.post('/wiki/gallery/bin/restore', (req) => {
     const t = target((req.query ?? {}) as Q);
     writable();
-    const b = body(z.object({ bin: z.string().regex(/^bn_[0-9a-z]{16}$/) }).strict(), req.body);
+    const b = body(
+      z.union([
+        z.object({ bin: BIN_UID }).strict(),
+        // DASH-5: "Take all of these out", after several were put in the bin together.
+        z.object({ bins: z.array(BIN_UID).min(1).max(OWNER_BIN_MAX) }).strict(),
+      ]),
+      req.body,
+    );
+    if ('bins' in b) return run(() => takeAllOutOfBin(t.svc, t.slug, b.bins, OWNER_AUTHOR));
     return run(() => takeOutOfBin(t.svc, t.slug, b.bin, OWNER_AUTHOR));
   });
 
@@ -367,10 +383,7 @@ export const registerWikiGallery: Register = (api, ctx) => {
     const b = body(
       z
         .object({
-          bins: z
-            .array(z.string().regex(/^bn_[0-9a-z]{16}$/))
-            .min(1)
-            .max(OWNER_BIN_MAX),
+          bins: z.array(BIN_UID).min(1).max(OWNER_BIN_MAX),
           confirm: z.boolean(),
         })
         .strict(),
@@ -385,11 +398,22 @@ export const registerWikiGallery: Register = (api, ctx) => {
   api.post('/wiki/gallery/bin/empty', async (req) => {
     const t = target((req.query ?? {}) as Q);
     writable();
-    const b = body(z.object({ confirm: z.boolean() }).strict(), req.body);
+    // DASH-5: the images the Bin view listed, and only those (one put in the bin since stays).
+    const b = body(
+      z.object({ bins: z.array(BIN_UID).min(1).max(EMPTY_BIN_MAX), confirm: z.boolean() }).strict(),
+      req.body,
+    );
     confirmed(b.confirm, 'Emptying the bin');
-    run(() => dueNow(t.svc, t.slug, 'all'));
-    const done = await bins().run();
-    return { deleted: done.deleted, returned: done.returned, failed: done.failed };
+    const job = bins();
+    const e = run(() => emptyListed(t.svc, t.slug, b.bins));
+    const done = await job.run();
+    return {
+      deleted: done.deleted,
+      returned: done.returned,
+      failed: done.failed,
+      passedOver: e.passedOver,
+      addedSince: e.addedSince,
+    };
   });
 
   api.post('/wiki/gallery/bin/leftovers', (req) => {

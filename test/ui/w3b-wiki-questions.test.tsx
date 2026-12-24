@@ -86,7 +86,14 @@ describe('the Wiki Questions page', () => {
     const q1 = card('q_1');
     expect(q1.getByRole('link', { name: 'Soraya' })).toHaveAttribute('href', '/ui/w/e_1');
     expect(q1.getByText(/Old court .deleted./).closest('a')).toBeNull();
-    expect(q1.getByText(/b_unknown/)).toBeVisible();
+    // DASH-11: an item no record names is said in words; its id, with the question's, waits behind Details.
+    expect(q1.getByText(/An item not found/)).toBeVisible();
+    const details = q1.getByTestId('id-details');
+    expect(within(details).getByText('b_unknown')).not.toBeVisible();
+    expect(within(details).getByText('q_1')).not.toBeVisible();
+    await userEvent.click(within(details).getByText('Details'));
+    expect(within(details).getByText('b_unknown')).toBeVisible();
+    expect(within(details).getByRole('button', { name: 'Copy b_unknown' })).toBeInTheDocument();
     expect(q1.getByText('asked')).toBeInTheDocument();
     expect(q1.getByTestId('context')).toHaveTextContent('Her biography says Rangawan');
     expect(q1.getByRole('button', { name: 'This side is right: Khayali' })).toBeInTheDocument();
@@ -146,8 +153,11 @@ describe('the Wiki Questions page', () => {
     await screen.findByText('What was Tarek’s mother called?');
     const q3 = card('q_3');
     expect(q3.getByTestId('about-point')).toHaveTextContent(
-      'About what is not established: “His mother’s name.” (u_1)',
+      'About what is not established: “His mother’s name.”',
     );
+    // DASH-11: the point's id waits behind Details.
+    expect(q3.getByTestId('about-point')).not.toHaveTextContent('u_1');
+    expect(within(q3.getByTestId('id-details')).getByText('u_1')).toBeInTheDocument();
     const settles = q3.getByRole('checkbox', { name: /My answer settles all of this point/ });
     expect(settles).not.toBeChecked();
     expect(settles.closest('label')).toHaveTextContent('“His mother’s name.”');

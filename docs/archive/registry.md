@@ -1,5 +1,7 @@
 # The type registry, taxonomy, name resolution and ordering (v2 A3)
 
+> **Archived.** This page describes a feature withdrawn in W7a ([ADR 0145](../adr/0145-w7a-retiring-the-legendkeeper-era-code.md)); it is kept as history. What the bridge is now: [now.md](../now.md).
+
 Where each kind of page lives, and how the bridge finds and places pages (PLAN-v2 4.3, 4.4, 4.5 and section 9). The
 **type registry** says, for each type (for example Character), its root index, templates, asset folder and placement
 rule. The **taxonomy** lists a type's categories (for Characters: groups such as Beastkin, races such as Foxians,
@@ -7,7 +9,7 @@ subraces such as High Humans). The **resolver** turns a name into exactly one pa
 goes among its siblings; **character placement** plans where a character's pages go. Later write tools (phase C) use
 all of them. Nothing here writes to LegendKeeper, and there is no MCP tool.
 
-Design: [ADR 0026](adr/0026-type-registry-and-name-resolution.md). Source: `src/registry/`. Migration:
+Design: [ADR 0026](../adr/0026-type-registry-and-name-resolution.md). Source: `src/registry/`. Migration:
 `0800_type_registry.sql`. Routes: `src/admin/routes/registry.ts`. Page: the **Repository Mappings** page
 (`ui/src/pages/registry.tsx`). Tests: `test/registry/`, `test/ui/registry.test.tsx`.
 
@@ -137,7 +139,7 @@ Each finding links to the page on the Repository Tree page (`/ui/tree?node=<id>`
 
 ## The page lifecycle (v2 C2c)
 
-ADR 0035; the tools are in [tools.md](tools.md#the-page-lifecycle-v2-c2c).
+ADR 0035; the tools are in [tools.md](../tools.md#the-page-lifecycle-v2-c2c).
 
 - **Kinds.** The tree classifies `[BWRK] ` (kind `bwrk`, Working) and `[BARC] ` (kind `barc`, Archived) pages as it
   does `[BSRC] ` ones: same name handling (exactly one prefix, then the display name), same group in the sibling order

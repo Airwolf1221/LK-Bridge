@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Badge, Button, ErrorNote, useAction } from '../components';
+import { Badge, Button, ErrorNote, useAction, RefreshError } from '../components';
 import { fmtTime } from '../format';
 import { useProjectApi } from '../project';
 import { Link } from '../router';
@@ -223,11 +223,12 @@ export function EnrichmentHistory({ entity }: { entity: string }) {
     (s, _d, c) => c.change === 'enrichment' || !!s.entities || !!s.types || !!s.workstreams,
   );
   useExpiry(r.data?.until ?? Infinity, r.reload);
-  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (r.error && r.data === undefined) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return null;
   const d = r.data;
   return (
     <details className="enrichment-history" data-testid="enrichment-history">
+      <RefreshError of={r} />
       <summary>
         Enrichment · <Status page={d} compact={false} />
         {d.checks?.length > 0 && <> · checks: {d.checks.length}</>}

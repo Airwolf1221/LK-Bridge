@@ -75,7 +75,7 @@ not used for calendar order: qualified rows are passed over when a new row is pl
 before (the owner orders them).
 
 Of the owner's 26 example cells, **25 are read and 1 stays unread** (the relative offset). The table of forms is in
-[chronology.md](../chronology.md); every one is a table-driven test (`test/calendar/qualified.test.ts`).
+[chronology.md](../archive/chronology.md); every one is a table-driven test (`test/calendar/qualified.test.ts`).
 
 ## Decision 2: the KCY of a qualified row; a row reported once
 

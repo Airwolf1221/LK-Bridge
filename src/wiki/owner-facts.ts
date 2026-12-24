@@ -840,7 +840,9 @@ const findingsOf = (r: ApplyResult) =>
 
 function saidSaved(r: ApplyResult): string {
   const n = r.findings?.length ?? 0;
-  return `Saved as ${r.revision}${n ? `; the checks found ${n} thing${n === 1 ? '' : 's'} to look at` : ''}.`;
+  // TOOL-3: a rename's other half (the life the name was borne in, or the life's person), or why it was left alone.
+  const lives = (r.lifeNames ?? []).map((l) => ` ${l.words}`).join('');
+  return `Saved as ${r.revision}${n ? `; the checks found ${n} thing${n === 1 ? '' : 's'} to look at` : ''}.${lives}`;
 }
 
 /** Saves the owner's fact changes as one revision (see the module comment). */

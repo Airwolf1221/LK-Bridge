@@ -982,7 +982,7 @@ const SPECS: readonly Spec[] = [
     group: 'server',
     label: 'Database copies directory',
     description:
-      'Where deploy/backup.sh writes the database copies (nightly, pre-deploy, off-site), which the off-site copy and the Snapshots page read. Unset: backups/ next to the database.',
+      'Where deploy/backup.sh writes the database copies (nightly, pre-deploy, off-site), which the off-site copy reads and the Off-site copy page lists. Unset: backups/ next to the database.',
     ...B(
       'Read from the env file by deploy/backup.sh and deploy/offsite.sh as well as by the bridge (a value stored by the dashboard would not reach them); and a directory: systemd lets the service write only under /var/lib/lk-bridge.',
     ),

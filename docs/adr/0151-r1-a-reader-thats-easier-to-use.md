@@ -227,6 +227,69 @@ with seven categories and their colours` with `wikis`, `seeded`, `had`, `noEvent
   screenshots light and dark, wide and narrow, and the Types page's categories. `test/e2e/timeline.spec.ts` opens the
   chart with `view=chart`.
 
+## Amendment of 24 December 2026 — How long between, exactly (UI-2, #295)
+
+The owner's request of 23 December 2026; the two rules marked “the owner's” are his. This replaces the margin's
+“days below two years (731 days), else whole years; months below 24, else years” in the R1.2 amendment above.
+
+- **Between two dates known to the day**: whole years, then whole months, then the days left over
+  (“14 years, 5 months and 1 day later”). Every month counts as a month, however short (the owner's): a month has
+  passed when the same day of a later month is reached, or, where that month is too short to have the day (or that
+  year lacks it), when it is over, on the first of the month after it. So from Sarias 18th, Highsun 4th is “2 weeks
+  later” and Surion 1st “1 month later”.
+- **Under a year**, the days left over are said in the calendar's own weeks (`weekdays.length`; eight days in the
+  Kumikan calendar) and days; at a year or more, in days. A calendar without weekdays says days. Never more than three
+  parts; nothing parts are left out; the last two are joined with “and”.
+- **The days elapsed** follow in brackets (the owner's), with thousands separators, except where the words are already
+  only days (“3 days later”). The margin puts them on a line of their own under the words, in its muted text, kept on
+  one line; in the narrow layout (under 26rem) both stay inline. A span's length on its card reads in one run: “for 2
+  months (34 days)”.
+- **Known to the month**: years and months (“2 years and 3 months later”), no day count; **to the year**: years. The
+  same day, month or year, “then”, “the same day, order not known”, “within a day”, and no gap where either date is too
+  uncertain are unchanged.
+- **How**: `src/wiki/timeline-gaps.ts` works out the parts once for both the gap and a span's length, from the engine's
+  month lengths (`WikiCalendar.monthLength`, 0 where a year lacks the month) and KCY years with no year 0 where the
+  calendar has none. Whole years by subtraction, then at most a year's months stepped through, never every month
+  between. `arrange` only tells same-day events apart; the words are worked out as a row is drawn.
+- **Tests**: `test/wiki/ui2-timeline-gaps.test.ts` (the owner's table, the short months, a gap never going backwards over
+  three years of days from several starts, month and year precision across the missing year 0, a calendar without
+  weekdays) and the margin in `test/ui/r1-timeline-list.test.tsx`.
+
+## Amendment of 24 December 2026 — The time between any two events (UI-3, #298)
+
+The owner's request of 23 December 2026: to pick any two events, not only neighbours, and see the time between them
+(“how long after her coronation did this happen?”). No migration, no start-up pass, nothing written to the wiki, no new
+route.
+
+- **Starting**: an event's card in the vertical list (its ⋮) and an event's own page (under its header) offer “Measure
+  from here”; while measuring, every other event offers “Measure to here”, and the first says “Measuring from here”.
+  They are offered whatever the event's date: one that cannot be measured is said so in the bar.
+- **The bar** stays at the reader's foot: “From _A_, Surion 25th, 4A 101. Choose another event”, with a search for
+  events by name (the reader's search, `type=event`) and a close button. What is measured is kept in the browser tab's
+  `sessionStorage` (`lkb.reader.measure`), so it survives moving between pages, tabs and timelines and goes when closed
+  or when the tab is. It is sticky in the page's flow, so it never covers the last card; the reader's floating live
+  notices sit above it (`--measure-bar-h`). Its code is a chunk of its own, loaded only while measuring.
+- **The answer**: both events with links and dates as written, and the time between in UI-2's words, said from the
+  event picked second: “_B_ is 2 weeks (16 days) after _A_”, “… before …”, “… on (in) the same day (month, year) as
+  …”. The same time in either order. “Choose another” keeps the first event; there is no swap.
+- **An event that lasted** is measured from its start. Where the earlier one lasted, a second line gives the time from
+  its end to the start of the later (“From the end of _A_ to the start of _B_: 3 months (92 days).”), says “They
+  overlap.”, or says its end is not known closely enough. Where only the later one lasted there is no second line: the
+  earlier ended where it began, so it would only repeat the first.
+- **Uncertain dates** follow UI-2: known to the month or year, coarser words and no day count; with no date, or one
+  approximate, bounded, relative, recurring or known only “by” a date, the bar says so in plain words.
+- **How**: `src/wiki/event-measure.ts` (pure, shared with the reader) says the time through `timeBetween` in
+  `src/wiki/timeline-gaps.ts`, the function UI-2's gaps already used (`gapOf` now calls it); there is no second count.
+  Each event's date comes from an existing read, the timeline of its own lane (`timeline-view?lane=e:<uid>&list=1`),
+  which holds the event as a mark or among the undated.
+- **Accessibility**: buttons and links throughout; the search takes focus when measuring starts and again after
+  “Choose another”, the answer when it arrives; the answer is announced once by a polite live region that holds it
+  only while it is shown.
+- **Tests**: `test/wiki/ui3-measure.test.ts` (two events that aren't neighbours, in both orders; an event that lasted,
+  apart and overlapping; dates known to the month or year, and with no date) and `test/ui/ui3-measure.test.tsx` (the
+  bar surviving a move to another page and ending on close; the search, both orders and an undated event; keyboard
+  only).
+
 ## Amendment of 20 December 2026 — Compare lives (P-07)
 
 Owner approval, 20 December 2026

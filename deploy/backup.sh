@@ -11,7 +11,7 @@
 # The copy is safe while the bridge is running (VACUUM INTO reads one consistent snapshot of the WAL database).
 # v2 E1a (ADR 0042): the copy is the whole database, so it holds the snapshot index, runs, findings, restores and
 # rehearsals. The snapshots' manifests and pieces are files in the snapshot store (/var/lib/lk-bridge/snapshots), not
-# in the database; E1b copies the store and these copies off the server. The Snapshots page lists these copies and
+# in the database; E1b copies the store and these copies off the server. The Off-site copy page lists these copies and
 # their age (BACKUP_DIR, default backups/ next to the database, as here).
 # W2b (ADR 0108): the wiki's own database too, when there is one (WIKI_DB_PATH, default wiki.db next to DB_PATH): the
 # same copy, check and retention, as wiki-<label>-<UTC timestamp>.db.gz, and refused unless the copy is

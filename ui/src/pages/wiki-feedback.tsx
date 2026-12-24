@@ -1,5 +1,15 @@
 import { useLayoutEffect, useState } from 'react';
-import { Badge, Button, copyText, Empty, ErrorNote, Loading, PageHeader, useAction } from '../components';
+import {
+  Badge,
+  Button,
+  copyText,
+  Empty,
+  ErrorNote,
+  Loading,
+  PageHeader,
+  useAction,
+  RefreshError,
+} from '../components';
 import { api as plainApi } from '../api';
 import { fmtAgo, fmtTime } from '../format';
 import { useApi, useNow } from '../hooks';
@@ -131,6 +141,8 @@ const qs = (o: Record<string, string>) => {
 };
 
 const ignoreDraft = () => {};
+/** DASH-11: the list's page. */
+export const FEEDBACK_PAGE = 100;
 export function WikiFeedbackPage() {
   const { selected } = useProject();
   const linked = useRoute()
@@ -146,12 +158,17 @@ export function WikiFeedbackPage() {
   const [kind, setKind] = useListFilter<string>(selected + '.kind', '');
   const [tool, setTool] = useListFilter<string>(selected + '.tool', '');
   const [item, setItem] = useListFilter<string>(selected + '.item', '');
+  const filter = { status: status === 'all' ? '' : status, kind, tool: tool.trim(), item: item.trim() };
+  const filterKey = JSON.stringify([selected, status, kind, tool, item]);
+  // DASH-11: the list in pages of 100, the first again whenever the filter changes.
+  const [page, setPage] = useState({ key: filterKey, offset: 0 });
+  const offset = page.key === filterKey ? page.offset : 0;
   const list = useLiveApi<ListPayload>(
-    `/wiki/feedback${qs({ status: status === 'all' ? '' : status, kind, tool: tool.trim(), item: item.trim(), limit: '100' })}`,
+    `/wiki/feedback${qs({ ...filter, offset: offset ? String(offset) : '', limit: String(FEEDBACK_PAGE) })}`,
     feedbackChanged,
   );
   const { root, notice } = useActivity(
-    JSON.stringify([selected, status, kind, tool, item]),
+    filterKey,
     list.data?.entries.map((e) => e.entry),
   );
   const now = useNow(30_000);
@@ -163,7 +180,12 @@ export function WikiFeedbackPage() {
   const pinned = drafting && open && !entries.some((e) => e.entry === open.entry) ? open : null;
   const visible = pinned ? [...entries, pinned] : entries;
   const [chosen, setChosen] = useState<Set<string>>(new Set());
-  const [brief, setBrief] = useState<{ text: string; copied: boolean } | null>(null);
+  const [brief, setBrief] = useState<{
+    text: string;
+    copied: boolean;
+    count: number;
+    leftOut: number;
+  } | null>(null);
   const api = useProjectApi();
   const { run, busy } = useAction();
 
@@ -174,12 +196,25 @@ export function WikiFeedbackPage() {
       else n.add(e);
       return n;
     });
+  // DASH-11: the entries chosen, or else every entry the filter matches (on every page), not only those shown.
   const copyBrief = async () => {
-    const entries = chosen.size ? [...chosen] : (list.data?.entries.map((e) => e.entry) ?? []);
-    if (!entries.length) return;
-    const r = await run(() => api.post<{ markdown: string }>('/wiki/feedback/brief', { entries }));
-    if (r) setBrief({ text: r.markdown, copied: await copyText(r.markdown) });
+    if (!chosen.size && !list.data?.total) return;
+    const r = await run(() =>
+      api.post<{ markdown: string; count?: number; leftOut?: number }>(
+        '/wiki/feedback/brief',
+        chosen.size ? { entries: [...chosen] } : { filter },
+      ),
+    );
+    if (r)
+      setBrief({
+        text: r.markdown,
+        copied: await copyText(r.markdown),
+        count: r.count ?? (chosen.size || (list.data?.entries.length ?? 0)),
+        leftOut: r.leftOut ?? 0,
+      });
   };
+  const total = list.data?.total ?? 0;
+  const shown = list.data?.entries.length ?? 0;
 
   return (
     <div ref={root}>
@@ -257,21 +292,30 @@ export function WikiFeedbackPage() {
           )}
         </h2>
         <div className="actions">
-          <Button busy={busy} disabled={!list.data?.entries.length} onClick={() => void copyBrief()}>
-            Copy for a build brief{chosen.size ? ` (${chosen.size} chosen)` : ' (all shown)'}
+          <Button busy={busy} disabled={!chosen.size && !total} onClick={() => void copyBrief()}>
+            Copy for a build brief
+            {chosen.size ? ` (${chosen.size} chosen)` : ` (all ${total} matching)`}
           </Button>
         </div>
         {brief && (
           <div role="status" data-testid="brief">
             <p className={brief.copied ? 'ok' : 'muted'}>
               {brief.copied
-                ? 'Copied as Markdown.'
+                ? `Copied ${brief.count === 1 ? '1 entry' : `${brief.count} entries`} as Markdown.`
                 : 'Copying was refused by the browser: select the text below.'}
             </p>
+            {brief.leftOut > 0 && (
+              <p className="note note-warn" data-testid="brief-left-out">
+                {brief.leftOut === 1 ? '1 more entry matches' : `${brief.leftOut} more entries match`} the
+                filter but {brief.leftOut === 1 ? 'was' : 'were'} left out: a brief holds at most{' '}
+                {brief.count}. Narrow the filter, or choose the entries.
+              </p>
+            )}
             <textarea readOnly rows={8} value={brief.text} aria-label="The build brief, as Markdown" />
           </div>
         )}
-        {list.error ? (
+        <RefreshError of={list} />
+        {list.error && list.data === undefined ? (
           <ErrorNote error={list.error} onRetry={list.reload} />
         ) : !list.data ? (
           <Loading />
@@ -295,7 +339,7 @@ export function WikiFeedbackPage() {
                   aria-expanded={open?.entry === e.entry}
                   onClick={() => setOpen(open?.entry === e.entry ? null : e)}
                 >
-                  <strong>{e.entry}</strong> {e.title}
+                  <strong>{e.entry}</strong> <span dir="auto">{e.title}</span>
                 </button>{' '}
                 <Badge tone={STATUS_TONE[e.status]}>{e.status}</Badge> <Badge>{e.kind}</Badge>{' '}
                 <Badge tone={SEVERITY_TONE[e.severity] ?? 'neutral'}>{e.severity}</Badge>
@@ -315,6 +359,25 @@ export function WikiFeedbackPage() {
               </li>
             ))}
           </ul>
+        )}
+        {list.data && total > FEEDBACK_PAGE && (
+          <nav className="pager" aria-label="Pages of entries" data-testid="feedback-pager">
+            <span className="muted">
+              {shown ? `${offset + 1}–${offset + shown}` : 'None'} of {total}
+            </span>{' '}
+            <Button
+              disabled={offset === 0}
+              onClick={() => setPage({ key: filterKey, offset: Math.max(0, offset - FEEDBACK_PAGE) })}
+            >
+              Newer
+            </Button>{' '}
+            <Button
+              disabled={offset + FEEDBACK_PAGE >= total}
+              onClick={() => setPage({ key: filterKey, offset: offset + FEEDBACK_PAGE })}
+            >
+              Older
+            </Button>
+          </nav>
         )}
       </section>
     </div>

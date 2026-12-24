@@ -15,7 +15,7 @@ import type { Editor } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { ApiError } from '../api';
+import { ApiError, DROPPED_CHANGE, maybeSaved } from '../api';
 import { useProjectApi } from '../project';
 import { useLeaveGuard } from '../router';
 import { blocksToDoc, docToHtml } from '../../../src/wiki/schema';
@@ -110,6 +110,12 @@ interface Conflict {
   theirs: Theirs;
 }
 type NameChoice = { name: string; stub?: { type: string }; notEntity?: string };
+/** DASH-1: a save as sent: its passages in order, the base it named and the name choices it carried. */
+interface SentSave {
+  blocks: { uid: string; content: BlockContent }[];
+  base: Record<string, number>;
+  names?: NameChoice[];
+}
 
 /** How often others' changes are looked for while the editor is open (and whenever the window comes back). */
 const CHANGES_EVERY_MS = 30_000;
@@ -166,6 +172,7 @@ export function DocumentEditor({
   onSection,
   onWhole,
   onRevision,
+  onSaving,
   onClose,
 }: {
   uid: string;
@@ -184,6 +191,8 @@ export function DocumentEditor({
   /** W4c.4: "Edit the whole document" from a section. */
   onWhole?: () => void;
   onRevision?: (revision: string) => void;
+  /** DASH-1: a save is on its way (true) or its reply has been dealt with (false): live changes wait meanwhile. */
+  onSaving?: (saving: boolean) => void;
   onClose: (saved: boolean) => void;
 }) {
   const api = useProjectApi();
@@ -206,6 +215,9 @@ export function DocumentEditor({
 
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  /** DASH-1: a save is on its way (read by the look for others' changes, which waits for it). */
+  const savingRef = useRef(false);
+  const lookAfterSave = useRef(false);
   const [savedOnce, setSavedOnce] = useState(false);
   const [status, setStatus] = useState<{
     text: string;
@@ -522,12 +534,22 @@ export function DocumentEditor({
 
   const lookForChanges = useCallback(async () => {
     if (!editorRef.current) return;
+    // DASH-1: while a save is on its way, others' changes wait for its reply (the owner's own would look like theirs).
+    if (savingRef.current) {
+      lookAfterSave.current = true;
+      return;
+    }
     try {
       const r = await api.post<{
         changed: Theirs[];
         added: (Theirs & { after: string | null })[];
         refs: Refs;
       }>(path('changes'), { document: uid, base: base.current, section: sectionRef.current !== null });
+      // A save began while this was asked: its answer is against the old base, so it is asked again after the reply.
+      if (savingRef.current) {
+        lookAfterSave.current = true;
+        return;
+      }
       if (r.changed.length || r.added.length) bringIn(r);
     } catch {
       // Looked for again later, and at the latest when saving.
@@ -578,10 +600,102 @@ export function DocumentEditor({
 
   // ----------------------------------------------------------------------------------------------- saving
 
+  /**
+   * DASH-1: what a save settles, worked out from what was SENT (never from the document as it is when the reply comes,
+   * which may hold words typed meanwhile). `stored` gives each sent passage's version as it now stands; a passage the
+   * owner deleted is settled when it is absent from `stored`. Passages not settled keep the base and original they had,
+   * so they stay unsaved. Then whether anything is still unsaved is worked out again, and the draft kept if so.
+   */
+  const settle = useCallback(
+    (
+      sent: SentSave,
+      stored: ReadonlyMap<string, { version: number; same: boolean }>,
+      deletedNow: (u: string) => boolean,
+    ): { all: boolean; dirty: boolean } => {
+      const was = original.current;
+      const nextOriginal = new Map<string, string>();
+      const nextBase: Record<string, number> = {};
+      let all = true;
+      for (const b of sent.blocks) {
+        const s = stored.get(b.uid);
+        if (s?.same) {
+          nextOriginal.set(b.uid, stableJson(b.content));
+          nextBase[b.uid] = s.version;
+        } else {
+          all = false;
+          const o = was.get(b.uid);
+          if (o !== undefined) nextOriginal.set(b.uid, o);
+          if (base.current[b.uid] !== undefined) nextBase[b.uid] = base.current[b.uid]!;
+        }
+      }
+      // A passage the owner deleted in the save: settled once it is gone; otherwise still to delete.
+      const order = new Set(sent.blocks.map((b) => b.uid));
+      for (const [u, o] of was)
+        if (!order.has(u) && sent.base[u] !== undefined) {
+          if (deletedNow(u)) continue;
+          all = false;
+          nextOriginal.set(u, o);
+          nextBase[u] = base.current[u]!;
+        }
+      original.current = nextOriginal;
+      base.current = nextBase;
+      // Name choices and offers are cleared only for the names that were sent.
+      const sentNames = new Set((sent.names ?? []).map((n) => n.name.toLowerCase()));
+      if (all) for (const k of sentNames) names.current.delete(k);
+      setNameChoices(Object.fromEntries(names.current));
+      setOffered((o) => (all ? o.filter((n) => !sentNames.has(n.name.toLowerCase())) : o));
+      const c = current();
+      const dirtyNow = c?.dirty ?? false;
+      if (!dirtyNow) {
+        setPinned([]);
+        dropDraft(keyRef.current);
+        setDraftNote(null);
+      }
+      setDirty(dirtyNow);
+      recompute.current();
+      return { all, dirty: dirtyNow };
+    },
+    [current],
+  );
+
+  /**
+   * DASH-1: the reply to a save was lost: the passages are read again. One that now reads exactly as sent counts as
+   * saved (no conflict, no error, no second copy of a new passage); only what really differs stays unsaved.
+   */
+  const recheck = useCallback(
+    async (sent: SentSave): Promise<{ all: boolean; dirty: boolean } | null> => {
+      const e = editorRef.current;
+      if (!e) return null;
+      let d: OpenedDocument;
+      try {
+        d = await api.get<OpenedDocument>(path(`document?uid=${encodeURIComponent(uid)}`));
+      } catch {
+        return null;
+      }
+      // Each stored passage in the editor's own form, so a block saved as sent compares equal.
+      let normal: Map<string, string>;
+      try {
+        const node = e.schema.nodeFromJSON(blocksToDoc(d.blocks).toJSON());
+        normal = new Map(editorBlocks(node).map((b) => [b.uid, stableJson(b.content)]));
+      } catch {
+        return null;
+      }
+      const versions = new Map(d.blocks.map((b) => [b.uid, b.version]));
+      const stored = new Map<string, { version: number; same: boolean }>();
+      for (const b of sent.blocks) {
+        const v = versions.get(b.uid);
+        if (v !== undefined)
+          stored.set(b.uid, { version: v, same: normal.get(b.uid) === stableJson(b.content) });
+      }
+      return settle(sent, stored, (u) => !versions.has(u));
+    },
+    [api, path, uid, settle],
+  );
+
   const save = useCallback(async () => {
     const e = editorRef.current;
     const c = current();
-    if (!e || !c || saving) return;
+    if (!e || !c || savingRef.current) return;
     if (conflicts.length) {
       setStatus({ text: 'Choose what to keep for each passage below before saving.', tone: 'bad' });
       return;
@@ -594,8 +708,34 @@ export function DocumentEditor({
     const present = new Set(offered.map((n) => n.name.toLowerCase()));
     const chosen = Object.values(nameChoices).filter((n) => present.has(n.name.toLowerCase()));
     if (chosen.length) payload.names = chosen;
+    // DASH-1: the passages as sent, in order: what the reply settles (typing goes on meanwhile).
+    const sent: SentSave = {
+      blocks: editorBlocks(e.state.doc),
+      base: { ...base.current },
+      ...(chosen.length ? { names: chosen } : {}),
+    };
+    savingRef.current = true;
+    onSaving?.(true);
     setSaving(true);
     setStatus(null);
+    const finished = (
+      r: { revision: string | null; message: string },
+      dirtyNow: boolean,
+      found: string[],
+    ) => {
+      setSavedOnce(true);
+      setStatus({
+        text: dirtyNow
+          ? `${r.revision ? `Saved as ${r.revision}.` : 'Saved.'} What you've typed since isn't saved yet.`
+          : r.message,
+        tone: dirtyNow ? 'info' : 'ok',
+        ...(found.length ? { lines: found.slice(0, 5) } : {}),
+      });
+      // The checks' findings are shown briefly, never stopping anything.
+      if (!dirtyNow) window.setTimeout(() => setStatus((s) => (s?.tone === 'ok' ? null : s)), 15_000);
+      // Chosen stubs now exist: their mentions can be drawn.
+      void learn(editorBlocks(e.state.doc).map((b) => b.content));
+    };
     try {
       const r = await api.post<{
         revision: string | null;
@@ -605,31 +745,16 @@ export function DocumentEditor({
         result: { findings?: { kind: string; text: string }[] } | null;
       }>(path('save'), payload);
       if (r.revision) onRevision?.(r.revision);
-      // The new base: the versions of the passages the editor holds, and no others (a passage someone added
-      // meanwhile is brought in by the next look, never taken for one the owner deleted).
-      const heldNow = editorBlocks(e.state.doc);
-      base.current = Object.fromEntries(
-        heldNow.filter((b) => r.versions[b.uid] !== undefined).map((b) => [b.uid, r.versions[b.uid]!]),
+      // The new base: the versions of the passages SENT, and no others (a passage someone added meanwhile is brought in
+      // by the next look, never taken for one the owner deleted; one the owner added since is still new).
+      const stored = new Map(
+        sent.blocks
+          .filter((b) => r.versions[b.uid] !== undefined)
+          .map((b) => [b.uid, { version: r.versions[b.uid]!, same: true }]),
       );
-      original.current = new Map(heldNow.map((b) => [b.uid, stableJson(b.content)]));
-      names.current = new Map();
-      setNameChoices({});
-      setOffered([]);
-      setPinned([]);
-      dropDraft(keyRef.current);
-      setDraftNote(null);
-      setDirty(false);
-      setSavedOnce(true);
-      const found = (r.result?.findings ?? []).filter((f) => f.kind !== 'unlinked_name');
-      setStatus({
-        text: r.message,
-        tone: 'ok',
-        ...(found.length ? { lines: found.slice(0, 5).map((f) => f.text) } : {}),
-      });
-      // The checks' findings are shown briefly, never stopping anything.
-      window.setTimeout(() => setStatus((s) => (s?.tone === 'ok' ? null : s)), 15_000);
-      // Chosen stubs now exist: their mentions can be drawn.
-      void learn(editorBlocks(e.state.doc).map((b) => b.content));
+      const { dirty: dirtyNow } = settle(sent, stored, () => true);
+      const found = (r.result?.findings ?? []).filter((f) => f.kind !== 'unlinked_name').map((f) => f.text);
+      finished(r, dirtyNow, found);
     } catch (err) {
       if (err instanceof ApiError && err.code === 'EDIT_CONFLICT') {
         const x = err.extra as { conflicts?: Conflict[]; refs?: Refs };
@@ -641,16 +766,46 @@ export function DocumentEditor({
         setConflicts(x.conflicts ?? []);
         setStatus({ text: err.message, tone: 'bad' });
         // Everything else others changed meanwhile, brought in too.
-        void lookForChanges();
+        lookAfterSave.current = true;
+      } else if (maybeSaved(err)) {
+        // DASH-1: the reply was lost: look before saying anything.
+        const looked = await recheck(sent);
+        if (looked?.all) finished({ revision: null, message: 'Saved.' }, looked.dirty, []);
+        else
+          setStatus({
+            text: looked
+              ? 'Not saved: the connection dropped before the change was made. Your edit is still open and kept as a draft: save again.'
+              : `${DROPPED_CHANGE} Your edit is still open and kept as a draft: the bridge could not be read to check, so save again when it can be reached.`,
+            tone: 'bad',
+          });
       } else
         setStatus({
           text: `Not saved: ${err instanceof Error ? err.message : 'the bridge could not be reached.'} Your edit is still open${err instanceof ApiError ? '' : ' and kept as a draft'}.`,
           tone: 'bad',
         });
     } finally {
+      savingRef.current = false;
       setSaving(false);
+      onSaving?.(false);
+      // DASH-1: others' changes waited for the reply; looked for now, against the settled base.
+      if (lookAfterSave.current) {
+        lookAfterSave.current = false;
+        void lookRef.current();
+      }
     }
-  }, [api, path, current, saving, conflicts.length, offered, nameChoices, learn, lookForChanges]);
+  }, [
+    api,
+    path,
+    current,
+    conflicts.length,
+    offered,
+    nameChoices,
+    learn,
+    settle,
+    recheck,
+    onRevision,
+    onSaving,
+  ]);
   saveRef.current = () => void save();
 
   // Ctrl/⌘+S anywhere on the page while the editor is open (the toolbar, a panel).

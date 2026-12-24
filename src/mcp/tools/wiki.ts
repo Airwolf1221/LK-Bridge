@@ -821,7 +821,7 @@ export function wikiTools(
     name: 'wiki_open_questions',
     title: 'List questions and answers or mark an answer',
     access: 'read',
-    description: `Paged questions for the owner, with sides, context and named records (for unresolved points see wiki_entity). Answers include rulings, carryOut and warnings about reverted evidence. Choose state open (default, includes recent answers), answered, all or to_carry_out (outstanding answers, oldest first). Set answeredBefore to your run's start to exclude newer answers. To mark, send action mark, question and the listed answerVersion. For outcome carried_out cite subsequent applied revisions (r_…). For nothing_to_change give a reason why canon already agrees. The owner can set a mark back. Marking creates no revision.${SHADOW} Cost: none.`,
+    description: `Paged questions for the owner, with sides, context and named records (for unresolved points see wiki_entity). Answers include rulings, carryOut and warnings about reverted evidence. One question: question (q_…). Or choose state open (default, includes recent answers), answered, all or to_carry_out (outstanding answers, oldest first). Set answeredBefore to your run's start to exclude newer answers. To mark, send action mark, question and the listed answerVersion. For outcome carried_out cite subsequent applied revisions (r_…) that have to do with what the question lists; if none does, say why in reason and the owner sees it as an edit elsewhere. For nothing_to_change give a reason why canon already agrees. The owner can set a mark back. Marking creates no revision.${SHADOW} Cost: none.`,
     inputSchema: z.object({
       action: z.enum(['list', 'mark']).optional().describe('list (the default), or mark an answer.'),
       ...questionFilters.shape,
@@ -831,7 +831,12 @@ export function wikiTools(
         .max(150)
         .optional()
         .describe('Required on mark. Copy from the answer you read.'),
-      question: z.string().min(1).max(100).optional().describe('mark: the question (q_…).'),
+      question: z
+        .string()
+        .min(1)
+        .max(100)
+        .optional()
+        .describe('list: read this one question (q_…), whatever its state; mark: the question.'),
       outcome: z
         .enum(['carried_out', 'nothing_to_change'])
         .optional()
@@ -842,11 +847,32 @@ export function wikiTools(
         .max(20)
         .optional()
         .describe('mark, carried_out: the applied revisions (r_…) that carried the answer out.'),
-      reason: z.string().min(1).max(1000).optional().describe('mark, nothing_to_change: why, in a sentence.'),
+      reason: z
+        .string()
+        .min(1)
+        .max(1000)
+        .optional()
+        .describe(
+          'mark: nothing_to_change, why canon already agrees; carried_out, only when the revisions touch nothing the question lists, why they carry it out.',
+        ),
       limit: z.number().int().min(1).max(200).optional(),
       offset: z.number().int().min(0).max(100_000).optional(),
       project: projectArg,
     }),
+    // TOOL-1: the settings each action takes; any other is refused, naming the one that takes it.
+    settingsByAction: {
+      key: 'action',
+      default: 'list',
+      takes: {
+        list: [
+          ...(Object.keys(questionFilters.shape) as (keyof typeof questionFilters.shape)[]),
+          'question',
+          'limit',
+          'offset',
+        ],
+        mark: ['question', 'answerVersion', 'outcome', 'revisions', 'reason'],
+      },
+    },
     annotations: { ...READ_ANNOTATIONS, readOnlyHint: false, idempotentHint: false },
     handler: (a, ctx) => {
       if (a.action === 'mark')
@@ -884,6 +910,16 @@ export function wikiTools(
         const offset = a.offset ?? 0;
         const state = a.state ?? 'open';
         const filters = questionOptions(questionFilters.parse(a));
+        // TOOL-1: one question by its id, whatever its state (unless a state is given), with its answer if it has one.
+        if (a.question !== undefined) {
+          const one = svc.questions(slug, { state: 'all', ...filters, uid: a.question, limit: 1 });
+          if (!one.questions.length)
+            throw new WikiError(
+              'NOT_FOUND',
+              `${a.question} is not a question of this world${Object.keys(filters).length ? ' that matches the filters given' : ''}.`,
+            );
+          return { question: one.questions[0] };
+        }
         const r = svc.questions(slug, {
           ...filters,
           offset,
@@ -947,6 +983,15 @@ export function wikiTools(
       offset: z.number().int().min(0).max(100_000).optional(),
       project: projectArg,
     }),
+    // TOOL-1: the settings each action takes; any other is refused, naming the one that takes it.
+    settingsByAction: {
+      key: 'action',
+      default: 'list',
+      takes: {
+        list: ['entity', 'kind', 'group', 'revision', 'state', 'limit', 'offset'],
+        resolve: ['finding', 'reason', 'revisions'],
+      },
+    },
     annotations: { ...READ_ANNOTATIONS, readOnlyHint: false, idempotentHint: false },
     handler: (a, ctx) => {
       if (a.action === 'resolve') {

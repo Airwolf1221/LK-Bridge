@@ -1,4 +1,4 @@
-/** Shared types of the project registry (v2 A1, docs/projects.md). */
+/** Shared types of the project registry (v2 A1, docs/legendkeeper.md). */
 import type { ProjectSettings } from './settings.js';
 
 /**
