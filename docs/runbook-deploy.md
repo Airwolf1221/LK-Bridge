@@ -506,9 +506,11 @@ they shared the test project's 120 writes a minute), and every script waits for 
 queues, its clean-up included, rather than reporting it failed. The image pipeline alone (v2 D3; it writes, then deletes
 what it made):
 
-````bash
+```bash
 sudo -u lkbridge /opt/lk-bridge/app/deploy/sandbox-test.sh --project test -- images
-``` Keep the output for chunk 8's review.
+```
+
+Keep the output for chunk 8's review.
 This is the same as `npm run test:sandbox`, which on its own cannot read `/etc/lk-bridge/lk-bridge.env`: vitest does not
 load env files and the file is not safe to `source`.
 
@@ -536,7 +538,7 @@ claude mcp add --transport http lk-bridge https://lk.ottomoons.co.uk/mcp --scope
 # Option B, personal access token. Create the token on the server (shown once), then add it.
 sudo -u lkbridge /opt/lk-bridge/app/deploy/lk-run.sh npm run pat -- create --name "Claude Code" --profile claude-code --scope read   # 🔒 sudo
 claude mcp add --transport http lk-bridge https://lk.ottomoons.co.uk/mcp --scope user -H "Authorization: Bearer <the token>"
-````
+```
 
 The consent page for OAuth from Claude Code shows `localhost (this computer)` and a warning that the application only
 accepts sign-ins on your own computer: that is expected. Treat a PAT like a password.
@@ -822,8 +824,6 @@ sudo ls -l /etc/lk-bridge/
   sudo systemctl start lk-bridge-backup.service        # a backup right now
   ```
 
-````
-
 - **Off the server:** v2 E1b copies these backups and the snapshot store, encrypted, to Google Drive every night
   ([Off-site copy to Google Drive](#off-site-copy-to-google-drive-v2-e1b)). Without it, copy them somewhere else now and
   then from your own computer (`scp` or `rsync` of `/var/lib/lk-bridge/backups/`, with `sudo`). They hold token hashes,
@@ -927,8 +927,8 @@ minute or two per GiB; the command prints the time taken).
    systemctl is-active lk-bridge-offsite.service
    ```
 
-   `inactive` is what you want. `active` means a copy is running: wait for it to finish (`sudo -u lkbridge
-   /opt/lk-bridge/app/deploy/offsite.sh status` shows it) rather than stop it, then check again.
+   `inactive` is what you want. `active` means a copy is running: wait for it to finish
+   (`sudo -u lkbridge /opt/lk-bridge/app/deploy/offsite.sh status` shows it) rather than stop it, then check again.
 
 3. Stop the bridge, and check the vacuum can run, changing nothing (it says the file's size, whether anything has the
    database open, and the free disk it needs: the file's size where the database is and where SQLite writes its
@@ -1342,14 +1342,14 @@ them. **To go back to the old layout** (not normally needed): `sudo systemctl st
 
 ## What runs once and what runs each deploy
 
-| Once (by you, 🔒 sudo)                                                                   | Each deploy (by `deploy.sh`)                                                                 |
-| ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `apt install` of `git curl xz-utils sqlite3 pigz openssl ca-certificates dnsutils` (§1)  | confirms `git`, `sqlite3` and `curl` are there (stops if not); warns if `pigz` is missing    |
-| the private Node: `deploy/install-node.sh` (§4; again only to change Node's version)     | confirms it is there and root's; never downloads or installs it                             |
-| the users, directories, units, sudo rule and installed scripts (§2, §8)                  | installs a changed deploy script or unit, once GitHub confirms it                            |
-| the move to release directories: `migrate-to-releases.sh` (above)                        | builds the release beside the running one and switches to it                                 |
-| the archive of LegendKeeper's history: `npm run db:archive-lk` ([below](#archiving-legendkeepers-history-ops4-once-)) | nothing: the nightly LegendKeeper snapshot no longer runs |
-|                                                                                           | `npm ci` only when `package-lock.json` or Node's version changed; otherwise reuses the packages |
+| Once (by you, 🔒 sudo)                                                                                                | Each deploy (by `deploy.sh`)                                                                    |
+| --------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `apt install` of `git curl xz-utils sqlite3 pigz openssl ca-certificates dnsutils` (§1)                               | confirms `git`, `sqlite3` and `curl` are there (stops if not); warns if `pigz` is missing       |
+| the private Node: `deploy/install-node.sh` (§4; again only to change Node's version)                                  | confirms it is there and root's; never downloads or installs it                                 |
+| the users, directories, units, sudo rule and installed scripts (§2, §8)                                               | installs a changed deploy script or unit, once GitHub confirms it                               |
+| the move to release directories: `migrate-to-releases.sh` (above)                                                     | builds the release beside the running one and switches to it                                    |
+| the archive of LegendKeeper's history: `npm run db:archive-lk` ([below](#archiving-legendkeepers-history-ops4-once-)) | nothing: the nightly LegendKeeper snapshot no longer runs                                       |
+|                                                                                                                       | `npm ci` only when `package-lock.json` or Node's version changed; otherwise reuses the packages |
 
 A deploy never runs `apt`, never downloads Node and never runs `install-node.sh`; when something it needs is missing it
 stops before anything has changed and prints the one-time command.
@@ -1382,16 +1382,16 @@ Caddy's own log goes to its journal. The bridge's request log keeps paths only (
 probing `/info.php`, `/actuator/env`, `/wp-login.php`…) get a plain 404 and are logged at **debug** only, so they do not
 appear with the default `LOG_LEVEL=info` (chunk 8). Auth events keep their levels.
 
-| Symptom                                                      | Look at                                                                                                                                         |
-| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `502` from the public URL                                    | the bridge is down: `systemctl status lk-bridge`, then its journal                                                                              |
-| Certificate error on the new name                            | DNS not pointing here yet, or ports 80/443 blocked: `journalctl -u caddy`                                                                       |
-| Claude cannot connect, "redirect" or "401 without header"    | `healthcheck.sh` (a failing line names the cause); then checklist section 1                                                                     |
-| Everyone locked out of sign-in at once                       | the log shows `127.0.0.1` as the client: `TRUST_PROXY` or Caddy's forwarding (checklist 1.7)                                                    |
-| Dashboard live data stalls                                   | something is buffering `/api/admin/stream`: the Caddy block must be exactly as shipped (its one `encode` leaves the stream out)                                            |
+| Symptom                                                      | Look at                                                                                                                                             |
+| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `502` from the public URL                                    | the bridge is down: `systemctl status lk-bridge`, then its journal                                                                                  |
+| Certificate error on the new name                            | DNS not pointing here yet, or ports 80/443 blocked: `journalctl -u caddy`                                                                           |
+| Claude cannot connect, "redirect" or "401 without header"    | `healthcheck.sh` (a failing line names the cause); then checklist section 1                                                                         |
+| Everyone locked out of sign-in at once                       | the log shows `127.0.0.1` as the client: `TRUST_PROXY` or Caddy's forwarding (checklist 1.7)                                                        |
+| Dashboard live data stalls                                   | something is buffering `/api/admin/stream`: the Caddy block must be exactly as shipped (its one `encode` leaves the stream out)                     |
 | `deploy.sh` says the checkout has local changes              | something edited files under `/opt/lk-bridge/build`; `sudo -u lkbuild git -C /opt/lk-bridge/build status`, then restore or remove them as `lkbuild` |
-| `deploy.sh` says "Run this as root, from the installed copy" | since v1.0.1: `sudo /opt/lk-bridge/bin/deploy.sh` (not `sudo -u lkbridge …`, not the copy in the checkout)                                      |
-| a health-check permission line FAILs                         | it names the path and the fix; then run the health check again                                                                                  |
+| `deploy.sh` says "Run this as root, from the installed copy" | since v1.0.1: `sudo /opt/lk-bridge/bin/deploy.sh` (not `sudo -u lkbridge …`, not the copy in the checkout)                                          |
+| a health-check permission line FAILs                         | it names the path and the fix; then run the health check again                                                                                      |
 
 ## When the bridge hangs (v3 F6a.1)
 
@@ -1403,7 +1403,7 @@ page (General): `SLOW_REQUEST_WARN_MS` (30 s), `SLOW_REQUEST_REPEAT_MS` (60 s), 
 A request still running after 30 seconds (and again every 60 seconds while it runs); for an MCP call, `url` is `/mcp`
 and `tool` names the tool. Never a body or a query string:
 
-```json
+```text
 {"level":40,"time":1795566606786,"component":"engine","kind":"request","method":"POST","url":"/api/admin/reference-types/bulk-accept","runningMs":30000,"msg":"request still running"}
 {"level":40,"time":1795566606786,"component":"engine","kind":"tool","method":"POST","url":"/mcp","tool":"arkona_reference_types","runningMs":30000,"msg":"request still running"}
 ```
@@ -1411,20 +1411,20 @@ and `tool` names the tool. Never a body or a query string:
 The event loop held for longer than 2 seconds, once it is free again: what is running, what finished since the last
 sample (the block's likely author), heap and RSS:
 
-```json
+```text
 {"level":40,"time":1795566618377,"component":"engine","lagMs":6690,"running":[{"kind":"request","name":"POST /api/admin/reference-types/bulk-accept","ms":30000,"method":"POST","url":"/api/admin/reference-types/bulk-accept"}],"finished":[],"memory":{"heapUsedMb":66,"rssMb":1100},"msg":"event loop blocked"}
 ```
 
 While it is still held, the watchdog thread writes this itself (the main thread cannot), again every 60 seconds; `blockedMs` counts from the main thread's last heartbeat:
 
-```json
+```text
 {"level":40,"time":1795566707265,"component":"engine","source":"watchdog-thread","blockedMs":2003,"running":[{"kind":"request","name":"POST /api/admin/reference-types/bulk-accept","ms":1547,"method":"POST","url":"/api/admin/reference-types/bulk-accept"}],"memory":{"rssMb":92},"memoryHighMb":1400,"msg":"event loop blocked: the main thread has not answered"}
 ```
 
 RSS above 70% of the unit's MemoryHigh (read from the bridge's cgroup, `memory.high`), naming what runs (again every
 five minutes while it stays above; `memory pressure eased` at info when it drops):
 
-```json
+```text
 {"level":40,"time":1795566606786,"component":"engine","rssMb":1100,"heapUsedMb":66,"memoryHighMb":1400,"fraction":0.7,"running":[{"kind":"request","name":"POST /api/admin/reference-types/bulk-accept","ms":30000,"method":"POST","url":"/api/admin/reference-types/bulk-accept"}],"msg":"memory pressure: RSS above 70% of MemoryHigh"}
 ```
 
@@ -1748,8 +1748,8 @@ memory moved by 1 MB or more, or it failed.
 
 ## Images (v2 D3)
 
-[ADR 0041](adr/0041-image-pipeline.md); tools in [tools.md](tools.md#images-v2-d3); the Staging page in
-[dashboard.md](dashboard.md#staging-v2-d3).
+[ADR 0041](adr/0041-image-pipeline.md). Its tools and the Staging page were withdrawn in W7a
+([ADR 0145](adr/0145-w7a-retiring-the-legendkeeper-era-code.md)).
 
 **What the server needs: nothing beyond a normal deploy.**
 
@@ -1769,7 +1769,7 @@ memory moved by 1 MB or more, or it failed.
   at most 15 minutes) appears with the first upload, `kept-bytes/` (the bytes of deleted assets, 90 days) with the first
   deleted image. `IMAGE_DATA_DIR` moves it (it must stay inside
   `ReadWritePaths`). It is not in the nightly SQLite backup. v2 E1a: `kept-bytes/` moved into the snapshot store (one store;
-the bridge adopts an old `kept-bytes/` at its first start and removes the empty directory).
+  the bridge adopts an old `kept-bytes/` at its first start and removes the empty directory).
 - **The memory limits** of the unit are raised (above, "Memory"); the deploy installs them.
 - **New settings**, all optional with sensible defaults (env.template, "Images"): `IMAGE_MAX_PIXELS`, `IMAGE_MAX_FRAMES`,
   `IMAGE_CONVERT_TIMEOUT_MS`, `IMAGE_CONVERT_CONCURRENCY`, `IMAGE_DATA_DIR`, `IMAGE_UPLOAD_RATE_PER_PRINCIPAL`,
@@ -1792,8 +1792,8 @@ claude.ai: two new tools, `upload_image` and `prepare_image_upload`.
 
 ## Snapshots (v2 E1a)
 
-[ADR 0042](adr/0042-snapshots-restore-rehearsal.md); tools in [tools.md](tools.md#snapshots-and-restores-v2-e1a); the
-Snapshots page in [dashboard.md](dashboard.md#snapshots-v2-e1a); the jobs in [maintenance.md](maintenance.md#snapshots-v2-e1a).
+[ADR 0042](adr/0042-snapshots-restore-rehearsal.md); the tools, the Snapshots page and the jobs were withdrawn in W7a
+([archive/snapshots.md](archive/snapshots.md)); what is kept: [legendkeeper.md](legendkeeper.md#the-kept-snapshot).
 
 **What the server needs: nothing beyond a normal deploy.** The store is `snapshots/` next to the database
 (`/var/lib/lk-bridge/snapshots`, 0700, files 0600, owned by `lkbridge`), inside the unit's only writable path, created at
@@ -1811,14 +1811,14 @@ There are no per-project snapshot settings any more.
 **Disk.** `/` has 144 GB with 63 GB free (12 November 2026); with the 10 GB minimum, **53 GB of headroom**. The store is
 expected to take a small fraction of it (estimates; the Snapshots page shows the real figures after the first run):
 
-| What                                   | Test world (about 150 pages)      | Arkona (about 1,500 pages)                      |
-| -------------------------------------- | --------------------------------- | ----------------------------------------------- |
-| Text, first full snapshot              | about 0.5 MB stored (2 MB of JSON) | about 5 MB stored (about 22 MB of JSON)         |
-| Text, 30 nightly + 8 weekly fulls, and 30 days of changes | a few MB             | 30 to 50 MB (only changed pieces are new)       |
-| Manifests                              | under 1 MB                        | about 3 MB (about 200 bytes a page each full)   |
-| Images (the library, each stored once) | 10 to 30 MB                       | 250 to 750 MB (1,000 to 3,000 images of ~250 KB) |
-| The database's index                   | under 1 MB                        | about 10 to 20 MB (a row a piece a snapshot)    |
-| **Total**                              | **well under 100 MB**             | **under 1 GB, under 2% of the headroom**        |
+| What                                                      | Test world (about 150 pages)       | Arkona (about 1,500 pages)                       |
+| --------------------------------------------------------- | ---------------------------------- | ------------------------------------------------ |
+| Text, first full snapshot                                 | about 0.5 MB stored (2 MB of JSON) | about 5 MB stored (about 22 MB of JSON)          |
+| Text, 30 nightly + 8 weekly fulls, and 30 days of changes | a few MB                           | 30 to 50 MB (only changed pieces are new)        |
+| Manifests                                                 | under 1 MB                         | about 3 MB (about 200 bytes a page each full)    |
+| Images (the library, each stored once)                    | 10 to 30 MB                        | 250 to 750 MB (1,000 to 3,000 images of ~250 KB) |
+| The database's index                                      | under 1 MB                         | about 10 to 20 MB (a row a piece a snapshot)     |
+| **Total**                                                 | **well under 100 MB**              | **under 1 GB, under 2% of the headroom**         |
 
 **The estimate is unchanged by nightly fulls.** Deduplication means a snapshot adds only what changed: a night with nothing
 changed adds a manifest (about 200 bytes a page) and nothing else, and a second full snapshot downloads no image that is
@@ -1873,7 +1873,7 @@ page's icon came back.
 ## Off-site copy to Google Drive (v2 E1b)
 
 [ADR 0043](adr/0043-google-drive-offsite-copy.md); the Google set-up in [drive-setup.md](drive-setup.md); the page in
-[dashboard.md](dashboard.md#off-site-copy-v2-e1b).
+[dashboard.md](dashboard.md#off-site-copy).
 
 An encrypted copy of the snapshot store (`objects/` first, then `manifests/`, ADR 0042's order) and of the nightly
 database copies goes to the owner's Google Drive every night, made by **rclone** in a **separate service**,
@@ -1956,14 +1956,14 @@ newest database copies. Removed pieces are kept in the folder's `deleted/<date>`
 
 ### Where things are
 
-| What                     | Where                                                                                       |
-| ------------------------ | ------------------------------------------------------------------------------------------- |
+| What                     | Where                                                                                        |
+| ------------------------ | -------------------------------------------------------------------------------------------- |
 | The units                | `/etc/systemd/system/lk-bridge-offsite.{service,timer,path}` (from `deploy/`)                |
-| The runner               | `/opt/lk-bridge/app/deploy/offsite.sh` → `dist/offsite/cli.js` (as `lkbridge`)              |
-| Requests from the bridge | `/var/lib/lk-bridge/offsite/requests/*.json` (taken by the runner as it starts)             |
-| Runs and findings        | the database (`offsite_runs`, `offsite_findings`); the Off-site copy page                   |
+| The runner               | `/opt/lk-bridge/app/deploy/offsite.sh` → `dist/offsite/cli.js` (as `lkbridge`)               |
+| Requests from the bridge | `/var/lib/lk-bridge/offsite/requests/*.json` (taken by the runner as it starts)              |
+| Runs and findings        | the database (`offsite_runs`, `offsite_findings`); the Off-site copy page                    |
 | On Drive                 | `LK-Bridge backups/<server>/copy-<n>/` (inside: encrypted `store/`, `database/`, `deleted/`) |
-| Its log                  | `sudo journalctl -u lk-bridge-offsite -n 100 --no-pager`                                    |
+| Its log                  | `sudo journalctl -u lk-bridge-offsite -n 100 --no-pager`                                     |
 
 The temporary rclone config lives only during a run, 0600, in the unit's private `/tmp`, and is removed afterwards.
 
@@ -2032,6 +2032,7 @@ check.
 
   It unpacks the copy to a temporary file and prints the ten largest tables and indexes (SQLite's own page count) with
   their share of the file and their rows; `--top 20` for more. What to do about the growth is your decision.
+
 - **Changing the keys**: the page warns first. A copy exists with the old keys, so the next copy is a fresh full upload
   into `copy-<n+1>`; the old folder stays until you **Delete** it in the page's Drive folder card (keep the old keys
   until then).
@@ -2074,8 +2075,17 @@ kept them, the Drive keys, the Google client) and the GitHub repository are what
    object against its name, checks every manifest's pieces are there, runs `integrity_check` on the database copy, and
    ends with `RESTORE CHECK PASSED` and the exact commands that move the database and the store into place.
 
-   **It says what it is doing as it goes** (since OPS1): each step as it starts (`Step: pulling the snapshot store’s
-   objects …`) and as it finishes (files, bytes, time taken); during each pull, rclone's progress once a minute
+   **A server without a snapshot store needs no flag** (since L-2): when the copy came from a server installed after W7a,
+   Drive holds no `store/STORE.json`, so the restore leaves the store out, says once "The copy holds no snapshot store
+   (none was made on the server it came from)", and pulls and checks everything else (both databases and the wiki's
+   images); the printed commands then move no store. If a copy that sent a store to that folder is recorded, and the
+   store is now missing from Drive, the restore stops instead. That holds on a fresh server too: the record is looked for
+   in this database and in the bridge database copy the restore pulls from the folder. It also stops when Drive's
+   `store/` holds objects or manifests but no `STORE.json` (a copy of the store that never finished)
+   ([issue #381](https://github.com/Airwolf1221/LK-Bridge/issues/381)).
+
+   **It says what it is doing as it goes** (since OPS1): each step as it starts
+   (`Step: pulling the snapshot store’s objects …`) and as it finishes (files, bytes, time taken); during each pull, rclone's progress once a minute
    (`objects: 12,345 of 26,974 files, 1.2 GB of 3.4 GB, 31 min 0 s so far, about 37 min 0 s to go`; the totals appear
    once rclone has listed them); and the checking phase's progress (`checking objects: 13,487 of 26,974`, each tenth
    and at least once a minute). A summary follows at the end.
@@ -2173,10 +2183,10 @@ The live file today has the single-project form: `LK_API_KEY` and `LK_PROJECT_ID
 
    It shows what it will do, by name, and asks first:
 
-   | Change                                                                 | Line(s)                                                                     |
-   | ---------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-   | **moves** the key: the line is renamed in place, its value untouched  | `LK_API_KEY=…` becomes `LK_PROJECT_TEST_API_KEY=…`                          |
-   | **adds**, just above it                                                | `LK_PROJECTS=test`, `LK_DEFAULT_PROJECT=test`                               |
+   | Change                                                                                                                     | Line(s)                                                                           |
+   | -------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+   | **moves** the key: the line is renamed in place, its value untouched                                                       | `LK_API_KEY=…` becomes `LK_PROJECT_TEST_API_KEY=…`                                |
+   | **adds**, just above it                                                                                                    | `LK_PROJECTS=test`, `LK_DEFAULT_PROJECT=test`                                     |
    | **comments out**, with a "migrated" note (the id is now learned from the key and stored; the sandbox settings are retired) | `LK_PROJECT_ID`, `LK_PROJECT_NAME`, `LK_SANDBOX_API_KEY`, `LK_SANDBOX_PROJECT_ID` |
 
    If your file sets `LK_PROJECT_NAME`, that name (lower-cased) is used instead of `test`. In the same pass it brings
@@ -2518,4 +2528,3 @@ sudo -u lkbridge /opt/lk-bridge/app/deploy/deploy.sh --current --force
 ```
 
 Then, once it runs: `sudo userdel -r lkbuild` and `sudo rm -r /opt/lk-bridge/bin`.
-````

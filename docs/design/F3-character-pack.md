@@ -120,7 +120,7 @@ It is the first tool of the **Arkona pack** (PLAN-v2 section 10). The pack's rul
 
 Everything above is the approved design, kept as approved. This section records how session F3a built it; the full
 record is [ADR 0050](../adr/0050-setting-packs-and-the-arkona-character-tool.md), and the tool's reference is in
-[tools.md](../tools.md#setting-packs-arkona_create_character-v3-f3a).
+tools.md.
 
 **The ten answers, as built.** (1) A Core always gets an index; a Compact Reference only with a sibling page. (2) Specialist
 pages use AI General Source, Art pages AI Character Art, relationships AI Relationship. (3) The package gives a

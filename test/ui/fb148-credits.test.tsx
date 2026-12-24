@@ -185,3 +185,36 @@ describe('FB-148 credits in the reader', () => {
     await waitFor(() => expect(within(box).getByTestId('art-credit')).toHaveTextContent(/^Art by /));
   });
 });
+
+describe('DASH-2 a failed save keeps the text (the Gallery’s credits)', () => {
+  const open = async (user: ReturnType<typeof userEvent.setup>) => {
+    renderApp('/ui/w/gallery?authority=all');
+    const page = await screen.findByTestId('gallery-page');
+    const tiles = await within(page).findAllByRole('button', { name: /^Select (?!all)/ });
+    await user.click(tiles[0]!);
+    return within(page).findByTestId('bulk-bar');
+  };
+
+  it('DASH-2 a failed save keeps the credit typed for the selection', async () => {
+    const user = userEvent.setup();
+    installApi({
+      ...routes(),
+      'POST /wiki/gallery/bulk': { status: 400, body: { error: { code: 'INVALID', message: 'Not today.' } } },
+    });
+    const bar = await open(user);
+    await user.type(within(bar).getByLabelText('Their credit'), 'Nadi');
+    await user.click(within(bar).getByRole('button', { name: 'Set' }));
+    expect(await screen.findByText('Not today.')).toBeInTheDocument();
+    expect(within(screen.getByTestId('bulk-bar')).getByLabelText('Their credit')).toHaveValue('Nadi');
+  });
+
+  it('DASH-2 pressing Approved keeps the credit typed and not yet set', async () => {
+    const user = userEvent.setup();
+    const api = installApi(routes());
+    const bar = await open(user);
+    await user.type(within(bar).getByLabelText('Their credit'), 'Nadi');
+    await user.click(within(bar).getByRole('button', { name: /^Approved/ }));
+    await waitFor(() => expect(api.find('POST', '/wiki/gallery/bulk')).toHaveLength(1));
+    expect(within(await screen.findByTestId('bulk-bar')).getByLabelText('Their credit')).toHaveValue('Nadi');
+  });
+});

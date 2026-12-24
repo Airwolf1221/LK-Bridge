@@ -19,7 +19,7 @@ import { refuseRepeat } from './question-repeats.js';
 import { OPEN_QUESTION, SET_WITHDRAWAL_REASON } from './question-state.js';
 import { insertedBy, listEntriesAddedBy, pageHoldings } from './holdings.js';
 import { checkNameParts } from './checks/name-parts.js';
-import { eventFolds, combinedRole, datesDisagree, type Fold } from './event-facts.js';
+import { eventFolds, combinedRole, datesDisagree, spanEndFolds, type Fold } from './event-facts.js';
 import { checkRecurring, readRecurring, recurringSpecSchema } from './recurring.js';
 import { describer } from './asof.js';
 import {
@@ -48,7 +48,15 @@ import {
   tokenKey,
   type BlockContent,
 } from './content.js';
-import { DateProblem, dateSpecSchema, mapAnchors, POS_MAX, rangeOf, type DateSpec } from './dates.js';
+import {
+  DateProblem,
+  dateSpecSchema,
+  describeDate,
+  mapAnchors,
+  POS_MAX,
+  rangeOf,
+  type DateSpec,
+} from './dates.js';
 import { writtenDateSpec } from './written-dates.js';
 import { fieldOf, type FieldDef } from './types.js';
 import { ARTIST_FIELD, CREDIT_FIELDS, SOURCE_FIELD, artistInTitle, sourceProblem } from './images/credits.js';
@@ -1099,6 +1107,8 @@ export interface ApplyResult {
    * why it was left alone (a name of its own, no life certainly in force, more than one that could be).
    */
   readonly lifeNames?: readonly LifeName[];
+  /** MERGE-1: a span's own first or last date folded into it by a merge of events, in words. */
+  readonly spanFolds?: readonly string[];
 }
 
 /** TOOL-3: what a rename did to the life a person's name is borne in (or to a life's person), in words. */
@@ -1817,6 +1827,7 @@ export class Revisions {
       ...(run.notEntityOnce.length ? { notEntityOnce: run.notEntityOnce } : {}),
       ...(run.followed.length ? { followed: run.followed } : {}),
       ...(run.lifeNames.length ? { lifeNames: run.lifeNames } : {}),
+      ...(run.spanFolds.length ? { spanFolds: run.spanFolds } : {}),
     };
     const state = live && live.raised.length + live.again.length === 0 ? 'verified' : 'applied';
     this.db
@@ -2480,6 +2491,8 @@ class Applier {
   private readonly eventDatesBefore = new Map<number, number>();
   /** WRITE-2: documents and questions that followed a merge to the page that survives. */
   readonly followed: Followed[] = [];
+  /** MERGE-1: a span's own first or last date folded into it by a merge of events, in words. */
+  readonly spanFolds: string[] = [];
 
   /**
    * WRITE-2: the page a document or question goes on: the one named, or, when that was merged away since, the page it
@@ -4468,6 +4481,23 @@ class Applier {
 
     if (mode === 'merge' && into.type_key === 'event') {
       this.foldEvents(eventFolds(factsOf(into.id)));
+      // MERGE-1: a span's own first or last date (“X begins”) folds into the span and is said, never contested.
+      const cal = this.store.calendar(this.wiki);
+      for (const fold of spanEndFolds(cal, factsOf(into.id))) {
+        const lone = JSON.parse(this.store.fact(fold.drop).value_date!) as DateSpec;
+        const unit =
+          lone.kind === 'year'
+            ? 'year'
+            : lone.kind === 'month'
+              ? 'month'
+              : lone.kind === 'exact' && lone.hour !== undefined
+                ? 'moment'
+                : 'day';
+        this.foldEvents([fold]);
+        this.spanFolds.push(
+          `${describeDate(cal, lone, (u) => u)} is the span’s ${fold.end} ${unit}: kept once.`,
+        );
+      }
       const dates = factsOf(into.id).filter((f) => f.property === 'date' && f.status === 'established');
       const rivals = dates.filter((f) =>
         dates.some((g) => g.role === f.role && overlaps(f, g) && datesDisagree(f, g)),

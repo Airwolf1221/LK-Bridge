@@ -100,7 +100,7 @@ A real page's text varies, so read these as a size: the index grows with the tex
 
 This changes what `content: true` costs and means, and supersedes that part of PLAN-v2 section 5's `search` row
 ("`content: true` also uses LegendKeeper's search"): an agent that wants LegendKeeper's search now says
-`content: "live"`. The tool's description, the guide and [tools.md](../tools.md#finding-things) say so.
+`content: "live"`. The tool's description, the guide and tools.md say so.
 
 ## Decision 3: `arkona_appraise_owner` (A2, D2)
 
