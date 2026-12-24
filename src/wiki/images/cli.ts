@@ -13,7 +13,7 @@
  * W7a.3 (ADR 0145): until then this was a command of the importer's (`src/wiki/import/cli.ts`, which read the slug and
  * the hosts from the bridge's database); the importer has gone, and the report stays for the restore rehearsal.
  */
-import { writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { WikiService } from '../service.js';
@@ -35,6 +35,11 @@ export function main(argv: readonly string[]): number {
   const lock = lockForCommand(wikiPath, `wiki:images ${argv.join(' ')}`.trim());
   if (!lock) return LOCKED_EXIT;
   try {
+    // BACKUP-1 (issue #321): a report never creates the wiki's file (opening a missing one would make an empty wiki).
+    if (!existsSync(wikiPath)) {
+      process.stderr.write(`There is no wiki file at ${wikiPath}: nothing was created.\n`);
+      return 2;
+    }
     const svc = WikiService.open(wikiPath, { bridgeDbPath: process.env.DB_PATH ?? './data/bridge.db' });
     try {
       let slug = arg(argv, '--wiki-slug');

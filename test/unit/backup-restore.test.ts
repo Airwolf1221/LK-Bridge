@@ -298,6 +298,49 @@ describe.skipIf(!tools)('backup.sh is faster and says where the time goes (OPS4,
     return r.stdout.trim();
   };
 
+  it('BACKUP-1 backup.sh with a recorded wiki that is missing: the bridge’s copy is written, and the exit is non-zero', () => {
+    dir = mkdtempSync(join(tmpdir(), 'lkb-restore-'));
+    const dbPath = join(dir, 'bridge.db');
+    const backups = join(dir, 'backups');
+    const stopped = join(dir, 'systemctl-stopped');
+    writeFileSync(stopped, '#!/usr/bin/env bash\nexit 3\n');
+    chmodSync(stopped, 0o755);
+    const env = {
+      DB_PATH: dbPath,
+      BACKUP_DIR: backups,
+      LKB_ENV_FILE: join(dir, 'none.env'),
+      LKB_SYSTEMCTL: stopped,
+    };
+    const db = openDatabase(dbPath);
+    runMigrations(db);
+    // No record: a missing wiki.db is passed over without a word, as before (a bridge with no wiki).
+    const before = sh('backup.sh', ['nightly'], env);
+    expect(before.status, before.err).toBe(0);
+    expect(before.err).not.toMatch(/ERROR/);
+    rmSync(backups, { recursive: true, force: true });
+    db.prepare(
+      'INSERT INTO wiki_installation (id, slug, primary_since, recorded_at) VALUES (1, ?, ?, ?)',
+    ).run('arkona', 1, 1);
+    db.close();
+    const b = sh('backup.sh', ['nightly'], env);
+    expect(b.status).not.toBe(0);
+    expect(b.err).toMatch(
+      /^ERROR: bridge\.db records that this installation has the wiki arkona, but its database is missing/m,
+    );
+    // The bridge's own copy is written first, and whole.
+    const names = readdirSync(backups).filter((f) => f.endsWith('.db.gz'));
+    expect(names).toHaveLength(1);
+    expect(names[0]).toMatch(/^nightly-\d{8}T\d{6}Z\.db\.gz$/);
+    expect(b.out).toMatch(/Backup written: .*nightly-/);
+    expect(existsSync(join(dir, 'wiki.db'))).toBe(false);
+
+    // restore.sh of the bridge's database alone says the wiki is missing, and gives the --wiki command.
+    const r = sh('restore.sh', [join(backups, names[0]!)], env);
+    expect(r.status, r.err).toBe(0);
+    expect(r.out).toMatch(/WARNING: the wiki's database is missing .* records the wiki arkona/);
+    expect(r.out).toContain(`restore.sh --wiki ${join(backups, `wiki-${names[0]!}`)}`);
+  });
+
   it('compresses with pigz when it is there, and prints a time for the copy, the check and the compression', () => {
     const { dbPath, backups } = bridgeDb();
     // A stand-in pigz that says it ran and writes gzip, so the test does not depend on pigz being installed.

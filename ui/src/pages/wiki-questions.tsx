@@ -1,8 +1,8 @@
 import { useState, useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import type { WikiChange } from '../../../src/wiki/events';
 import type { WikiScope } from '../../../src/wiki/scope-types';
-import { apiConfig, ApiError } from '../api';
-import { Badge, Button, Empty, ErrorNote, Loading, PageHeader, useAction } from '../components';
+import { apiConfig, ApiError, maybeSaved } from '../api';
+import { Badge, Button, Empty, ErrorNote, IdDetails, Loading, PageHeader, useAction } from '../components';
 import { EntityPicker } from '../reader/facts';
 import { fmtAgo, fmtTime } from '../format';
 import { useNow } from '../hooks';
@@ -57,6 +57,8 @@ export interface QuestionView {
     warning?: string;
     reverted?: { revision: string; reverts: { revision: string; questions: string[] }[] }[];
     reason?: string;
+    /** TOOL-6: carried out by an edit that touches nothing the question lists, with the agent's reason. */
+    elsewhere?: true;
     by?: string;
     at?: number;
   };
@@ -242,14 +244,43 @@ export function WikiQuestionsPage() {
   const answer = async (q: QuestionView, words: string, ruling: string | null, settles: boolean) => {
     const doing = `Answering ${q.question}…`;
     setStatus({ doing });
-    const r = await run(() =>
-      api.post<{ message: string }>(`/wiki/questions/${q.question}/answer`, {
-        answer: words,
-        ...(ruling !== null ? { ruling: { summary: ruling } } : {}),
-        ...(settles ? { settles: true } : {}),
-      }),
+    // DASH-1: a lost reply may have followed a saved answer: the question is read again before anything is said.
+    let unknown = false;
+    const r = await run(async () => {
+      try {
+        return await api.post<{ message: string }>(`/wiki/questions/${q.question}/answer`, {
+          answer: words,
+          ...(ruling !== null ? { ruling: { summary: ruling } } : {}),
+          ...(settles ? { settles: true } : {}),
+        });
+      } catch (e) {
+        if (!maybeSaved(e)) throw e;
+        const now = await api
+          .get<QuestionsPayload>(`/wiki/questions?state=all&uid=${encodeURIComponent(q.question)}`)
+          .then((p) => p.questions.find((x) => x.question === q.question) ?? null)
+          .catch(() => undefined);
+        if (now?.state === 'answered' && now.answer?.trim() === words.trim())
+          return { message: `Answered ${q.question}: the connection dropped, but your answer was saved.` };
+        if (now === undefined) unknown = true;
+        else
+          throw new ApiError(
+            0,
+            'NOT_SAVED',
+            'The connection dropped before the answer was saved. Try again.',
+          );
+        throw e;
+      }
+    });
+    setStatus(
+      r
+        ? { done: r.message }
+        : unknown
+          ? {
+              done: 'The connection dropped. Your answer may have been saved: check the question before answering again.',
+              failed: true,
+            }
+          : { done: 'The answer was not saved: see the message.', failed: true },
     );
-    setStatus(r ? { done: r.message } : { done: 'The answer was not saved: see the message.', failed: true });
     open.reload();
     answered.reload();
     return Boolean(r);
@@ -538,6 +569,12 @@ function Outcome({ value }: { value: NonNullable<QuestionView['carryOut']> }) {
             <Link to={'/review?revision=' + r}>{r}</Link>
           </div>
         ))}
+      {value.elsewhere && (
+        <div className="evidence-warning" data-testid="carry-out-elsewhere">
+          Cites an edit elsewhere: none of these revisions changed what the question is about. The agent’s
+          reason:
+        </div>
+      )}
       {value.reason && <div>“{value.reason}”</div>}
       {value.by && (
         <div className="muted">
@@ -582,11 +619,20 @@ function ResetDecision({
   );
 }
 
+/** The ids a question cites that have no record to name them (an unavailable document, an item not found). */
+function unnamedIds(q: QuestionView): string[] {
+  const records = q.records ?? [];
+  return q.items.filter((id) => !records.some((r) => r.uid === id) && !q.passages?.some((p) => p.uid === id));
+}
+
+/** DASH-11: a question's ids, behind “Details”: its own, its passages', the point's and those no record names. */
+function questionIds(q: QuestionView): string[] {
+  return [q.question, ...(q.passages ?? []).map((p) => p.uid), ...unnamedIds(q), q.point?.uid ?? ''];
+}
+
 function Records({ q }: { q: QuestionView }) {
   const records = q.records ?? [];
-  const ids = q.items.filter(
-    (id) => !records.some((r) => r.uid === id) && !q.passages?.some((p) => p.uid === id),
-  );
+  const ids = unnamedIds(q);
   return (
     <>
       {records.map((r) => (
@@ -612,18 +658,14 @@ function Records({ q }: { q: QuestionView }) {
         </span>
       ))}
       {ids.map((id) => (
-        <span key={id}>
-          {' '}
-          · {id.startsWith('d_') && 'Document unavailable '}
-          {id}
-        </span>
+        <span key={id}> · {id.startsWith('d_') ? 'Document unavailable' : 'An item not found'}</span>
       ))}
       {!!q.missingDocuments && <span> · Document unavailable ({q.missingDocuments})</span>}
       {q.passages?.map((p) => (
         <span key={p.uid}>
           {' '}
           <br />
-          Current passage ({p.uid}) “{p.text}”
+          Current passage <span dir="auto">“{p.text}”</span>
         </span>
       ))}
       {!records.length && !ids.length && !q.missingDocuments && '–'}
@@ -648,7 +690,7 @@ function AnswerRow({
           {q.text.length > 95 && <p>{q.text}</p>}
           {q.context && <p>{q.context}</p>}
           {q.sides?.join(' / ')}
-          <div className="muted">{q.question}</div>
+          <IdDetails ids={questionIds(q)} />
         </details>
       </td>
       <td>
@@ -745,12 +787,12 @@ function Question(props: {
         </p>
       )}
       <header className="revision-head">
-        <h3>{q.text}</h3>
+        <h3 dir="auto">{q.text}</h3>
         <Badge tone="warn">{KIND_WORDS[q.kind] ?? q.kind}</Badge>
       </header>
       <p className="muted">
-        {q.question}
-        {q.askedBy && <> · asked by {authorText(q.askedBy)}</>} · {fmtAgo(q.createdAt, props.now)}
+        {q.askedBy && <>asked by {authorText(q.askedBy)} · </>}
+        {fmtAgo(q.createdAt, props.now)}
         {(q.items.length > 0 || !!q.records?.length || !!q.missingDocuments) && (
           <>
             <br />
@@ -761,11 +803,16 @@ function Question(props: {
       </p>
       {q.point && (
         <p className="small-text" data-testid="about-point">
-          About what is not established: “{q.point.text}” ({q.point.uid}
-          {q.point.state === 'settled' ? ', already settled' : ''})
+          About what is not established: <span dir="auto">“{q.point.text}”</span>
+          {q.point.state === 'settled' ? ' (already settled)' : ''}
         </p>
       )}
-      {q.context && <p data-testid="context">{q.context}</p>}
+      <IdDetails ids={questionIds(q)} />
+      {q.context && (
+        <p data-testid="context" dir="auto">
+          {q.context}
+        </p>
+      )}
       {q.sides && q.sides.length > 0 && (
         <div className="actions" aria-label="Sides">
           {q.sides.map((s) => (

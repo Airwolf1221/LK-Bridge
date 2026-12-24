@@ -15,6 +15,7 @@ import { tagIndex, tagKey } from './tags.js';
 export { REVERTED_BY_SQL } from './reverted.js';
 import { SideEffects, type Stmt } from './side-effects.js';
 import { NAME_KINDS, type NameKind } from './name-kind.js';
+import { refuseRepeat } from './question-repeats.js';
 import { OPEN_QUESTION, SET_WITHDRAWAL_REASON } from './question-state.js';
 import { insertedBy, listEntriesAddedBy, pageHoldings } from './holdings.js';
 import { checkNameParts } from './checks/name-parts.js';
@@ -3090,6 +3091,7 @@ class Applier {
           o.uid,
           point?.id,
         );
+        refuseRepeat(this.db, this.wiki, this.store.question(q).id);
         for (const [from, onto] of moved) this.noteFollowed('question', q, from, onto);
         this.bind(o.ref, 'question', q);
         return;

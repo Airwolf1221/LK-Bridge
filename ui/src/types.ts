@@ -309,6 +309,8 @@ export interface Overview {
   } | null;
   /** v2 E1b: the off-site copy's health (absent from a bridge without it). */
   offsite?: { state: 'not_set_up' | 'ok' | 'warning' | 'bad'; messages: string[] } | null;
+  /** BACKUP-1 (issue #321): free space where the databases live (no messages while there is room). */
+  disk?: { state: 'ok' | 'warning' | 'bad'; messages: string[] } | null;
   security?: {
     totpEnabled: boolean;
     canManageKeys: boolean;

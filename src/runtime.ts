@@ -34,6 +34,7 @@ import {
 } from './mcp/tools/index.js';
 import type { GuardOptions } from './mcp/tools/upload-http.js';
 import { Watchdog } from './observability/watchdog.js';
+import { DiskSpace } from './observability/disk.js';
 import { BackgroundRunner } from './background.js';
 import { createMaintenance, type Maintenance } from './maintenance/index.js';
 import { DatabaseUpkeep } from './maintenance/database.js';
@@ -108,6 +109,8 @@ export interface Runtime {
   readonly wiki: WikiRuntime;
   /** v2 E1b (ADR 0043): the off-site copy to Google Drive (its settings, the Google connection, the runner's requests). */
   readonly offsite: OffsiteService;
+  /** BACKUP-1 (issue #321): free space where the databases live, for the Overview's disk line. */
+  readonly disk: DiskSpace;
   /**
    * OPS5 (ADR 0148): the feedback log's export for Google Drive (written here, uploaded by the off-site runner). Started
    * by the server once the wiki is attached (`start`).
@@ -332,6 +335,13 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     ...(o.googleOAuth ? { google: o.googleOAuth } : {}),
     now: () => (o.clock ?? systemClock).now(),
     log: { warn: (obj, msg) => log.warn(obj, msg) },
+  });
+  // BACKUP-1 (issue #321): the Overview's disk line (free space where the databases live, read at most once a minute).
+  const disk = new DiskSpace({
+    paths: [runtimeDbPath, ...(config.wiki.enabled ? [config.wiki.dbPath] : [])],
+    warnGb: () => toolsSettings.diskWarnGb ?? 10,
+    now: () => (o.clock ?? systemClock).now(),
+    log: { warn: (obj, msg) => log.warn(obj, msg), error: (obj, msg) => log.error(obj, msg) },
   });
   // v3 F6a.1 (ADR 0076 amendment 1): background work an action starts, owned here: debounced where it is a re-check,
   // one run at a time per key, and aborted and awaited before the engine and the database stop.
@@ -608,6 +618,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     wiki: wikiRuntime,
     feedbackExport,
     offsite,
+    disk,
     background,
     lkArchive,
     tools,

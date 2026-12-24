@@ -12,6 +12,7 @@
  */
 import type { Db } from '../db/open.js';
 import type { WikiService } from './service.js';
+import { periodsHeading, type PeriodFact, type PeriodHeading } from './period-heading.js';
 
 /** The authority levels, in the order shown; the last two only when asked. */
 export const AUTHORITY_ORDER = [
@@ -131,6 +132,8 @@ export interface GalleryImage {
   readonly life: { uid: string; name: string } | null;
   readonly outfits: readonly { uid: string; name: string }[];
   readonly periods: readonly { text: string; dated: boolean }[];
+  /** UI-4: the smaller heading its periods give it under its outfit (src/wiki/period-heading.ts); null: none. */
+  readonly period: PeriodHeading | null;
   /** It applies as of the date asked (always, when none was). */
   readonly applies: boolean;
   readonly createdAt: number;
@@ -173,12 +176,16 @@ function enrich(svc: WikiService, r: Row, ids: readonly number[], q: Moment | nu
         WHERE f.subject_id = ? AND f.property = 'outfit' AND f.deleted = 0 ORDER BY o.display_name`,
     )
     .all(r.id);
-  const periods = svc.db
-    .prepare<[number], { value_text: string | null; dated: number }>(
-      `SELECT value_text, (start_date IS NOT NULL OR end_date IS NOT NULL) AS dated FROM facts
-        WHERE subject_id = ? AND property = 'period' AND deleted = 0 ORDER BY start_lo, id`,
+  const periodFacts = svc.db
+    .prepare<[number], PeriodFact & { dated: number }>(
+      `SELECT value_text, start_date, end_date, start_lo, (start_date IS NOT NULL OR end_date IS NOT NULL) AS dated
+        FROM facts WHERE subject_id = ? AND property = 'period' AND deleted = 0 ORDER BY start_lo, id`,
     )
-    .all(r.id)
+    .all(r.id);
+  const period = periodFacts.length
+    ? periodsHeading(svc.store, svc.store.entity(r.id).wiki_id, periodFacts)
+    : null;
+  const periods = periodFacts
     .filter((p) => p.value_text !== null)
     .map((p) => ({ text: p.value_text!, dated: p.dated === 1 }));
   // FB-148: its credits, in one query.
@@ -201,6 +208,7 @@ function enrich(svc: WikiService, r: Row, ids: readonly number[], q: Moment | nu
     life: life ? { uid: life.uid, name: life.display_name } : null,
     outfits,
     periods,
+    period,
     applies: imageApplies(svc.db, r.id, q),
     createdAt: r.created_at,
     artists: credits.filter((c) => c.property === 'artist').map((c) => c.value_text!),

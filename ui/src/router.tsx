@@ -106,6 +106,7 @@ export function Link({
   const { navigate } = useRoute();
   return (
     <a
+      dir="auto"
       {...rest}
       href={`${BASE}${to === '/' ? '' : to}`}
       onClick={(e) => {
