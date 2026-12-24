@@ -133,7 +133,7 @@ connection's batch answers like one that does not exist (`JOB_NOT_FOUND`). A Leg
 archive (OPS4) says where it went.
 
 **`bridge_errors_recent`** `{ grouped?, limit?, sinceMinutes?, project? }`: your own recent failed calls, from the
-tool-call log ([dashboard.md](dashboard.md#tool-calls-v2-e3)), newest first: grouped by tool and error code with a
+tool-call log ([dashboard.md](dashboard.md#tool-calls)), newest first: grouped by tool and error code with a
 count and `lastAt` (the default), or one row each (`grouped: false`: `at`, `tool`, `code`, `durationMs`). `limit`
 defaults to 20 (at most 100). Only the calling connection's calls in the asked project are shown. For reporting a
 failure to the owner, never for retrying; a tool that misbehaves is reported with `wiki_feedback`.
