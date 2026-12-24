@@ -178,12 +178,27 @@ it('E-17 keeps unknown, one-sided and conflicting claims apart from absence', as
     const entity = svc.edit(WIKI, { author: 'owner' }, [
       { op: 'create_entity', type: 'event', name: 'Example ' + name, ref: '$e' },
     ]).refs.$e!;
-    for (const date of dates) {
+    for (const [i, date] of dates.entries()) {
+      // TOOL-2: an event has one date, so a conflicting claim comes from a second record of it, merged (a contest).
+      const into =
+        i === 0
+          ? entity
+          : svc.edit(WIKI, { author: 'owner' }, [
+              {
+                op: 'create_entity',
+                type: 'event',
+                name: 'Second record ' + name,
+                ref: '$e',
+                distinct: true,
+              },
+            ]).refs.$e!;
       const result = await call(tools, 'wiki_set_facts', {
-        entity,
+        entity: into,
         facts: [{ property: 'date', value: { date } }],
       });
       expect(result.isError, result.text).toBe(false);
+      if (into !== entity)
+        svc.edit(WIKI, { author: 'owner' }, [{ op: 'merge_entities', from: into, into: entity }]);
     }
     const result = await call(tools, 'wiki_timeline', { action: 'read', all: { text: 'Example ' + name } });
     const event = result.body.lanes[0].rows[0].undatedItems[0];

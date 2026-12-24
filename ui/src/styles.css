@@ -363,6 +363,85 @@ main {
 .sweep-groups ul.plain li:first-child {
   border-top: none;
 }
+/* UI-1: the Overview's Enrichment section. */
+.enrich-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.75rem;
+  margin: 0.6rem 0 0.4rem;
+}
+.enrich-summary div {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+}
+.enrich-summary dt {
+  color: var(--muted);
+}
+.enrich-summary dd {
+  margin: 0;
+  font-weight: 600;
+  font-size: 1.1rem;
+  font-variant-numeric: tabular-nums;
+}
+.enrich-table {
+  margin-top: 0.35rem;
+  table-layout: auto;
+}
+.enrich-table th[scope='row'] {
+  font-size: inherit;
+  text-transform: none;
+  letter-spacing: normal;
+  color: inherit;
+  font-weight: normal;
+  white-space: normal;
+}
+.enrich-table .enrich-due strong {
+  font-size: 1.05rem;
+}
+.enrich-table .enrich-checks a {
+  color: var(--muted);
+}
+.enrich-table td.enrich-share {
+  white-space: nowrap;
+}
+.enrich-bar {
+  display: inline-block;
+  vertical-align: middle;
+  width: 4.5rem;
+  height: 0.4rem;
+  margin-right: 0.5rem;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+.enrich-bar span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.enrich-share-n {
+  display: inline-block;
+  min-width: 2.6em;
+}
+.enrich-share-inline {
+  display: none;
+}
+.enrich-done {
+  margin: 0.6rem 0 0;
+}
+@media (max-width: 600px) {
+  .enrich-table .enrich-share {
+    display: none;
+  }
+  .enrich-share-inline {
+    display: inline;
+  }
+  .enrich-table th,
+  .enrich-table td {
+    padding: 0.45rem 0.35rem;
+  }
+}
 .grid {
   display: grid;
   gap: 1rem;

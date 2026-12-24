@@ -41,7 +41,7 @@ describe('a mention of a vocabulary value’s entity is that value', () => {
     expect(e.findings).toHaveLength(1);
     expect(e.findings![0]!.kind).toBe('prose');
     expect(e.findings![0]!.text).toMatch(
-      /^“Soraya is Human by race\.” calls Soraya bint al-Noor Human, but Soraya bint al-Noor’s race is Foxian \(f_\w+\)\.$/,
+      /^“Soraya is Human by race\.” calls Soraya bint al-Noor Human, but Soraya bint al-Noor’s race is Foxian \(f_\w+\)\. If the sentence is right, leave it and say so: tell the owner it stands \(only the owner dismisses this finding\)\.$/,
     );
     expect(w.revisions.revision(e.revision).state).toBe('applied');
   });
