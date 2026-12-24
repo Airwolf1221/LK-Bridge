@@ -1127,9 +1127,14 @@ export class OffsiteRunner {
 
   /** L-1 (issue #347): whether a successful copy into this folder generation sent the store's marker. */
   private sentStore(generation: number): boolean {
-    return this.store
+    return this.storeSentBy(generation) !== null;
+  }
+
+  /** L-2 (issue #381): the id of a successful copy into this folder generation that sent the store's marker, or null. */
+  private storeSentBy(generation: number): number | null {
+    const run = this.store
       .runs({ kind: 'copy', limit: 500 })
-      .some(
+      .find(
         (r) =>
           r.generation === generation &&
           r.state === 'succeeded' &&
@@ -1138,6 +1143,13 @@ export class OffsiteRunner {
             (st) => st.name === 'store-marker' && st.code === 0,
           ),
       );
+    return run ? run.id : null;
+  }
+
+  /** L-2: the same, for the folder at `path` (a restore names its folder by path); null for a folder never copied into. */
+  private sentStoreTo(path: string): number | null {
+    const f = this.store.folders().find((x) => x.path === path);
+    return f ? this.storeSentBy(f.generation) : null;
   }
 
   /** A folder this database never copied into, that already holds something, is not overwritten unless adopted. */
@@ -1352,7 +1364,20 @@ export class OffsiteRunner {
           );
           return r;
         };
-        if (!o.wikiOnly) {
+        // L-2 (issue #381): a copy made without a store (a server installed after W7a, L-1) has no `store/STORE.json`
+        // on Drive. Then a full restore leaves the store's parts out, unless a copy into this folder was recorded as
+        // sending the store: a store that was sent and is gone still stops the restore.
+        let storeOnDrive = !o.wikiOnly;
+        if (!o.wikiOnly && !(await remoteStoreMarker(s))) {
+          const sent = this.sentStoreTo(folderPath);
+          if (sent !== null)
+            throw new Error(
+              `The Drive folder has no snapshot store (store/STORE.json), but copy run ${sent} sent one there. Stopping, so a lost store is not passed over: check the folder (--folder, offsite.sh generations) or restore with --wiki-only.`,
+            );
+          storeOnDrive = false;
+          this.log(`Step: ${NO_STORE_RESTORE}`);
+        }
+        if (storeOnDrive) {
           for (const [name, what, args] of [
             [
               'objects',
@@ -1431,11 +1456,11 @@ export class OffsiteRunner {
           if (r.code !== 0) throw new Error(`rclone could not pull the wiki's database copy ${wikiDb}.`);
           report.push(`pulled the newest wiki database copy: ${wikiDb}`);
         }
-        return { steps, dbFile, dbName: db, wikiFile, wikiName: wikiDb, wikiImages };
+        return { steps, dbFile, dbName: db, wikiFile, wikiName: wikiDb, wikiImages, storeOnDrive };
       });
       const findings: Finding[] = [];
       let check: Awaited<ReturnType<typeof checkLocalStore>> | null = null;
-      if (!o.wikiOnly) {
+      if (out.storeOnDrive) {
         this.log(
           'Step: checking the snapshot store (every object re-hashed, every manifest’s pieces present) ...',
         );
@@ -1488,8 +1513,12 @@ export class OffsiteRunner {
         report.push(
           `checked ${check.objects} objects against their names, ${check.manifests} manifests (${check.referenced} pieces named): ${findings.length === 0 ? 'all good' : `${findings.length} problem(s)`}`,
         );
-      else
+      else if (o.wikiOnly)
         report.push(`the wiki only: ${findings.length === 0 ? 'all good' : `${findings.length} problem(s)`}`);
+      else
+        report.push(
+          `no snapshot store in the copy, so none pulled: ${findings.length === 0 ? 'all good' : `${findings.length} problem(s)`}`,
+        );
       if (out.dbFile)
         report.push(
           `database copy ${out.dbName}: ${dbOk ? 'integrity_check ok, unpacked to bridge.db' : 'FAILED its check'}`,
@@ -1504,7 +1533,11 @@ export class OffsiteRunner {
         errors: findings.length,
         exitCode: 0,
         message: report.join('\n').slice(0, 2000),
-        detail: { steps: out.steps, ...(o.wikiOnly ? { wikiOnly: true } : {}) },
+        detail: {
+          steps: out.steps,
+          ...(o.wikiOnly ? { wikiOnly: true } : {}),
+          ...(!o.wikiOnly && !out.storeOnDrive ? { store: 'none on Drive' } : {}),
+        },
       });
       return { ok, report, runId };
     } catch (e) {
@@ -2258,6 +2291,10 @@ async function localStore(dir: string): Promise<'present' | 'empty' | 'incomplet
   if (await exists(join(dir, 'STORE.json'))) return manifests > 0 ? 'present' : 'empty';
   return manifests > 0 || (await countFiles(join(dir, 'objects'))) > 0 ? 'incomplete' : 'none';
 }
+
+/** L-2 (issue #381): said once when a full restore leaves out a store that was never copied. */
+const NO_STORE_RESTORE =
+  'The copy holds no snapshot store (none was made on the server it came from), so the store was not pulled; everything else was.';
 
 /** L-1: whether the Drive folder holds the store's marker, `store/STORE.json` (an earlier run copied a store there). */
 async function remoteStoreMarker(s: Session): Promise<boolean> {

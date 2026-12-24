@@ -7,6 +7,9 @@
 # minute during each pull (files and bytes done, of the total where rclone gives it), and the checking phase's progress.
 # A whole restore takes a while: the 13 December 2026 rehearsal (26,974 objects and 12,756 manifests) took about 90
 # minutes (runbook, "Disaster recovery from Google Drive", for a rough duration from the store's size).
+# A copy made on a server without a snapshot store (installed after W7a) holds none: the restore then leaves the store
+# out, says so once, and restores everything else, with no flag needed (L-2). A store that a copy recorded here sent to
+# Drive, and is now missing, still stops it.
 # --wiki-only pulls and checks just the wiki's newest database copy and its images (not the snapshot store or the
 # bridge's database), for rehearsing the wiki.
 #
@@ -108,6 +111,15 @@ For a rehearsal, leave them where they are: ${dest} can simply be deleted afterw
 NEXT
   exit 0
 fi
+# L-2 (issue #381): a copy made on a server without a snapshot store holds none, and the restore pulled none (it said so
+# above): the live store is then neither moved aside nor replaced.
+store_aside=""
+store_in=""
+if [[ -d "${dest}/snapshots" ]]; then
+  store_aside=" ${data_dir}/snapshots"
+  store_in="
+  sudo -u ${LKB_SERVICE_USER} mv ${dest}/snapshots ${data_dir}/snapshots"
+fi
 cat <<NEXT
 
 Everything pulled from Drive checked out. To put it in place (the bridge stopped; nothing is deleted, the current files
@@ -115,9 +127,8 @@ are moved aside):
 
   sudo systemctl stop lk-bridge
   sudo -u ${LKB_SERVICE_USER} mkdir -p ${data_dir}/restore-aside
-  sudo -u ${LKB_SERVICE_USER} sh -c 'for f in ${db_path} ${db_path}-wal ${db_path}-shm ${data_dir}/snapshots${wiki_aside}; do [ -e "\$f" ] && mv "\$f" ${data_dir}/restore-aside/; done; true'
-  sudo -u ${LKB_SERVICE_USER} mv ${dest}/bridge.db ${db_path}
-  sudo -u ${LKB_SERVICE_USER} mv ${dest}/snapshots ${data_dir}/snapshots${wiki_in}
+  sudo -u ${LKB_SERVICE_USER} sh -c 'for f in ${db_path} ${db_path}-wal ${db_path}-shm${store_aside}${wiki_aside}; do [ -e "\$f" ] && mv "\$f" ${data_dir}/restore-aside/; done; true'
+  sudo -u ${LKB_SERVICE_USER} mv ${dest}/bridge.db ${db_path}${store_in}${wiki_in}
   sudo systemctl start lk-bridge
   sudo -u ${LKB_SERVICE_USER} /opt/lk-bridge/app/deploy/healthcheck.sh
 

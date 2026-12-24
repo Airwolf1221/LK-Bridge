@@ -2059,6 +2059,13 @@ kept them, the Drive keys, the Google client) and the GitHub repository are what
    object against its name, checks every manifest's pieces are there, runs `integrity_check` on the database copy, and
    ends with `RESTORE CHECK PASSED` and the exact commands that move the database and the store into place.
 
+   **A server without a snapshot store needs no flag** (since L-2): when the copy came from a server installed after W7a,
+   Drive holds no `store/STORE.json`, so the restore leaves the store out, says once "The copy holds no snapshot store
+   (none was made on the server it came from)", and pulls and checks everything else (both databases and the wiki's
+   images); the printed commands then move no store. If this database recorded a copy that sent a store to that folder
+   and it is now missing from Drive, the restore stops instead
+   ([issue #381](https://github.com/Airwolf1221/LK-Bridge/issues/381)).
+
    **It says what it is doing as it goes** (since OPS1): each step as it starts (`Step: pulling the snapshot store’s
    objects …`) and as it finishes (files, bytes, time taken); during each pull, rclone's progress once a minute
    (`objects: 12,345 of 26,974 files, 1.2 GB of 3.4 GB, 31 min 0 s so far, about 37 min 0 s to go`; the totals appear
