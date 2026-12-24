@@ -1982,6 +1982,12 @@ check.
 - **"rclone is not installed" / "too old"** on the last run: step 1 above.
 - **"already holds a copy this database did not make"**: the database is new (a recovery) but the Drive folder is not.
   Restore from it first (below); or, if you mean to keep copying into it, **Use this folder** on the page.
+- **"There is no snapshot store to copy"** in a copy's result: normal on a server installed after W7a, where nothing
+  makes a snapshot store. Everything else (the database copies, the wiki's copy and images, the archives) was copied,
+  and the verify does not look for a store. **"the Drive folder holds one (store/STORE.json)"**, or **"holds no
+  manifests"**, or **"no STORE.json beside its contents"**: a store was copied before and the local one is gone, empty
+  or incomplete, so the copy refuses rather than mirror it over Drive's. Restore the store from Drive (below), then copy
+  again ([issue #347](https://github.com/Airwolf1221/LK-Bridge/issues/347)).
 - **A verify found problems**: run **Copy now** (it uploads what is missing again), then **Verify now**. A piece that is
   damaged on Drive but fine locally is replaced by the next copy only if its size or time differs; delete it on Drive
   (the verify names it) or start a new folder by changing the folder setting.
