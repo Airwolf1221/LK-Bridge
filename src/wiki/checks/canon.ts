@@ -24,7 +24,7 @@ import {
 } from '../../config/canon-defaults.js';
 import { createHash } from 'node:crypto';
 import { CalendarError } from '../../calendar/errors.js';
-import { DEFAULT_DATE_STYLE, DateParser } from '../../calendar/parse.js';
+import { DEFAULT_DATE_STYLE, parserFor } from '../../calendar/parse.js';
 import { convertLegacy, findLegacyDates } from '../legacy-dates.js';
 import type { BlockContent } from '../content.js';
 import { hasWikiTable, type WikiStore } from '../store.js';
@@ -241,7 +241,7 @@ function pastTheEnd(cal: ReturnType<WikiStore['calendar']>, text: string): strin
   const at = (minute: number, detail: 1 | 2 | 3) => engine.formatTable(minute, detail, DEFAULT_DATE_STYLE);
   const present = () => `after the wiki’s present (${at(engine.maxMinute, 1)})`;
   try {
-    new DateParser(engine).parse(text);
+    parserFor(engine).parse(text);
     return null;
   } catch (e) {
     if (!(e instanceof CalendarError) || e.code !== 'DATE_OUTSIDE_ERA') return null;

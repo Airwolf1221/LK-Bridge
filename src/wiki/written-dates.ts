@@ -13,7 +13,7 @@
  * W7a.3 (ADR 0145, decision 4): moved here from the importer (`src/wiki/import/dates.ts`), which has gone; the wiki's
  * date reading (facts, the reader, the checks, the map editor and the once-only passes) uses it.
  */
-import { DateParser } from '../calendar/parse.js';
+import { parserFor } from '../calendar/parse.js';
 import { DEFAULT_LEGACY_ERA_MAP, parseEraMapSafe } from '../config/canon-defaults.js';
 import { convertLegacy, findLegacyDates } from './legacy-dates.js';
 import {
@@ -164,7 +164,7 @@ export function textPoint(
   text: string,
   eraMap: string | null = null,
 ): { date: DatePoint; legacy?: string } | { why: string } {
-  const parser = new DateParser(cal.calendar.engine);
+  const parser = parserFor(cal.calendar.engine);
   try {
     const d = parser.parse(text);
     return { date: pointAt(cal, d.start, DETAIL[d.detail] ?? 'day') };
@@ -188,7 +188,7 @@ export function textPoint(
  * the Fall" does not, and nothing is read out of the middle of a sentence. Null: no date (the text is kept as it is).
  */
 export function cleanTextDate(cal: WikiCalendar, text: string): DateSpec | null {
-  const parser = new DateParser(cal.calendar.engine);
+  const parser = parserFor(cal.calendar.engine);
   try {
     const d = parser.parse(text);
     return dateAt(cal, d.start, DETAIL[d.detail] ?? 'day');
@@ -206,7 +206,7 @@ export function textDate(
   text: string,
   eraMap: string | null = null,
 ): { date: DateSpec; legacy?: string } | { why: string } {
-  const parser = new DateParser(cal.calendar.engine);
+  const parser = parserFor(cal.calendar.engine);
   try {
     const d = parser.parse(text);
     // W4d.1 (ADR 0128, BR-023): a range written “A – B” lasted from A to B: a span, never its first day alone.
@@ -395,7 +395,7 @@ export function writtenDateSpec(
   // month/day endpoints independently, leaving compressed calendar forms to the engine.
   const parts = t.split(/\s+(?:[–—-]|to)\s+/iu);
   if (parts.length === 2) {
-    const parser = new DateParser(cal.calendar.engine);
+    const parser = parserFor(cal.calendar.engine);
     const readPoint = (text: string) => {
       try {
         const p = parser.parse(text);
