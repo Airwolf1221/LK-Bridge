@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — Draft pages in LegendKeeper, for a while (W6.0b)
+
+- Claude can build a draft page in your LegendKeeper with `lk_draft`, so you can judge a template as a real page. Every draft is hidden and sits beneath one hidden page, “Template drafts”. The bridge refuses to write to any page it didn't make itself, so your pages and templates can't be touched. Move a draft elsewhere and it becomes yours: the bridge leaves it alone. Deleted drafts go to LegendKeeper's trash. Settings → `LK_DRAFT_PROFILES` chooses which profiles may use it (they need write scope too); empty turns it off. See [ADR 0167](adr/0167-w6-0b-draft-pages-in-legendkeeper.md).
+
 ## Unreleased — Is that failure a fluke? (FLAKE-2)
 
 - **`npm run ci:history [run id | PR number]`** says whether a failed CI test is a known intermittent failure. It reads the failed tests of the run (the current branch's newest by default), looks through the last seven days of CI runs for the same test, and prints where and when it failed before, whether the error was the same, whether one commit has both passed and failed, and a verdict (known intermittent failure, seen once before, or new here), ending with a line to paste in the pull request. A session runs it before re-running anything; see the runbook's section on checks.

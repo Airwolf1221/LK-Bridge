@@ -9,6 +9,9 @@ Every result ends with a one-line budget footer.
 Since W6.0 ([ADR 0166](adr/0166-w6-0-reading-legendkeeper-again.md)) a connection on a profile that `LK_READ_PROFILES`
 names (default `Claude`) is also shown `lk_read`, a temporary, read-only tool for reading the owner's LegendKeeper
 project ([below](#reading-legendkeeper-again-lk_read-w60)); every other connection is shown the 43 alone.
+Since W6.0b ([ADR 0167](adr/0167-w6-0b-draft-pages-in-legendkeeper.md)) a write connection on a profile that
+`LK_DRAFT_PROFILES` names (default `Claude`) is also shown `lk_draft`, a temporary tool that builds hidden draft pages
+there ([below](#draft-pages-in-legendkeeper-lk_draft-w60b)).
 
 Without `WIKI_ENABLED` a connection is shown four tools: the bridge's own, less `calendar_date` (it reads the wiki's
 calendar). The withdrawn tools are listed at the end of this page, [Withdrawn](#withdrawn-the-legendkeeper-era-tools-w7a2),
@@ -35,8 +38,9 @@ The text is `WIKI_PRIMARY_INSTRUCTIONS` in `src/wiki/mode.ts`. Otherwise (the wi
 `BRIDGE_INSTRUCTIONS` in `src/mcp/tools/index.ts`, which sends agents to `wiki_guide` and says the wiki takes no writes.
 Tests check both name no withdrawn tool. For a profile that may read LegendKeeper (W6.0) the instructions end with one
 more sentence, `LK_READ_SENTENCE` in `src/mcp/tools/lk-read-access.ts`, naming `lk_read`; `bridge_info`
-(`legendKeeper.canRead`, `readWith`) and `wiki_guide`'s overview (`legendKeeper`) say the same. LegendKeeper stays
-frozen for writing.
+(`legendKeeper.canRead`, `readWith`) and `wiki_guide`'s overview (`legendKeeper`) say the same. `LK_DRAFT_SENTENCE`
+(`src/mcp/tools/lk-draft-access.ts`) does the same for a profile that may build drafts (`legendKeeper.draftWith`). The
+owner's own LegendKeeper pages stay frozen for writing.
 
 ## How results look
 
@@ -172,6 +176,29 @@ pages that is (`leftOut`), and a page there is refused (`AI_REPOSITORY`), pointi
 `LK_READ_PROFILES` names are shown the tool, and only they can call it: anyone else is refused (`TOOL_NOT_AVAILABLE`)
 before anything is read. Nothing is kept: no page text goes into a database, onto disk or into the logs.
 
+## Draft pages in LegendKeeper: `lk_draft` (W6.0b)
+
+**`lk_draft`** `{ action, page?, name?, tags?, aliases?, tab?, tabs?, version?, blocks?, edits?, project? }` ([ADR
+0167](adr/0167-w6-0b-draft-pages-in-legendkeeper.md)): builds sample pages in the owner's LegendKeeper project, for a
+while, so a page template can be judged as a real page (W6 replaces or removes it). Sample text only: headings, labels
+and filler. Every draft is hidden and sits directly beneath one hidden page the tool makes, “Template drafts”.
+
+- `list`: the drafts. `create`: `name`, `tags`, `aliases`, and up to five `tabs`, each with its `blocks`.
+- `read`: a draft's tabs, or one tab's `blocks` as LegendKeeper holds them, with their ids and the tab's `version`.
+- `write`: a whole tab. `edit`: up to 30 `edits` in order, each `insert`, `replace`, `update`, `move` or `delete` by
+  block id; it stops at the first failure and says which. Both need the `version` last read, sent as `If-Match`
+  (`VERSION_MISMATCH` when the tab has changed), and answer the tab's new `version` and its blocks' ids.
+- `update` (name, tags, aliases), `add_tab`, `rename_tab`, `order_tabs`, `delete_tab`, `delete`. What is deleted goes to
+  LegendKeeper's trash.
+
+A block is LegendKeeper's own shape; maps, boards and embeds are left out (`KIND_NOT_ALLOWED`), and a block its API
+cannot express is never dropped (`UNSUPPORTED_BLOCK`). An image's `url` must already be in the project's library.
+
+The bridge knows its drafts by their ids, and refuses a write anywhere else before it is sent (`NOT_A_DRAFT`,
+`src/lk/draft-guard.ts`). A draft the owner moves elsewhere is theirs and is left alone (`DRAFT_MOVED`). If the page that
+holds the drafts is no longer hidden, nothing is written (`DRAFTS_NOT_HIDDEN`). Only a connection with write scope, on a
+profile `LK_DRAFT_PROFILES` names, may call the tool (`TOOL_NOT_AVAILABLE`).
+
 ## The wiki's read tools (W2a)
 
 Registered only while `WIKI_ENABLED` is on ([ADR 0105](adr/0105-w2a-structural-import-and-read-tools.md)); read scope,
@@ -304,6 +331,7 @@ full by its own description and by `wiki_guide` (the topic named).
 | `IMAGE_STAGING_REPORT_DAYS`            | `30`                                               | v2 D3: staged images older than this are reported on the dashboard (never removed)                                                                                                                                                                                                                           |
 | `ASSET_BYTES_RETENTION_DAYS`           | `90`                                               | v2 D3: how long the bytes kept before an asset delete are kept                                                                                                                                                                                                                                               |
 | `LK_READ_PROFILES`                     | `Claude`                                           | W6.0 (ADR 0166): the connection profiles shown `lk_read` and able to call it, by name, comma-separated, without case. Empty: nobody (the tool is off). On the Settings page, applied at once                                                                                                                 |
+| `LK_DRAFT_PROFILES`                    | `Claude`                                           | W6.0b (ADR 0167): the connection profiles shown `lk_draft` and able to call it with write scope, by name, comma-separated, without case. Empty: nobody (the tool is off).                                                                                                                                    |
 | `LK_ASSET_HOSTS`                       | `assets.legendkeeper.com,assets2.legendkeeper.com` | v2 D3: the hosts asset files are downloaded from (anonymous GET, no key): verification, kept bytes, snapshots. v2 E5.2: a download follows a redirect (at most 3, https only) only to a host on this list; a set list is used as it is, so add `assets2.legendkeeper.com` to it                              |
 
 **Request size (chunk 8).** A base64 image is a third larger than the image, inside a JSON-RPC envelope. The `/mcp`

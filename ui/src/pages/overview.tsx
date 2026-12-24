@@ -1,4 +1,4 @@
-import { TypeStatus } from '../reader/enrichment';
+import { EnrichmentSection } from '../reader/enrichment-overview';
 import { useEffect, useRef } from 'react';
 import { api, inBackground } from '../api';
 import { useStream } from '../stream';
@@ -244,20 +244,7 @@ function WikiCard({ wiki }: { wiki: NonNullable<Overview['wiki']> }) {
           </li>
         ))}
       </ul>
-      {wiki.enrichment && (
-        <section className="sweep-report" aria-label="Enrichment">
-          <div className="row row-between">
-            <h3>Enrichment</h3>
-            <Link to="/enrichment">Manage handouts</Link>
-            <Link to="/enrichment">Review inferred records</Link>
-          </div>
-          <div className="sweep-groups">
-            {wiki.enrichment.length
-              ? wiki.enrichment.map((t) => <TypeStatus key={t.type} counts={t} />)
-              : 'All up to date'}
-          </div>
-        </section>
-      )}
+      {wiki.enrichment && <EnrichmentSection types={wiki.enrichment} />}
       {wiki.mode === 'primary' && <SweepReport key={wiki.lastSweep?.run} sweep={wiki.lastSweep} />}
     </section>
   );

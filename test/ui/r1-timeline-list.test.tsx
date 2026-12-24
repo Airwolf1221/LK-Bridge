@@ -469,12 +469,27 @@ it('E-17 / E-18 Chronology edits existing dates and appends without replacing ro
   ] as const) {
     const entity = svc.edit(W, { author: 'owner' }, [{ op: 'create_entity', type: 'event', name, ref: '$e' }])
       .refs.$e!;
-    for (const date of dates) {
+    for (const [i, date] of dates.entries()) {
+      // TOOL-2: an event has one date, so a conflicting claim comes from a second record of it, merged (a contest).
+      const into =
+        i === 0
+          ? entity
+          : svc.edit(W, { author: 'owner' }, [
+              {
+                op: 'create_entity',
+                type: 'event',
+                name: 'Second record ' + name,
+                ref: '$e',
+                distinct: true,
+              },
+            ]).refs.$e!;
       const result = await call(tools, 'wiki_set_facts', {
-        entity,
+        entity: into,
         facts: [{ property: 'date', value: { date } }],
       });
       expect(result.isError, result.text).toBe(false);
+      if (into !== entity)
+        svc.edit(W, { author: 'owner' }, [{ op: 'merge_entities', from: into, into: entity }]);
     }
   }
   svc.edit(

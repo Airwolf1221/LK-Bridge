@@ -114,3 +114,23 @@ refused.
 
 - The escaped blocks are not repaired by code: which words were meant as the mention is for the agent.
 - The owner's model decisions are W4g.2.
+
+## Amendment 1 (24 December 2026, TOOL-7, issue #340): births, appointments, reports and the present tense
+
+From the December audit of the tools agents use (finding T-5); see ADR 0129, amendment 2, for the rest.
+
+1. **“Born to”, “born of”, “born in”** (any preposition after “born”, and “aboard”, “during”, “amid”) name a parent, a
+   place or a time, never the name at birth. “Born as X” and “born X” are still namings.
+2. **“Named X” followed by an office or a role is an appointment**, not a naming: a plain lower-case noun (“named Koharu
+   regent”), a determiner and a noun (“named Koharu her heir”), or a title (“named Koharu High Priestess”). An adverb,
+   a participle, a preposition or a conjunction after the name leaves it a naming (“she was named Koharu in 4A 175” is
+   still raised for someone called Maria until 4A 190).
+3. **A name someone claims, believes or rumours** is theirs, not the page's: not compared (as values, ADR 0129).
+4. **A present-tense naming takes no other verb's date** (§1 is amended): the sentence's one date is lent to a clause
+   only when that clause is not in the present tense alone. “Is called X” in a sentence dated by another verb is not
+   compared at that date.
+
+The life-span check (ADR 0128 and ADR 0147) also changes: **after death**, an event whose category, name or the
+participant's role is a funeral, burial, memorial, commemoration, cremation, trial of the dead, resurrection or the
+like may include the dead person, and raises nothing. Before birth it is still raised, and so is any other event after
+death.
