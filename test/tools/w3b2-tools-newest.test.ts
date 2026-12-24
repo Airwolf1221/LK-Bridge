@@ -10,6 +10,7 @@ import * as z from 'zod';
 import { DEFAULT_TOOLS_SETTINGS } from '../../src/config/index.js';
 import type { McpToolProvider } from '../../src/mcp/server.js';
 import { createBridgeTools, type ToolDeps } from '../../src/mcp/tools/index.js';
+import { lkDraftTool } from '../../src/mcp/tools/lk-draft.js';
 import { lkReadTool } from '../../src/mcp/tools/lk-read.js';
 import { wikiTools } from '../../src/mcp/tools/wiki.js';
 import { wikiWriteTools } from '../../src/mcp/tools/wiki-write.js';
@@ -31,8 +32,9 @@ const tool = (name: string) =>
     handler: () => ({ content: [] }),
   }) as unknown as McpToolProvider;
 
-/** Earlier stages exclude tools added since. W6.0 (ADR 0166): lk_read is the newest tool. */
-const beforeW6 = () => everyTool().filter((t) => t.name !== 'lk_read');
+/** Earlier stages exclude tools added since. W6.0b (ADR 0167): lk_draft is the newest tool; W6.0 (ADR 0166): lk_read. */
+const beforeW6b = () => everyTool().filter((t) => t.name !== 'lk_draft');
+const beforeW6 = () => beforeW6b().filter((t) => t.name !== 'lk_read');
 const beforeEnrichment = () => beforeW6().filter((t) => t.name !== 'wiki_enrichment');
 const beforeW5c2 = () => beforeEnrichment().filter((t) => t.name !== 'wiki_map');
 /** Every tool but W5b.1's and later. */
@@ -47,6 +49,8 @@ function everyTool(): McpToolProvider[] {
     ...createBridgeTools(deps, { wiki: () => null }),
     // W6.0 (ADR 0166): listed only for the profiles LK_READ_PROFILES names, but a tool the bridge can list all the same.
     lkReadTool(deps),
+    // W6.0b (ADR 0167): likewise, for the profiles LK_DRAFT_PROFILES names.
+    lkDraftTool(deps),
     ...wikiTools(deps, () => null),
     ...wikiWriteTools(deps, () => null),
   ];
@@ -55,8 +59,9 @@ function everyTool(): McpToolProvider[] {
 describe('the stage each tool arrived in', () => {
   it('every tool the bridge can list has one, of the known stages', () => {
     const tools = everyTool();
-    // W7a.2 (ADR 0145): the wiki's 38 tools and five of the bridge's; W6.0 (ADR 0166): and lk_read.
-    expect(tools).toHaveLength(44);
+    // W7a.2 (ADR 0145): the wiki's 38 tools and five of the bridge's; W6.0 (ADR 0166): and lk_read;
+    // W6.0b (ADR 0167): and lk_draft.
+    expect(tools).toHaveLength(45);
     const missing = tools.filter((t) => stageOf(t) === undefined).map((t) => t.name);
     expect(missing, 'add these to TOOL_STAGES in src/mcp/tool-stages.ts').toEqual([]);
     for (const t of tools) expect(STAGES, t.name).toContain(stageOf(t));
@@ -85,13 +90,19 @@ describe('the stage each tool arrived in', () => {
   };
   const beforeTool5 = LATER_OPTIONS.filter((o) => o.stage !== 'TOOL-5');
 
-  // TOOL-5 came after FB-145, which came after W6.0: its options are now the newest; before them FB-145's, and
-  // before that lk_read is the newest tool.
-  it('TOOL-5: retry and workstream are the newest options; before them FB-145’s, then W6.0’s lk_read for a connection shown it', () => {
+  // TOOL-5 came after W6.0b: its options are the newest to every connection; before them lk_draft, for one shown it.
+  it('TOOL-5: retry and workstream are the newest options; before them W6.0b’s lk_draft for a connection shown it', () => {
     expect(newestOfAll(everyTool())).toEqual(TOOL5);
-    expect(newestOfAll(everyTool(), beforeTool5)).toEqual(FB145);
+    expect(newestOfAll(everyTool(), beforeTool5)).toEqual({ stage: 'W6.0b', words: ['lk_draft'] });
+  });
+
+  // FB-145 came between W6.0 and W6.0b: its option of wiki_type is the newest before TOOL-5 to a connection not
+  // shown lk_draft.
+  it('FB-145: wiki_type enrichAgain is the newest option before TOOL-5; before it, W6.0’s lk_read for a connection shown it', () => {
+    expect(newestOfAll(beforeW6b())).toEqual(TOOL5);
+    expect(newestOfAll(beforeW6b(), beforeTool5)).toEqual(FB145);
     const beforeFb145 = beforeTool5.filter((o) => o.stage !== 'FB-145');
-    expect(newestOfAll(everyTool(), beforeFb145)).toEqual({ stage: 'W6.0', words: ['lk_read'] });
+    expect(newestOfAll(beforeW6b(), beforeFb145)).toEqual({ stage: 'W6.0', words: ['lk_read'] });
   });
 
   it('E-24 announces options only for visible tools and keeps earlier stages discoverable', () => {
@@ -172,6 +183,7 @@ describe('the stage each tool arrived in', () => {
         "bridge_job_status jobId project wait_seconds ",
         "calendar_date date detail endMinutes kcy minutes project ",
         "list_projects  ",
+        "lk_draft action aliases blocks edits name page project tab tabs tags version {"type":"string","enum":["list","read","create","update","write","edit","add_tab","rename_tab","order_tabs","delete_tab","delete"]}",
         "lk_read depth form limit offset page pages project query tab under ",
         "wiki_as_of date entity includeFalse project ",
         "wiki_ask about context point project question revision sides ",

@@ -8,6 +8,7 @@
  */
 import type { PriorityClass as GovernorPriorityClass } from '../config/lk.js';
 import type { LkClient } from './client.js';
+import { assertDraftWrite } from './draft-guard.js';
 import { BridgeLkError, BudgetWaitError } from './errors.js';
 import type { VerifyResult } from './governor/types.js';
 import type { OperationDef } from './registry-types.js';
@@ -38,6 +39,7 @@ const LOCAL_CODES = new Set([
   'IF_MATCH_REQUIRED',
   'INVALID_REQUEST',
   'OPERATION_NOT_ALLOWED',
+  'NOT_A_DRAFT',
 ]);
 
 export interface CallStats {
@@ -102,6 +104,8 @@ export async function callOp(
   params: OpParams,
   o: CallOptions,
 ): Promise<unknown> {
+  // W6.0b (ADR 0167): a write goes only to a draft page the bridge made itself.
+  if (op.method !== 'GET') assertDraftWrite(op.operationId, params);
   const path = buildPath(op, params, lk.projectId);
   const stats = o.stats ?? newCallStats();
   try {

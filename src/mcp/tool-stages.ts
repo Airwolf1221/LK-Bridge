@@ -80,6 +80,7 @@ export const STAGES = [
   'FB-133',
   'W6.0',
   'FB-145',
+  'W6.0b',
   'TOOL-5',
 ] as const;
 
@@ -144,6 +145,8 @@ export const TOOL_STAGES: Readonly<Record<string, Stage>> = {
   wiki_enrichment: 'ADR 0160',
   // W6.0 (ADR 0166): reading LegendKeeper again, for a while.
   lk_read: 'W6.0',
+  // W6.0b (ADR 0167): draft pages in LegendKeeper, for a while.
+  lk_draft: 'W6.0b',
 };
 
 /** Options that arrived after their tool, each with its words for a person and its stage. */
