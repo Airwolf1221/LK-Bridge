@@ -40,7 +40,7 @@ import {
 } from './asof.js';
 import { LifeSpans } from './checks/live.js';
 import { pronounsAt } from './pronouns.js';
-import { foldTypography } from './checks/names.js';
+import { foldTypography, NameDictionary } from './checks/names.js';
 import {
   isSpan,
   datePointSchema,
@@ -2755,6 +2755,7 @@ export class WikiService {
     // FB-090. A tab can also be named “Description”. Only the flag or
     // stored kind identifies the entity's short description.
     const names = this.sayer(rev.wiki_id);
+    let holders: NameDictionary | undefined;
     const say: OpNamer = {
       descriptionOwner: (ref) => names.descriptionOwner(ref),
       entity: (r) => local(r) ?? safe(() => `“${this.store.follow(this.store.entity(r)).display_name}”`, r),
@@ -2780,6 +2781,10 @@ export class WikiService {
           return `block ${r} (“${t}”)`;
         }, r),
       other: (r) => local(r) ?? r,
+      nameHolder: (name) => {
+        const h = (holders ??= new NameDictionary(this.db, rev.wiki_id)).holders(name)[0];
+        return h ? `“${h.name}” (${h.uid})` : undefined;
+      },
     };
     for (const op of ops) {
       if (op.op === 'create_document' && op.description && op.entity && op.ref)
