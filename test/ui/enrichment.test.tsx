@@ -28,7 +28,17 @@ it('shows Enriched with a separate link to outstanding checks', () => {
   const { getByText, getByRole, unmount } = render(
     <Router>
       <TypeStatus
-        counts={{ type: 'polity', label: 'Polity', enriched: 3, never: 0, due: 0, inProgress: 0, checks: 2 }}
+        counts={{
+          type: 'polity',
+          label: 'Polity',
+          enriched: 3,
+          never: 0,
+          due: 0,
+          inProgress: 0,
+          checks: 2,
+          total: 3,
+          reasons: { owner: 0, never: 0, own: 0, checklist: 0 },
+        }}
       />
     </Router>,
   );
