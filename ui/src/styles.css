@@ -4825,3 +4825,71 @@ ul.stream-lines > li {
   text-align: center;
   font-weight: 600;
 }
+
+/* UI-3 (ADR 0151). The measuring bar: at the reader's foot, in the page's flow and sticky, so it never covers the last
+   card; the reader's own floating notices sit above it. */
+.measure-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 11;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.6rem 1rem;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+  box-shadow: 0 -2px 8px #0001;
+}
+.measure-bar-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.75rem;
+}
+.measure-bar-body p {
+  margin: 0;
+}
+.measure-answer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+}
+.measure-answer:focus-visible {
+  outline: 2px solid var(--accent, currentColor);
+  outline-offset: 2px;
+}
+.measure-time {
+  font-weight: 600;
+}
+.measure-search {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
+}
+.measure-found {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+  margin: 0;
+}
+.measure-close {
+  flex: none;
+}
+.reader:has(.measure-bar) .live-results,
+.reader:has(.measure-bar) .live-arrivals {
+  bottom: calc(var(--measure-bar-h, 4rem) + 1.25rem);
+}
+@media (max-width: 600px) {
+  .measure-bar {
+    padding: 0.5rem 0.75rem;
+  }
+  .measure-search,
+  .measure-search input {
+    width: 100%;
+  }
+}
