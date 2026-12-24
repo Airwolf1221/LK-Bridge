@@ -1,7 +1,7 @@
 /** P-10. The evidence follows the settled pair, independent of which date is showing. */
 import { memo, useState } from 'react';
 import type { mapComparison, comparisonEvents } from '../../../src/wiki/maps/comparison';
-import { ErrorNote, Loading } from '../components';
+import { ErrorNote, Loading, RefreshError } from '../components';
 import { Truth, WLink } from './common';
 import { EntityPicker } from './facts';
 import { includes, useLiveApi } from './live';
@@ -82,38 +82,41 @@ function Events({ dates, uid, unlocated = false }: { dates: string; uid: string;
     '/wiki/read/map-events?' + dates + '&ref=' + encodeURIComponent(uid) + (unlocated ? '&unlocated=1' : ''),
     (s) => !!(s.events || s.facts || s.renamed || s.gone || s.restored || s.points),
   );
-  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (r.error && r.data === undefined) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   if (!r.data.length) return <p className="muted">No matching events in this interval.</p>;
   return (
-    <ol className="plain-list">
-      {r.data.map((e) => (
-        <li key={e.fact}>
-          <strong>{e.date}</strong> <Truth truth={e.truth} /> · <WLink href={e.href}>{e.name}</WLink>
-          {e.location && e.location !== 'true' && (
-            <div>
-              Location <Truth truth={e.location} />
-            </div>
-          )}
-          {e.sides.map((g, i) => (
-            <div key={i}>
-              {g.side && <strong>{g.side} · </strong>}
-              {g.participants.map((p, j) => (
-                <span key={p.fact}>
-                  {j > 0 && ', '}
-                  <WLink href={p.href}>
-                    {p.name}
-                    {p.life !== null && ` · life ${p.life}`}
-                  </WLink>
-                  {p.role && ` (${p.role})`}
-                  <Truth truth={p.truth} {...(p.reason ? { reason: p.reason } : {})} quiet />
-                </span>
-              ))}
-            </div>
-          ))}
-        </li>
-      ))}
-    </ol>
+    <>
+      <RefreshError of={r} />
+      <ol className="plain-list">
+        {r.data.map((e) => (
+          <li key={e.fact}>
+            <strong>{e.date}</strong> <Truth truth={e.truth} /> · <WLink href={e.href}>{e.name}</WLink>
+            {e.location && e.location !== 'true' && (
+              <div>
+                Location <Truth truth={e.location} />
+              </div>
+            )}
+            {e.sides.map((g, i) => (
+              <div key={i}>
+                {g.side && <strong>{g.side} · </strong>}
+                {g.participants.map((p, j) => (
+                  <span key={p.fact}>
+                    {j > 0 && ', '}
+                    <WLink href={p.href}>
+                      {p.name}
+                      {p.life !== null && ` · life ${p.life}`}
+                    </WLink>
+                    {p.role && ` (${p.role})`}
+                    <Truth truth={p.truth} {...(p.reason ? { reason: p.reason } : {})} quiet />
+                  </span>
+                ))}
+              </div>
+            ))}
+          </li>
+        ))}
+      </ol>
+    </>
   );
 }
 
@@ -207,11 +210,12 @@ const ComparisonList = memo(function ComparisonList({
       ),
   );
   const [showUnlocated, setShowUnlocated] = useState(false);
-  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (r.error && r.data === undefined) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   const { rows, missing, total } = r.data;
   return (
     <>
+      <RefreshError of={r} />
       <p className="muted">
         Select a place for events. Participation alone does not establish physical presence.
       </p>

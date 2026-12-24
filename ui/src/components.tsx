@@ -1,5 +1,7 @@
 import {
+  Component,
   createContext,
+  Suspense,
   useCallback,
   useContext,
   useEffect,
@@ -7,9 +9,10 @@ import {
   useRef,
   useState,
   type ButtonHTMLAttributes,
+  type ErrorInfo,
   type ReactNode,
 } from 'react';
-import { ApiError } from './api';
+import { api, ApiError, apiConfig } from './api';
 import { useHeldFocus } from './focus';
 import {
   PROJECT_STATUS_LABELS,
@@ -380,6 +383,20 @@ export function ErrorNote({ error, onRetry }: { error: Error | undefined; onRetr
   );
 }
 
+/**
+ * DASH-3: a refresh that failed while the page already holds its data. The error stands above what is held, with Try
+ * again, and the page (and any form being filled in on it) stays. With nothing held yet, the page is the error itself:
+ * `if (r.error && r.data === undefined) return <ErrorNote …/>`, never the error alone while data is held.
+ */
+export function RefreshError({
+  of: r,
+}: {
+  of: { readonly data: unknown; readonly error: Error | undefined; readonly reload: () => void };
+}) {
+  if (!r.error || r.data === undefined) return null;
+  return <ErrorNote error={r.error} onRetry={r.reload} />;
+}
+
 export const Loading = ({ what = 'Loading…' }: { what?: string }) => (
   <p className="muted" aria-busy="true">
     {what}
@@ -524,5 +541,86 @@ export function Sparkline({
       <line className="spark-base" x1="0" y1={height - 1} x2={width} y2={height - 1} />
       <polyline className="spark-line" points={pts.join(' ')} fill="none" />
     </svg>
+  );
+}
+
+// ------------------------------------------------------------------------------------- parts that fail (DASH-3)
+
+/** DASH-3: what a part that failed says. */
+export const PART_FAILED = "This part didn't load.";
+export const DASHBOARD_UPDATED =
+  'The dashboard has been updated since this page was opened, so this part is no longer there.';
+
+interface BoundaryState {
+  failed: boolean;
+  updated: boolean;
+}
+
+/**
+ * DASH-3: an error boundary. A part that fails to load (a dropped connection; a deploy, after which a tab left open asks
+ * for files that have gone) or to draw says so in its place, and the rest of the page stands. It never reloads by
+ * itself: the owner may have unsaved work elsewhere on the page, so Reload waits for the owner.
+ */
+export class PartBoundary extends Component<
+  {
+    children: ReactNode;
+    whole?: boolean;
+    /** A change clears a failure (the page's path, say). */ resetKey?: string;
+  },
+  BoundaryState
+> {
+  override state: BoundaryState = { failed: false, updated: false };
+
+  // Moving to another page clears a failed one without remounting what stands: the reader keeps its search box.
+  override componentDidUpdate(before: { resetKey?: string }): void {
+    if (this.state.failed && before.resetKey !== this.props.resetKey)
+      this.setState({ failed: false, updated: false });
+  }
+
+  static getDerivedStateFromError(): Partial<BoundaryState> {
+    return { failed: true };
+  }
+
+  override componentDidCatch(error: unknown, info: ErrorInfo): void {
+    console.error('A part of the dashboard failed:', error, info.componentStack);
+    // Is the bridge running a newer build? `/session` checks (`checkBuild`), and marks the dashboard out of date.
+    if (apiConfig.outdated) this.setState({ updated: true });
+    else
+      void api
+        .get('/session', { own: true })
+        .catch(() => undefined)
+        .then(() => {
+          if (apiConfig.outdated) this.setState({ updated: true });
+        });
+  }
+
+  override render(): ReactNode {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div className="note note-bad part-failed" role="alert" data-testid="part-failed">
+        {this.state.updated ? `${DASHBOARD_UPDATED} ` : ''}
+        {PART_FAILED}{' '}
+        <button type="button" className="small" onClick={() => window.location.reload()}>
+          Reload
+        </button>
+        {this.props.whole && (
+          <p className="muted small-text">
+            Copy anything unsaved on the page first: reloading starts it afresh.
+          </p>
+        )}
+      </div>
+    );
+  }
+}
+
+/**
+ * DASH-3: a part loaded when first used (`lazy(…)`), behind its own error boundary. Every lazy part is drawn inside one
+ * (a test refuses a bare `<Suspense>` in ui/src), so a part that fails never blanks the page.
+ */
+export function Part({ fallback, children }: { fallback: ReactNode; children: ReactNode }) {
+  return (
+    <PartBoundary>
+      <Suspense fallback={fallback}>{children}</Suspense>
+    </PartBoundary>
   );
 }
