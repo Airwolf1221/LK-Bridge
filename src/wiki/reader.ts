@@ -12,6 +12,7 @@
  * - The generated tabs (`relationshipsTab`, `timelineTab`, `questionsTab`, `mentionsTab`), `search`, `browse`,
  *   `geography`.
  */
+import { LifeSpans } from './checks/live.js';
 import { junctions, lifeHasRelationship, relationshipDates } from './life-relationships.js';
 import type { NameKind } from './name-kind.js';
 import { OPEN_QUESTION } from './question-state.js';
@@ -20,7 +21,7 @@ import { pronounForms, type PronounForms } from './pronouns.js';
 import { describer, distinctNames, judge } from './asof.js';
 import type { BlockContent } from './content.js';
 import { runsOf } from './content.js';
-import { isSpan, IMPORTED_WITHOUT_DATES, type DateSpec } from './dates.js';
+import { isSpan, IMPORTED_WITHOUT_DATES, type DateSpec, type Range } from './dates.js';
 import { portraitAt, type Moment } from './gallery.js';
 import { slugify } from './ids.js';
 import { imageUrlOf } from './images/store.js';
@@ -538,6 +539,7 @@ export function entityPage(
   const lifeRange = svc.db.prepare<[number], { property: string; lo: number | null; hi: number | null }>(
     "SELECT property, value_lo AS lo, value_hi AS hi FROM facts WHERE subject_id = ? AND property IN ('born', 'died') AND deleted = 0 AND NOT (property = 'died' AND end_date IS NOT NULL)",
   );
+  const spans = new LifeSpans(svc.store, w.id);
   const lives: ReaderLife[] = at.incarnations
     .map((l) => {
       const row = svc.store.entity(l.uid);
@@ -555,7 +557,7 @@ export function entityPage(
         name: l.name,
         href: readerHref(row.slug),
         address: row.slug,
-        dates: lifeDates(facts),
+        dates: lifeDates(lifeSpan(svc, spans, row.id)),
         current,
         history: history(svc.namesOf(row)),
         names: l.facts
@@ -819,14 +821,93 @@ function describedAs(svc: WikiService, uid: string, life: boolean): PageDescript
   };
 }
 
-/** R1.1 (ADR 0151): a life's dates for the switcher, from its birth and death facts as the page words them. */
-function lifeDates(facts: readonly ReaderFact[]): string | null {
-  const born = facts.find((f) => f.property === 'born')?.value;
-  const died = facts.find((f) => f.property === 'died')?.value;
-  if (born && died) return `${born} – ${died}`;
-  if (born) return `from ${born}`;
-  if (died) return `until ${died}`;
+/**
+ * DASH-7: a life's birth and its end, in words, and their ranges where known. A death with an end (a resuscitation) is
+ * not the end of the life: it ends at its last death without one (W4d.3, ADR 0130), the rule the lifespan checks follow,
+ * so this asks them. A birth or death whose date the checks cannot place is still worded.
+ */
+interface LifeSpan {
+  readonly born: string | null;
+  readonly died: string | null;
+  readonly begin: Range | null;
+  readonly end: Range | null;
+}
+
+function lifeSpan(svc: WikiService, spans: LifeSpans, entityId: number): LifeSpan {
+  const ex = spans.existence(entityId);
+  const say = (fact: FactRow | undefined) => {
+    if (!fact?.value_date) return null;
+    try {
+      return describer(svc.store, svc.store.entity(entityId).wiki_id).date(
+        JSON.parse(fact.value_date) as DateSpec,
+      );
+    } catch {
+      return null;
+    }
+  };
+  const rows = svc.db
+    .prepare<[number], FactRow>(
+      "SELECT * FROM facts WHERE subject_id = ? AND property IN ('born', 'died') AND deleted = 0 AND value_date IS NOT NULL ORDER BY value_lo, id",
+    )
+    .all(entityId);
+  const born = ex?.begin?.date ?? say(rows.find((f) => f.property === 'born'));
+  const died = ex?.end?.date ?? say(rows.findLast((f) => f.property === 'died' && f.end_date === null));
+  return { born, died, begin: ex?.begin?.range ?? null, end: ex?.end?.range ?? null };
+}
+
+/** R1.1 (ADR 0151): a life's dates for the switcher, from its birth and end (DASH-7: never a death undone). */
+function lifeDates(s: LifeSpan): string | null {
+  if (s.born && s.died) return `${s.born} – ${s.died}`;
+  if (s.born) return `from ${s.born}`;
+  if (s.died) return `until ${s.died}`;
   return null;
+}
+
+const ORDINALS = [
+  'first',
+  'second',
+  'third',
+  'fourth',
+  'fifth',
+  'sixth',
+  'seventh',
+  'eighth',
+  'ninth',
+  'tenth',
+];
+const lifeWords = (i: number) => (ORDINALS[i] ? `${ORDINALS[i]} life` : `life ${i + 1}`);
+
+/**
+ * DASH-7: a person's span for a link's preview: one life's dates, never the first birth and last death across lives.
+ * The life open at the date, else the latest begun by then, else the first. For someone alive then, “born …” with no
+ * death. For a person with several lives, which one: “second life, born 5A 906”.
+ */
+function personSpan(svc: WikiService, spans: LifeSpans, entityId: number, q: Moment | null): string | null {
+  const lifeIds = svc.db
+    .prepare<[number], { id: number }>(
+      'SELECT id FROM entities WHERE person_id = ? AND deleted = 0 ORDER BY ordinal',
+    )
+    .all(entityId)
+    .map((r) => r.id);
+  const ids = lifeIds.length ? lifeIds : [entityId];
+  const all = ids.map((id) => lifeSpan(svc, spans, id));
+  let i: number;
+  if (q) {
+    const dated = (s: LifeSpan) => s.begin !== null || s.end !== null;
+    const begun = (s: LifeSpan) => (s.begin ? s.begin.lo <= q.hi : s.end !== null && s.end.hi < q.lo);
+    const open = (s: LifeSpan) =>
+      dated(s) && (s.begin === null || s.begin.lo <= q.hi) && (s.end === null || s.end.hi >= q.lo);
+    i = all.findIndex(open);
+    if (i < 0) i = all.findLastIndex(begun);
+    if (i < 0) i = 0;
+  } else i = all.length - 1;
+  const s = all[i]!;
+  // Alive then: born by the date, and no end, or an end certainly after it.
+  const alive = q !== null && s.begin !== null && s.begin.lo <= q.hi && (s.end === null || s.end.lo > q.hi);
+  const died = alive ? null : s.died;
+  const span =
+    s.born && died ? `${s.born} – ${died}` : s.born ? `born ${s.born}` : died ? `died ${died}` : null;
+  return span && ids.length > 1 ? `${lifeWords(i)}, ${span}` : span;
 }
 
 /** R1.1: the life of the page's person that `ref` names (an address, a name or a uid), if it is one of `lives`. */
@@ -1995,17 +2076,16 @@ export function linkPreview(svc: WikiService, slug: string, ref: string, date: R
       return null;
     }
   };
-  const born = words(dates.find((d) => d.property === 'born'));
-  const died = words([...dates].reverse().find((d) => d.property === 'died'));
-  const when = words(dates.find((d) => d.property === 'date'));
-  const span =
-    born && died ? `${born} – ${died}` : born ? `born ${born}` : died ? `died ${died}` : (when ?? null);
   let q: Moment | null;
   try {
     q = svc.asOfRange(slug, date.spec);
   } catch {
     q = null;
   }
+  const when = words(dates.find((d) => d.property === 'date'));
+  const span = dates.some((d) => d.property === 'born' || d.property === 'died')
+    ? personSpan(svc, new LifeSpans(svc.store, w.id), e.id, q)
+    : (when ?? null);
   const p = q ? portraitAt(svc, ids, q) : null;
   const text =
     svc.descriptionOf(e.id)?.text ?? (e.person_id !== null ? svc.descriptionOf(e.person_id)?.text : null);

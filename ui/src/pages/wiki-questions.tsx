@@ -1,7 +1,7 @@
 import { useState, useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import type { WikiChange } from '../../../src/wiki/events';
 import type { WikiScope } from '../../../src/wiki/scope-types';
-import { apiConfig, ApiError } from '../api';
+import { apiConfig, ApiError, maybeSaved } from '../api';
 import { Badge, Button, Empty, ErrorNote, IdDetails, Loading, PageHeader, useAction } from '../components';
 import { EntityPicker } from '../reader/facts';
 import { fmtAgo, fmtTime } from '../format';
@@ -242,14 +242,43 @@ export function WikiQuestionsPage() {
   const answer = async (q: QuestionView, words: string, ruling: string | null, settles: boolean) => {
     const doing = `Answering ${q.question}…`;
     setStatus({ doing });
-    const r = await run(() =>
-      api.post<{ message: string }>(`/wiki/questions/${q.question}/answer`, {
-        answer: words,
-        ...(ruling !== null ? { ruling: { summary: ruling } } : {}),
-        ...(settles ? { settles: true } : {}),
-      }),
+    // DASH-1: a lost reply may have followed a saved answer: the question is read again before anything is said.
+    let unknown = false;
+    const r = await run(async () => {
+      try {
+        return await api.post<{ message: string }>(`/wiki/questions/${q.question}/answer`, {
+          answer: words,
+          ...(ruling !== null ? { ruling: { summary: ruling } } : {}),
+          ...(settles ? { settles: true } : {}),
+        });
+      } catch (e) {
+        if (!maybeSaved(e)) throw e;
+        const now = await api
+          .get<QuestionsPayload>(`/wiki/questions?state=all&uid=${encodeURIComponent(q.question)}`)
+          .then((p) => p.questions.find((x) => x.question === q.question) ?? null)
+          .catch(() => undefined);
+        if (now?.state === 'answered' && now.answer?.trim() === words.trim())
+          return { message: `Answered ${q.question}: the connection dropped, but your answer was saved.` };
+        if (now === undefined) unknown = true;
+        else
+          throw new ApiError(
+            0,
+            'NOT_SAVED',
+            'The connection dropped before the answer was saved. Try again.',
+          );
+        throw e;
+      }
+    });
+    setStatus(
+      r
+        ? { done: r.message }
+        : unknown
+          ? {
+              done: 'The connection dropped. Your answer may have been saved: check the question before answering again.',
+              failed: true,
+            }
+          : { done: 'The answer was not saved: see the message.', failed: true },
     );
-    setStatus(r ? { done: r.message } : { done: 'The answer was not saved: see the message.', failed: true });
     open.reload();
     answered.reload();
     return Boolean(r);

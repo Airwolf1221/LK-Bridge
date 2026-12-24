@@ -229,7 +229,7 @@ export interface Sayer {
 }
 
 /** W4f (ADR 0135, FB-028): a fact's role in words: a name's place in the order (“after Naeri”), else the role. */
-function roleWords(role: string | null, say: Sayer): string {
+export function roleWords(role: string | null, say: Sayer): string {
   if (!role) return '';
   if (role.startsWith('after:')) {
     const uid = role.slice('after:'.length);
@@ -257,14 +257,30 @@ function valueWords(v: FactValue, say: Sayer): string {
   }
 }
 
-function factWords(f: FactState, say: Sayer): string {
+/** DASH-6: a fact's status in words, the same everywhere a fact is said (nothing for an established fact). */
+export function statusWords(status: FactState['status']): string {
+  return status === 'deduction'
+    ? ' (a deduction)'
+    : status === 'unresolved'
+      ? ' (explicitly unresolved)'
+      : '';
+}
+
+/**
+ * A fact's value in words, with everything else that makes it this fact: the kind of name, the side, the dates and the
+ * status (“Battle of the Ford (on the side of the Ward), from 5A 801 (a deduction)”). Review's sentences (DASH-6) and
+ * the diff in words both say a fact this way, so the two never disagree about what changed. `quote` puts a text
+ * value in quotation marks, as a sentence wants it.
+ */
+export function factWords(f: FactState, say: Sayer, quote = false): string {
   const when = [f.start ? `from ${say.date(f.start)}` : '', f.end ? `until ${say.date(f.end)}` : '']
     .filter(Boolean)
     .join(' ');
   const side = f.side
     ? ` (on the side of ${'entity' in f.side ? say.entityName(f.side.entity) : f.side.text})`
     : '';
-  return `${valueWords(f.value, say)}${f.nameKind ? ` (${f.nameKind})` : ''}${side}${when ? `, ${when}` : ''}${f.status !== 'established' ? ` (${f.status})` : ''}`;
+  const value = quote && f.value.kind === 'text' ? `“${f.value.text}”` : valueWords(f.value, say);
+  return `${value}${f.nameKind ? ` (${f.nameKind})` : ''}${side}${when ? `, ${when}` : ''}${statusWords(f.status)}`;
 }
 
 /** W3a: one version of a record in words (an overlap question's two sides on the Wiki review page). */
