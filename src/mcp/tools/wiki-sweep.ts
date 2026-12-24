@@ -54,6 +54,16 @@ export function wikiSweepTool(
       note: z.string().min(1).max(500).optional().describe('record: anything the owner should know.'),
       project: projectArg,
     }),
+    // TOOL-1: the settings each action takes; any other is refused, naming the one that takes it.
+    settingsByAction: {
+      key: 'action',
+      takes: {
+        next: ['run', 'limit'],
+        handed: ['run', 'limit'],
+        record: ['run', 'entity', 'outcome', 'revisions', 'questions', 'left', 'note'],
+        summary: ['run'],
+      },
+    },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     handler: (a, ctx) =>
       kit.write(a, (c) => {
