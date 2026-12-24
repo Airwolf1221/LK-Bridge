@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import userEvent from '@testing-library/user-event';
-import { act, screen } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { type Call, baseRoutes, installApi, openStream, renderApp, useDom } from './helpers';
 
@@ -65,7 +65,10 @@ it('FB-118 links the exact tab and standalone document on open and answered card
   }
   expect(screen.getAllByText(/River › Notes.*deleted/)).toHaveLength(2);
   expect(screen.queryByRole('link', { name: /Notes/ })).toBeNull();
-  expect(screen.getAllByText(/Document unavailable.*d_missing/)).toHaveLength(2);
+  // DASH-11: the unavailable document is said in words; its id waits behind Details.
+  expect(screen.getAllByText(/Document unavailable/)).toHaveLength(2);
+  for (const d of screen.getAllByTestId('id-details'))
+    expect(within(d).getByText('d_missing')).toBeInTheDocument();
   expect(screen.getAllByText(/River kept the keys/)).toHaveLength(2);
   expect(screen.queryByText(/d_log/)).toBeNull();
 });

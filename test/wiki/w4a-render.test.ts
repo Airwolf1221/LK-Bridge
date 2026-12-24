@@ -149,8 +149,9 @@ describe('the schema covers content.ts', () => {
     expect(html).toMatch(/<ol id="b_\w+" start="3">/);
     expect(html).toContain('class="wiki-tasks"');
     expect(html).toContain('<span class="wiki-task-box" aria-hidden="true">☑</span>');
-    expect(html).toContain('<p class="wiki-collection-title">Settlements</p>');
-    expect(html).toContain('<th scope="col">Name</th>');
+    // DASH-11: a collection's title and a table's cells decide their own direction (dir="auto").
+    expect(html).toContain('<p class="wiki-collection-title" dir="auto">Settlements</p>');
+    expect(html).toContain('<th scope="col" dir="auto">Name</th>');
     expect(html).toContain('<div id="'); // the table's scrolling wrapper carries the block's id
     expect(html).toMatch(/class="wiki-table" tabindex="0"><table><tbody>/);
     expect(html).toContain('data-language="ts"');

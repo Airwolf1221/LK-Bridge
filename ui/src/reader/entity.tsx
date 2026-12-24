@@ -1750,6 +1750,7 @@ function EntityArticle({
             </p>
             <div className="heading-name">
               <h1
+                dir="auto"
                 data-testid="entity-name"
                 tabIndex={page.nameSource ? 0 : undefined}
                 aria-describedby={page.nameSource ? 'name-source' : undefined}
@@ -2428,7 +2429,7 @@ export function WikiDocumentView({ uid }: { uid: string }) {
             `${r.data.kind}${r.data.folder ? ` · ${r.data.folder}` : ''}`
           )}
         </p>
-        <h1>{r.data.name}</h1>
+        <h1 dir="auto">{r.data.name}</h1>
         {r.data.superseded && (
           <p className="note" role="note" data-testid="superseded">
             Superseded: {r.data.superseded.note}
