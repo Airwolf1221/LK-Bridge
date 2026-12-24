@@ -80,6 +80,7 @@ export const STAGES = [
   'FB-133',
   'W6.0',
   'FB-145',
+  'TOOL-5',
 ] as const;
 
 export type Stage = (typeof STAGES)[number];
@@ -258,6 +259,18 @@ export const LATER_OPTIONS: readonly {
     tool: 'wiki_type',
     words: 'wiki_type enrichAgain (every finished page of the type enriched again)',
     stage: 'FB-145',
+  },
+  // TOOL-5 (ADR 0160): skipped pages wait (retry takes them), and a change applied at once can name its workstream.
+  {
+    tool: 'wiki_enrichment',
+    words: 'wiki_enrichment next retry (skipped and partly done pages)',
+    stage: 'TOOL-5',
+  },
+  {
+    tool: 'wiki_edit',
+    words:
+      'workstream on wiki_edit, wiki_set_facts, wiki_create, wiki_rename, wiki_merge and wiki_rehome (a change applied at once)',
+    stage: 'TOOL-5',
   },
 ];
 

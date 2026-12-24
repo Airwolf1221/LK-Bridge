@@ -72,23 +72,33 @@ describe('the stage each tool arrived in', () => {
     }
   });
 
-  // FB-145 came after W6.0: its option of wiki_type is now the newest; before it, lk_read is the newest tool.
-  it('FB-145: wiki_type enrichAgain is the newest option; before it, W6.0’s lk_read for a connection shown it', () => {
-    expect(newestOfAll(everyTool())).toEqual({
-      stage: 'FB-145',
-      words: ['wiki_type enrichAgain (every finished page of the type enriched again)'],
-    });
-    const beforeFb145 = LATER_OPTIONS.filter((o) => o.stage !== 'FB-145');
+  const TOOL5 = {
+    stage: 'TOOL-5',
+    words: [
+      'wiki_enrichment next retry (skipped and partly done pages)',
+      'workstream on wiki_edit, wiki_set_facts, wiki_create, wiki_rename, wiki_merge and wiki_rehome (a change applied at once)',
+    ],
+  };
+  const FB145 = {
+    stage: 'FB-145',
+    words: ['wiki_type enrichAgain (every finished page of the type enriched again)'],
+  };
+  const beforeTool5 = LATER_OPTIONS.filter((o) => o.stage !== 'TOOL-5');
+
+  // TOOL-5 came after FB-145, which came after W6.0: its options are now the newest; before them FB-145's, and
+  // before that lk_read is the newest tool.
+  it('TOOL-5: retry and workstream are the newest options; before them FB-145’s, then W6.0’s lk_read for a connection shown it', () => {
+    expect(newestOfAll(everyTool())).toEqual(TOOL5);
+    expect(newestOfAll(everyTool(), beforeTool5)).toEqual(FB145);
+    const beforeFb145 = beforeTool5.filter((o) => o.stage !== 'FB-145');
     expect(newestOfAll(everyTool(), beforeFb145)).toEqual({ stage: 'W6.0', words: ['lk_read'] });
   });
 
   it('E-24 announces options only for visible tools and keeps earlier stages discoverable', () => {
-    // Every connection is told of FB-145's option, whether shown lk_read or not.
-    expect(newestOfAll(beforeW6())).toEqual({
-      stage: 'FB-145',
-      words: ['wiki_type enrichAgain (every finished page of the type enriched again)'],
-    });
-    const beforeFb145 = LATER_OPTIONS.filter((o) => o.stage !== 'FB-145');
+    // Every connection is told of TOOL-5's options, then FB-145's, whether shown lk_read or not.
+    expect(newestOfAll(beforeW6())).toEqual(TOOL5);
+    expect(newestOfAll(beforeW6(), beforeTool5)).toEqual(FB145);
+    const beforeFb145 = beforeTool5.filter((o) => o.stage !== 'FB-145');
     // Before it, a connection not shown lk_read (every profile but those LK_READ_PROFILES names) is told of FB-133's.
     expect(newestOfAll(beforeW6(), beforeFb145)).toEqual({
       stage: 'FB-133',
@@ -156,53 +166,53 @@ describe('the stage each tool arrived in', () => {
       })
       .sort();
     expect(inputs).toMatchInlineSnapshot(`
-   [
-     "bridge_errors_recent grouped limit project sinceMinutes ",
-     "bridge_info project ",
-     "bridge_job_status jobId project wait_seconds ",
-     "calendar_date date detail endMinutes kcy minutes project ",
-     "list_projects  ",
-     "lk_read depth form limit offset page pages project query tab under ",
-     "wiki_as_of date entity includeFalse project ",
-     "wiki_ask about context point project question revision sides ",
-     "wiki_chapter_check chapter continuity number project story ",
-     "wiki_chapter_context chapter continuity date number project story ",
-     "wiki_chapter_insert act at continuity project story summary title ",
-     "wiki_chapter_move act continuity from project story summary to ",
-     "wiki_chapter_plan act continuity gate markdown number plannedDate pov project questions status story summary title ",
-     "wiki_chapter_save act chapter charactersPresent continuity inWorldDate locations markdown number overrideGate place pov project status story summary title ",
-     "wiki_collection action add asOf collection delete description entity list offset project query remove summary title {"type":"string","enum":["list","read","make","change"]}",
-     "wiki_create description distinct documents facts image name nameFrom names person place places project revision summary type ",
-     "wiki_delete document documentName entity factsTo images ownerWords plainText preview project redirect revision summary ",
-     "wiki_edit after before block description document documentOrder entity markdown names project revision section summary tags ",
-     "wiki_enrichment action entity handout limit neighbour note outcome project reason revisions type workstream {"type":"string","enum":["next","record","release","status","checks","resolve","recover"]}",
-     "wiki_entity asOf entity project questions ",
-     "wiki_feedback action canon confidence did differentFrom entry expected fixedIn happened item items kind limit of offset open ownerWords project severity status text title tool workaround workstream {"type":"string","enum":["report","note","status","edit","list","read"]}",
-     "wiki_findings action entity finding group kind limit offset project reason revision revisions state {"description":"list (the default) or resolve (a sweep or same_event finding).","type":"string","enum":["list","resolve"]}",
-     "wiki_guide page project topic type ",
-     "wiki_image asOf batch cursor entity file import limit prepare project queue retired unreviewed ",
-     "wiki_impact depth item limit project ",
-     "wiki_map action asOf at certainty end entity feature from group image map meaning name offset path place places project start summary to type version {"type":"string","enum":["start","places","read","where","at","held","distance","link","date","rename"]}",
-     "wiki_merge allowTypeChange as from into project revision summary ",
-     "wiki_open_questions action answerVersion answeredBefore answeredFrom carryOut connection direction entity includeLives limit offset outcome project question reason revisions sort state text workstream {"description":"list (the default), or mark an answer.","type":"string","enum":["list","mark"]}",
-     "wiki_promote_from_chapter chapter continuity items names number ownerAsked project story ",
-     "wiki_read block document documentName from fromChar fromRow maxChars project section ",
-     "wiki_rehome document facts project revision summary to ",
-     "wiki_rename correction document entity from name nameKind project retrospective revision summary ",
-     "wiki_revert project revision summary together ",
-     "wiki_revision action index markdown names operations project revision summary workstream {"type":"string","enum":["open","add","remove","replace","preview","apply","abandon","show"]}",
-     "wiki_ruling decidedOn project revision scope summary supersedes words ",
-     "wiki_search after continuation limit missing offset project showGaps stubs tag tags text type ",
-     "wiki_set_facts entity facts project revision summary ",
-     "wiki_story continuity project story ",
-     "wiki_story_create acts continuity newContinuity principal project span summary title ",
-     "wiki_sweep action entity left limit note outcome project questions revisions run {"type":"string","enum":["next","handed","record","summary"]}",
-     "wiki_timeline action all asOf clearRange collection description entities fields from limit offset ownerWords project summary timeline title to undatedAfter version {"type":"string","enum":["read","list","save","change","delete"]}",
-     "wiki_type change enrichAgain ownerWords preview project revision settles summary ",
-     "wiki_why fact project ",
-     "wiki_workstream action decision decisionId limit offset project revisionAfter state summary title workstream {"type":"string","enum":["list","open","decide","retire","show","close","reopen"]}",
-   ]
- `);
+      [
+        "bridge_errors_recent grouped limit project sinceMinutes ",
+        "bridge_info project ",
+        "bridge_job_status jobId project wait_seconds ",
+        "calendar_date date detail endMinutes kcy minutes project ",
+        "list_projects  ",
+        "lk_read depth form limit offset page pages project query tab under ",
+        "wiki_as_of date entity includeFalse project ",
+        "wiki_ask about context point project question revision sides ",
+        "wiki_chapter_check chapter continuity number project story ",
+        "wiki_chapter_context chapter continuity date number project story ",
+        "wiki_chapter_insert act at continuity project story summary title ",
+        "wiki_chapter_move act continuity from project story summary to ",
+        "wiki_chapter_plan act continuity gate markdown number plannedDate pov project questions status story summary title ",
+        "wiki_chapter_save act chapter charactersPresent continuity inWorldDate locations markdown number overrideGate place pov project status story summary title ",
+        "wiki_collection action add asOf collection delete description entity list offset project query remove summary title {"type":"string","enum":["list","read","make","change"]}",
+        "wiki_create description distinct documents facts image name nameFrom names person place places project revision summary type workstream ",
+        "wiki_delete document documentName entity factsTo images ownerWords plainText preview project redirect revision summary ",
+        "wiki_edit after before block description document documentOrder entity markdown names project revision section summary tags workstream ",
+        "wiki_enrichment action entity handout limit neighbour note outcome project reason retry revisions type workstream {"type":"string","enum":["next","record","release","status","checks","resolve","recover"]}",
+        "wiki_entity asOf entity project questions ",
+        "wiki_feedback action canon confidence did differentFrom entry expected fixedIn happened item items kind limit of offset open ownerWords project severity status text title tool workaround workstream {"type":"string","enum":["report","note","status","edit","list","read"]}",
+        "wiki_findings action entity finding group kind limit offset project reason revision revisions state {"description":"list (the default) or resolve (a sweep or same_event finding).","type":"string","enum":["list","resolve"]}",
+        "wiki_guide page project topic type ",
+        "wiki_image asOf batch cursor entity file import limit prepare project queue retired unreviewed ",
+        "wiki_impact depth item limit project ",
+        "wiki_map action asOf at certainty end entity feature from group image map meaning name offset path place places project start summary to type version {"type":"string","enum":["start","places","read","where","at","held","distance","link","date","rename"]}",
+        "wiki_merge allowTypeChange as from into project revision summary workstream ",
+        "wiki_open_questions action answerVersion answeredBefore answeredFrom carryOut connection direction entity includeLives limit offset outcome project question reason revisions sort state text workstream {"description":"list (the default), or mark an answer.","type":"string","enum":["list","mark"]}",
+        "wiki_promote_from_chapter chapter continuity items names number ownerAsked project story ",
+        "wiki_read block document documentName from fromChar fromRow maxChars project section ",
+        "wiki_rehome document facts project revision summary to workstream ",
+        "wiki_rename correction document entity from name nameKind project retrospective revision summary workstream ",
+        "wiki_revert project revision summary together ",
+        "wiki_revision action index markdown names operations project revision summary workstream {"type":"string","enum":["open","add","remove","replace","preview","apply","abandon","show"]}",
+        "wiki_ruling decidedOn project revision scope summary supersedes words ",
+        "wiki_search after continuation limit missing offset project showGaps stubs tag tags text type ",
+        "wiki_set_facts entity facts project revision summary workstream ",
+        "wiki_story continuity project story ",
+        "wiki_story_create acts continuity newContinuity principal project span summary title ",
+        "wiki_sweep action entity left limit note outcome project questions revisions run {"type":"string","enum":["next","handed","record","summary"]}",
+        "wiki_timeline action all asOf clearRange collection description entities fields from limit offset ownerWords project summary timeline title to undatedAfter version {"type":"string","enum":["read","list","save","change","delete"]}",
+        "wiki_type change enrichAgain ownerWords preview project revision settles summary ",
+        "wiki_why fact project ",
+        "wiki_workstream action decision decisionId limit offset project revisionAfter state summary title workstream {"type":"string","enum":["list","open","decide","retire","show","close","reopen"]}",
+      ]
+    `);
   });
   it('earlier stages: FB-072’s; before them W5b.3’s, W5c.2’s maps, W5b.2’s, W5b.1’s timelines, W5a.3’s, W4f’s, W5a’s, W4e’s, W4d’s, W4c’s and W4b’s', () => {
     // FB-072 (ADR 0149): wiki_image's file, prepare and upload.

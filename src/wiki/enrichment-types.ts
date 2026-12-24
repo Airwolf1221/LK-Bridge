@@ -19,6 +19,8 @@ export interface EnrichmentCounts {
   due: number;
   enriched: number;
   never: number;
+  /** TOOL-5: due, but skipped or partly done and unchanged since (part of due). */
+  waiting: number;
   checks: number;
   inProgress: number;
 }
