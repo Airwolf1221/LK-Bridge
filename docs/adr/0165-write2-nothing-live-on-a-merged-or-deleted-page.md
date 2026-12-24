@@ -27,9 +27,12 @@ and a mention of a page deleted since raised nothing.
 2. **A revert decides what it removes before it removes anything** (`removalPlan`). A record the reverted revision
    made goes unless later work stands on it, to a fixed point: a passage or fact left behind a question counts, so its
    document stays, and a document that stays keeps its page. A page kept keeps its own name facts and, for a person,
-   its lives. Later work on a page is everything in the list above that the reverted revision did not itself put there
-   (questions and points by their revision, tags and links by its recorded side effects, list entries by its
-   collection changes). The question asked names the revisions that put them there, in the preview too.
+   its lives. Later work on a page is everything in the list above that a revision applied after the reverted one put
+   there (questions, points and rulings by their revision, tags and links by recorded side effects, list entries by
+   collection changes); what the reverted revision or an earlier one put there, a revert of a revert re-merging a page
+   included, is not. A revert's own question from an earlier try at the same revert is not later work either: it is
+   withdrawn, with its reason, when the revert takes the page away. The question asked names the revisions that put
+   later work there, in the preview too.
 
 3. **Documents and questions follow a merge.** `create_document` and `open_question` on a page merged away (once or
    several times) put the document or question on the page that survives, and the answer says so (`followed`); on a page
@@ -43,9 +46,10 @@ and a mention of a page deleted since raised nothing.
 
 5. **The live integrity check refuses anything live on a page that is gone**: a page the revision deletes or merges
    away may hold no document, open question, open unresolved point, tag or typed link, nor (unless merged, since lists
-   are read through a merge) any list entry; a document the revision writes is on no deleted page; a question or point
-   it makes is on none; a document it brings back refers to nothing deleted. A revert that would break the rule is
-   refused like any other revision, naming what is in the way.
+   are read through a merge) any list entry; a document the revision writes is on no deleted page; a question, point,
+   tag, link or list entry it makes, or puts back through its side effects or collection changes, is on none; a
+   document it brings back refers to nothing deleted. A revert that would break the rule is refused like any other
+   revision, naming what is in the way (reverting the revert of a point after its page was deleted, say).
 
 ## Consequences
 
