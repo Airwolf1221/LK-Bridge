@@ -782,7 +782,9 @@ function Question(props: {
     else dropKept(draftKey);
   }, [draftKey, dirty, words, makeRuling, summary, settles]);
   useUnsaved(
-    dirty ? `Your answer to “${shortQuestion(q.text)}” is not sent. Leave anyway? (It is kept as a draft.)` : null,
+    dirty
+      ? `Your answer to “${shortQuestion(q.text)}” is not sent. Leave anyway? (It is kept as a draft.)`
+      : null,
   );
   const send = async (text: string) => {
     if (await props.onAnswer(text, makeRuling ? summary : null, canSettle && settles)) {
