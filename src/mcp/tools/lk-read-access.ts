@@ -13,13 +13,10 @@ export const LK_READ_SENTENCE =
 
 const norm = (s: string) => s.normalize('NFC').trim().toLowerCase();
 
-/** The profile names the setting gives, as written (empty entries dropped). */
-export function lkReadProfiles(settings: Pick<ToolsSettings, 'lkReadProfiles'> | undefined): string[] {
-  const raw = settings?.lkReadProfiles ?? DEFAULT_LK_READ_PROFILES;
-  return raw
-    .split(',')
-    .map((p) => p.trim())
-    .filter((p) => p !== '');
+/** Whether a comma-separated list of profile names holds `profile` (without case; never for an unknown profile). */
+export function namesProfile(names: string, profile: string | null | undefined): boolean {
+  if (profile === null || profile === undefined || profile.trim() === '') return false;
+  return names.split(',').some((p) => norm(p) === norm(profile));
 }
 
 /** Whether a connection on `profile` (its name; null or undefined when unknown) may read LegendKeeper. */
@@ -27,7 +24,5 @@ export function mayReadLegendKeeper(
   settings: Pick<ToolsSettings, 'lkReadProfiles'> | undefined,
   profile: string | null | undefined,
 ): boolean {
-  if (profile === null || profile === undefined || profile.trim() === '') return false;
-  const who = norm(profile);
-  return lkReadProfiles(settings).some((p) => norm(p) === who);
+  return namesProfile(settings?.lkReadProfiles ?? DEFAULT_LK_READ_PROFILES, profile);
 }

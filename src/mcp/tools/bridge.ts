@@ -9,6 +9,7 @@ import type { McpToolContext } from '../server.js';
 import { versionReport } from '../tools-version.js';
 import { defineTool, READ_ANNOTATIONS } from './define.js';
 import { frozenNotice } from '../../wiki/freeze.js';
+import { LK_DRAFT_SENTENCE, mayDraftInLegendKeeper } from './lk-draft-access.js';
 import { LK_READ_SENTENCE, mayReadLegendKeeper } from './lk-read-access.js';
 import { followBatch } from './wiki-art.js';
 import { lkHistoryNote, snapshotStoppedNote } from '../../db/lk-archive-record.js';
@@ -60,6 +61,8 @@ function infoTool(deps: ToolDeps) {
               ctx.scope ?? null,
               // W6.0 (ADR 0166): whether this profile may read LegendKeeper with lk_read.
               mayReadLegendKeeper(deps.settings, ctx.principal?.profile),
+              // W6.0b (ADR 0167): whether it may build hidden drafts there with lk_draft.
+              ctx.scope === 'write' && mayDraftInLegendKeeper(deps.settings, ctx.principal?.profile),
             ),
             uploads: {
               maxBytes: deps.settings.upload.maxBytes,
@@ -94,6 +97,8 @@ export function wikiAndLegendKeeper(
   scope: string | null,
   /** W6.0 (ADR 0166): the caller's profile may read LegendKeeper with lk_read (it stays frozen for writing). */
   mayRead = false,
+  /** W6.0b (ADR 0167): the caller may build hidden draft pages with lk_draft (the owner's pages stay frozen to it). */
+  mayDraft = false,
 ) {
   const w = deps.wikiState?.();
   if (!w?.enabled) return {};
@@ -107,8 +112,9 @@ export function wikiAndLegendKeeper(
       ? {
           state: 'frozen',
           canWrite: false,
-          note: `${frozenNotice(w.primarySince)} Nothing writes to it until W6. ${snapshotStoppedNote(lastFull)}${archive ? ` ${lkHistoryNote(archive)}` : ''}${mayRead ? ` ${LK_READ_SENTENCE}` : ''}`,
+          note: `${frozenNotice(w.primarySince)} ${mayDraft ? 'Nothing writes to the owner’s pages until W6.' : 'Nothing writes to it until W6.'} ${snapshotStoppedNote(lastFull)}${archive ? ` ${lkHistoryNote(archive)}` : ''}${mayRead ? ` ${LK_READ_SENTENCE}` : ''}${mayDraft ? ` ${LK_DRAFT_SENTENCE}` : ''}`,
           ...(mayRead ? { canRead: true, readWith: 'lk_read' } : {}),
+          ...(mayDraft ? { draftWith: 'lk_draft' } : {}),
           ...(archive ? { archive: archive.file } : {}),
         }
       : {

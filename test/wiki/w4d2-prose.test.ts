@@ -98,7 +98,7 @@ describe('race and culture: the subject, negation and the clause’s date', () =
     const { r, check } = world();
     expect(check(t('In 4A 600, '), m(r.$b!, 'Bailu'), t(' was a Vitra.'))).toEqual([
       expect.stringMatching(
-        /calls Yue Bailu Vitra in 4A 600, but Yue Bailu’s race then is Foxian \(f_\w+\)\.$/,
+        /calls Yue Bailu Vitra in 4A 600, but Yue Bailu’s race then is Foxian \(f_\w+\)\. If the sentence is right, leave it and say so: tell the owner it stands \(only the owner dismisses this finding\)\.$/,
       ),
     ]);
     // Undated, the same claim is found against any race she has had.
