@@ -42,6 +42,7 @@ import {
 } from '../store.js';
 import { RETIRED_FINDING_REASON, type Found, type FindingKind } from './findings.js';
 import { nameOrder } from '../name-order.js';
+import { pageHoldings, strandedOn } from '../holdings.js';
 import { declarationsOf, retiredIn, type Declaration } from './retired.js';
 import {
   bareName,
@@ -135,8 +136,14 @@ export function wordsChanged(changed: readonly Changed[]): Changed[] {
 
 // ----------------------------------------------------------------------------------------------------- a. integrity
 
-/** Refuses the revision (INTEGRITY) when what it changed refers to something deleted, or what it deleted is still used. */
-export function checkIntegrity(store: WikiStore, changed: readonly Changed[]): void {
+/**
+ * Refuses the revision (INTEGRITY) when what it changed refers to something deleted, or what it deleted is still used.
+ * WRITE-2: nothing live sits on a page that is deleted or merged away: a page this revision deleted holds no document,
+ * open question, open unresolved point, tag, typed link or (unless merged, when they are read through the merge) list
+ * entry; a document it wrote or a question it asked is on no deleted page; a document it brought back refers to nothing
+ * deleted.
+ */
+export function checkIntegrity(store: WikiStore, changed: readonly Changed[], revisionId?: number): void {
   const db = store.db;
   const problems: string[] = [];
   const refsFrom = db.prepare<[string, number], { to_kind: string; to_id: number; rel: string }>(
@@ -176,6 +183,24 @@ export function checkIntegrity(store: WikiStore, changed: readonly Changed[]): v
   };
   for (const c of changed) {
     if (c.kind !== 'block' && c.kind !== 'fact' && c.kind !== 'entity' && c.kind !== 'document') continue;
+    if (c.kind === 'document' && !isDeleted(c.after)) {
+      // WRITE-2: a document on a page that is gone; one brought back refers to nothing deleted.
+      const d = store.document(c.id);
+      const e = d.entity_id !== null ? entity.get(d.entity_id) : undefined;
+      if (e?.deleted)
+        problems.push(`${label('document', c.id)} (“${d.name}”) is on ${target('entity', d.entity_id!)}.`);
+      if (isDeleted(c.before))
+        for (const b of db
+          .prepare<[number], { id: number }>(
+            'SELECT id FROM blocks WHERE document_id = ? AND deleted = 0 ORDER BY id',
+          )
+          .all(c.id))
+          for (const r of refsFrom.all('block', b.id)) {
+            const bad = target(r.to_kind, r.to_id);
+            if (bad) problems.push(`${label('block', b.id)} of the document brought back refers to ${bad}.`);
+          }
+      continue;
+    }
     if (!isDeleted(c.after)) {
       if (c.kind === 'block' || c.kind === 'fact')
         for (const r of refsFrom.all(c.kind, c.id)) {
@@ -199,6 +224,15 @@ export function checkIntegrity(store: WikiStore, changed: readonly Changed[]): v
       const users = refsTo.all(c.kind, c.id).slice(0, 5);
       if (c.kind === 'entity') {
         const e = entity.get(c.id);
+        // WRITE-2: nothing live stays on it, merged or deleted.
+        const left = strandedOn(
+          pageHoldings(db, c.id),
+          e?.redirect_id !== null && e?.redirect_id !== undefined,
+        );
+        if (left.length)
+          problems.push(
+            `${label('entity', c.id)} is deleted by this revision, but ${left.join(', ')} still sit on it.`,
+          );
         if (e?.redirect_id !== null) continue;
       }
       for (const u of users)
@@ -216,6 +250,23 @@ export function checkIntegrity(store: WikiStore, changed: readonly Changed[]): v
           `${label('document', c.id)} is deleted by this revision, but it still owns fact ${f.uid}: retract the fact or rehome it.`,
         );
     }
+  }
+  // WRITE-2: a question or point this revision made, on a page that is gone.
+  if (revisionId !== undefined) {
+    for (const q of db
+      .prepare<[number], { uid: string; item_id: number }>(
+        `SELECT q.uid, i.item_id FROM questions q JOIN question_items i ON i.question_id = q.id AND i.item_kind = 'entity'
+          JOIN entities e ON e.id = i.item_id WHERE q.created_rev = ? AND q.state = 'open' AND e.deleted = 1`,
+      )
+      .all(revisionId))
+      problems.push(`Question ${q.uid} is about ${target('entity', q.item_id)}.`);
+    for (const p of db
+      .prepare<[number], { uid: string; entity_id: number }>(
+        `SELECT p.uid, p.entity_id FROM points p JOIN entities e ON e.id = p.entity_id
+          WHERE p.created_rev = ? AND p.state = 'open' AND e.deleted = 1`,
+      )
+      .all(revisionId))
+      problems.push(`Unresolved point ${p.uid} is on ${target('entity', p.entity_id)}.`);
   }
   if (problems.length)
     throw new WikiError(
