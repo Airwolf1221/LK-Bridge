@@ -48,6 +48,7 @@ import {
   type ViewData,
 } from './timeline-common';
 import type { Mark } from './timeline-draw';
+import { MeasureButton } from './measure';
 
 // ------------------------------------------------------------------------------------------------- shapes
 
@@ -856,6 +857,12 @@ function ItemPanel({ mark, onClose, embedded }: { mark: Mark; onClose: () => voi
     <div className="tl-item-panel">
       <MarkPanel mark={mark} onClose={onClose} />
       {!embedded && mark.moves && mark.entity && <DayMoves mark={mark} onClose={onClose} />}
+      {/* UI-3: measuring the time between this event and any other. */}
+      {mark.kind === 'event' && mark.entity && mark.href && (
+        <div className="form-actions">
+          <MeasureButton event={{ uid: mark.entity, name: mark.label, href: mark.href }} />
+        </div>
+      )}
       {!embedded && mark.kind === 'event' && mark.entity && (
         <AddToTimelineLazy entity={mark.entity} name={mark.label} />
       )}
