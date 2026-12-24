@@ -3,7 +3,7 @@
 - Status: **Proposed** (v3 F15, 2 December 2026). It builds the owner's F15 brief (Parts A to F) as written. Every
   decision is implemented and tested against the mock LegendKeeper; nothing in this session touched a live system (no
   LegendKeeper, no bridge connector, no sandbox run). Running the real split of the Fourth Arkonan Age is the owner's:
-  [the runbook](../runbook-chronology-split.md). Where the brief was silent the choice is marked **chosen**.
+  [the runbook](../archive/runbook-chronology-split.md). Where the brief was silent the choice is marked **chosen**.
 - Why: LegendKeeper refuses a document near 1 MB (`413` over a 1 MB request body; `422 DOCUMENT_TOO_LARGE`). The Fourth
   Arkonan Age table (`pwezhnyw`) holds 742 events in 5,209 blocks, about 822,822 characters; the other ages are under
   about 225,000. Each new Fourth Age event brings it nearer the point where no edit of it can be saved at all.

@@ -3,22 +3,12 @@
  * exact names first), browse by type with filters on identity facts and "hide stubs", the geography tree from
  * `contained_in` facts, the wiki-level documents and the generated chronology, in pages.
  */
-import {
-  createContext,
-  lazy,
-  Suspense,
-  useContext,
-  useState,
-  useRef,
-  useEffect,
-  useMemo,
-  type FormEvent,
-} from 'react';
+import { createContext, lazy, useContext, useState, useRef, useEffect, useMemo, type FormEvent } from 'react';
 import { useListPlace } from './list-place';
 import { useLiveRead, useLiveView, includes } from './live';
 import { api } from '../api';
 import { useProject } from '../project';
-import { Badge, Empty, ErrorNote, Loading } from '../components';
+import { Badge, Empty, ErrorNote, Loading, RefreshError, Part } from '../components';
 import { useRoute } from '../router';
 import { Flag, Status, TypeStatus, useEnrichmentList } from './enrichment';
 import { SaveAsCollection } from './collections';
@@ -328,9 +318,10 @@ export function SearchView() {
           Search
         </button>
       </form>
+      {q && <RefreshError of={r} />}
       {!q ? (
         <Empty>Search for a name (any name it has had), words in a passage, or a fact.</Empty>
-      ) : r.error ? (
+      ) : r.error && r.data === undefined ? (
         <ErrorNote error={r.error} onRetry={r.reload} />
       ) : !r.data ? (
         <Loading what="Searching…" />
@@ -493,7 +484,7 @@ export function BrowseView() {
     if (k === 'type') for (const x of ['species', 'culture', 'lifeState', 'memberOf']) next[x] = '';
     go('/w/browse', Object.fromEntries(Object.entries(next).filter(([, x]) => x !== '')));
   };
-  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (r.error && r.data === undefined) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   const d = r.data;
   const offset = Number(f.offset || 0);
@@ -513,6 +504,7 @@ export function BrowseView() {
     );
   return (
     <article ref={root}>
+      <RefreshError of={r} />
       {chip}
       <h1>Browse{f.type ? `: ${d.types.find((t) => t.type === f.type)?.label ?? f.type}` : ''}</h1>
       <nav className="type-list" aria-label="Types">
@@ -683,39 +675,42 @@ function GeoLevel({ parent, depth }: { parent: string | null; depth: number }) {
   useEffect(() => {
     if (r.data) geo.loaded();
   }, [r.data]);
-  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (r.error && r.data === undefined) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   if (r.data.places.length === 0 && depth === 0)
     return <Empty>No place is within another at this date.</Empty>;
   return (
-    <ul className="tree" role={depth === 0 ? 'tree' : 'group'}>
-      {r.data.places.map((p) => (
-        <li
-          key={p.uid}
-          role="treeitem"
-          data-live-row={`${parent ?? ''}/${p.uid}`}
-          aria-expanded={p.children ? open[p.uid] === true : undefined}
-        >
-          {p.children > 0 ? (
-            <button
-              type="button"
-              className="tree-toggle"
-              aria-label={`${open[p.uid] ? 'Close' : 'Open'} ${p.name}`}
-              onClick={() => geo.toggle(p.uid)}
-            >
-              {open[p.uid] ? '▾' : '▸'}
-            </button>
-          ) : (
-            <span className="tree-leaf" aria-hidden="true">
-              ·
-            </span>
-          )}{' '}
-          <WLink href={p.href}>{p.name}</WLink>
-          {p.children > 0 && <span className="muted small-text"> ({p.children})</span>}
-          {open[p.uid] && <GeoLevel parent={p.uid} depth={depth + 1} />}
-        </li>
-      ))}
-    </ul>
+    <>
+      <RefreshError of={r} />
+      <ul className="tree" role={depth === 0 ? 'tree' : 'group'}>
+        {r.data.places.map((p) => (
+          <li
+            key={p.uid}
+            role="treeitem"
+            data-live-row={`${parent ?? ''}/${p.uid}`}
+            aria-expanded={p.children ? open[p.uid] === true : undefined}
+          >
+            {p.children > 0 ? (
+              <button
+                type="button"
+                className="tree-toggle"
+                aria-label={`${open[p.uid] ? 'Close' : 'Open'} ${p.name}`}
+                onClick={() => geo.toggle(p.uid)}
+              >
+                {open[p.uid] ? '▾' : '▸'}
+              </button>
+            ) : (
+              <span className="tree-leaf" aria-hidden="true">
+                ·
+              </span>
+            )}{' '}
+            <WLink href={p.href}>{p.name}</WLink>
+            {p.children > 0 && <span className="muted small-text"> ({p.children})</span>}
+            {open[p.uid] && <GeoLevel parent={p.uid} depth={depth + 1} />}
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }
 
@@ -772,11 +767,12 @@ export function DocumentsView() {
       plans: number;
     }[];
   }>('documents', (s) => !!s.wikiDocuments && !!s.tabs);
-  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (r.error && r.data === undefined) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   const kinds = [...new Set(r.data.documents.map((d) => d.kind))];
   return (
     <article>
+      <RefreshError of={r} />
       <h1>Wiki documents</h1>
       <p className="muted small-text">
         Guides, narratives and governance: the wiki’s own pages, not about one entity.
@@ -829,9 +825,9 @@ export function ChronologyView() {
   return (
     <article>
       <h1>Chronology</h1>
-      <Suspense fallback={<Loading />}>
+      <Part fallback={<Loading />}>
         <ChronologyTimeline />
-      </Suspense>
+      </Part>
     </article>
   );
 }
@@ -864,7 +860,8 @@ export function ReaderHome() {
       </form>
       <section>
         <h2>Browse</h2>
-        {r.error ? (
+        <RefreshError of={r} />
+        {r.error && r.data === undefined ? (
           <ErrorNote error={r.error} onRetry={r.reload} />
         ) : !r.data ? (
           <Loading />

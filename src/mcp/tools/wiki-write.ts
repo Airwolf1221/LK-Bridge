@@ -614,6 +614,8 @@ export function wikiWriteTools(
       : {}),
     // WRITE-2: a document or question named for a page merged away, put on the page that survives.
     ...(r.followed?.length ? { followedMerge: r.followed.map((f) => f.words) } : {}),
+    // TOOL-3: a rename's other half: the life the person's name was borne in (or the life's person), or why not.
+    ...(r.lifeNames?.length ? { lifeNames: r.lifeNames.map((n) => n.words) } : {}),
     // W4h (ADR 0147, FB-060): a name whose words a longer name of the same call took, never a refusal.
     ...(r.taken?.length
       ? { namesTaken: r.taken.map((t) => `“${t.name}” in ${t.block}: taken by “${t.by}” in the same call`) }

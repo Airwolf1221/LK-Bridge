@@ -1,6 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
-import { Badge, Button, ErrorNote, Loading, PageHeader, useAction, useConfirm } from '../components';
+import {
+  Badge,
+  Button,
+  ErrorNote,
+  Loading,
+  PageHeader,
+  useAction,
+  useConfirm,
+  RefreshError,
+} from '../components';
 import { fmtTime } from '../format';
 import { useApi, useReloadOn } from '../hooks';
 import { Link } from '../router';
@@ -41,14 +50,16 @@ export function SettingsPage() {
       ),
     [c.data, q],
   );
-  if (s.error) return <ErrorNote error={s.error} onRetry={s.reload} />;
-  if (c.error) return <ErrorNote error={c.error} onRetry={c.reload} />;
+  if (s.error && s.data === undefined) return <ErrorNote error={s.error} onRetry={s.reload} />;
+  if (c.error && c.data === undefined) return <ErrorNote error={c.error} onRetry={c.reload} />;
   if (!s.data || !c.data) return <Loading />;
   const v = s.data.settings;
   const cfg = c.data;
   const attention = cfg.attention ?? [];
   return (
     <>
+      <RefreshError of={c} />
+      <RefreshError of={s} />
       <PageHeader title="Settings" />
       <p className="muted">
         Every setting the bridge reads. A value saved here wins over the environment’s, which wins over the

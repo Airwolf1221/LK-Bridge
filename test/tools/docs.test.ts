@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_TOOLS_SETTINGS } from '../../src/config/index.js';
 import { createBridgeTools } from '../../src/mcp/tools/index.js';
+import { lkDraftTool } from '../../src/mcp/tools/lk-draft.js';
+import { lkReadTool } from '../../src/mcp/tools/lk-read.js';
 import type { ToolDeps } from '../../src/mcp/tools/index.js';
 import { wikiTools } from '../../src/mcp/tools/wiki.js';
 import { wikiWriteTools } from '../../src/mcp/tools/wiki-write.js';
@@ -14,8 +16,11 @@ const every = () => [
   ...wikiTools(deps, () => null),
   ...wikiWriteTools(deps, () => null),
 ];
-/** The part of the page that describes the bridge as it is (the withdrawn tools' history follows it). */
-const current = docs.slice(0, docs.indexOf('# Withdrawn: the LegendKeeper-era tools (W7a.2)'));
+/**
+ * LEFT-3 (#350): the whole page describes the bridge as it is. The withdrawn tools' old reference was dropped (git and
+ * ADR 0145 hold it), so there is no history part to leave out.
+ */
+const current = docs;
 
 describe('docs/tools.md', () => {
   it('documents every tool in its current part', () => {
@@ -33,12 +38,16 @@ describe('docs/tools.md', () => {
     expect(current).toContain('17 read tools');
   });
 
-  it('lists the withdrawn tools, none of them still registered', () => {
-    const withdrawn = /The withdrawn tools: (.*?)\.\n/s.exec(docs)?.[1] ?? '';
-    const names = [...withdrawn.matchAll(/`([a-z_]+)`/g)].map((m) => m[1]);
-    expect(names).toHaveLength(120);
-    const live = new Set(every().map((t) => t.name));
-    for (const n of names) expect(live.has(n!), n).toBe(false);
-    expect(docs).toContain('**120 tools** and the 89 optional `lk_op_<operationId>` tools');
+  it('LEFT-3: counts the temporary LegendKeeper tools (44 with lk_read, 45 with lk_draft too)', () => {
+    for (const t of [lkReadTool(deps), lkDraftTool(deps)]) expect(current, t.name).toContain(`\`${t.name}\``);
+    expect(current).toContain('**44 tools**');
+    expect(current).toContain('**45 tools**');
+  });
+
+  it('LEFT-3: keeps no reference for the withdrawn tools (git and ADR 0145 hold it)', () => {
+    expect(docs).not.toContain('# Withdrawn: the LegendKeeper-era tools');
+    expect(docs).not.toContain('The withdrawn tools:');
+    for (const name of ['write_page', 'arkona_create_character', 'lk_api_write', 'audit_findings'])
+      expect(docs, name).not.toContain(`\`${name}\``);
   });
 });

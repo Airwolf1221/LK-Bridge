@@ -136,8 +136,8 @@ export const TOOLS_ENV_SCHEMA = z.object({
   /** The snapshot store's directory (objects, manifests). Default: `snapshots/` next to the database. */
   SNAPSHOT_DIR: z.string().min(1).optional(),
   /**
-   * R4 A6-01: the database copies' directory (deploy/backup.sh writes them; deploy/offsite.sh and the Snapshots page read
-   * them). Default: `backups/` next to the database, as backup.sh's own.
+   * R4 A6-01: the database copies' directory (deploy/backup.sh writes them; deploy/offsite.sh reads them, and the Off-site
+   * copy page lists them). Default: `backups/` next to the database, as backup.sh's own.
    */
   BACKUP_DIR: z.string().min(1).optional(),
   // ---- v3 F6a.1 (ADR 0061 amendment 1): the warnings that name a hang
@@ -214,7 +214,7 @@ export interface ToolsSettings {
 export interface SnapshotStoreSettings {
   /** SNAPSHOT_DIR, or null for `snapshots/` next to the database. */
   readonly dataDir: string | null;
-  /** R4 A6-01: BACKUP_DIR, or null for `backups/` next to the database (the database copies the Snapshots page lists). */
+  /** R4 A6-01: BACKUP_DIR, or null for `backups/` next to the database (the database copies the Off-site copy page lists). */
   readonly backupDir: string | null;
 }
 

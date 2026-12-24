@@ -12,6 +12,7 @@ import {
   Sparkline,
   useAction,
   useConfirm,
+  RefreshError,
 } from '../components';
 import { TIER_LABELS, fmtAgo, fmtDuration, fmtInt, fmtTime } from '../format';
 import { useApi, useNow } from '../hooks';
@@ -85,7 +86,7 @@ function ProjectBudgets({ toggle }: { toggle: ReactNode }) {
   const now = useNow();
   useMinuteRefresh(b.reload);
 
-  if (b.error) {
+  if (b.error && b.data === undefined) {
     return (
       <>
         <PageHeader title="Request Budgets" project={selected} />
@@ -108,6 +109,7 @@ function ProjectBudgets({ toggle }: { toggle: ReactNode }) {
         </span>
       </PageHeader>
       {toggle}
+      <RefreshError of={b} />
 
       <div className="grid">
         {b.data.tierOrder.map((t) => {
