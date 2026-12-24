@@ -609,6 +609,10 @@ describe('systemd units', () => {
     expect(service).toMatch(/^MemoryMax=\d+[MG]$/m);
   });
 
+  it('PERF-4 keeps glibc to two malloc arenas, so freed native memory goes back to the system', () => {
+    expect(service).toMatch(/^Environment=MALLOC_ARENA_MAX=2$/m);
+  });
+
   it('waits longer than the engine drain (20 s) before killing the process', () => {
     const m = /^TimeoutStopSec=(\d+)$/m.exec(service);
     expect(Number(m?.[1])).toBeGreaterThan(20);

@@ -1670,6 +1670,16 @@ compares it, backs up the old one and runs `daemon-reload`). The bridge needs fa
 docs/review/2026-11-hardening.md, item 15, for the soak measurement), so the ceilings are generous on purpose; leave them
 unless the measurements below say otherwise.
 
+The unit also sets `MALLOC_ARENA_MAX=2` (PERF-4, issue #279). Most of what the bridge holds at rest is not the V8 heap
+but native memory that glibc's allocator keeps for reuse after it is freed, spread over one arena per thread that ever
+allocated (SQLite, the image conversion's libvips, Node's own threads). That is why the bridge rested near 1 GB without
+leaking. Two arenas let freed memory go back to the system, at a cost too small to see: measured on the live server, the
+resting RSS fell from 883 to 803 MB, and from 648 to 559 MB with PERF-4's other fixes. A deploy installs the changed unit
+itself (see below). Like `NODE_OPTIONS`, a `MALLOC_ARENA_MAX` line in the env file would replace the unit's (do not add
+one there). To undo it, remove the line from `/etc/systemd/system/lk-bridge.service`, then
+`sudo systemctl daemon-reload` and `sudo systemctl restart lk-bridge`; the next deploy puts it back unless the repository's
+unit no longer has it.
+
 Watch the real use:
 
 ```bash
