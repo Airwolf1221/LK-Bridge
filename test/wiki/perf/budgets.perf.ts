@@ -71,7 +71,7 @@ describe('reading', () => {
     budget('as-of a property across the wiki', xs, null);
   });
 
-  it('full-text search: under 100 ms', () => {
+  it('full-text search: under 30 ms', () => {
     const names = w.db
       .prepare<[], { display_name: string }>('SELECT display_name FROM entities WHERE id % 7 = 0 LIMIT 2000')
       .all()
@@ -90,7 +90,7 @@ describe('reading', () => {
     const xs = sample(500, () => {
       w.search(WIKI, query());
     });
-    budget('full-text search', xs, 100);
+    budget('full-text search', xs, 30);
   });
 
   it('full-text search, worst case (the commonest word, in nearly every block): reported', () => {
@@ -113,7 +113,7 @@ describe('reading', () => {
 });
 
 describe('writing', () => {
-  it('saving a one-block edit: under 300 ms', () => {
+  it('saving a one-block edit: under 60 ms', () => {
     const xs = sample(300, (i) => {
       w.edit(WIKI, { author: 'perf' }, [
         {
@@ -128,7 +128,7 @@ describe('writing', () => {
         },
       ]);
     });
-    budget('saving a one-block edit', xs, 300);
+    budget('saving a one-block edit', xs, 60);
   });
 
   it('moving an event, its anchored facts following: reported', () => {
@@ -140,7 +140,7 @@ describe('writing', () => {
     budget('moving an event (anchored facts follow)', xs, null);
   });
 
-  it('applying a 50-entity revision: under 5 s', () => {
+  it('applying a 50-entity revision: under 2.5 s', () => {
     // Unique across runs on a reused world (WIKI_PERF_DB): document names must not clash with an earlier run's, and
     // each rename must begin after the name it ends (the next free year is kept beside the world).
     const yearFile = `${path}.rename-year`;
@@ -180,7 +180,7 @@ describe('writing', () => {
       1,
     );
     writeFileSync(yearFile, String(n + 1));
-    budget('applying a 50-entity revision', xs, 5_000);
+    budget('applying a 50-entity revision', xs, 2_500);
   });
 });
 

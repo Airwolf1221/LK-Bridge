@@ -95,7 +95,7 @@ export function createHealthCheck(clientOf: (projectId: string) => LkClient | un
     return h;
   };
 
-  return async (project: string, refresh = false): Promise<Health> => {
+  const check = async (project: string, refresh = false): Promise<Health> => {
     const cached = cache.get(project);
     if (!refresh && cached && now() - cached.checkedAt < TTL_MS) return cached;
     let p = inFlight.get(project);
@@ -105,4 +105,7 @@ export function createHealthCheck(clientOf: (projectId: string) => LkClient | un
     }
     return p;
   };
+  /** PERF-4 (issue #279, part 3): the last known state, however old, without asking LegendKeeper; null if never checked. */
+  const known = (project: string): Health | null => cache.get(project) ?? null;
+  return Object.assign(check, { known });
 }

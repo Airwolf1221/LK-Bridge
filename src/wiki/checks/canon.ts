@@ -24,9 +24,8 @@ import {
 } from '../../config/canon-defaults.js';
 import { createHash } from 'node:crypto';
 import { CalendarError } from '../../calendar/errors.js';
-import { DEFAULT_DATE_STYLE, DateParser } from '../../calendar/parse.js';
+import { DEFAULT_DATE_STYLE, parserFor } from '../../calendar/parse.js';
 import { convertLegacy, findLegacyDates } from '../legacy-dates.js';
-import type { BlockContent } from '../content.js';
 import { hasWikiTable, type WikiStore } from '../store.js';
 import { cleanTextDate } from '../written-dates.js';
 import type { Found } from './findings.js';
@@ -92,8 +91,10 @@ export function checkCanonDocuments(
   const list = [...entities];
   if (!list.length) return { found, examined };
   const cal = store.calendar(wikiId);
-  const map = parseEraMapSafe(settings.eraMap()) ?? [];
-  const headings = compile(settings.headings());
+  const eraMap = settings.eraMap();
+  const headingPatterns = settings.headings();
+  const map = parseEraMapSafe(eraMap) ?? [];
+  const headings = compile(headingPatterns);
   const phrasePatterns = settings.phrases();
   const phrases = compile(phrasePatterns);
   const dateRe = proseDates(cal);
@@ -101,8 +102,9 @@ export function checkCanonDocuments(
   const docs = store.db.prepare<[number, number], { id: number; uid: string; name: string }>(
     "SELECT id, uid, name FROM documents WHERE wiki_id = ? AND entity_id = ? AND kind IN ('entity', 'description') AND deleted = 0 ORDER BY id",
   );
-  const blocksOf = store.db.prepare<[number], { uid: string; content: string; text: string }>(
-    'SELECT uid, content, text FROM blocks WHERE document_id = ? AND deleted = 0 ORDER BY position',
+  // PERF-4: the block's type is all the check needs of its content.
+  const blocksOf = store.db.prepare<[number], { uid: string; type: string | null; text: string }>(
+    "SELECT uid, json_extract(content, '$.type') AS type, text FROM blocks WHERE document_id = ? AND deleted = 0 ORDER BY position",
   );
   const hasApprovals =
     hasWikiTable(store.db, 'source_boundary_approvals') &&
@@ -121,6 +123,35 @@ export function checkCanonDocuments(
       )
     : undefined;
   const patternVersion = hasApprovals ? canonPatternVersion(phrasePatterns) : '';
+  // PERF-4: what each passage's words give is remembered, by the calendar and the settings it was read with.
+  const context = passageContext(cal, eraMap, headingPatterns, phrasePatterns);
+  const readPassage = (type: string, text: string): PassageHits => {
+    passagesRead++;
+    const history: Omit<Hit, 'block'>[] = [];
+    const dates: Omit<Hit, 'block'>[] = [];
+    // Gap 4: a heading of design history, or a phrase of it in a sentence.
+    if (type === 'heading') {
+      if (firstMatch(headings, text)) history.push({ text: clip(text), note: 'heading' });
+    } else history.push(...designPhrases(phrases, text));
+    // Gap 3: dates the calendar refuses, and dates in the archive's eras.
+    const legacy = findLegacyDates(text, map);
+    for (const x of legacy) {
+      const c = convertLegacy(cal.calendar, map, x);
+      const note = !c.ok
+        ? c.why
+        : c.converted
+          ? `in the calendar, ${c.converted.text}`
+          : `ambiguous: ${c.candidates.map((k) => k.text).join(' or ')}${c.overflow ? ` (or ${c.overflow.text})` : ''}`;
+      dates.push({ text: x.text, note });
+    }
+    if (dateRe)
+      for (const m of text.matchAll(dateRe)) {
+        if (legacy.some((x) => m.index < x.end && x.start < m.index + m[0].length)) continue;
+        const why = refused(cal, m[0], days);
+        if (why) dates.push({ text: m[0].trim(), note: why });
+      }
+    return { history, dates };
+  };
   for (const entity of list) {
     examined.add(`entity:${entity}`);
     let label: string;
@@ -139,42 +170,19 @@ export function checkCanonDocuments(
         approved.set(a.block, inBlock);
       }
       for (const b of blocksOf.all(doc.id)) {
-        const content = JSON.parse(b.content) as BlockContent;
-        if (
-          content.type === 'code' ||
-          content.type === 'image' ||
-          content.type === 'rule' ||
-          content.type === 'map'
-        )
-          continue;
+        const type = b.type ?? '';
+        if (type === 'code' || type === 'image' || type === 'rule' || type === 'map') continue;
         const text = b.text;
         if (!text.trim()) continue;
-        // Gap 4: a heading of design history, or a phrase of it in a sentence.
-        if (content.type === 'heading') {
-          const re = firstMatch(headings, text);
-          if (re) history.push({ block: b.uid, text: clip(text), note: 'heading' });
-        } else
-          for (const s of sentences(text)) {
-            const m = firstMatch(phrases, s, sourceExclusionTopic(s), approved.get(b.uid)?.get(s));
-            if (m) history.push({ block: b.uid, text: clip(s), note: m });
-          }
-        // Gap 3: dates the calendar refuses, and dates in the archive's eras.
-        const legacy = findLegacyDates(text, map);
-        for (const x of legacy) {
-          const c = convertLegacy(cal.calendar, map, x);
-          const note = !c.ok
-            ? c.why
-            : c.converted
-              ? `in the calendar, ${c.converted.text}`
-              : `ambiguous: ${c.candidates.map((k) => k.text).join(' or ')}${c.overflow ? ` (or ${c.overflow.text})` : ''}`;
-          dates.push({ block: b.uid, text: x.text, note });
-        }
-        if (dateRe)
-          for (const m of text.matchAll(dateRe)) {
-            if (legacy.some((x) => m.index < x.end && x.start < m.index + m[0].length)) continue;
-            const why = refused(cal, m[0], days);
-            if (why) dates.push({ block: b.uid, text: m[0].trim(), note: why });
-          }
+        const hits = rememberedPassage(context, type === 'heading' ? 'heading' : 'prose', text, () =>
+          readPassage(type, text),
+        );
+        // An approval is of one passage at one version: applied after what its words gave, never remembered.
+        const inBlock = type === 'heading' ? undefined : approved.get(b.uid);
+        if (inBlock)
+          history.push(...designPhrases(phrases, text, inBlock).map((h) => ({ block: b.uid, ...h })));
+        else for (const h of hits.history) history.push({ block: b.uid, ...h });
+        for (const h of hits.dates) dates.push({ block: b.uid, ...h });
       }
       const where = `${label}’s ${doc.name}`;
       if (dates.length)
@@ -198,6 +206,80 @@ export function checkCanonDocuments(
     }
   }
   return { found, examined };
+}
+
+/** The design-history phrases of a passage's sentences, with a passage's approvals when it has any. */
+function designPhrases(
+  phrases: readonly RegExp[],
+  text: string,
+  approved?: ReadonlyMap<string, Topic>,
+): Omit<Hit, 'block'>[] {
+  const out: Omit<Hit, 'block'>[] = [];
+  for (const s of sentences(text)) {
+    const m = firstMatch(phrases, s, sourceExclusionTopic(s), approved?.get(s));
+    if (m) out.push({ text: clip(s), note: m });
+  }
+  return out;
+}
+
+/** What one passage's words give: its design history and its dates, without its block. */
+interface PassageHits {
+  readonly history: readonly Omit<Hit, 'block'>[];
+  readonly dates: readonly Omit<Hit, 'block'>[];
+}
+
+/**
+ * PERF-4 (issue #279, part 2): the passages remembered, by a hash of their words and of everything else the result
+ * depends on (the calendar, the era map, and the heading and phrase patterns), so an edit to one passage of a long
+ * page reads that passage alone. Bounded, oldest out first; a hit moves a passage to the newest. The text itself is
+ * never held. A changed setting or calendar gives every passage a new key, so it takes effect at once.
+ */
+const REMEMBERED = 20_000;
+const remembered = new Map<string, PassageHits>();
+const calendarIds = new WeakMap<object, number>();
+let nextCalendarId = 0;
+let passagesRead = 0;
+
+function passageContext(
+  cal: object,
+  eraMap: string,
+  headings: readonly string[],
+  phrases: readonly string[],
+): string {
+  let id = calendarIds.get(cal);
+  if (id === undefined) calendarIds.set(cal, (id = ++nextCalendarId));
+  return createHash('sha256')
+    .update(JSON.stringify([id, eraMap, headings, phrases]))
+    .digest('base64');
+}
+
+function rememberedPassage(
+  context: string,
+  kind: 'heading' | 'prose',
+  text: string,
+  read: () => PassageHits,
+): PassageHits {
+  const key = createHash('sha256').update(context).update(`\0${kind}\0`).update(text).digest('base64');
+  const known = remembered.get(key);
+  if (known) {
+    remembered.delete(key);
+    remembered.set(key, known);
+    return known;
+  }
+  const hits = read();
+  remembered.set(key, hits);
+  if (remembered.size > REMEMBERED) remembered.delete(remembered.keys().next().value!);
+  return hits;
+}
+
+/** How many passages the canon checks have read since the process started (the PERF-4 tests count them). */
+export function canonPassagesRead(): number {
+  return passagesRead;
+}
+
+/** Forgets every remembered passage (the PERF-4 tests compare findings with and without the memory). */
+export function forgetCanonPassages(): void {
+  remembered.clear();
 }
 
 /** Why the calendar refuses a date written in prose, or null when it reads it (or it is only part of a date). */
@@ -241,7 +323,7 @@ function pastTheEnd(cal: ReturnType<WikiStore['calendar']>, text: string): strin
   const at = (minute: number, detail: 1 | 2 | 3) => engine.formatTable(minute, detail, DEFAULT_DATE_STYLE);
   const present = () => `after the wiki’s present (${at(engine.maxMinute, 1)})`;
   try {
-    new DateParser(engine).parse(text);
+    parserFor(engine).parse(text);
     return null;
   } catch (e) {
     if (!(e instanceof CalendarError) || e.code !== 'DATE_OUTSIDE_ERA') return null;
