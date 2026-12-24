@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — Backups that say when they stop working (BACKUP-1)
+
+- The monthly off-site verify now checks the wiki first: its newest database copy on Google Drive (unpacked and checked, and no more than a day older than the bridge's), that every image it refers to is on Drive (apart from those deleted for good on purpose), and a sample of those images, re-hashed. It does so even when the snapshot store is missing. The result line and the Verify card say what was checked.
+- `bridge.db` now records that this installation has a wiki. If `wiki.db` is then missing, or holds no wiki, the bridge refuses to start instead of creating an empty one, saying what is missing and where the restore steps are; `npm run wiki:start-empty` (the bridge stopped) is for wanting an empty wiki on purpose. The nightly backup still copies the bridge's database but ends with an ERROR, and a restore of the bridge's database alone says when the wiki's is missing. Migration 5910.
+- The Overview shows a disk line beside the off-site health when space runs low where the databases live: amber below the new setting `DISK_WARN_GB` (10 GB), red below what a night's backup needs (at least 2 GB). The bridge logs it too, at most once a day.
+
 ## Unreleased — A new field no longer sends finished pages back to enrichment (FB-145)
 
 - Adding a field to a type, rewording a label or a line for agents, adding values or a stage no longer puts the type's finished pages back in the enrichment queue. To have them enriched again, tick **Enrich every … again for this** on the Types page (it shows how many pages that is), or ask Claude to change the type with `enrichAgain`. Changing a type's checklist still makes its finished pages due, as before. A page that comes due for another reason is still told what is new in its type. Every type change now says whether it made any pages due. Changes made before this keep their effect. Migration 0053. See the 24 December amendment to [ADR 0160](adr/0160-enrichment.md).

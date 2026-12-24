@@ -608,6 +608,16 @@ const SPECS: readonly Spec[] = [
     unit: UNITS.percent,
     applies: 'now',
   },
+  {
+    key: 'DISK_WARN_GB',
+    schema: 'tools',
+    group: 'general',
+    label: 'Disk space warning',
+    description:
+      'BACKUP-1: free space where the databases live below which the Overview shows an amber disk line (it turns red below the larger of 2 GB and twice the two databases’ size, what a night’s backup needs while it runs). Other programs share the disk, so it can fill without the bridge being the cause; the bridge also logs it, at most once a day. A report only: nothing is stopped.',
+    unit: UNITS.gigabytes,
+    applies: 'now',
+  },
 
   // ---------------------------------------------------------------- Wiki
   {

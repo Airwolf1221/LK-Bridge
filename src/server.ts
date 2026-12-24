@@ -64,6 +64,7 @@ import {
 } from './runtime.js';
 import type { SecretStore } from './secrets/store.js';
 import { processActivities } from './observability/watchdog.js';
+import { missingWikiRefusal, readWikiRecord, recordWiki } from './wiki/installation.js';
 
 /**
  * Composition root. Chunk 4 wires the authorization server and the MCP transport; later chunks
@@ -619,6 +620,16 @@ async function main(): Promise<void> {
         `Settings saved on the dashboard were left out because they no longer load with this environment: ${dropped.join(', ')}\n`,
       );
     }
+    // BACKUP-1 (issue #321): a wiki bridge.db records, whose file is missing or holds no wiki, stops the start before
+    // anything creates the file (with no record, a new installation starts as before).
+    if (config.wiki.enabled) {
+      const refused = missingWikiRefusal(readWikiRecord(db), config.wiki.dbPath);
+      if (refused) {
+        process.stderr.write(`${refused}\n`);
+        db.close();
+        process.exit(1);
+      }
+    }
     // Project registry and one governor per project, policy layer, job engine (its startup recovery runs here, before
     // /mcp accepts anything) and tools, in dependency order; then the HTTP server with the same policy layer. Each
     // project's key is checked in the background; a project is served once its check passes.
@@ -652,6 +663,12 @@ async function main(): Promise<void> {
   // shadow over a wiki that has been primary is refused, saying why.
   try {
     runtime.wiki.attach(wiki);
+    // BACKUP-1: the wiki that is open is recorded in bridge.db (its slug, since when it has been primary), so every copy
+    // of bridge.db carries it.
+    if (wiki) {
+      const rec = recordWiki(db, wiki.db, Date.now());
+      if (rec) app.log.info({ slug: rec.slug, primarySince: rec.primarySince }, 'wiki recorded in bridge.db');
+    }
     // OPS5 (ADR 0148): the feedback log's export for Google Drive: checked now (written if missing or stale) and on
     // every change of the log.
     if (wiki) runtime.feedbackExport.start();

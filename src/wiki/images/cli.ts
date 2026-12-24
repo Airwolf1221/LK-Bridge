@@ -13,7 +13,7 @@
  * W7a.3 (ADR 0145): until then this was a command of the importer's (`src/wiki/import/cli.ts`, which read the slug and
  * the hosts from the bridge's database); the importer has gone, and the report stays for the restore rehearsal.
  */
-import { writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { WikiService } from '../service.js';
@@ -29,6 +29,11 @@ export function main(argv: readonly string[]): number {
   const wikiPath = arg(argv, '--wiki');
   if (!wikiPath) {
     process.stderr.write('Name the wiki file: --wiki /path/to/wiki.db\n');
+    return 2;
+  }
+  // BACKUP-1 (issue #321): a report never creates the wiki's file (opening a missing one would make an empty wiki).
+  if (!existsSync(wikiPath)) {
+    process.stderr.write(`There is no wiki file at ${wikiPath}: nothing was created.\n`);
     return 2;
   }
   // OPS3 (ADR 0115): opening the file may migrate it, so the command holds the writer lock beside it while it runs.
