@@ -209,7 +209,7 @@ describe('the stage each tool arrived in', () => {
         "wiki_enrichment action entity handout limit neighbour note outcome project reason revisions type workstream {"type":"string","enum":["next","record","release","status","checks","resolve","recover"]}",
         "wiki_entity asOf entity life lifeFrom project questions ",
         "wiki_feedback action canon confidence did differentFrom entry expected fixedIn happened item items kind limit of offset open ownerWords project severity status text title tool workaround workstream {"type":"string","enum":["report","note","status","edit","list","read"]}",
-        "wiki_findings action entity finding group kind limit offset project reason revision revisions state {"description":"list (the default) or resolve (a sweep or same_event finding).","type":"string","enum":["list","resolve"]}",
+        "wiki_findings action entity finding group kind limit offset project reason revision revisions state {"description":"list (the default) or resolve (a sweep, same_event or loose_end finding).","type":"string","enum":["list","resolve"]}",
         "wiki_guide page project topic type ",
         "wiki_image asOf batch cursor entity file import limit prepare project queue retired unreviewed ",
         "wiki_impact depth item limit project ",
