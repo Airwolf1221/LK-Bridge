@@ -15,6 +15,7 @@
 import { hash } from 'node:crypto';
 import { replaceDashes } from './dashes.js';
 import { REVERTED_BY_SQL, byParent, pageReverts } from './reverted.js';
+import { QUESTION_PAGES } from './question-repeats.js';
 import { NOT_WITHDRAWN } from './question-state.js';
 import type { WikiStore } from './store.js';
 import { WikiError } from './store.js';
@@ -32,8 +33,10 @@ export interface AnswerOutcome {
   readonly reverted?: readonly { revision: string; reverts: { revision: string; questions: string[] }[] }[];
   /** carried_out: the revisions that did it. */
   readonly revisions?: readonly string[];
-  /** nothing_to_change: why (canon already said so). */
+  /** nothing_to_change: why (canon already said so). carried_out: why an edit elsewhere carried it out (TOOL-6). */
   readonly reason?: string;
+  /** TOOL-6: carried out by revisions that touch nothing the question lists, accepted with the agent's reason. */
+  readonly elsewhere?: true;
   readonly by?: string;
   readonly at?: number;
 }
@@ -54,6 +57,7 @@ export const TO_CARRY_OUT = `${CARRIES_OUT} AND NOT EXISTS (SELECT 1 FROM answer
 
 interface QuestionRow {
   id: number;
+  point_id: number | null;
   uid: string;
   wiki_id: number;
   kind: string;
@@ -69,6 +73,126 @@ interface QuestionRow {
 type AnswerFields = Pick<QuestionRow, 'id' | 'state' | 'answered_at' | 'kind' | 'answer' | 'answered_rev'>;
 const QUESTION = `SELECT q.*,COALESCE(r.uid,'legacy:'||q.id||':'||q.answered_at) AS version,
    r.application_seq AS answer_seq FROM questions q LEFT JOIN revisions r ON r.id=q.answered_rev`;
+
+/** A revision's changes, each with the entity it belongs to (an entity, a fact's subject, a document's or block's page). */
+interface Changed {
+  item_kind: string;
+  item_id: number;
+  e: number | null;
+}
+const CHANGED = `SELECT c.item_kind, c.item_id,
+       CASE c.item_kind
+         WHEN 'entity' THEN c.item_id
+         WHEN 'fact' THEN (SELECT subject_id FROM facts WHERE id = c.item_id)
+         WHEN 'document' THEN (SELECT entity_id FROM documents WHERE id = c.item_id)
+         WHEN 'block' THEN (SELECT d.entity_id FROM blocks b JOIN documents d ON d.id = b.document_id WHERE b.id = c.item_id)
+       END AS e
+  FROM changes c WHERE c.revision_id = ?`;
+
+/** Whether changes touch one of a question's items (`kind:id`) or an entity among the pages it reaches. */
+function touches(cs: readonly Changed[], items: ReadonlySet<string>, pages: ReadonlySet<number>): boolean {
+  return cs.some((c) => items.has(`${c.item_kind}:${c.item_id}`) || (c.e !== null && pages.has(c.e)));
+}
+
+/**
+ * TOOL-6: what a question is about, for an agent's mark (undefined: it lists nothing, so any later edit may carry it
+ * out). Generous on purpose (the brief's sample of answers carried out on pages the question doesn't list found no
+ * wrong one): a revision is related when it changed a listed page, one of its lives or its person, or a fact, document,
+ * passage or point listed or belonging to one of them (redirects followed both ways, so a merge or fold counts); wrote
+ * a fact whose value is one of those pages, or on a record that depicts or takes part with one; wrote prose or a fact
+ * that mentions one; made, narrowed or settled a point on one; or names the question's uid in its summary, a fact it
+ * wrote or a point it made or settled. The once-only pass ({@link Answers.cited}) keeps its narrower test.
+ */
+function relation(db: WikiStore['db'], questionId: number, pointId: number | null) {
+  const items = new Set(
+    db
+      .prepare<[number], { item_kind: string; item_id: number }>(
+        'SELECT item_kind, item_id FROM question_items WHERE question_id = ?',
+      )
+      .all(questionId)
+      .map((i) => `${i.item_kind}:${i.item_id}`),
+  );
+  if (!items.size && pointId === null) return undefined;
+  const listed = db
+    .prepare<{ q: number }, { id: number; name: string }>(
+      `SELECT e.id, e.display_name AS name FROM (${QUESTION_PAGES}) p JOIN entities e ON e.id = p.e
+        ORDER BY e.display_name`,
+    )
+    .all({ q: questionId });
+  // The pages it reaches: the listed ones, their lives and persons, and the pages merged into or out of them.
+  const pages = new Set(listed.map((e) => e.id));
+  const near = db.prepare<[string, string, string, string], { id: number }>(
+    `SELECT person_id AS id FROM entities WHERE id IN (SELECT value FROM json_each(?)) AND person_id IS NOT NULL
+     UNION SELECT id FROM entities WHERE person_id IN (SELECT value FROM json_each(?))
+     UNION SELECT redirect_id FROM entities WHERE id IN (SELECT value FROM json_each(?)) AND redirect_id IS NOT NULL
+     UNION SELECT id FROM entities WHERE redirect_id IN (SELECT value FROM json_each(?))`,
+  );
+  for (let round = 0, next = [...pages]; next.length && round < 8; round++) {
+    const json = JSON.stringify(next);
+    next = near
+      .all(json, json, json, json)
+      .map((r) => r.id)
+      .filter((id) => !pages.has(id));
+    for (const id of next) pages.add(id);
+  }
+  const reach = JSON.stringify([...pages]);
+  const changed = db.prepare<[number], Changed>(CHANGED);
+  const valued = db.prepare<[string, string], { n: number }>(
+    `SELECT 1 AS n FROM facts WHERE id IN (SELECT value FROM json_each(?))
+        AND value_entity IN (SELECT value FROM json_each(?)) LIMIT 1`,
+  );
+  const joined = db.prepare<[string, string], { n: number }>(
+    `SELECT 1 AS n FROM facts WHERE subject_id IN (SELECT value FROM json_each(?)) AND deleted = 0
+        AND property IN ('depicts', 'participant') AND value_entity IN (SELECT value FROM json_each(?)) LIMIT 1`,
+  );
+  const mentions = db.prepare<[string, string, string], { n: number }>(
+    `SELECT 1 AS n FROM refs WHERE to_kind = 'entity' AND to_id IN (SELECT value FROM json_each(?))
+        AND ((from_kind = 'block' AND from_id IN (SELECT value FROM json_each(?)))
+          OR (from_kind = 'fact' AND from_id IN (SELECT value FROM json_each(?)))) LIMIT 1`,
+  );
+  const pointed = db.prepare<[number, number, number, string, number], { n: number }>(
+    `SELECT 1 AS n FROM points WHERE (created_rev = ? OR settled_rev = ? OR narrowed_rev = ?)
+        AND (entity_id IN (SELECT value FROM json_each(?)) OR id = ?) LIMIT 1`,
+  );
+  const uid = db
+    .prepare<[number], { uid: string }>('SELECT uid FROM questions WHERE id = ?')
+    .get(questionId)!.uid;
+  const names = db.prepare<[number, string, number, string, number, number, string, string], { n: number }>(
+    `SELECT 1 AS n FROM revisions WHERE id = ? AND instr(COALESCE(summary, ''), ?) > 0
+     UNION ALL SELECT 1 FROM changes WHERE revision_id = ? AND item_kind = 'fact' AND instr(COALESCE(after, ''), ?) > 0
+     UNION ALL SELECT 1 FROM points WHERE (created_rev = ? OR settled_rev = ?)
+        AND (instr(text, ?) > 0 OR instr(COALESCE(settlement, ''), ?) > 0) LIMIT 1`,
+  );
+  const ofKind = (cs: readonly Changed[], kind: string) =>
+    JSON.stringify(cs.filter((c) => c.item_kind === kind).map((c) => c.item_id));
+  return {
+    /** The pages and point the question lists, as the refusal names them. */
+    named: (): string[] => {
+      const point =
+        pointId === null
+          ? []
+          : db
+              .prepare<[number], { uid: string; text: string }>('SELECT uid, text FROM points WHERE id = ?')
+              .all(pointId)
+              .map((p) => `the point ${p.uid} “${p.text}”`);
+      const pagesNamed = listed.map((e) => e.name);
+      return [...pagesNamed, ...point].length ? [...pagesNamed, ...point] : [...items];
+    },
+    related: (revision: number): boolean => {
+      const cs = changed.all(revision);
+      const facts = ofKind(cs, 'fact');
+      const touched = JSON.stringify([...new Set(cs.flatMap((c) => (c.e === null ? [] : [c.e])))]);
+      return (
+        touches(cs, items, pages) ||
+        valued.get(facts, reach) !== undefined ||
+        joined.get(touched, reach) !== undefined ||
+        mentions.get(reach, ofKind(cs, 'block'), facts) !== undefined ||
+        pointed.get(revision, revision, revision, reach, pointId ?? -1) !== undefined ||
+        names.get(revision, uid, revision, uid, revision, revision, uid, uid) !== undefined
+      );
+    },
+  };
+}
 
 // Legacy answers may have no attributable revision. Only then use the
 // timestamp, still excluding an operation answering this very question.
@@ -200,6 +324,7 @@ export class Answers {
             'legacy:' +
               hash('sha256', JSON.stringify([q.id, q.answered_at, q.answered_rev, q.answer, o, evidence])),
           ...(o.outcome === 'carried_out' ? { revisions: evidence.map((e) => e.uid) } : {}),
+          ...(o.outcome === 'carried_out' && o.reason ? { elsewhere: true as const } : {}),
           ...(warnings.length ? { warning: warnings.join(' · '), reverted } : {}),
           ...(o.reason ? { reason: o.reason } : {}),
           by: o.author,
@@ -267,6 +392,21 @@ export class Answers {
               'carried_out takes the applied revisions (r_…) that carried the answer out; with none to make, say nothing_to_change and why.',
             );
           ids = o.revisions.map((r) => this.revision(wikiId, r, q));
+          // TOOL-6: at least one cited revision has to do with what the question asks about, or the agent says why
+          // an edit elsewhere carried it out (shown to the owner as such).
+          const about = relation(this.db, q.id, q.point_id);
+          if (!about || ids.some((id) => about.related(id))) {
+            this.record(q, o.outcome, ids, null, o.author);
+            return this.outcome(q)!;
+          }
+          if (!reason) {
+            const named = about.named();
+            throw new WikiError(
+              'INVALID',
+              `${o.revisions.length === 1 ? `Revision ${o.revisions[0]} has` : `None of ${o.revisions.join(', ')} has`} nothing to do with what ${uid} asks about (${named.join('; ')}): it changed none of those pages, their lives, facts, documents, passages or points, and names none of them or the question. Cite the revision that carried the answer out, or send the same call again with a reason saying why this edit elsewhere carries it out; the owner will see it marked as citing an edit elsewhere.`,
+              { question: uid, about: named, revisions: o.revisions },
+            );
+          }
         } else if (!reason)
           throw new WikiError(
             'INVALID',
@@ -438,16 +578,7 @@ export class Answers {
     }
     // Each (question, revision) pair found, checked against the question's items.
     const opsOf = this.db.prepare<[number], { ops: string }>('SELECT ops FROM revisions WHERE id = ?');
-    const changed = this.db.prepare<[number], { item_kind: string; item_id: number; e: number | null }>(
-      `SELECT c.item_kind, c.item_id,
-              CASE c.item_kind
-                WHEN 'entity' THEN c.item_id
-                WHEN 'fact' THEN (SELECT subject_id FROM facts WHERE id = c.item_id)
-                WHEN 'document' THEN (SELECT entity_id FROM documents WHERE id = c.item_id)
-                WHEN 'block' THEN (SELECT d.entity_id FROM blocks b JOIN documents d ON d.id = b.document_id WHERE b.id = c.item_id)
-              END AS e
-         FROM changes c WHERE c.revision_id = ?`,
-    );
+    const changed = this.db.prepare<[number], Changed>(CHANGED);
     const scopeQ = this.db.prepare<[number, number, number, number], { e: number }>(
       `SELECT item_id AS e FROM question_items WHERE question_id = ? AND item_kind = 'entity'
        UNION SELECT f.subject_id FROM question_items i JOIN facts f ON f.id = i.item_id
@@ -462,7 +593,7 @@ export class Answers {
     const settles = this.db.prepare<[number, number], { n: number }>(
       'SELECT 1 AS n FROM points WHERE id = ? AND settled_rev = ?',
     );
-    const changes = new Map<number, { item_kind: string; item_id: number; e: number | null }[]>();
+    const changes = new Map<number, Changed[]>();
     const reach = new Map<number, { scope: Set<number>; own: Set<string> }>();
     const found = new Map<number, number[]>();
     for (const [id, w] of walked) {
@@ -483,10 +614,7 @@ export class Answers {
         let cs = changes.get(id);
         if (!cs) changes.set(id, (cs = changed.all(id)));
         const { scope, own: mine } = r;
-        if (
-          (q.point_id !== null && settles.get(q.point_id, id) !== undefined) ||
-          cs.some((c) => mine.has(`${c.item_kind}:${c.item_id}`) || (c.e !== null && scope.has(c.e)))
-        ) {
+        if ((q.point_id !== null && settles.get(q.point_id, id) !== undefined) || touches(cs, mine, scope)) {
           const list = found.get(q.id);
           if (list) list.push(id);
           else found.set(q.id, [id]);

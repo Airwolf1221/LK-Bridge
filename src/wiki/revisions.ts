@@ -15,6 +15,7 @@ import { tagIndex, tagKey } from './tags.js';
 export { REVERTED_BY_SQL } from './reverted.js';
 import { SideEffects, type Stmt } from './side-effects.js';
 import { NAME_KINDS, type NameKind } from './name-kind.js';
+import { refuseRepeat } from './question-repeats.js';
 import { OPEN_QUESTION, SET_WITHDRAWAL_REASON } from './question-state.js';
 import { insertedBy, listEntriesAddedBy, pageHoldings } from './holdings.js';
 import { checkNameParts } from './checks/name-parts.js';
@@ -167,6 +168,7 @@ import {
   checkIntegrity,
   checkLifeSpans,
   checkProse,
+  LifeSpans,
   linkNames,
   mentionSyntaxFound,
   namesPhase,
@@ -1106,6 +1108,20 @@ export interface ApplyResult {
    * what depends on it (dependsOn, to read), at most 20 of each, with the count of the rest. Listed, never changed.
    */
   readonly looseEnds?: LooseEnds;
+  /**
+   * TOOL-3: a rename's other half: the life the person's name was borne in renamed (or the person, a life renamed), or
+   * why it was left alone (a name of its own, no life certainly in force, more than one that could be).
+   */
+  readonly lifeNames?: readonly LifeName[];
+}
+
+/** TOOL-3: what a rename did to the life a person's name is borne in (or to a life's person), in words. */
+export interface LifeName {
+  /** The person. */
+  readonly person: string;
+  /** The life, when one was concerned. */
+  readonly life?: string;
+  readonly words: string;
 }
 
 /** WRITE-2: a record that followed a merge to the page that survives. */
@@ -1816,6 +1832,7 @@ export class Revisions {
       ...(run.notEntityOnce.length ? { notEntityOnce: run.notEntityOnce } : {}),
       ...(run.followed.length ? { followed: run.followed } : {}),
       ...(loose.ends ? { looseEnds: loose.ends } : {}),
+      ...(run.lifeNames.length ? { lifeNames: run.lifeNames } : {}),
     };
     const state = live && live.raised.length + live.again.length + loose.kept === 0 ? 'verified' : 'applied';
     this.db
@@ -3146,6 +3163,7 @@ class Applier {
           o.uid,
           point?.id,
         );
+        refuseRepeat(this.db, this.wiki, this.store.question(q).id);
         for (const [from, onto] of moved) this.noteFollowed('question', q, from, onto);
         this.bind(o.ref, 'question', q);
         return;
@@ -5316,6 +5334,40 @@ class Applier {
       },
       this.touched,
     );
+    // TOOL-3: a correction corrects the same words on the person's current life (or a current life's person) too.
+    const along = current.text !== name ? this.alongside(e, null) : null;
+    if (!along) return;
+    const o = along.other;
+    const label = along.how === 'life' ? this.lifeLabel(o) : `${o.display_name} (${o.uid})`;
+    const person = along.how === 'life' ? e : o;
+    const life = along.how === 'life' ? o : e;
+    const theirs = this.store.currentNameFact(o.id);
+    if (!theirs) return;
+    if (theirs.text !== current.text) {
+      this.noteLifeName(
+        person,
+        life,
+        `${label} keeps its own name “${theirs.text}”: only ${e.display_name} is corrected.`,
+      );
+      return;
+    }
+    const g = this.store.fact(theirs.id);
+    this.store.writeFact(
+      this.wiki,
+      this.rev,
+      g.id,
+      {
+        ...this.store.factState(g),
+        value: { kind: 'text', text: name },
+        ...(nameKind ? { nameKind } : {}),
+      },
+      this.touched,
+    );
+    this.noteLifeName(
+      person,
+      life,
+      `${label} is corrected too: “${current.text}” becomes “${name}” on it as well.`,
+    );
   }
 
   private renameEntity(
@@ -5339,6 +5391,7 @@ class Applier {
       );
     const when = this.date(start)!;
     if (retrospective) {
+      // TOOL-3: a retrospective name goes on the person (or the life) only: it was never a name lived under.
       this.store.writeFact(
         this.wiki,
         this.rev,
@@ -5357,23 +5410,26 @@ class Applier {
       this.setFact({ op: 'set_fact', fact: same.uid, start: when, ...classification });
       return;
     }
-    // The name in use ends where the new one begins; nothing earlier is rewritten (design 1C). W4i (ADR 0150, the
-    // owner's decision of 17 December 2026): a name is one at a time and a period includes its end day, so a new name
-    // from an exact day ends the old one the day before (a name begun that same day keeps the new one's start).
+    // TOOL-3: a name it already holds from that very date (the other half of a rename earlier in the same revision,
+    // the person and the life each renamed) is not given twice, and ends nothing.
+    const q = this.whenRange(when);
+    if (
+      q &&
+      fieldRows(this.db, e.id, 'name').some(
+        (r) =>
+          r.value_text === name && r.start_lo === q.lo && r.start_hi === q.hi && r.role !== RETROSPECTIVE,
+      )
+    )
+      return;
     const open = this.db
       .prepare<[number, number], { id: number }>(
         "SELECT id FROM facts WHERE subject_id = ? AND property = 'name' AND deleted = 0 AND end_hi = ?",
       )
       .all(e.id, POS_MAX);
-    const cal = this.store.calendar(this.wiki);
-    const first = when.kind === 'exact' ? cal.dayRange(when.year, when.month, when.day).lo : null;
-    const dayBefore = first === null ? null : cal.dayAt(first - 1);
-    const dayBeforeEnds = first ?? 0;
-    for (const { id } of open) {
-      const f = this.store.fact(id);
-      const end = dayBefore && f.start_hi <= dayBeforeEnds ? dayBefore : when;
-      this.store.writeFact(this.wiki, this.rev, id, { ...this.store.factState(f), end }, this.touched);
-    }
+    const ended = this.endNames(
+      open.map((r) => r.id),
+      when,
+    );
     this.store.writeFact(
       this.wiki,
       this.rev,
@@ -5381,6 +5437,213 @@ class Applier {
       { ...this.newFact(e.uid, 'name', { kind: 'text', text: name }, when), ...classification },
       this.touched,
     );
+    // TOOL-3: the person's name and the name of the life it is borne in change together (and the other way).
+    const along = this.alongside(e, when);
+    if (along) this.renameAlong(e, along, ended, name, when, classification);
+  }
+
+  /**
+   * The name in use ends where the new one begins; nothing earlier is rewritten (design 1C). W4i (ADR 0150, the
+   * owner's decision of 17 December 2026): a name is one at a time and a period includes its end day, so a new name
+   * from an exact day ends the old one the day before (a name begun that same day keeps the new one's start). Returns
+   * the words of the names it ended.
+   */
+  private endNames(ids: readonly number[], when: DateSpec): Set<string> {
+    const cal = this.store.calendar(this.wiki);
+    const first = when.kind === 'exact' ? cal.dayRange(when.year, when.month, when.day).lo : null;
+    const dayBefore = first === null ? null : cal.dayAt(first - 1);
+    const dayBeforeEnds = first ?? 0;
+    const words = new Set<string>();
+    for (const id of ids) {
+      const f = this.store.fact(id);
+      const end = dayBefore && f.start_hi <= dayBeforeEnds ? dayBefore : when;
+      this.store.writeFact(this.wiki, this.rev, id, { ...this.store.factState(f), end }, this.touched);
+      if (f.value_text !== null) words.add(f.value_text);
+    }
+    return words;
+  }
+
+  /** TOOL-3: a date's range in the world's calendar, or null when it cannot be placed. */
+  private whenRange(when: DateSpec): { lo: number; hi: number } | null {
+    try {
+      return rangeOf(this.store.calendar(this.wiki), when, (uid) => {
+        try {
+          return this.store.eventRange(this.store.entity(uid).id);
+        } catch {
+          return null;
+        }
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  /** TOOL-3: how a life is called in an answer: its person's name and its number, with its uid. */
+  private lifeLabel(life: EntityRow): string {
+    const person = life.person_id !== null ? this.store.entity(life.person_id) : null;
+    return `${person ? `${person.display_name}’s life` : 'the life'}${life.ordinal !== null ? ` ${life.ordinal}` : ''} (${life.uid})`;
+  }
+
+  /** TOOL-3: a person's lives, earliest first. */
+  private livesOf(person: EntityRow): EntityRow[] {
+    return this.db
+      .prepare<[number], { id: number }>(
+        'SELECT id FROM entities WHERE person_id = ? AND deleted = 0 ORDER BY ordinal, id',
+      )
+      .all(person.id)
+      .map((r) => this.store.entity(r.id));
+  }
+
+  /**
+   * TOOL-3: the entity whose name changes with this one's: for a person, the one life certainly in force at the date
+   * (none, said in the answer, when no life certainly is or more than one could be); for a life, its person, when the
+   * life is the person's current (latest) one and in force at the date. With no date (a correction), the current life.
+   * Null for any other entity.
+   */
+  private alongside(
+    e: EntityRow,
+    when: DateSpec | null,
+  ): { other: EntityRow; how: 'life' | 'person' } | null {
+    if (e.person_id !== null) {
+      const person = this.store.entity(e.person_id);
+      const lives = this.livesOf(person);
+      if (lives[lives.length - 1]?.id !== e.id) {
+        this.noteLifeName(
+          person,
+          e,
+          `${this.lifeLabel(e)} is not ${person.display_name}’s current life: ${person.display_name} keeps its name.`,
+        );
+        return null;
+      }
+      if (when !== null) {
+        const inForce = this.lifeInForce(person, lives, when);
+        if (inForce.life?.id !== e.id) {
+          this.noteLifeName(
+            person,
+            e,
+            `${this.lifeLabel(e)} is not certainly in force then: ${person.display_name} keeps its name.`,
+          );
+          return null;
+        }
+      }
+      return { other: person, how: 'person' };
+    }
+    if (this.store.typeDef(this.wiki, e.type_key)?.incarnations !== true) return null;
+    const lives = this.livesOf(e);
+    if (!lives.length) return null;
+    if (when === null) return { other: lives[lives.length - 1]!, how: 'life' };
+    const inForce = this.lifeInForce(e, lives, when);
+    if (!inForce.life) {
+      this.noteLifeName(e, null, inForce.why);
+      return null;
+    }
+    return { other: inForce.life, how: 'life' };
+  }
+
+  /** TOOL-3: the one life of a person certainly in force at a date, or why there is none. */
+  private lifeInForce(
+    person: EntityRow,
+    lives: readonly EntityRow[],
+    when: DateSpec,
+  ): { life: EntityRow; why?: undefined } | { life?: undefined; why: string } {
+    const who = person.display_name;
+    const q = this.whenRange(when);
+    if (!q) return { why: `The date could not be placed, so only ${who} is renamed.` };
+    const spans = new LifeSpans(this.store, this.wiki);
+    const could: EntityRow[] = [];
+    const certain: EntityRow[] = [];
+    lives.forEach((life, i) => {
+      const only = lives.length === 1;
+      const ex = spans.existence(life.id);
+      if (!ex) {
+        could.push(life);
+        if (only) certain.push(life);
+        return;
+      }
+      const j = LifeSpans.judge(q, ex);
+      if (j?.truth === 'false') return;
+      could.push(life);
+      if (j) return;
+      const begun = ex.begin ? ex.begin.range.hi <= q.lo : only;
+      const notEnded = ex.end ? q.hi <= ex.end.range.lo : only || i === lives.length - 1;
+      if (begun && notEnded) certain.push(life);
+    });
+    if (could.length > 1)
+      return {
+        why: `More than one of ${who}’s lives could be in force then (${could.map((l) => this.lifeLabel(l)).join(', ')}), so only ${who} is renamed. Rename the life it was borne in as well, if it bore the name.`,
+      };
+    if (certain.length !== 1)
+      return {
+        why: `No life of ${who} is certainly in force then, so only ${who} is renamed. Rename the life it was borne in as well, if it bore the name.`,
+      };
+    return { life: certain[0]! };
+  }
+
+  /**
+   * TOOL-3: the other entity's open name follows only where it is the very name that ended on this one: its open names
+   * (retrospective ones aside) must be among the names that ended, or already the new name, which is never added twice
+   * (an open alias of the new name counts). A name of its own is left alone, and the answer says so.
+   */
+  private renameAlong(
+    e: EntityRow,
+    along: { other: EntityRow; how: 'life' | 'person' },
+    ended: ReadonlySet<string>,
+    name: string,
+    when: DateSpec,
+    classification: { nameKind?: NameKind },
+  ) {
+    const o = along.other;
+    const label = along.how === 'life' ? this.lifeLabel(o) : `${o.display_name} (${o.uid})`;
+    const person = along.how === 'life' ? e : o;
+    const life = along.how === 'life' ? o : e;
+    const open = this.db
+      .prepare<[number, number], { id: number; text: string | null; property: string }>(
+        `SELECT id, value_text AS text, property FROM facts
+          WHERE subject_id = ? AND property IN ('name', 'alias') AND deleted = 0 AND end_hi = ?
+            AND (role IS NULL OR role != '${RETROSPECTIVE}')`,
+      )
+      .all(o.id, POS_MAX);
+    const names = open.filter((r) => r.property === 'name');
+    if (!ended.size || !names.length) return;
+    const own = names.filter((r) => r.text === null || (!ended.has(r.text) && r.text !== name));
+    if (own.length) {
+      this.noteLifeName(
+        person,
+        life,
+        `${label} keeps its own name ${own.map((r) => `“${r.text ?? ''}”`).join(', ')}: only ${e.display_name} is renamed.`,
+      );
+      return;
+    }
+    const toEnd = names.filter((r) => r.text !== name);
+    const has = open.some((r) => r.text === name);
+    if (!toEnd.length) {
+      this.noteLifeName(person, life, `${label} already bears “${name}”: nothing is added to it.`);
+      return;
+    }
+    const was = this.endNames(
+      toEnd.map((r) => r.id),
+      when,
+    );
+    if (!has)
+      this.store.writeFact(
+        this.wiki,
+        this.rev,
+        null,
+        { ...this.newFact(o.uid, 'name', { kind: 'text', text: name }, when), ...classification },
+        this.touched,
+      );
+    this.noteLifeName(
+      person,
+      life,
+      `${label} is renamed too, in the same revision: ${[...was].map((t) => `“${t}”`).join(', ')} ends there${has ? ` and “${name}”, already on it, is not added again` : ` and “${name}” begins`}.`,
+    );
+  }
+
+  /** TOOL-3: what a rename did, or did not do, to the life a person's name is borne in (or a life's person). */
+  readonly lifeNames: LifeName[] = [];
+
+  private noteLifeName(person: EntityRow, life: EntityRow | null, words: string) {
+    this.lifeNames.push({ person: person.uid, ...(life ? { life: life.uid } : {}), words });
   }
 
   /**
