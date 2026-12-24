@@ -800,6 +800,19 @@ sudo ls -l /etc/lk-bridge/
   v2 E4: each off-site copy run starts with `backup.sh offsite` (`offsite-…` copies, newest 3, separate again), so the copy
   on Google Drive always carries a database as new as its snapshot store; a failure is noted on the run and the store is
   still copied. The off-site verify and `offsite-restore.sh` take the newest copy of any of the three labels.
+- **The wiki's database (BACKUP-1).** Each run copies `wiki.db` the same way, as `wiki-<label>-<UTC time>.db.gz`. The two
+  databases are copied a moment apart, one after the other. That is harmless, as neither points into the other, but a
+  restore should use the bridge's and the wiki's copies **from the same run** (they carry the same time in their names).
+  `bridge.db` records that this installation has a wiki (since the BACKUP-1 deploy, at each start). When it does and
+  `wiki.db` is missing, `backup.sh` still copies the bridge's database, then prints an **ERROR** and exits non-zero (the
+  Overview shows it as an off-site warning), and the bridge **refuses to start** rather than create an empty wiki, saying
+  what is missing, that nothing was changed, and where the restore steps are. Only if you want an empty wiki on purpose:
+  stop the bridge, run `sudo -u lkbridge /opt/lk-bridge/app/deploy/lk-run.sh npm run wiki:start-empty` (it clears the
+  record and says so), and start it again.
+- **The disk (BACKUP-1).** The Overview shows a disk line beside the off-site health when free space where the databases
+  live is low: **amber** below `DISK_WARN_GB` (10 GB, on the Settings page), **red** below the larger of 2 GB and twice
+  the two databases' size, roughly what one night's backup needs while it runs. Other programs share the disk, so it can
+  fill without the bridge being the cause. The bridge logs it too, at most once a day.
 - **Check:**
 
   ```bash
@@ -838,6 +851,8 @@ sudo ls -l /etc/lk-bridge/
   `/var/lib/lk-bridge/restore-aside-<UTC time>/` (a stale `-wal` next to a restored database would corrupt it); then puts
   the backup in place with mode 0600. Nothing is deleted: remove the `restore-aside-…` directory when you are sure. A
   backup from an older release is fine: the bridge applies the missing migrations when it starts.
+  BACKUP-1: after the bridge's database alone, if the wiki's is missing, it says so and gives the `restore.sh --wiki`
+  command for the wiki's copy of the same run.
 
 ## Archiving LegendKeeper's history (OPS4, once) ✋
 
@@ -1902,6 +1917,16 @@ encrypted secret store, never in the env file.
 From then on: a copy every day at 04:45 London time (after the 04:15 database copy) and after each nightly full snapshot,
 and a verify on the 1st of each month at 05:30; both times are settings on the page. The Overview turns red if the
 connection breaks or no good copy is younger than 2 days.
+
+What the verify covers (BACKUP-1), the wiki first: the wiki's newest database copy on Drive is downloaded, unpacked and
+run through `integrity_check` and the wiki's `application_id` check; it must be no more than a day older than the
+bridge's newest copy; every image it refers to must be in `wiki-images/` on Drive (apart from those deleted for good on
+purpose, listed in `deleted-images.json`); and a sample of those images (the same percentage and minimum as the store's,
+counted on their own) is downloaded and re-hashed. Each failure is a finding. The wiki is checked whenever this
+installation has one (bridge.db's record, or a wiki copy or `wiki-images/` on Drive), even when the snapshot store is
+missing or fails its own check. Then the snapshot store (every manifest and a sample of its pieces) and the bridge's
+newest database copy. The result line says what was checked, wiki first: its database copy and date, how many images
+are on Drive and how many were sampled.
 
 ### How big, how long
 

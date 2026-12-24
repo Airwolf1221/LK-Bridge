@@ -10,6 +10,12 @@ import { Sweeps } from '../../wiki/sweep.js';
 import { Feedback } from '../../wiki/feedback.js';
 import { unreviewedImages } from '../../wiki/gallery-page.js';
 import { unreviewedCount } from '../../wiki/review.js';
+import type { DiskHealth } from '../../observability/disk.js';
+
+/** BACKUP-1: the Overview's disk line (the free bytes stay on the server's side: the messages say them). */
+function diskLine(h: DiskHealth): { state: DiskHealth['state']; messages: string[] } {
+  return { state: h.state, messages: h.messages };
+}
 
 export const registerOverview: Register = (api, ctx) => {
   const { deps, now } = ctx;
@@ -146,6 +152,9 @@ export const registerOverview: Register = (api, ctx) => {
       // v2 E1b (ADR 0043): the off-site copy's health, so a broken backup cannot go unnoticed: a broken Google
       // connection, a last good copy older than the setting (2 days), a failed copy, or a verify that found problems.
       offsite: deps.runtime.offsite ? deps.runtime.offsite.health() : null,
+      // BACKUP-1 (issue #321): free space where the databases live, beside the off-site health and of its shape: amber
+      // below DISK_WARN_GB, red below what a night's backup needs; nothing while there is room.
+      disk: deps.runtime.disk ? diskLine(deps.runtime.disk.health()) : null,
       // OPS2: keys can now be changed from here, so the owner's own sign-in matters more: the page recommends the
       // authenticator strongly while it is off, and shows any secret-store problem and env/store key differences.
       security: (() => {

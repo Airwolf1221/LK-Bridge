@@ -122,4 +122,19 @@ chmod 0600 "$db"
 trap - EXIT
 log "Restored ${db} from $(basename "$backup")."
 log "The previous database is in ${aside} (delete it once you are sure)."
+# BACKUP-1 (issue #321): after the bridge's database alone, a missing wiki is said plainly, with the command that restores
+# it. A restored bridge.db that records a wiki refuses to start without it.
+if [[ -z "$wiki_mode" ]]; then
+  wiki_db="${WIKI_DB_PATH:-$(env_file_get WIKI_DB_PATH)}"
+  wiki_db="${wiki_db:-${dir}/wiki.db}"
+  if [[ ! -f "$wiki_db" ]]; then
+    recorded="$(sqlite3 -readonly "$db" "SELECT slug FROM wiki_installation WHERE id = 1;" 2>/dev/null || true)"
+    if [[ -n "$recorded" ]]; then
+      log "WARNING: the wiki's database is missing (${wiki_db}), and the restored bridge.db records the wiki ${recorded}: the bridge will refuse to start until it is restored."
+    else
+      log "Note: there is no wiki database at ${wiki_db}."
+    fi
+    log "Restore the wiki from the copy of the same run: ${here}/restore.sh --wiki $(dirname "$backup")/wiki-$(basename "$backup")"
+  fi
+fi
 log "Next: sudo systemctl start ${LKB_SERVICE}, then ${here}/healthcheck.sh"

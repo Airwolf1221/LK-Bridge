@@ -10,6 +10,7 @@ import type { Policy } from '../policy/index.js';
 import type { SecretStore } from '../secrets/store.js';
 import type { FeedbackExport } from '../wiki/feedback-export.js';
 import type { OffsiteService } from '../offsite/service.js';
+import type { DiskSpace } from '../observability/disk.js';
 import type { ToolCallLog } from '../toolcalls/index.js';
 
 /**
@@ -40,6 +41,8 @@ export interface AdminRuntime {
   readonly toolCalls?: ToolCallLog;
   /** v2 E1b: the off-site copy to Google Drive (the Off-site copy page, the Overview's warning); optional for tests. */
   readonly offsite?: OffsiteService;
+  /** BACKUP-1 (issue #321): free space where the databases live (the Overview's disk line); optional for tests. */
+  readonly disk?: DiskSpace;
   /** OPS5 (ADR 0148): the feedback log's export for Google Drive (absent from narrow test runtimes). */
   readonly feedbackExport?: FeedbackExport;
   /** W7a.2 (ADR 0145): where the database copies are (the Off-site copy page lists them); optional for tests' runtimes. */
