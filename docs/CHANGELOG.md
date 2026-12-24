@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — Is that failure a fluke? (FLAKE-2)
+
+- **`npm run ci:history [run id | PR number]`** says whether a failed CI test is a known intermittent failure. It reads the failed tests of the run (the current branch's newest by default), looks through the last seven days of CI runs for the same test, and prints where and when it failed before, whether the error was the same, whether one commit has both passed and failed, and a verdict (known intermittent failure, seen once before, or new here), ending with a line to paste in the pull request. A session runs it before re-running anything; see the runbook's section on checks.
+
 ## Unreleased — A new field no longer sends finished pages back to enrichment (FB-145)
 
 - Adding a field to a type, rewording a label or a line for agents, adding values or a stage no longer puts the type's finished pages back in the enrichment queue. To have them enriched again, tick **Enrich every … again for this** on the Types page (it shows how many pages that is), or ask Claude to change the type with `enrichAgain`. Changing a type's checklist still makes its finished pages due, as before. A page that comes due for another reason is still told what is new in its type. Every type change now says whether it made any pages due. Changes made before this keep their effect. Migration 0053. See the 24 December amendment to [ADR 0160](adr/0160-enrichment.md).

@@ -1624,6 +1624,7 @@ never on the server:
 ```bash
 npm run check:quick   # while working: typecheck, eslint and prettier on the files changed against origin/main, then the test files you changed and the tests that depend on your source changes
 npm run ci:wait       # after pushing: wait for CI's `check` on HEAD (or `npm run ci:wait <sha>`), then print each job and any failure's log
+npm run ci:history    # a failure that looks unrelated: is it a known intermittent failure? (or `npm run ci:history -- <run id | PR number>`)
 ```
 
 - **`check:quick`** ends by printing what ran and what it left to CI. If the related tests add up to more than 5 minutes
@@ -1637,6 +1638,16 @@ npm run ci:wait       # after pushing: wait for CI's `check` on HEAD (or `npm ru
 - A failure: read the log tail, rerun only the failing files (`npx vitest run test/path/one.test.ts`), fix, push and wait
   again. A session finishes when `check` is green; it opens the pull request to `main` as a draft, marks it ready for
   review then, and links the run in its report.
+- **`ci:history [run id | PR number]`** (FLAKE-2; default: the current branch's newest CI run) reads the failed tests
+  in that run's failed jobs (Vitest's and Playwright's logs), then the CI runs of the last seven days (at most 60, every
+  attempt): it counts the passes of each job of the same name and reads the logs of its failures (cached in the
+  system's temporary folder). For each failed test it prints where else it failed and when, whether the error's first
+  line is the same (numbers, ids and times ignored), whether one commit both passed and failed, and a verdict: **known
+  intermittent failure** (the same test and error on two other branches, or a pass and a failure on one commit of
+  another), **seen once before** (one other branch) or **new here** (treat it as the change's own). A failure a branch's
+  next commit fixed for good was that branch's bug and is not counted. It stops after two minutes and says how far back
+  it got, and ends with a line to paste in the pull request. Run it before re-running anything; a known intermittent
+  failure still gets an issue, never a retry setting or a looser test.
 - **`npm run ci` stays** for a person who wants everything on their own machine (typecheck, lint, format, the registry
   and drift checks, the whole suite, the browser tests; see "Browser tests" below for Chromium).
 
