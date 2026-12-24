@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — A 768-day year (CAL-1)
+
+- Highsun and Redfall have 30 days, so the Kumikan year has 768 days: exactly 96 eight-day weeks, every date on the same weekday every year and every year beginning on a Hielyth. Dates keep their words; the Ages and the calendar's end keep their days. The first start lists the passages and facts whose counts of days or weekdays may now be wrong, for correcting by hand. See [ADR 0163](adr/0163-cal1-a-768-day-year.md).
+
 ## Unreleased — Question evidence (FB-118)
 
 - Open questions and earlier answers link to the named document on its owner’s page. A directly cited passage shows up to 300 characters of its current wording. Asking about “this” without naming the subject can prompt a reminder. The question still goes through.

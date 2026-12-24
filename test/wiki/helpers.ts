@@ -11,6 +11,7 @@ import { markReviewed } from '../../src/wiki/review.js';
 import { WikiService } from '../../src/wiki/service.js';
 import { CHECKLISTS_AUTHOR, INVERSE_LABELS, NAMING_CULTURE } from '../../src/wiki/upgrades.js';
 import { ARTISTS_PASS_AUTHOR } from '../../src/wiki/images/artists-pass.js';
+import { KUMIKAN_YEAR_NAME } from '../../src/wiki/kumikan-year.js';
 
 export const ARKONA_CALENDAR = (
   JSON.parse(
@@ -89,6 +90,18 @@ export function reviewInverseLabels(svc: WikiService): number {
  */
 export function reviewImageCredits(svc: WikiService): number {
   return reviewSeed(svc, ARTISTS_PASS_AUTHOR);
+}
+
+/**
+ * CAL-1 (ADR 0163): a start gives the Kumikan calendar's Highsun and Redfall thirty days. A test about something else
+ * that starts a bridge on an Arkona world keeps the calendar it was written for: the pass is marked as done before the
+ * start (nothing else about the world changes). Returns the wiki, for chaining.
+ */
+export function keepCalendar<T extends WikiService>(svc: T): T {
+  svc.db
+    .prepare("INSERT OR IGNORE INTO wiki_upgrades (name, applied_at, report) VALUES (?, 0, '{}')")
+    .run(KUMIKAN_YEAR_NAME);
+  return svc;
 }
 
 function reviewSeed(svc: WikiService, author: string): number {

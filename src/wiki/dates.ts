@@ -153,6 +153,14 @@ export const ageStartSchema = z.object({ year, month: monthId, day: z.number().i
 export type AgeStart = z.infer<typeof ageStartSchema>;
 
 /**
+ * CAL-1 (ADR 0163): the calendar's last minute as a named moment: the KCY year, month id and day, and the minute of that
+ * day (the engine's minutes). Kept across calendar versions as an Age's start is.
+ */
+export interface CalendarEnd extends AgeStart {
+  readonly minute: number;
+}
+
+/**
  * One version of a wiki's calendar, over the bridge's calendar engine. KCY is the engine's continuous year (its epoch
  * frame); the Ages are only how a year is displayed. A calendar whose eras restart the whole date (`resetMode:
  * 'calendar'`) has no single KCY year for a month and day, so it is refused for a wiki.
@@ -164,12 +172,20 @@ export type AgeStart = z.infer<typeof ageStartSchema>;
  * names no start for keeps the previous version's (`previous`), or, the first time, the named day its `startsAt` falls
  * on. Years within an Age are numbered exactly as the engine numbers them (a `year` reset counts the year the Age
  * begins in as its year 1).
+ *
+ * CAL-1 (ADR 0163): the calendar's end (`maxMinutes`, a raw minute in LegendKeeper's definitions) is kept the same way.
+ * When a version is made from a previous one and its definition carries the previous end unchanged, the end falls on
+ * the same KCY year, month, day and minute of the day as before, however the year's length changed; a different
+ * `maxMinutes` is an explicit new end, and wins. A calendar that does not have that day is refused, as for an Age. A
+ * definition with no `maxMinutes` has no end.
  */
 export class WikiCalendar {
   readonly calendar: Calendar;
   private readonly monthIndexById = new Map<string, number>();
   /** Where each Age begins, by era id. */
   readonly ageStarts: Readonly<Record<string, AgeStart>>;
+  /** CAL-1 (ADR 0163): the named moment the calendar ends on, or null for a calendar without an end. */
+  readonly end: CalendarEnd | null;
 
   constructor(
     readonly version: number,
@@ -207,10 +223,27 @@ export class WikiCalendar {
       return minute;
     };
     const def = structure.definition;
+    // CAL-1 (ADR 0163): the end carried over from the previous version stays on its named moment.
+    const kept =
+      typeof def.maxMinutes === 'number' && previous?.end && previous.definition.maxMinutes === def.maxMinutes
+        ? previous.end
+        : null;
+    let maxMinutes = def.maxMinutes;
+    if (kept) {
+      const monthIndex = months.findIndex((x) => x.id === kept.month);
+      const dayStart = monthIndex < 0 ? null : structure.kcyDayStart(kept.year, monthIndex, kept.day);
+      if (dayStart === null || kept.minute >= structure.minutesPerDay)
+        throw new CalendarError(
+          'CALENDAR_UNSUPPORTED',
+          `The calendar ends on day ${kept.day} of month “${kept.month}”, KCY ${kept.year}, which this calendar does not have: the calendar's end is never moved silently.`,
+        );
+      maxMinutes = dayStart + kept.minute;
+    }
     const derived = {
       ...def,
       ...(def.negativeEra ? { negativeEra: { ...def.negativeEra, startsAt: startOf(def.negativeEra) } } : {}),
       positiveEras: def.positiveEras.map((e) => ({ ...e, startsAt: startOf(e) })),
+      ...(maxMinutes === undefined ? {} : { maxMinutes }),
       ageStarts,
     };
     this.ageStarts = ageStarts;
@@ -220,6 +253,7 @@ export class WikiCalendar {
         'CALENDAR_UNSUPPORTED',
         'A wiki calendar cannot have an era that restarts the whole date: wiki dates are held as KCY years.',
       );
+    this.end = endOf(this.calendar);
     this.calendar.engine.definition.months.forEach((m, i) => this.monthIndexById.set(m.id, i));
   }
 
@@ -384,6 +418,25 @@ export class WikiCalendar {
     const second = pos - this.fromEngine(minute);
     return `${this.calendar.engine.format(minute, 4)}:${String(second).padStart(2, '0')}`;
   }
+}
+
+/** CAL-1 (ADR 0163): the named moment a calendar's last minute falls on, or null for a calendar without an end. */
+function endOf(calendar: Calendar): CalendarEnd | null {
+  const engine = calendar.engine;
+  if (typeof engine.definition.maxMinutes !== 'number') return null;
+  let m;
+  try {
+    m = engine.resolve(engine.maxMinute);
+  } catch (e) {
+    if (e instanceof CalendarError) return null;
+    throw e;
+  }
+  return {
+    year: m.kcy,
+    month: engine.definition.months[m.monthIndex]!.id,
+    day: m.day,
+    minute: m.hour * engine.minutesInHour + m.minuteOfHour,
+  };
 }
 
 // -------------------------------------------------------------------------------------------- deriving positions
