@@ -246,7 +246,7 @@ describe('the live checks', () => {
       expect(state(w, e.revision)).toBe('verified');
     });
 
-    it('finds a name the entity did not hold at a date the sentence gives', () => {
+    it('finds a name the entity did not hold at a date the sentence gives, citing its life’s name too (TOOL-3)', () => {
       const { w, r } = world();
       const e = w.edit(WIKI, AUTHOR, [
         {
@@ -257,7 +257,7 @@ describe('the live checks', () => {
       ]);
       expect(e.findings!.map((f) => f.text)).toEqual([
         expect.stringMatching(
-          /says Soraya bint al-Noor was called “Soraya bint al-Noor” in 5A 810, a name not held then \(f_\w+\); then the name was “Soraya Rangawan”\.$/,
+          /says Soraya bint al-Noor was called “Soraya bint al-Noor” in 5A 810, a name not held then \(f_\w+, f_\w+\); then the name was “Soraya Rangawan”\.$/,
         ),
       ]);
     });

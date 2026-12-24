@@ -136,11 +136,11 @@ describe('FB-049 and the owner’s decision 1: what the checker reads as a claim
     ).toEqual([]);
   });
 
-  it('a real contradiction is still raised: “In 4A 175 she was named Koharu”, for someone named Maria until 4A 190', () => {
+  it('a real contradiction is still raised: “In 4A 175 she was named Koharu”, for someone named Maria until 4A 190, citing her life’s name too (TOOL-3)', () => {
     const { check, r } = world();
     expect(check(t('In 4A 175 she was named '), m(r.$k!, 'Koharu'), t('.'))).toEqual([
       expect.stringMatching(
-        /says Koharu was called “Koharu” in 4A 175, a name not held then \(f_\w+\); then the name was “Maria”\.$/,
+        /says Koharu was called “Koharu” in 4A 175, a name not held then \(f_\w+, f_\w+\); then the name was “Maria”\.$/,
       ),
     ]);
   });
