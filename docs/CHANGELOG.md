@@ -2,6 +2,34 @@
 
 Entries not yet folded in are in [`docs/changelog/unreleased/`](changelog/unreleased/), one file per issue.
 
+## Unreleased — A quicker CI run: the speed tests in two halves (LEFT-4)
+
+- The wiki's speed tests (`npm run test:perf`, 24 files) now run in two CI jobs, `perf (half 1/2)` and `perf (half 2/2)`, on separate runners. Each builds its own fixture world and runs its files one at a time, as before, so the measurements stay fair; the halves are balanced by each file's recorded time (`scripts/ci-shard.ts perf-files`, `test/ci-perf-timings.json`, refreshed with `perf-refresh` from the jobs' `perf-timings-*` reports). No test was dropped and no speed budget changed.
+- The ordinary tests run in four shards instead of nine: each took 1 to 2½ minutes, mostly its own set-up, and four still finish well inside the slower `perf` half.
+- Measured on PR 369: the slowest job went from 8 m 52 s (`perf`, run 51649843451) to 5 m 0 s (the slower `perf` half, run 51674222072), (6 m 45 s on the slower runners of run 51673101082), so a run with free runners takes 5 to 7 minutes instead of about 9. `check` still waits for every job, both `perf` halves included.
+
+## Unreleased — Small corrections to the dashboard (DASH-11)
+
+- **Feedback** shows every entry, a hundred at a time, with **Newer** and **Older** and the total. **Copy for a build brief** with nothing ticked covers everything the filter matches, not only the page shown, and says how many it left out past 500
+- **Confirmations** keep the keyboard: Tab stays inside, Escape cancels, and the focus goes back to the button you pressed. A dangerous one starts on **Cancel**, so Enter doesn't confirm it
+- **Errors** stay until you dismiss them; messages of success still go by themselves
+- **Questions** keep their ids (`q_…`, `b_…`) behind **Details**, where one click shows them, each with its Copy button
+- **Right-to-left** headings, passages, names and titles (Arabic and the like) are laid out right to left, in the reader, the editor and the lists
+- After a corrected spelling, an old address says “This page’s address has changed” instead of calling it a former name
+- The faint **Edit** links and the green badge are easier to read, in light and dark
+
+## Unreleased — Timelines give the right role and side, and say when something is hidden (DASH-9)
+
+- An event two people share gives the role and side of the person shown: with one switched off, the card no longer says the other's. With both shown it gives each, with their names.
+- When a range applies, the list says so above it, “Showing 5A 820 to 5A 830”, with **Show everything**. That covers a saved timeline's own range and one left by zooming the chart. On a saved timeline, “From” and “To” now hold the range.
+- A lane of more than 100 members says on the list, as on the chart, that some are not drawn.
+- A lane typed as a name two pages share says so and offers them to choose from, instead of breaking the whole timeline. The other lanes are drawn.
+- Chronology's undated count is the total, not the number loaded so far.
+
+## Unreleased — Off-site copies on a new server (L-1)
+
+- A server without the old snapshot store (a new installation, since nothing has made one since W7a) now makes its off-site copy: the database copies, the wiki's copy and images, the deleted-images list and the archives all go to Drive, and the run's result says once that there is no snapshot store to copy. The monthly verify no longer reports the store missing when there never was one. A store that was copied before and is now gone, empty or incomplete still stops the copy, so Drive's copy is never overwritten by an empty folder; the message says to restore it from Drive instead of pointing at the old Snapshots page.
+
 ## Unreleased — Backups that say when they stop working (BACKUP-1)
 
 - The monthly off-site verify now checks the wiki first: its newest database copy on Google Drive (unpacked and checked, and no more than a day older than the bridge's), that every image it refers to is on Drive (apart from those deleted for good on purpose), and a sample of those images, re-hashed. It does so even when the snapshot store is missing. The result line and the Verify card say what was checked.
@@ -11,6 +39,10 @@ Entries not yet folded in are in [`docs/changelog/unreleased/`](changelog/unrele
 ## Unreleased — Draft pages in LegendKeeper, for a while (W6.0b)
 
 - Claude can build a draft page in your LegendKeeper with `lk_draft`, so you can judge a template as a real page. Every draft is hidden and sits beneath one hidden page, “Template drafts”. The bridge refuses to write to any page it didn't make itself, so your pages and templates can't be touched. Move a draft elsewhere and it becomes yours: the bridge leaves it alone. Deleted drafts go to LegendKeeper's trash. Settings → `LK_DRAFT_PROFILES` chooses which profiles may use it (they need write scope too); empty turns it off. See [ADR 0167](adr/0167-w6-0b-draft-pages-in-legendkeeper.md).
+
+## Unreleased — Is that failure a fluke? (FLAKE-2)
+
+- **`npm run ci:history [run id | PR number]`** says whether a failed CI test is a known intermittent failure. It reads the failed tests of the run (the current branch's newest by default), looks through the last seven days of CI runs for the same test, and prints where and when it failed before, whether the error was the same, whether one commit has both passed and failed, and a verdict (known intermittent failure, seen once before, or new here), ending with a line to paste in the pull request. A session runs it before re-running anything; see the runbook's section on checks.
 
 ## Unreleased — A new field no longer sends finished pages back to enrichment (FB-145)
 

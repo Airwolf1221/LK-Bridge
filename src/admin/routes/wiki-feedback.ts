@@ -13,6 +13,8 @@
  *   the owner's instruction (the values before it come back, recorded as an undo; refused when they changed again since).
  *   The note takes `of` for a duplicate.
  * - `POST /wiki/feedback/brief` `{entries}`: the entries as Markdown for a build brief ("Copy for a build brief").
+ *   DASH-11: or `{filter: {status, kind, tool, item}}`: every entry the list's filter matches, newest first, up to
+ *   `BRIEF_MAX`, with `count` (in the brief) and `leftOut` (matching, but past the limit) so the page can say so.
  * - OPS5 (ADR 0148): `GET /wiki/feedback/export`: the log's export on Google Drive (the settings, the file's link, when
  *   it was last written and uploaded, the last error, and whether Drive is connected); `POST
  *   /wiki/feedback/export/upload` `{confirm}`: "Upload now", a request to the off-site runner as the Off-site copy page's
@@ -36,6 +38,46 @@ import { confirmBody, parseInput, type Register } from './util.js';
 import { liveWiki } from './wiki-target.js';
 
 const LARGE = { maxString: 20_000, maxItems: 2000, maxKeys: 400, maxDepth: 24 } as const;
+/** DASH-11: the most entries one brief holds, from a filter (the list's pages are 100). */
+export const BRIEF_MAX = 500;
+
+type ListFilter = {
+  status?: FeedbackStatus | 'open' | 'todo';
+  kind?: FeedbackKind;
+  tool?: string;
+  item?: string;
+};
+
+/** The list's filter from a query or a brief's body, checked: status (todo, open or one), kind, tool and item. */
+function listFilter(q: Record<string, unknown>): ListFilter {
+  const str = (k: string) => {
+    const v = q[k];
+    return typeof v === 'string' && v !== '' ? v : undefined;
+  };
+  const status = str('status');
+  const kind = str('kind');
+  if (
+    status !== undefined &&
+    status !== 'open' &&
+    status !== 'todo' &&
+    !FEEDBACK_STATUSES.includes(status as FeedbackStatus)
+  )
+    throw new AdminHttpError(
+      400,
+      'INVALID',
+      `status is todo, open or one of ${FEEDBACK_STATUSES.join(', ')}.`,
+    );
+  if (kind !== undefined && !FEEDBACK_KINDS.includes(kind as FeedbackKind))
+    throw new AdminHttpError(400, 'INVALID', `kind is one of ${FEEDBACK_KINDS.join(', ')}.`);
+  const tool = str('tool');
+  const item = str('item');
+  return {
+    ...(status ? { status: status as FeedbackStatus | 'open' | 'todo' } : {}),
+    ...(kind ? { kind: kind as FeedbackKind } : {}),
+    ...(tool ? { tool } : {}),
+    ...(item ? { item } : {}),
+  };
+}
 
 export const registerWikiFeedback: Register = (api, ctx) => {
   /** W4f (ADR 0135): the live wiki's log, the only one. */
@@ -56,28 +98,13 @@ export const registerWikiFeedback: Register = (api, ctx) => {
   api.get('/wiki/feedback', (req) => {
     const q = req.query as Record<string, string | undefined>;
     const t = log(q);
-    if (
-      q.status !== undefined &&
-      q.status !== 'open' &&
-      q.status !== 'todo' &&
-      !FEEDBACK_STATUSES.includes(q.status as FeedbackStatus)
-    )
-      throw new AdminHttpError(
-        400,
-        'INVALID',
-        `status is todo, open or one of ${FEEDBACK_STATUSES.join(', ')}.`,
-      );
-    if (q.kind !== undefined && !FEEDBACK_KINDS.includes(q.kind as FeedbackKind))
-      throw new AdminHttpError(400, 'INVALID', `kind is one of ${FEEDBACK_KINDS.join(', ')}.`);
+    const filter = listFilter(q);
     try {
       return redactDeep(
         {
           slug: t.slug,
           ...t.feedback.list({
-            ...(q.status ? { status: q.status as FeedbackStatus | 'open' | 'todo' } : {}),
-            ...(q.kind ? { kind: q.kind as FeedbackKind } : {}),
-            ...(q.tool ? { tool: q.tool } : {}),
-            ...(q.item ? { item: q.item } : {}),
+            ...filter,
             ...(q.offset ? { offset: Number(q.offset) } : {}),
             ...(q.limit ? { limit: Number(q.limit) } : {}),
           }),
@@ -147,7 +174,34 @@ export const registerWikiFeedback: Register = (api, ctx) => {
 
   api.post('/wiki/feedback/brief', (req) => {
     const t = log(req.query as { project?: string; wiki?: string });
-    const body = (req.body ?? {}) as { entries?: unknown };
+    const body = (req.body ?? {}) as { entries?: unknown; filter?: unknown };
+    if (body.filter !== undefined && body.entries === undefined) {
+      if (!body.filter || typeof body.filter !== 'object' || Array.isArray(body.filter))
+        throw new AdminHttpError(400, 'INVALID', 'filter is the list’s filter: {status, kind, tool, item}.');
+      const filter = listFilter(body.filter as Record<string, unknown>);
+      try {
+        const entries: string[] = [];
+        let total = 0;
+        for (let offset = 0; entries.length < BRIEF_MAX; offset += 200) {
+          const page = t.feedback.list({
+            ...filter,
+            offset,
+            limit: Math.min(200, BRIEF_MAX - entries.length),
+          });
+          total = page.total;
+          entries.push(...page.entries.map((e) => e.entry));
+          if (page.entries.length === 0 || offset + page.entries.length >= total) break;
+        }
+        if (!entries.length) throw new AdminHttpError(400, 'INVALID', 'No entry matches the filter.');
+        return {
+          markdown: t.feedback.brief(entries),
+          count: entries.length,
+          leftOut: Math.max(0, total - entries.length),
+        };
+      } catch (e) {
+        return fail(e);
+      }
+    }
     if (
       !Array.isArray(body.entries) ||
       body.entries.length === 0 ||
@@ -156,7 +210,7 @@ export const registerWikiFeedback: Register = (api, ctx) => {
     )
       throw new AdminHttpError(400, 'INVALID', 'entries is a list of 1 to 100 entries (FB-001 …).');
     try {
-      return { markdown: t.feedback.brief(body.entries) };
+      return { markdown: t.feedback.brief(body.entries), count: body.entries.length, leftOut: 0 };
     } catch (e) {
       return fail(e);
     }

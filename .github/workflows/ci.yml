@@ -4,10 +4,11 @@ name: CI
 # alone does not start a run.
 #
 # 14 December 2026 (CI1, ADR 0118): a session does NOT run the full CI locally. A session's 4-core container took 30 to
-# 60 minutes (sometimes twice) before this ran it all again. Measured 24 December 2026 (LEFT-3): the unit and contract
-# tests are about 7 minutes of test time, the nine shards 15 to 75 seconds each; `perf` about 8 and `e2e` about 3; a whole
-# run about 9 minutes, held up by `perf`. A session runs `npm run check:quick` while it works, pushes, opens the pull
-# request as a draft and waits for this workflow with `npm run ci:wait`. CI costs nothing here: the repository is public, and GitHub's standard
+# 60 minutes (sometimes twice) before this ran it all again. Measured 24 December 2026 (LEFT-4, run 51674222072): the
+# unit and contract tests are about 9 minutes of recorded test time, in four shards of 1 to 2½ minutes a job; the
+# performance budgets in two `perf` halves of 4½ to 7 minutes; `e2e` 3½ to 5. A whole run takes 5 to 7 minutes when
+# runners are free, held up by the slower `perf` half (before LEFT-4, one `perf` job took 8 m 52 s of a 9 m 9 s run). A session runs `npm run check:quick` while it works, pushes, opens the pull request as a draft and
+# waits for this workflow with `npm run ci:wait`. CI costs nothing here: the repository is public, and GitHub's standard
 # hosted runners (ubuntu-latest) are free for public repositories, so the minutes cap above does not bind it. (If the
 # repository is ever made private, those minutes are metered again: revisit this and ADR 0118.) `npm run ci` stays for a
 # person who wants everything on their own machine.
@@ -27,10 +28,10 @@ permissions:
 # required status names, waits for all of them and fails unless every one succeeded.
 #
 # 12 December 2026 (W1, ADR 0104): the test shards took 8 to 21 minutes (Vitest's --shard splits files by a hash, and the
-# long files gathered by chance). Now nine shards, balanced by each file's measured duration (scripts/ci-shard.ts,
-# test/ci-timings.json; refresh as the script says), then 5 to 8 minutes each (35 seconds to 2½ minutes a job by
-# 24 December 2026, after W7a). node_modules is cached on the lockfile, and the wiki's performance budgets have their own
-# job, `perf`. (A2: test/f6c/scale's 10% rule took 8 to 10 minutes after
+# long files gathered by chance). Now shards balanced by each file's measured duration (scripts/ci-shard.ts,
+# test/ci-timings.json; refresh as the script says), then nine of 5 to 8 minutes each. LEFT-4 (24 December 2026): after
+# W7a they took 1 to 2½ minutes a job, mostly the job's own set-up, so there are four, still well inside `perf`. node_modules is cached on the lockfile, and
+# the wiki's performance budgets have their own job, `perf`. (A2: test/f6c/scale's 10% rule took 8 to 10 minutes after
 # I1.4 and had a shard to itself; with the audit's speed back it takes about 3, and shares one.)
 jobs:
   static:
@@ -57,8 +58,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9]
-    name: test (shard ${{ matrix.shard }}/9)
+        shard: [1, 2, 3, 4]
+    name: test (shard ${{ matrix.shard }}/4)
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
@@ -67,10 +68,10 @@ jobs:
       - name: This shard's test files (balanced by duration)
         run: |
           set -euo pipefail
-          npx tsx scripts/ci-shard.ts files ${{ matrix.shard }} 9 > "$RUNNER_TEMP/shard-files.txt"
+          npx tsx scripts/ci-shard.ts files ${{ matrix.shard }} 4 > "$RUNNER_TEMP/shard-files.txt"
           test -s "$RUNNER_TEMP/shard-files.txt"
           echo "$(wc -l < "$RUNNER_TEMP/shard-files.txt") files"
-      - name: Unit and contract tests, shard ${{ matrix.shard }} of 9 (sandbox tests are opt-in and never run here)
+      - name: Unit and contract tests, shard ${{ matrix.shard }} of 4 (sandbox tests are opt-in and never run here)
         run: |
           set -euo pipefail
           mapfile -t files < "$RUNNER_TEMP/shard-files.txt"
@@ -89,16 +90,43 @@ jobs:
   # (WIKI_PERF_MULTIPLIER); the raw numbers are in the job summary either way. W7a.3 (ADR 0145): the import's budgets
   # and its image pass's (W2b, ADR 0108, which had their own job, `perf-images`, run only when the image code changed)
   # went with the importer.
+  #
+  # LEFT-4 (24 December 2026): one `perf` job took 8 m 52 s of a 9 m 9 s run (run 51649843451: a world build of 160 s,
+  # then 24 files one after another), so the budgets run in two halves on separate runners, balanced by each file's
+  # recorded time (scripts/ci-shard.ts perf-files, test/ci-perf-timings.json). Each half builds its own world and runs
+  # its files one at a time, as before, so the measurements stay fair; every file is in exactly one half.
   perf:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [1, 2]
+    name: perf (half ${{ matrix.half }}/2)
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
-      - name: Wiki performance budgets (fixture world, no LegendKeeper)
+      - name: This half's budget files (balanced by duration)
+        run: |
+          set -euo pipefail
+          npx tsx scripts/ci-shard.ts perf-files ${{ matrix.half }} 2 > "$RUNNER_TEMP/perf-files.txt"
+          test -s "$RUNNER_TEMP/perf-files.txt"
+          echo "$(wc -l < "$RUNNER_TEMP/perf-files.txt") files"
+      - name: Wiki performance budgets, half ${{ matrix.half }} of 2 (fixture world, no LegendKeeper)
         env:
           WIKI_PERF_MULTIPLIER: '2'
-        run: npm run test:perf
+        run: |
+          set -euo pipefail
+          mapfile -t files < "$RUNNER_TEMP/perf-files.txt"
+          npm run test:perf -- --reporter=default --reporter=json --outputFile.json=test-results/vitest-perf-${{ matrix.half }}.json "${files[@]}"
+      # The per-file durations, for refreshing test/ci-perf-timings.json (scripts/ci-shard.ts perf-refresh).
+      - name: Keep this half's timings
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-timings-${{ matrix.half }}
+          path: test-results/vitest-perf-${{ matrix.half }}.json
+          retention-days: 14
 
   e2e:
     runs-on: ubuntu-latest
@@ -140,6 +168,7 @@ jobs:
 
   # The status a branch rule requires: green only when every job above succeeded (a failed, cancelled or skipped one
   # fails it). (W2b.1's exception, ADR 0109, a skipped `perf-images`, went with that job in W7a.3, ADR 0145.)
+  # A matrix job's result in `needs` is the whole matrix's: `test` is every shard, and `perf` both halves (LEFT-4).
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 30
