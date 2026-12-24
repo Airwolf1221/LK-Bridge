@@ -135,7 +135,7 @@ base-uri 'none'`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `X-Co
 
 ## Projects (v2 A1)
 
-The bridge serves several LegendKeeper projects ([projects.md](projects.md)). A **project switcher** in the top bar
+The bridge serves several LegendKeeper projects ([projects.md](archive/projects.md)). A **project switcher** in the top bar
 chooses the project that Overview, Jobs, Errors, Budgets, Journal, Proposals and Mappings show; the choice is kept per
 browser (`lkb-project` in local storage), and without one the default project is shown. Every project-scoped route below
 takes `?project=<name or id>` (default: the default project); an unknown one is a `400 UNKNOWN_PROJECT`, and another
@@ -257,7 +257,7 @@ when it is not the current one. See [policy.md](policy.md#removing-connections-s
 
 The **Account** page: the password, the authenticator app (QR code drawn in the browser, recovery codes shown once) and
 the encrypted secret store's state ([auth.md](auth.md#managing-the-owner-account-from-the-dashboard-ops2)). The
-**Projects** page adds, re-keys, pauses and drains, and removes projects ([projects.md](projects.md#managing-projects-on-the-dashboard-ops2)).
+**Projects** page adds, re-keys, pauses and drains, and removes projects ([projects.md](archive/projects.md#managing-projects-on-the-dashboard-ops2)).
 The **Overview** recommends the authenticator strongly while it is off, and shows any problem with the secret store
 and any difference between the env file and the store.
 
@@ -266,7 +266,7 @@ and any difference between the env file and the store.
 The **Repository Tree** page shows the selected project's tree: status, counts by kind and depth, the running build's
 progress and its estimate (confirmed before anything is read page by page), the last build, sweep and check, the
 unclassified and stale pages, failed re-reads, the correction log and a simple browser. Its routes and behaviour are in
-[tree.md](tree.md#dashboard-and-admin-api). Project settings (the AI REPOSITORY root and the names the tree reads) are
+[tree.md](archive/tree.md#dashboard-and-admin-api). Project settings (the AI REPOSITORY root and the names the tree reads) are
 edited on the Projects page. Other pages link to one page of the tree with `/ui/tree?node=<id>` (v2 A3).
 
 ## Types and taxonomy (v2 A3)
@@ -275,7 +275,7 @@ The **Repository Mappings** page also holds the selected project's **type regist
 templates and review flags; seed the Character type, create and edit types), its **taxonomy** (a tree of each type's
 categories with the review queue; seed once, "add missing", edit singular, aliases, asset folder, parent and notes), the
 **drift** report (with links into the Repository Tree) and a read-only **Try it** panel (resolve a name, plan a
-character placement, compute an ordering slot). How to use it: [registry.md](registry.md).
+character placement, compute an ordering slot). How to use it: [registry.md](archive/registry.md).
 
 ## Tagging (v3 F3f)
 
@@ -422,7 +422,7 @@ The **Asset Tree** page shows the selected project's asset library as the bridge
 (the root level is listed first and the estimate shown; nothing more is read until you confirm), the last build, refresh
 and check, stale rows, failed re-reads, the correction log, a folder browser, **Refresh now**, and a read-only **Try it**
 panel that shows where a character's images would go. Its routes and behaviour are in
-[assets.md](assets.md#dashboard-and-admin-api).
+[assets.md](archive/assets.md#dashboard-and-admin-api).
 
 ### Outfits (v3 F7)
 
@@ -447,7 +447,7 @@ without guessing; nothing is recorded until you **Save** it or **Discard** it. *
 
 The **Packs** page (navigation: Setup) shows each setting pack the bridge holds: today the Arkona pack, whose tools are
 `arkona_create_character` and, since v3 F3b, `arkona_create_owner`, `arkona_create_relationship`,
-`arkona_add_character_art` and `arkona_character_brief` ([packs.md](packs.md),
+`arkona_add_character_art` and `arkona_character_brief` ([packs.md](archive/packs.md),
 [ADR 0050](adr/0050-setting-packs-and-the-arkona-character-tool.md), [ADR 0052](adr/0052-arkona-pack-owners-relationships-art-and-the-brief.md)).
 For each pack:
 
@@ -486,7 +486,7 @@ each audited:
   cannot be chosen. Pick the heading the section has now and press **Re-map**: the mapping becomes part of a new pack
   version (`pack.remap_section`, recording the old heading and the new one), which you then approve with **Approve this
   pack version**, so you approve the mapping and the version together. Headings match as a whole (case, punctuation
-  and numbering aside), never by prefix ([packs.md](packs.md#re-mapping-a-pinned-heading)).
+  and numbering aside), never by prefix ([packs.md](archive/packs.md#re-mapping-a-pinned-heading)).
 - **Save tool switches** (v3 F3.4) was removed in F12 with the switches themselves (ADR 0081): every pack tool follows
   its connection's scope.
 - **Save token maps** makes a new version (`pack.set_tokens`), which waits for your approval: until then the tools fail
@@ -521,8 +521,8 @@ audit configuration, the pack approvals and Revert lost their ‡ with ADR 0081)
 | Access      | `GET /clients`, `POST /clients/profiles`, `PUT /clients/profiles/:id/scope`, `DELETE /clients/profiles/:id`, `PUT /clients/default-scope`, `PUT /clients/connections/:id/profile`, `POST /clients/connections/:id/revoke`, `POST /clients/pats`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | Settings    | `GET /settings`, `PUT /settings/read-only\|expose-per-op-tools\|member-admin\|journal-retention\|tier-limits`, `GET /settings/config`, `PUT /settings/config/:key`, `PUT /settings/config/:key/list`, `POST /settings/config/:key/acknowledge`, `GET /settings/attention`, `POST /settings/config/:key/reset`, `POST /bridge/restart`, `GET /audit`                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | Maintenance | `GET /maintenance` (v2 E5.1: per-project jobs with `projects` and `runningProjectId`), `GET /maintenance/:id` (with history; `?project=` narrows it), `POST /maintenance/:id/enable\|disable\|run` (`run` takes an optional `project`, v2 E5.1), `PUT /maintenance/:id/schedule` (chunk 6, [docs/maintenance.md](maintenance.md)); v3 F3.5: `GET /maintenance/assign-block-ids-sweep/card`, `POST …/dry-run`, `PUT …/override`, `PUT …/limit`                                                                                                                                                                                                                                                                                                                                                                           |
-| Mappings †  | `GET /mappings`, `POST /mappings/sets`, `GET\|PUT /mappings/sets/:id`, `POST /mappings/sets/:id/activate\|deactivate\|delete\|rules\|fields`, `PUT /mappings/rules/:id`, `PUT /mappings/fields/:id`, `POST /mappings/rules/:id/delete`, `POST /mappings/fields/:id/delete`, `GET /mappings/sets/:id/export\|preview`, `POST /mappings/import` (chunk 6, [docs/mappings.md](mappings.md))                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| Registry †  | `GET /registry`, `POST /registry/types\|seed-character\|templates/refresh`, `GET\|PUT /registry/types/:id`, `POST /registry/types/:id/delete`, `GET /registry/types/:id/taxonomy`, `POST /registry/types/:id/taxonomy/seed\|add-missing`, `PUT /registry/taxonomy/:id`, `POST /registry/taxonomy/:id/delete`, `GET /registry/drift`, `POST /registry/drift/run`, `GET /registry/try/resolve\|placement\|ordering`, `GET /registry/out-of-order` (v2 A3, [docs/registry.md](registry.md))                                                                                                                                                                                                                                                                                                                                |
+| Mappings †  | `GET /mappings`, `POST /mappings/sets`, `GET\|PUT /mappings/sets/:id`, `POST /mappings/sets/:id/activate\|deactivate\|delete\|rules\|fields`, `PUT /mappings/rules/:id`, `PUT /mappings/fields/:id`, `POST /mappings/rules/:id/delete`, `POST /mappings/fields/:id/delete`, `GET /mappings/sets/:id/export\|preview`, `POST /mappings/import` (chunk 6, [docs/archive/mappings.md](archive/mappings.md))                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Registry †  | `GET /registry`, `POST /registry/types\|seed-character\|templates/refresh`, `GET\|PUT /registry/types/:id`, `POST /registry/types/:id/delete`, `GET /registry/types/:id/taxonomy`, `POST /registry/types/:id/taxonomy/seed\|add-missing`, `PUT /registry/taxonomy/:id`, `POST /registry/taxonomy/:id/delete`, `GET /registry/drift`, `POST /registry/drift/run`, `GET /registry/try/resolve\|placement\|ordering`, `GET /registry/out-of-order` (v2 A3, [docs/archive/registry.md](archive/registry.md))                                                                                                                                                                                                                                                                                                                |
 | Projects    | `GET /projects`, `PUT /projects/:name/read-only` (`{ value, confirm: true }`), `POST /projects/:name/verify` (v2 A1), `PUT /projects/:name/settings` (`{ key, value }`, v2 A2), `GET\|PUT /projects/:name/canon` (`{ rules, agentDefaultStatus?, confirm: true }`, v2 C2a), `GET\|PUT /projects/:name/lifecycle` (`{ …values, workingIndexId?, archiveIndexId?, canonExemptIndexes?, reset?, confirm: true }`, v2 C2c; `canonExemptIndexes` E5.3); OPS2: `POST /projects/check` (`{ name, apiKey }`) ‡, `POST /projects/:name/key/check` (`{ apiKey }`) ‡, `POST /projects/confirm` (`{ checkId, confirm: true }`) ‡, `PUT /projects/:name/draining` (`{ value }`), `POST /projects/:name/remove` (`{ confirm: true }`) ‡                                                                                               |
 | Account     | OPS2: `GET /security`, `POST /security/reauth` (`{ totp }` with the authenticator, else `{ password }`; ADR 0062), `POST /security/sessions/revoke-all` (`{ confirm: true }`; Sign out everywhere, no step-up), `POST /security/password` (`{ currentPassword, newPassword }`) ‡, `POST /security/totp/enrol` ‡, `POST /security/totp/confirm` (`{ code }`) ‡, `POST /security/totp/remove` (`{ confirm: true }`) ‡, `POST /security/recovery-codes` (`{ confirm: true }`) ‡                                                                                                                                                                                                                                                                                                                                            |
 | Lifecycle † | `GET /lifecycle/records` (`limit`, `offset`; the lifecycle record, newest first, and the link index's freshness; v2 C2c). View only                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -694,7 +694,7 @@ canon (`proposal.approve_as_canon` in the audit log) and is shown on the proposa
 disabled for it, and the ordinary bulk Approve skips it (reported as skipped, not as a failure); several canonical
 proposals are accepted together with **Accept selected as canon** (see
 [the bulk actions](#proposals-the-bulk-actions-11-november-2026)). **Reject** works as normal. See
-[policy.md](policy.md#protected-canonical-facts-v2-c2a).
+[policy.md](policy.md#withdrawn-in-w7a).
 
 ## Proposals: the bulk actions (11 November 2026)
 
@@ -895,7 +895,7 @@ project.
   matches says "nothing to fix"; a Main table with no row for the age has no fix (add the row by hand).
 - **Chronology II** (v2 E6, [ADR 0048](adr/0048-chronology-ii.md)).
   - **Qualified dates** (`c. 4A 563; exact date unresolved`, `After Isar 6th and before Zarzakh 29th, 4A 610; …`) are
-    read by their anchor and never rewritten (the forms: [chronology.md](chronology.md)). A row read that way shows
+    read by their anchor and never rewritten (the forms: [chronology.md](archive/chronology.md)). A row read that way shows
     **Read as …** (`year 4A 563, approximate`, `before 4A 623 (an open start)`) on its finding, and its **Apply fix…**
     makes its event. A date that stays unreadable is reported once, as **Date the engine cannot read**, with why
     (a relative offset, an ambiguous bound, …); it is no longer also a row without an event.
@@ -913,7 +913,7 @@ project.
     opening words, so you can see what replaced it. The job deletes only the event (no row, no
     count change; journalled with the event); it is refused when the event has a row after all, or an unpaired row
     could be its own.
-  - **Ties** (v3 F2.1, [chronology.md](chronology.md#ties-v3-f21)). An **Event in a tie** (rows of the table could be its
+  - **Ties** (v3 F2.1, [chronology.md](archive/chronology.md#ties-v3-f21)). An **Event in a tie** (rows of the table could be its
     own) lists its candidate rows (date and opening words), each with **Pair with this row**; it is never offered for
     deletion. An **Apply fix…** refused because several events could be a row's own shows each candidate (name, date,
     id) with **Use this event**, and one **Make a new event** button. Each, confirmed (**Apply this choice?**,

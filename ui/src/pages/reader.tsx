@@ -12,9 +12,9 @@
  *   `/w/doc/<document>`, `/w/story/<story>` (W4b.1), `/w/search`, `/w/browse`, `/w/geography`, `/w/documents`, `/w/chronology`, `/w/gallery` (W5a.2), `/w/types` (W4f), `/w/timelines`, `/w/timelines/<slug>` and `/w/timeline` (W5b.1), `/w/maps` and
  *   `/w/map/<map>` (W5c.1, ADR 0142: the viewer in its own chunk); `#b_…` reaches a block. W4c.2: `/w/new` (`?name=&type=`) makes an entity, where the wiki is writable.
  */
-import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
+import { lazy, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError } from '../api';
-import { Loading } from '../components';
+import { ErrorNote, Loading, RefreshError, Part } from '../components';
 import { Link, useRoute } from '../router';
 import { useProject, useProjectApi } from '../project';
 import { ReaderInfo, useGo, useReadApi, useReaderParams, WLink, type InfoData } from '../reader/common';
@@ -55,9 +55,9 @@ function Measuring() {
   const m = useMeasure();
   if (!m?.from) return null;
   return (
-    <Suspense fallback={null}>
+    <Part fallback={null}>
       <MeasureBar />
-    </Suspense>
+    </Part>
   );
 }
 
@@ -183,7 +183,7 @@ function Body() {
   if (first === 'collections') return <CollectionsView />;
   if (first === 'timelines' || first === 'timeline')
     return (
-      <Suspense fallback={<Loading />}>
+      <Part fallback={<Loading />}>
         {first === 'timelines' && second ? (
           <SavedTimelinePage key={second} slug={second} />
         ) : first === 'timelines' ? (
@@ -191,28 +191,28 @@ function Body() {
         ) : (
           <NewTimelinePage />
         )}
-      </Suspense>
+      </Part>
     );
   if (first === 'gallery')
     return (
-      <Suspense fallback={<Loading />}>
+      <Part fallback={<Loading />}>
         <GalleryPage />
-      </Suspense>
+      </Part>
     );
   if (first === 'types')
     return (
-      <Suspense fallback={<Loading />}>
+      <Part fallback={<Loading />}>
         <TypesPage />
-      </Suspense>
+      </Part>
     );
   if (first === 'maps') return <MapsView />;
   if (first === 'map' && second) return <MapPage uid={second} />;
   if (first === 'collection' && second) return <CollectionView key={second} uid={second} />;
   if (first === 'new')
     return (
-      <Suspense fallback={<Loading />}>
+      <Part fallback={<Loading />}>
         <NewEntityPage />
-      </Suspense>
+      </Part>
     );
   if (first === 'doc' && second) return <WikiDocumentView uid={second} />;
   if (first === 'story' && second) return <StoryView uid={second} />;
@@ -340,14 +340,13 @@ export function ReaderPage() {
                 <p className="note note-bad" role="alert">
                   {info.error?.message} <Link to={path}>Read as of the present</Link>
                 </p>
-              ) : info.error ? (
-                <p className="note note-bad" role="alert">
-                  {info.error.message}
-                </p>
+              ) : info.error && info.data === undefined ? (
+                <ErrorNote error={info.error} onRetry={info.reload} />
               ) : !ready || !info.data ? (
                 <Loading />
               ) : (
                 <ReaderInfo.Provider value={info.data}>
+                  <RefreshError of={info} />
                   <Body />
                 </ReaderInfo.Provider>
               )}

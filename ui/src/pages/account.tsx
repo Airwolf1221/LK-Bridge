@@ -10,6 +10,7 @@ import {
   useAction,
   useConfirm,
   useToast,
+  RefreshError,
 } from '../components';
 import { fmtTime } from '../format';
 import { useApi, useNow } from '../hooks';
@@ -27,12 +28,13 @@ import type { SecurityInfo } from '../types';
 export function AccountPage() {
   const s = useApi<SecurityInfo>('/security');
   const now = useNow();
-  if (s.error) return <ErrorNote error={s.error} onRetry={s.reload} />;
+  if (s.error && s.data === undefined) return <ErrorNote error={s.error} onRetry={s.reload} />;
   if (!s.data) return <Loading />;
   const d = s.data;
   const until = d.reauth.until !== null && d.reauth.until > now ? d.reauth.until : null;
   return (
     <>
+      <RefreshError of={s} />
       <PageHeader title="Account">
         <button type="button" className="small" onClick={s.reload}>
           Refresh

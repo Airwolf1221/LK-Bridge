@@ -12,7 +12,7 @@ import { WikiCalendar } from '../../../src/wiki/dates';
 import { AgeScale, type AgeBand } from '../../../src/wiki/timescale';
 import { laneFromParam, type LaneSpec } from '../../../src/wiki/timeline-lanes';
 import { Truth, WLink } from './common';
-import { ErrorNote, Loading } from '../components';
+import { ErrorNote, Loading, RefreshError } from '../components';
 import { EditableFact } from './editable';
 import type { Bin, Mark } from './timeline-draw';
 
@@ -370,7 +370,8 @@ export function MarkPanel({ mark, onClose }: { mark: Mark; onClose: () => void }
           ))}
         </p>
       )}
-      {!ref ? null : r.error ? (
+      {ref && <RefreshError of={r} />}
+      {!ref ? null : r.error && r.data === undefined ? (
         <ErrorNote error={r.error} onRetry={r.reload} />
       ) : !r.data ? (
         <Loading />

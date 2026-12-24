@@ -92,7 +92,7 @@ built in place while the bridge was stopped. A fresh install still starts that w
   reject names that resolve to private or CGNAT addresses. Do **not** add an `AAAA` record unless this server's IPv6 is
   fully working. Check from your own computer: `dig +short A lk.ottomoons.co.uk`.
 - **LegendKeeper.** An API key (ADMIN role) for each project the bridge will serve: the test world's to start with
-  (v2 A1: one bridge serves several projects, each with its own key; [projects.md](projects.md)). Project ids are not
+  (v2 A1: one bridge serves several projects, each with its own key; [legendkeeper.md](legendkeeper.md)). Project ids are not
   needed: the bridge learns each project's id from its key. Keep the keys somewhere you can copy from in step 6; do not
   email or message them.
 - **GitHub.** You will add a deploy key to the repository in step 3 (repository _Settings → Deploy keys_).
@@ -260,7 +260,7 @@ Fill in:
 | `OWNER_PASSWORD_HASH`               | step 7 gives you this line                                                                                                      |
 
 `LK_API_KEY`, `LK_PROJECT_ID` (the v1 single-project form) and `LK_SANDBOX_API_KEY`, `LK_SANDBOX_PROJECT_ID` are no longer
-used in a new file ([projects.md](projects.md)). An existing file moves to the new form as in
+used in a new file ([legendkeeper.md](legendkeeper.md)). An existing file moves to the new form as in
 [Moving to several projects (v2 A1)](#moving-to-several-projects-v2-a1).
 
 Already set for production: `BRIDGE_PUBLIC_URL=https://lk.ottomoons.co.uk`, `TRUST_PROXY=loopback`,
@@ -2061,6 +2061,15 @@ kept them, the Drive keys, the Google client) and the GitHub repository are what
    object against its name, checks every manifest's pieces are there, runs `integrity_check` on the database copy, and
    ends with `RESTORE CHECK PASSED` and the exact commands that move the database and the store into place.
 
+   **A server without a snapshot store needs no flag** (since L-2): when the copy came from a server installed after W7a,
+   Drive holds no `store/STORE.json`, so the restore leaves the store out, says once "The copy holds no snapshot store
+   (none was made on the server it came from)", and pulls and checks everything else (both databases and the wiki's
+   images); the printed commands then move no store. If a copy that sent a store to that folder is recorded, and the
+   store is now missing from Drive, the restore stops instead. That holds on a fresh server too: the record is looked for
+   in this database and in the bridge database copy the restore pulls from the folder. It also stops when Drive's
+   `store/` holds objects or manifests but no `STORE.json` (a copy of the store that never finished)
+   ([issue #381](https://github.com/Airwolf1221/LK-Bridge/issues/381)).
+
    **It says what it is doing as it goes** (since OPS1): each step as it starts (`Step: pulling the snapshot store’s
    objects …`) and as it finishes (files, bytes, time taken); during each pull, rclone's progress once a minute
    (`objects: 12,345 of 26,974 files, 1.2 GB of 3.4 GB, 31 min 0 s so far, about 37 min 0 s to go`; the totals appear
@@ -2098,7 +2107,7 @@ page's verify after the restore instead).
 
 ## Moving to several projects (v2 A1)
 
-Since v2 A1 one bridge serves several LegendKeeper projects, each with its own key ([projects.md](projects.md),
+Since v2 A1 one bridge serves several LegendKeeper projects, each with its own key ([legendkeeper.md](legendkeeper.md),
 [ADR 0023](adr/0023-project-model.md)). The release adds migration **`0600_projects.sql`**, which gives every stored row a
 project and assigns all existing rows (jobs, journal, proposals, errors, budget history, mappings, maintenance runs, the
 governor's saved counts) to the project the bridge serves today: the one in `LK_PROJECT_ID`, named `test` (or

@@ -326,6 +326,56 @@ describe('the editor’s pure parts', () => {
   });
 });
 
+describe('DASH-2 a map drawing comes back after a reload', () => {
+  const kept = () => Object.keys(window.localStorage).filter((k) => k.startsWith('lkb.kept:map:'));
+  it('DASH-2 a map drawing (an unfinished region too) comes back after a reload, and is gone once saved', async () => {
+    window.localStorage.clear();
+    const user = userEvent.setup();
+    installApi(routes());
+    const view = renderApp(`/ui/w/map/${MAP()}?edit=1`);
+    const f = await frame();
+    await user.click(screen.getByRole('radio', { name: 'Pin' }));
+    const { at } = screenOf(f);
+    fireEvent.pointerDown(f, { ...at(310, 210), pointerId: 1, button: 0 });
+    fireEvent.pointerUp(f, { ...at(310, 210), pointerId: 1, button: 0 });
+    const panel = await screen.findByRole('group', { name: /A new pin/u });
+    await user.type(within(panel).getByRole('textbox', { name: 'Name' }), 'DASH Beacon');
+    // An unfinished region: two corners, not finished.
+    await user.click(screen.getByRole('radio', { name: 'Region' }));
+    for (const [x, y] of [
+      [100, 100],
+      [140, 100],
+    ] as const) {
+      fireEvent.pointerDown(f, { ...at(x, y), pointerId: 1, button: 0 });
+      fireEvent.pointerUp(f, { ...at(x, y), pointerId: 1, button: 0 });
+    }
+    await waitFor(() => expect(kept()).toHaveLength(1));
+    const drawing = JSON.parse(window.localStorage.getItem(kept()[0]!)!) as {
+      value: { drafts: unknown[]; sketch: unknown[] };
+    };
+    expect(drawing.value.drafts).toHaveLength(1);
+    expect(drawing.value.sketch).toHaveLength(2);
+    // Leaving would ask.
+    const e = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(e);
+    expect(e.defaultPrevented).toBe(true);
+    // The page goes (a reload) and comes back.
+    view.unmount();
+    renderApp(`/ui/w/map/${MAP()}?edit=1`);
+    await frame();
+    expect(await screen.findByText(/Your unsaved drawing from .* is back/u)).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Region' })).toBeChecked();
+    expect(screen.getByText(/^2 points/u)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Save (1)' }));
+    expect(await screen.findByText(/Saved: 1 change, one revision/u)).toBeInTheDocument();
+    expect(rows('DASH Beacon').filter((r) => !r.deleted)).toHaveLength(1);
+    // The unfinished region is still being drawn, so it is still kept; dropped once given up.
+    expect(kept()).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: 'Start again' }));
+    await waitFor(() => expect(kept()).toHaveLength(0));
+  });
+});
+
 describe('DASH-1 a map save settles only what it sent', () => {
   const pin = (uid: string, name: string, at: [number, number]): MapFeature => ({
     uid,
