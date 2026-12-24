@@ -48,6 +48,7 @@ import { declarationsOf, retiredIn, type Declaration } from './retired.js';
 import {
   bareName,
   foldTypography,
+  isTitle,
   NameDictionary,
   nameContext,
   namesIn,
@@ -620,6 +621,8 @@ export function checkLifeSpans(
         PRE_FOUNDING_ROLES.includes(f.role)
       )
         continue;
+      // TOOL-7 (rule 7): a funeral, burial, memorial, trial of the dead or resurrection may include the dead.
+      if (j.side !== 'before' && forTheDead(store, f)) continue;
       const word = j.side === 'before' ? ex.words.begin : ex.words.end;
       const when =
         j.side === 'during'
@@ -663,6 +666,27 @@ export function checkLifeSpans(
     });
   }
   return { found, examined };
+}
+
+/**
+ * TOOL-7 (rule 7): the words of an event held for the dead: a funeral, a burial, a memorial, a trial of the dead, a
+ * resurrection. Read in the event's category, its name and the participant's role.
+ */
+const FOR_THE_DEAD =
+  /\b(?:funeral|funerals|funerary|burial|burials|buried|interment|entombment|entombed|obsequies|exequies|requiem|mourning|memorial|memorials|commemoration|commemorated|remembrance|cremation|cremated|pyre|lying in state|deceased|resurrection|resurrected|resurrecting|raising of the dead|revived|reanimation|reanimated|necromancy|posthumous|posthumously)\b/u;
+const TRIAL_OF_THE_DEAD =
+  /\b(?:trial|tribunal|judgement|judgment)\b.*\b(?:dead|corpse|cadaver|posthumous)\b/u;
+function forTheDead(store: WikiStore, f: FactRow): boolean {
+  const category =
+    store.db
+      .prepare<[number], { v: string | null }>(
+        "SELECT value_text AS v FROM facts WHERE subject_id = ? AND property = 'category' AND deleted = 0 ORDER BY id DESC LIMIT 1",
+      )
+      .get(f.subject_id)?.v ?? '';
+  return [category, store.entity(f.subject_id).display_name, f.role ?? ''].some((words) => {
+    const w = words.toLowerCase().replace(/[_-]+/gu, ' ');
+    return FOR_THE_DEAD.test(w) || TRIAL_OF_THE_DEAD.test(w);
+  });
 }
 
 const overlap = (a: Range, b: Range) => a.lo < b.hi && b.lo < a.hi;
@@ -1273,10 +1297,13 @@ const NEGATION = new Set(
 );
 /** Words that put the claim at the beginning of a life (“originally”, “at birth”): compared with the facts then. */
 const EARLY = new Set(
-  'original originally birth born early earliest first initially once formerly former previously childhood youth infancy earlier'.split(
-    ' ',
-  ),
+  'original originally birth born early earliest first initially childhood youth infancy'.split(' '),
 );
+/**
+ * TOOL-7 (rule 8, the owner's decision of 24 December 2026; amends ADR 0129): “formerly”, “once”, “previously” can mean
+ * any earlier time, not only birth: such a claim is compared with every value recorded, never with the birth alone.
+ */
+const FORMERLY = new Set('once formerly former previously earlier'.split(' '));
 /** Words that put the claim at another time the clause does not date: never compared (BR-027). */
 const OTHER_TIME = new Set(
   'later eventually afterwards afterward subsequently finally future eventual ultimately until till before after since then would'.split(
@@ -1305,6 +1332,36 @@ const NOT_NAMING_AFTER = new Set('to into for from upon on as in at with by'.spl
 const EARLY_NAMING = new Set(
   'original originally formerly former previously initially once earlier first'.split(' '),
 );
+/** TOOL-7 (rule 2): words besides the prepositions that say where or when someone was born (“born aboard Victory”). */
+const BORN_PLACES = new Set('aboard during amid amidst beneath unto'.split(' '));
+/**
+ * TOOL-7 (rule 3): the words after a name that may follow a naming without being its object complement (“named Koharu
+ * then”, “named Koharu herself”). Any other plain word there is the office or role the person was named to.
+ */
+const AFTER_A_NAME = new Set(
+  (
+    'then too also again once still now later soon instead anew afresh first thereafter thereby there here ' +
+    'herself himself themselves itself myself yourself ourselves' +
+    ' after and but or nor yet so while because when though although which who whom whose where that if'
+  ).split(' '),
+);
+/** The determiners that open an office (“named Koharu the regent”, “named her his heir”). */
+const OFFICE_OPENERS = new Set('the a an her his their its our my'.split(' '));
+/**
+ * TOOL-7 (rule 3): whether the words after a name make the naming an appointment (“named Koharu regent”): an office or a
+ * role, written as a plain lower-case noun, a determiner and a noun, or a title (“High Priestess”, “Regent”).
+ */
+function appointedTo(next: Tok | undefined, then: Tok | undefined): boolean {
+  if (next?.t !== 'word') return false;
+  const w = next.norm;
+  if (isTitle(w)) return true;
+  if (!/^\p{Ll}/u.test(next.text)) return false;
+  if (OFFICE_OPENERS.has(w)) return then?.t === 'word' || then?.t === 'ref';
+  if (AFTER_A_NAME.has(w) || PREPOSITIONS.has(w) || NOT_NAMING_AFTER.has(w) || COPULA.has(w)) return false;
+  // An adverb (“named Koharu officially”) or a verb (“named Koharu, raised her”) is not an office.
+  if (/(?:ly|ed|ing)$/u.test(w)) return false;
+  return true;
+}
 /** Quotation marks a name may be written in (“named ‘Koharu’”): passed over between the naming words and the name. */
 const QUOTES = new Set(['"', '“', '”', '«', '»']);
 
@@ -1375,6 +1432,9 @@ function namingComplements(toks: readonly Tok[], clauses: readonly [number, numb
       const passive = prev !== null && (COPULA.has(prev) || prev === 'been' || prev === 'being');
       const next = after(at);
       if (!passive && w !== 'renamed' && next?.t === 'word' && NOT_NAMING_AFTER.has(next.norm)) continue;
+      // TOOL-7 (rule 3): “named Koharu regent”, “named her the heir”, “named Koharu High Priestess”: a name followed by an
+      // office or a role is an appointment, not a naming.
+      if (w !== 'renamed' && appointedTo(next, after(at + 1))) continue;
       add(at, 'name', i);
       continue;
     }
@@ -1383,6 +1443,10 @@ function namingComplements(toks: readonly Tok[], clauses: readonly [number, numb
       continue;
     }
     if (w === 'born') {
+      // TOOL-7 (rule 2): “born to Koharu”, “born of”, “born in Shenjing”: a preposition after “born” names a parent, a
+      // place or a time, never the name at birth. “born as X” is still a naming.
+      const next = norm(i + 1);
+      if (next !== null && next !== 'as' && (PREPOSITIONS.has(next) || BORN_PLACES.has(next))) continue;
       add(complement(i + 1), 'born', i);
       continue;
     }
@@ -1502,11 +1566,103 @@ function predicated(toks: readonly Tok[], subject: number, at: number): boolean 
         x.t === 'word' &&
         (DETERMINERS.has(x.norm) ||
           EARLY.has(x.norm) ||
+          FORMERLY.has(x.norm) ||
           COPULA.has(x.norm) ||
           /^(?:still|now|also|already|really|truly|actually|always|fully|entirely|once|just)$/u.test(x.norm)),
     ) &&
     between.slice(0, v).every((x) => x.t !== 'gap' || x.p === ',')
   );
+}
+
+/**
+ * TOOL-7 (rule 4): whether the word after a value is a noun it describes (“Vampire hunter”): a plain lower-case word that
+ * is no function word, adverb, participle or verb of being. A title counts (“a Menkheti queen” is a queen, described).
+ */
+function describesNoun(next: Tok | undefined): boolean {
+  if (next?.t !== 'word' || !/^\p{Ll}/u.test(next.text)) return false;
+  const w = next.norm;
+  if (
+    PREPOSITIONS.has(w) ||
+    CLAUSE_WORDS.has(w) ||
+    COPULA.has(w) ||
+    NEGATION.has(w) ||
+    AFTER_A_NAME.has(w) ||
+    OTHER_TIME.has(w) ||
+    HEDGES.has(w) ||
+    /^(?:has|had|have|did|does|do|can|could|will|would|shall|should|may|might|must|by|born|bred|now|again|ever)$/u.test(
+      w,
+    )
+  )
+    return false;
+  // An adverb (“Khayali entirely”), a participle (“a Vampire turned in 4A 600”, “a Vampire living in Isar”).
+  if (/ly$/u.test(w) || /ed$/u.test(w) || (w.length > 5 && /ing$/u.test(w))) return false;
+  // A noun that only says what kind of person the subject is (“her Elven daughter”, “a Khayali woman”) leaves the value
+  // said of the subject (FB-067).
+  if (PERSON_NOUNS.has(w)) return false;
+  return true;
+}
+
+/** TOOL-7 (rule 4): nouns for a person as such, by sex, age or kin: a value before one is said of the person. */
+const PERSON_NOUNS = new Set(
+  (
+    'person persons people folk man men woman women girl girls boy boys child children baby infant youth maiden lad ' +
+    'lass daughter daughters son sons wife wives husband husbands mother mothers father fathers sister sisters ' +
+    'brother brothers sibling siblings twin twins grandmother grandfather granddaughter grandson aunt uncle niece ' +
+    'nephew cousin cousins kin kinsman kinswoman parent parents offspring descendant descendants ancestor ' +
+    'ancestors native natives orphan widow widower bride groom heir heiress'
+  ).split(' '),
+);
+
+/**
+ * TOOL-7 (rule 5): words that report what someone claims, believes or rumours (“Rumour had it that …”, “was said to be”,
+ * “supposedly”). A claim in such a clause, or in a clause that such a clause introduces (“that …”, “: …”), is theirs.
+ */
+const REPORTING = new Set(
+  (
+    'rumour rumours rumoured rumor rumors rumored claim claims claimed claiming believe believes believed believing ' +
+    'belief beliefs thought think thinks supposed supposedly suppose allege alleges alleged allegedly reputed ' +
+    'reputedly purported purportedly say says said saying tell tells told whisper whispers whispered gossip gossiped ' +
+    'legend legends fear feared suspect suspected suspicion assumed pretend pretended pretending insist insisted ' +
+    'maintained asserted accused imagined mistaken mistook mistakenly reported reportedly according hearsay lied ' +
+    'boasted boast swore'
+  ).split(' '),
+);
+function reported(
+  toks: readonly Tok[],
+  c: readonly [number, number],
+  clauses: readonly [number, number][],
+): boolean {
+  const reports = ([from, to]: readonly [number, number]) => {
+    for (let k = from; k < to; k++) {
+      const t = toks[k]!;
+      if (t.t === 'word' && REPORTING.has(t.norm)) return true;
+    }
+    return false;
+  };
+  if (reports(c)) return true;
+  const opener = toks[c[0] - 1];
+  const introduced =
+    (opener?.t === 'word' && opener.norm === 'that') || (opener?.t === 'gap' && opener.p === ':');
+  if (!introduced) return false;
+  const before = clauses.filter(([, to]) => to <= c[0] - 1).at(-1);
+  return before !== undefined && reports(before);
+}
+
+/** TOOL-7 (rule 6): the verbs of a present-tense statement, and those that put a clause in the past. */
+const PRESENT_VERBS = new Set(
+  'is are am remains remain stays stay seems seem appears appear becomes become'.split(' '),
+);
+const PAST_VERBS = new Set('was were became remained stayed seemed appeared been turned had did'.split(' '));
+/** Whether a clause's verbs are in the present tense only (“Soraya is Khayali”), with none in the past. */
+function presentTense(toks: readonly Tok[], [from, to]: readonly [number, number]): boolean {
+  let present = false;
+  for (let k = from; k < to; k++) {
+    const t = toks[k]!;
+    if (t.t !== 'word') continue;
+    if (PAST_VERBS.has(t.norm)) return false;
+    if (PRESENT_VERBS.has(t.norm)) present = true;
+  }
+  return present;
 }
 
 /** A conjunction can start another predicate (“and lives nearby”) or join modifiers (“Dragon and Roc rider”). */
@@ -1679,7 +1835,9 @@ export function checkProse(
             key: `prose:${b.uid}:${store.uidOf('entity', d.subject)}:retired:${normName(m.term)}`,
             entity: d.subject,
             item: { kind: 'block', id: b.id },
-            text: `“${clip(s.text)}” describes ${name} as “${m.written}”, a retired description${now}.${how}`,
+            text: advised(
+              `“${clip(s.text)}” describes ${name} as “${m.written}”, a retired description${now}.${how}`,
+            ),
             details: {
               sentence: s.text,
               block: b.uid,
@@ -1755,7 +1913,8 @@ export function checkProse(
               gap = Math.abs(j - k);
             }
           }
-          return best ?? lone;
+          // TOOL-7 (rule 6): a present-tense naming (“is called X”) is not judged at another verb's date.
+          return best ?? (presentTense(toks, clauseAt(k)) ? null : lone);
         };
         const wordsIn = ([f, t]: [number, number]) =>
           toks.slice(f, t).filter((x): x is Extract<Tok, { t: 'word' }> => x.t === 'word');
@@ -1769,6 +1928,8 @@ export function checkProse(
           if (words.some((w) => NEGATION.has(w.norm))) continue;
           if (words.some((w) => OTHER_TIME.has(w.norm))) continue;
           const early = words.some((w) => EARLY.has(w.norm));
+          // TOOL-7 (rule 8): “formerly Menkheti” at any earlier time: an undated claim, borne out by any value recorded.
+          const formerly = !early && words.some((w) => FORMERLY.has(w.norm));
           for (let i = c[0]; i < c[1]; i++) {
             const t = toks[i]!;
             if (t.t !== 'word' && t.t !== 'vocab') continue;
@@ -1789,6 +1950,11 @@ export function checkProse(
               if (at === c[0] || article?.t !== 'word' || article.norm !== 'the' || at + hit.n !== subject)
                 continue;
             } else if (!predicated(toks, subject, at)) continue;
+            // TOOL-7 (rule 4): “a Vampire hunter”, “a Menkheti tailor”: the value describes the noun after it, and is not
+            // said of the subject.
+            else if (at > subject + 1 && describesNoun(toks[at + hit.n])) continue;
+            // TOOL-7 (rule 5): what someone claims, believes or rumours is not what the page claims.
+            if (reported(toks, c, clauses)) continue;
             // Hedged: “Khayali heritage”, “half-Menkheti”.
             const near = [toks[at - 1], toks[at + hit.n]].filter(
               (x): x is Extract<Tok, { t: 'word' }> => x?.t === 'word',
@@ -1840,7 +2006,9 @@ export function checkProse(
                 if (!date) continue;
               }
             }
-            date ??= lone;
+            // TOOL-7 (rule 6; amends ADR 0136): a present-tense statement (“Soraya is Khayali and was born in Isar 5A
+            // 800”) is not judged at the date of another verb in the sentence.
+            if (!presentTense(toks, c) && !formerly) date ??= lone;
             const birth = identityOf(ref.entity).birth;
             const when = date ? date.range : early ? birth : null;
             if (early && !when) continue;
@@ -1910,7 +2078,9 @@ export function checkProse(
                 key: `prose:${b.uid}:${store.uidOf('entity', ref.entity)}:${property}:${normName(value)}${date ? `:${date.text}` : early ? ':birth' : ''}`,
                 entity: ref.entity,
                 item: { kind: 'block', id: b.id },
-                text: `“${clip(s.text)}” calls ${name} ${hit.phrase}${whenWords}, but ${name}’s ${PROPERTY_WORDS[property]}${when ? ' then' : ''} is ${theirs.map((v) => v.value).join(' or ')} (${theirs.map((v) => v.fact).join(', ')}).`,
+                text: advised(
+                  `“${clip(s.text)}” calls ${name} ${hit.phrase}${whenWords}, but ${name}’s ${PROPERTY_WORDS[property]}${when ? ' then' : ''} is ${theirs.map((v) => v.value).join(' or ')} (${theirs.map((v) => v.fact).join(', ')}).`,
+                ),
                 details: {
                   sentence: s.text,
                   block: b.uid,
@@ -1946,6 +2116,8 @@ export function checkProse(
           )
             continue;
           if (cue !== 'born' && words.some((w) => EARLY_NAMING.has(w.norm))) continue;
+          // TOOL-7 (rule 5): a name someone claims or rumours is theirs, not the page's.
+          if (reported(toks, clause, clauses)) continue;
           const { names: mine, held } = identityOf(ref.entity);
           // ADR 0114, amended in W4c: only words equal to a name held at another time, and matching nothing held at
           // the date (a name, alias, given name or surname, or a whole-word part of a name; possessives aside).
@@ -1975,7 +2147,9 @@ export function checkProse(
                 key: `prose:${b.uid}:${store.uidOf('entity', ref.entity)}:name:${normName(ref.words)}:birth`,
                 entity: ref.entity,
                 item: { kind: 'block', id: b.id },
-                text: `“${clip(s.text)}” says ${name} was born “${ref.words}”, but ${name}’s names in order begin with “${placedFirst.value_text}” (${placedFirst.uid}).`,
+                text: advised(
+                  `“${clip(s.text)}” says ${name} was born “${ref.words}”, but ${name}’s names in order begin with “${placedFirst.value_text}” (${placedFirst.uid}).`,
+                ),
                 details: {
                   sentence: s.text,
                   block: b.uid,
@@ -2011,7 +2185,9 @@ export function checkProse(
             key: `prose:${b.uid}:${store.uidOf('entity', ref.entity)}:name:${normName(ref.words)}:${date.text}`,
             entity: ref.entity,
             item: { kind: 'block', id: b.id },
-            text: `“${clip(s.text)}” says ${name} was called “${ref.words}” ${when}, a name not held then (${used.map((n) => n.fact.uid).join(', ')}); then the name was ${[...new Set(then.map((n) => `“${n.text}”`))].join(' or ')}.`,
+            text: advised(
+              `“${clip(s.text)}” says ${name} was called “${ref.words}” ${when}, a name not held then (${used.map((n) => n.fact.uid).join(', ')}); then the name was ${[...new Set(then.map((n) => `“${n.text}”`))].join(' or ')}.`,
+            ),
             details: {
               sentence: s.text,
               block: b.uid,
@@ -2027,6 +2203,15 @@ export function checkProse(
 }
 
 const clip = (s: string) => (s.length > 220 ? `${s.slice(0, 217)}…` : s);
+
+/**
+ * TOOL-7 (issue #340, rule 1): how every finding the prose check raises ends. A correct sentence may still be read as a
+ * claim it does not make; an agent cannot put a prose finding aside (only the owner dismisses one), so it says so to the
+ * owner rather than change correct canon to quiet the finding.
+ */
+export const PROSE_LEAVE_IT =
+  'If the sentence is right, leave it and say so: tell the owner it stands (only the owner dismisses this finding).';
+const advised = (text: string) => `${text} ${PROSE_LEAVE_IT}`;
 
 function sameValue(theirs: string, written: string, vocab: Vocabulary, property: string): boolean {
   const a = normName(theirs);

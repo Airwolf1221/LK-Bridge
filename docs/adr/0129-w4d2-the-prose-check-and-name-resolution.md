@@ -140,3 +140,32 @@ make a name exactly one other entity holds becomes one mention of that entity; (
 name (never one word) exactly one entity holds is linked, never the description's own entity. A block changed between
 the reading and the writing is left. It logs one line with each part's examined, changed and left, and is recorded in
 `wiki_upgrades`. No migration.
+
+## Amendment 2 (24 December 2026, TOOL-7, issue #340): correct sentences left alone
+
+The December audit of the tools agents use (finding T-5) wrote 117 correct, deliberately awkward passages and found the
+prose check objecting to many of them. An obedient agent changes correct canon to quiet a finding, so the check now
+reads more of the grammar, and every finding says the sentence may be right.
+
+1. **The wording.** Every finding the prose check raises (`checkProse`: a value, a name, a birth name, a retired
+   description) ends “If the sentence is right, leave it and say so: tell the owner it stands (only the owner dismisses
+   this finding).” (`PROSE_LEAVE_IT`). An agent has no way to put a prose finding aside, so it tells the owner.
+2. **A word that describes another noun is not said of the subject.** After a verb of being, a value followed by a plain
+   lower-case noun (“a Vampire hunter”, “a Canthan tailor”) describes that noun. A noun for a person as such (by sex,
+   age or kin: “her Elven daughter”, “a Khayali woman”) still leaves the value said of the subject (FB-067), and so do a
+   preposition, a conjunction, an adverb or a participle after it (“Canthan by birth”, “a Vampire living in the hills”).
+   A value right beside the subject (“Soraya Menkheti came to court”) is read as before.
+3. **What someone claims, believes or rumours is not what the page claims.** A clause holding a word of report (rumour,
+   claimed, believed, said, supposedly, allegedly, according and the like), or one opened by “that” or a colon after
+   such a clause (“Rumour had it that Hana was Canthan”), claims nothing. Names likewise (ADR 0136).
+4. **“Formerly” means any earlier time** (the owner's decision of 24 December 2026). “Formerly”, “once”, “previously”,
+   “former” and “earlier” no longer compare with the facts at birth: such a claim with no date of its own is compared
+   like an undated one, borne out by any value recorded, and found only when none bears it out (“Soraya was formerly
+   Rangawan” with no such record). “Originally”, “at first”, “at birth” and the other words of a life's beginning still
+   compare with the birth. This replaces the words “formerly” and “once” in §1's “When”.
+5. **A present-tense statement takes no other verb's date.** “Soraya is Khayali and was born on Isar 1st, 5A 800” no
+   longer judges “is Khayali” at her birth: a clause whose verbs are in the present tense only is never lent the
+   sentence's one date (ADR 0136, amendment 1). A date in its own clause still dates it.
+
+No migration and no pass over the wiki: findings already open are looked at again when their passage next changes, or on
+the ordinary recheck.
