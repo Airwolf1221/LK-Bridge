@@ -673,7 +673,7 @@ function Names({ page }: { page: EntityPageData }) {
             entity={page.uid}
             name={page.name.name}
             possessive={p.possessive}
-            undated={page.type === 'image'}
+            undated={page.type === 'image' || page.type === 'event' ? page.type : undefined}
           />
         </>
       )}

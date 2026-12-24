@@ -151,14 +151,14 @@ export function AddName({
   name,
   possessive,
   across = false,
-  undated = false,
+  undated,
 }: {
   entity: string;
   name: string;
   possessive?: string;
   across?: boolean;
-  /** W4g.2 (FB-055): an image's catalogue title, retitled without a date. */
-  undated?: boolean;
+  /** W4g.2 (FB-055), FB-144: an image's or an event's catalogue title, retitled without a date. */
+  undated?: 'image' | 'event' | undefined;
 }) {
   const { writable, saved } = useEdit();
   const [open, setOpen] = useState(false);
