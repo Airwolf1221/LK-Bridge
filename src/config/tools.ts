@@ -127,6 +127,11 @@ export const TOOLS_ENV_SCHEMA = z.object({
    * LegendKeeper era.
    */
   LK_READ_PROFILES: z.string().max(2000).default('Claude'),
+  /**
+   * W6.0b (ADR 0167): the connection profiles that may build hidden draft pages in LegendKeeper with lk_draft, named as
+   * above. They need write scope too. Empty: nobody, and the tool is off.
+   */
+  LK_DRAFT_PROFILES: z.string().max(2000).default('Claude'),
   // ---- v2 E1a (ADR 0042): the snapshot store
   /** The snapshot store's directory (objects, manifests). Default: `snapshots/` next to the database. */
   SNAPSHOT_DIR: z.string().min(1).optional(),
@@ -199,8 +204,10 @@ export interface ToolsSettings {
   readonly feedbackDriveExport?: boolean;
   readonly feedbackDriveFolder?: string;
   readonly wikiArtImportMaxBytes?: number;
-  /** W6.0 (ADR 0166): LK_READ_PROFILES, as written (read through `lkReadProfiles`). Optional: the default applies. */
+  /** W6.0 (ADR 0166): LK_READ_PROFILES, as written (read through `mayReadLegendKeeper`). Optional: the default applies. */
   readonly lkReadProfiles?: string;
+  /** W6.0b (ADR 0167): LK_DRAFT_PROFILES, as written. Optional: the default applies. */
+  readonly lkDraftProfiles?: string;
 }
 
 /** v2 E1a (ADR 0042): the snapshot store's settings (env). W7a.5 (ADR 0145): its directories only; the writer has gone. */
@@ -269,6 +276,7 @@ export const DEFAULT_TOOLS_SETTINGS: ToolsSettings = {
   feedbackDriveExport: true,
   feedbackDriveFolder: 'LK-Bridge feedback',
   lkReadProfiles: 'Claude',
+  lkDraftProfiles: 'Claude',
 };
 
 /** Parses and validates the tool-layer environment variables. Never echoes values, only names. */
@@ -327,6 +335,7 @@ export function loadToolsConfig(env: NodeJS.ProcessEnv = process.env): ToolsSett
     feedbackDriveExport: e.FEEDBACK_DRIVE_EXPORT,
     feedbackDriveFolder: e.FEEDBACK_DRIVE_FOLDER,
     lkReadProfiles: e.LK_READ_PROFILES,
+    lkDraftProfiles: e.LK_DRAFT_PROFILES,
   };
 }
 

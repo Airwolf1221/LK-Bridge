@@ -90,7 +90,7 @@ export interface BuildServerOptions {
   /** MCP server `instructions` shown to connecting agents. */
   readonly instructions?: string;
   /** W6.0 (ADR 0166): the instructions for a caller's profile, when they differ (`McpServerInfo.instructionsFor`). */
-  readonly instructionsFor?: (profile: string | null) => string | undefined;
+  readonly instructionsFor?: (profile: string | null, scope: string | null) => string | undefined;
   /** Largest `/mcp` request body (chunk 8, F-05). Defaults to the SDK's 4 MiB; `createBridge` sizes it for uploads. */
   readonly mcpMaxBodyBytes?: number;
   /** Overrides `TRUST_PROXY` (tests only). */

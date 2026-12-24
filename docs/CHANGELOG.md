@@ -6,6 +6,10 @@
 - `bridge.db` now records that this installation has a wiki. If `wiki.db` is then missing, or holds no wiki, the bridge refuses to start instead of creating an empty one, saying what is missing and where the restore steps are; `npm run wiki:start-empty` (the bridge stopped) is for wanting an empty wiki on purpose. The nightly backup still copies the bridge's database but ends with an ERROR, and a restore of the bridge's database alone says when the wiki's is missing. Migration 5910.
 - The Overview shows a disk line beside the off-site health when space runs low where the databases live: amber below the new setting `DISK_WARN_GB` (10 GB), red below what a night's backup needs (at least 2 GB). The bridge logs it too, at most once a day.
 
+## Unreleased — Draft pages in LegendKeeper, for a while (W6.0b)
+
+- Claude can build a draft page in your LegendKeeper with `lk_draft`, so you can judge a template as a real page. Every draft is hidden and sits beneath one hidden page, “Template drafts”. The bridge refuses to write to any page it didn't make itself, so your pages and templates can't be touched. Move a draft elsewhere and it becomes yours: the bridge leaves it alone. Deleted drafts go to LegendKeeper's trash. Settings → `LK_DRAFT_PROFILES` chooses which profiles may use it (they need write scope too); empty turns it off. See [ADR 0167](adr/0167-w6-0b-draft-pages-in-legendkeeper.md).
+
 ## Unreleased — A new field no longer sends finished pages back to enrichment (FB-145)
 
 - Adding a field to a type, rewording a label or a line for agents, adding values or a stage no longer puts the type's finished pages back in the enrichment queue. To have them enriched again, tick **Enrich every … again for this** on the Types page (it shows how many pages that is), or ask Claude to change the type with `enrichAgain`. Changing a type's checklist still makes its finished pages due, as before. A page that comes due for another reason is still told what is new in its type. Every type change now says whether it made any pages due. Changes made before this keep their effect. Migration 0053. See the 24 December amendment to [ADR 0160](adr/0160-enrichment.md).

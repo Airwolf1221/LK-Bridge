@@ -44,6 +44,8 @@ describe('tools configuration', () => {
       feedbackDriveFolder: 'LK-Bridge feedback',
       // W6.0 (ADR 0166): the profiles that may read LegendKeeper with lk_read.
       lkReadProfiles: 'Claude',
+      // W6.0b (ADR 0167): the profiles that may build drafts there with lk_draft.
+      lkDraftProfiles: 'Claude',
       wikiArtImportMaxImages: 20,
       wikiEnrichmentCap: 100,
       wikiImageConcurrency: 2,

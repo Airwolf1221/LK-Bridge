@@ -182,6 +182,8 @@ export const LIVE_TOOL_SETTINGS: Readonly<Record<string, readonly [Section, stri
   FEEDBACK_DRIVE_FOLDER: [null, 'feedbackDriveFolder'],
   // W6.0 (ADR 0166): read on every tools/list and every lk_read call.
   LK_READ_PROFILES: [null, 'lkReadProfiles'],
+  // W6.0b (ADR 0167): read on every tools/list and every lk_draft call.
+  LK_DRAFT_PROFILES: [null, 'lkDraftProfiles'],
 };
 
 /** The registry's `now` settings that are read through {@link liveToolsSettings} (the rest are the pre-F8 ones). */
