@@ -13,7 +13,6 @@
  */
 import {
   lazy,
-  Suspense,
   useEffect,
   useId,
   useLayoutEffect,
@@ -24,6 +23,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
+import { Part } from '../components';
 import { useProjectApi } from '../project';
 import { useEdit, type Saved } from './editable';
 
@@ -433,7 +433,7 @@ export function DeleteDocumentDialog({
   const { saved } = useEdit();
   return (
     <Dialog label={`Delete ${doc.name}`} onClose={onClose} testid="delete-document-dialog">
-      <Suspense fallback={<p className="muted small-text">Opening…</p>}>
+      <Part fallback={<p className="muted small-text">Opening…</p>}>
         <RetireForm
           document={doc.uid}
           asDelete={{ name: doc.name, chars: doc.chars, version: doc.version }}
@@ -444,7 +444,7 @@ export function DeleteDocumentDialog({
             onDeleted(entity);
           }}
         />
-      </Suspense>
+      </Part>
     </Dialog>
   );
 }

@@ -10,7 +10,7 @@
  */
 import { useRef, useMemo, useState, type FormEvent } from 'react';
 import { ApiError } from '../api';
-import { Empty, ErrorNote, Loading } from '../components';
+import { Empty, ErrorNote, Loading, RefreshError } from '../components';
 import { useProjectApi } from '../project';
 import { useLiveRead, includes, entityChanged } from './live';
 import { useListPlace } from './list-place';
@@ -97,10 +97,11 @@ export function CollectionsView() {
   useTabTitle('Collections');
   const writable = useReaderInfo()?.writable === true;
   const [making, setMaking] = useState(false);
-  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (r.error && r.data === undefined) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   return (
     <article>
+      <RefreshError of={r} />
       <h1>Collections</h1>
       <p className="muted small-text">
         Your own lists of entities, and saved searches that follow the reading date.
@@ -285,7 +286,8 @@ function AddPanel({ entity, name, onClose }: { entity: string; name: string; onC
       data-testid="add-to-collection"
     >
       <h2 className="small-heading">Add {name} to a collection</h2>
-      {r.error ? (
+      <RefreshError of={r} />
+      {r.error && r.data === undefined ? (
         <ErrorNote error={r.error} onRetry={r.reload} />
       ) : !r.data ? (
         <Loading />
@@ -371,7 +373,7 @@ export function CollectionView({ uid }: { uid: string }) {
   const [error, setError] = useState<string | null>(null);
   const [savedNote, setSavedNote] = useState<string | null>(null);
   const [editing, setEditing] = useState<'details' | 'query' | null>(null);
-  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (r.error && r.data === undefined) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   const c = r.data;
 
@@ -417,6 +419,7 @@ export function CollectionView({ uid }: { uid: string }) {
 
   return (
     <article ref={root} className="collection" data-testid="collection">
+      <RefreshError of={r} />
       <p className="muted small-text">
         <WLink href="/w/collections">Collections</WLink> ·{' '}
         {c.kind === 'list' ? 'a list' : 'a saved search, as of the reading date'}

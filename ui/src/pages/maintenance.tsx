@@ -1,6 +1,16 @@
 import { useEffect, useState } from 'react';
 import { api, background } from '../api';
-import { Badge, Button, Empty, ErrorNote, Loading, PageHeader, StatusBadge, useAction } from '../components';
+import {
+  Badge,
+  Button,
+  Empty,
+  ErrorNote,
+  Loading,
+  PageHeader,
+  StatusBadge,
+  useAction,
+  RefreshError,
+} from '../components';
 import { fmtAgo, fmtBytes, fmtDuration, fmtTime } from '../format';
 import { useApi, useNow, useReloadOn } from '../hooks';
 import { useProject } from '../project';
@@ -108,12 +118,13 @@ export function MaintenancePage() {
   const [editing, setEditing] = useState<string | null>(null);
   const [history, setHistory] = useState<string | null>(null);
 
-  if (list.error) return <ErrorNote error={list.error} onRetry={list.reload} />;
+  if (list.error && list.data === undefined) return <ErrorNote error={list.error} onRetry={list.reload} />;
   if (!list.data) return <Loading />;
   const { jobs, schedulerEnabled } = list.data;
 
   return (
     <>
+      <RefreshError of={list} />
       <PageHeader title="Maintenance Jobs">
         <Button onClick={list.reload}>Refresh</Button>
       </PageHeader>
@@ -529,11 +540,12 @@ function History({
   const h = useApi<{ job: { history: HistoryRow[] } }>(
     `/maintenance/${id}${only ? `?project=${encodeURIComponent(only)}` : ''}`,
   );
-  if (h.error) return <ErrorNote error={h.error} onRetry={h.reload} />;
+  if (h.error && h.data === undefined) return <ErrorNote error={h.error} onRetry={h.reload} />;
   if (!h.data) return <Loading />;
   const rows = h.data.job.history;
   return (
     <div aria-label={`History of ${name}`}>
+      <RefreshError of={h} />
       <h3>
         Recent runs of {name}
         {only ? ` in ${only}` : ''}
@@ -626,13 +638,14 @@ function DatabaseCard({ now }: { now: number }) {
     const t = setInterval(background(d.reload), 3000);
     return () => clearInterval(t);
   }, [d.data?.database?.measuring, d.reload]);
-  if (d.error) return <ErrorNote error={d.error} onRetry={d.reload} />;
+  if (d.error && d.data === undefined) return <ErrorNote error={d.error} onRetry={d.reload} />;
   if (!d.data) return <Loading />;
   const db = d.data.database;
   if (!db) return null;
   const free = db.freePages * db.pageSize;
   return (
     <section className="card" aria-labelledby="database-title" data-card="database">
+      <RefreshError of={d} />
       <h2 id="database-title">Database</h2>
       <p>
         <strong>{db.fileBytes === null ? 'In memory' : fmtBytes(db.fileBytes)}</strong>

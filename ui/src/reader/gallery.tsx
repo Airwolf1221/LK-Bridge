@@ -29,7 +29,7 @@ import {
   type PointerEvent,
 } from 'react';
 import { apiConfig, dashboardWrite } from '../api';
-import { Empty, ErrorNote, Loading } from '../components';
+import { Empty, ErrorNote, Loading, RefreshError } from '../components';
 import type { Resource } from '../hooks';
 import { includes, touches, useLiveApi } from './live';
 import { useListPlace } from './list-place';
@@ -574,12 +574,13 @@ function TileGrid({ images, label }: { images: Tile[]; label: string }) {
 export function GalleryTab({ uid }: { uid: string }) {
   const [retired, setRetired] = useState(false);
   const r = useGalleryRead<EntityGallery>(`entity?ref=${uid}${retired ? '&retired=1' : ''}`);
-  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (r.error && r.data === undefined) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   const g = r.data;
   const shown = g.sections.some((s) => s.count > 0);
   return (
     <div className="gallery" data-testid="gallery-tab">
+      <RefreshError of={r} />
       {!shown && g.unreviewed.count === 0 && (
         <Empty>
           No approved, alternative or mood image of {g.entity.name}
@@ -1401,12 +1402,13 @@ function ImageLinks({ page, writable }: { page: ImageData; writable: boolean }) 
 export function ImageTab({ uid }: { uid: string }) {
   const r = useGalleryRead<ImageData>(`image?ref=${uid}`);
   const info = useReaderInfo();
-  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (r.error && r.data === undefined) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   const page = r.data;
   const writable = page.writable && info?.writable !== false;
   return (
     <div className="image-page" data-testid="image-tab">
+      <RefreshError of={r} />
       {writable && <DeleteForGood image={page.uid} />}
       <NoteEditor page={page} writable={writable} />
       <p className="small-text">
@@ -1730,12 +1732,13 @@ export function BinView() {
       setConfirm(null);
     }
   };
-  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (r.error && r.data === undefined) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   const d = r.data;
   const writable = d.writable && info?.writable !== false;
   return (
     <div className="bin-view" data-testid="bin-view">
+      <RefreshError of={r} />
       <p className="muted small-text">
         An image put in the bin waits {daysWords(d.days)}, then its file is deleted for good. While it waits,
         “Take out of the bin” (or Revert on Review) puts everything back. {DRIVE_NOTE}
@@ -2660,7 +2663,8 @@ export function GalleryPage() {
             r.data?.batches
               .filter((b) => b.state === 'running')
               .map((b) => <BatchProgress key={b.uid} batch={b} />)}
-          {r.error ? (
+          <RefreshError of={r} />
+          {r.error && r.data === undefined ? (
             <ErrorNote error={r.error} onRetry={r.reload} />
           ) : !r.data ? (
             <Loading />

@@ -4,7 +4,15 @@ import { api, inBackground } from '../api';
 import { useStream } from '../stream';
 import type { WikiChange } from '../../../src/wiki/events';
 import type { Resource } from '../hooks';
-import { Badge, ErrorNote, Gauge, Loading, PageHeader, ProjectStatusBadge } from '../components';
+import {
+  Badge,
+  ErrorNote,
+  Gauge,
+  Loading,
+  PageHeader,
+  ProjectStatusBadge,
+  RefreshError,
+} from '../components';
 import { fmtAgo, fmtInt, fmtTime } from '../format';
 import { useNow } from '../hooks';
 import { useLiveBudget, useProject, useScopedApi } from '../project';
@@ -344,7 +352,7 @@ function OverviewContent({ primary, live }: { primary: boolean; live: ReturnType
 
   const now = useNow();
 
-  if (o.error) return <ErrorNote error={o.error} onRetry={o.reload} />;
+  if (o.error && o.data === undefined) return <ErrorNote error={o.error} onRetry={o.reload} />;
   if (!o.data) return <Loading />;
   const d = o.data;
   const budget = d.budget;
@@ -356,6 +364,7 @@ function OverviewContent({ primary, live }: { primary: boolean; live: ReturnType
 
   return (
     <>
+      <RefreshError of={o} />
       <PageHeader title="Overview" project={selected}>
         <button type="button" className="small" onClick={o.reload}>
           Refresh
