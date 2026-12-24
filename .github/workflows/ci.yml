@@ -3,9 +3,11 @@ name: CI
 # workflow). Not on pushes to main: the pull request's run already tested the merge result. A change to docs or Markdown
 # alone does not start a run.
 #
-# 14 December 2026 (CI1, ADR 0118): a session does NOT run the full CI locally. The suite is about 92 minutes of test
-# time; these shards finish in about 8, a session's 4-core container took 30 to 60 minutes (sometimes twice) before this
-# ran it all again. A session runs `npm run check:quick` while it works, pushes, opens the pull request as a draft and
+# 14 December 2026 (CI1, ADR 0118): a session does NOT run the full CI locally. A session's 4-core container took 30 to
+# 60 minutes (sometimes twice) before this ran it all again. Measured 24 December 2026 (LEFT-4, run 51674222072): the
+# unit and contract tests are about 9 minutes of recorded test time, in four shards of 1 to 2½ minutes a job; the
+# performance budgets in two `perf` halves of 4½ to 7 minutes; `e2e` 3½ to 5. A whole run takes 5 to 7 minutes when
+# runners are free, held up by the slower `perf` half (before LEFT-4, one `perf` job took 8 m 52 s of a 9 m 9 s run). A session runs `npm run check:quick` while it works, pushes, opens the pull request as a draft and
 # waits for this workflow with `npm run ci:wait`. CI costs nothing here: the repository is public, and GitHub's standard
 # hosted runners (ubuntu-latest) are free for public repositories, so the minutes cap above does not bind it. (If the
 # repository is ever made private, those minutes are metered again: revisit this and ADR 0118.) `npm run ci` stays for a
@@ -26,8 +28,9 @@ permissions:
 # required status names, waits for all of them and fails unless every one succeeded.
 #
 # 12 December 2026 (W1, ADR 0104): the test shards took 8 to 21 minutes (Vitest's --shard splits files by a hash, and the
-# long files gathered by chance). Now nine shards, balanced by each file's measured duration (scripts/ci-shard.ts,
-# test/ci-timings.json; refresh as the script says), 5 to 8 minutes each. node_modules is cached on the lockfile, and
+# long files gathered by chance). Now shards balanced by each file's measured duration (scripts/ci-shard.ts,
+# test/ci-timings.json; refresh as the script says), then nine of 5 to 8 minutes each. LEFT-4 (24 December 2026): after
+# W7a they took 1 to 2½ minutes a job, mostly the job's own set-up, so there are four, still well inside `perf`. node_modules is cached on the lockfile, and
 # the wiki's performance budgets have their own job, `perf`. (A2: test/f6c/scale's 10% rule took 8 to 10 minutes after
 # I1.4 and had a shard to itself; with the audit's speed back it takes about 3, and shares one.)
 jobs:

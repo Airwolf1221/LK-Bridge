@@ -4,7 +4,7 @@
 - NEVER call LegendKeeper except through src/lk/governor (no raw fetch to legendkeeper.com).
 - NEVER write a versioned LK entity without If-Match. NEVER drop `unsupported` blocks.
 - NEVER commit secrets or real API keys; this repo may be public. Use .env.example names only.
-- Tests (ADR 0118): CI runs the full suite on GitHub, never your container (92 minutes of tests; CI's nine shards take 8).
+- Tests (ADR 0118): CI runs the full suite on GitHub, never your container (about 9 minutes of unit and contract tests in four shards, and the speed tests in two `perf` halves; a whole run takes 5 to 7 minutes, held up by `perf`).
   - While working, run `npm run check:quick` (typecheck, eslint and prettier on changed files, the test files you changed and the tests related to your source changes).
   - NEVER run the whole suite locally: no `npm test`, no `npm run ci`, no `vitest run` without a file list.
   - Push, open the PR to `main` as a draft, and let CI run the full suite. Run `npm run ci:wait` in the background.
