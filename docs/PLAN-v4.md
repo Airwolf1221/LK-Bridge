@@ -366,19 +366,19 @@ the world has a history at three times Arkona's too: 50,000 revisions and 1,200 
 | Operation                                                        | Budget       |
 | ---------------------------------------------------------------- | ------------ |
 | As-of state for one entity                                       | under 50 ms  |
-| Full-text search                                                 | under 100 ms |
+| Full-text search                                                 | under 30 ms  |
 | Impact of one change                                             | under 200 ms |
-| Saving a one-block edit, live checks included                    | under 300 ms |
-| Applying a revision across 50 entities                           | under 5 s    |
-| W3a: a one-block edit applied (Markdown in)                      | under 300 ms |
+| Saving a one-block edit, live checks included                    | under 60 ms  |
+| Applying a revision across 50 entities                           | under 2.5 s  |
+| W3a: a one-block edit applied (Markdown in)                      | under 60 ms  |
 | W3a: a merge, 20 documents and 200 references                    | under 2 s    |
 | W3a: a lossless round trip, 200,000 chars                        | under 1 s    |
-| W3b: a one-block edit, all live checks                           | under 300 ms |
-| W3b: the checks on a 50-entity revision                          | under 5 s    |
-| W4a: an entity page's data                                       | under 100 ms |
-| W4a: a document's HTML, cached                                   | under 20 ms  |
-| W4a: a cold render, about 150,000 chars                          | under 500 ms |
-| W4a: the reader's search                                         | under 100 ms |
+| W3b: a one-block edit, all live checks                           | under 60 ms  |
+| W3b: the checks on a 50-entity revision                          | under 2.5 s  |
+| W4a: an entity page's data                                       | under 25 ms  |
+| W4a: a document's HTML, cached                                   | under 5 ms   |
+| W4a: a cold render, about 150,000 chars                          | under 60 ms  |
+| W4a: the reader's search                                         | under 30 ms  |
 | W4e: retiring the largest document                               | under 300 ms |
 | W5a: an entity's gallery data, 200 images                        | under 100 ms |
 | W5a: a page of the Gallery, 100 images, filtered                 | under 150 ms |
@@ -402,6 +402,7 @@ the world has a history at three times Arkona's too: 50,000 revisions and 1,200 
 | W5b.3 fix: the answers' pass (1,200 answers, 50,000 revisions)   | under 5 s    |
 | W5b.3 fix: each start-up pass, the map import, the map findings  | under 10 s   |
 | W5b.3 fix: every start-up pass together                          | under 20 s   |
+| PERF-4: one block changed on a page of 1,400 blocks, live checks | under 50 ms  |
 | Cold start                                                       | under 10 s   |
 | Steady memory use                                                | under 1 GB   |
 
@@ -428,6 +429,10 @@ How they are measured (test/wiki/perf):
   run in their own job, `perf-images`, and only when a change touches the image code (W2b.1,
   [ADR 0109](adr/0109-w2b1-page-type-image-ruling-and-image-budgets-on-change.md)).
 - **W1 has no live checks**, so "saving a one-block edit" is measured without them; W3 measures it with them.
+- **PERF-4** (issue #279, December 2026) tightened the budgets CI's `perf` job showed far too loose, each to a figure
+  with at least half to spare at CI's multiplier: the one-block edits 300 → 60 ms, the 50-entity revisions 5 → 2.5 s,
+  an entity page 100 → 25 ms, a cached document 20 → 5 ms, the largest ordinary document cold 500 → 60 ms and the
+  searches 100 → 30 ms.
 
 ### Arkona's real size
 

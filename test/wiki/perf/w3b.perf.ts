@@ -4,9 +4,9 @@
  * an entity, so the names phase does its full work) and a dated fact (so the life-span check has something to judge):
  *
  * - a one-block edit applied with all the live checks (names, integrity, life spans, prose against facts, deductions):
- *   under 300 ms;
+ *   under 60 ms (PERF-4: 300 until December 2026);
  * - the checks on a revision across 50 entities (the whole revision previewed in words and applied, checks
- *   included): under 5 s.
+ *   included): under 2.5 s (PERF-4: 5 s until December 2026).
  *
  * The checks' own share is reported beside each (the same kind of revision through a connection with the checks off).
  */
@@ -97,7 +97,7 @@ const withDocs = () =>
     .slice(0, 600);
 
 describe('the live checks (W3b)', () => {
-  it('a one-block edit applied with all the live checks: under 300 ms', () => {
+  it('a one-block edit applied with all the live checks: under 60 ms', () => {
     const xs = withDocs();
     const one = (svc: WikiService, i: number) => {
       const x = pick(xs);
@@ -110,13 +110,13 @@ describe('the live checks (W3b)', () => {
       if (one(w, i).checked) checked++;
     });
     expect(checked).toBeGreaterThan(0);
-    const m = budget('W3b one-block edit with live checks', timed, 300);
+    const m = budget('W3b one-block edit with live checks', timed, 60);
     const base = sample(100, (i) => void one(unchecked, 1_000 + i));
     const b = budget('W3b one-block edit, checks off (for the checks’ share)', base, null);
     console.log(`  the checks’ share at p50: ${(m.p50 - b.p50).toFixed(2)} ms`);
   });
 
-  it('the checks on a revision across 50 entities (previewed in words, applied): under 5 s', () => {
+  it('the checks on a revision across 50 entities (previewed in words, applied): under 2.5 s', () => {
     const xs = withDocs();
     const fifty = (svc: WikiService, i: number) => {
       const rev = svc.openRevision(WIKI, {
@@ -135,7 +135,7 @@ describe('the live checks (W3b)', () => {
       return svc.apply(rev);
     };
     const timed = sample(8, (i) => void expect(fifty(w, i).checked).toBe(true), 1);
-    const m = budget('W3b checks on a revision across 50 entities', timed, 5_000);
+    const m = budget('W3b checks on a revision across 50 entities', timed, 2_500);
     const base = sample(4, (i) => void fifty(unchecked, 100 + i), 1);
     const b = budget('W3b revision across 50 entities, checks off (for the checks’ share)', base, null);
     console.log(`  the checks’ share at p50: ${(m.p50 - b.p50).toFixed(0)} ms`);

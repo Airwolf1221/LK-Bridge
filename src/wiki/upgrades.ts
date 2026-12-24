@@ -66,6 +66,11 @@ export interface UpgradeReport {
   readonly name: string;
   readonly words: string;
   readonly counts: UpgradeCounts;
+  /**
+   * PERF-4 (issue #279, part 4): how long the pass took, in whole milliseconds (its work, inside its transaction). Also
+   * in its stored report (`ms`, beside the counts) and its start-up log line.
+   */
+  readonly ms: number;
 }
 
 /** The import's own author (src/wiki/revisions.ts, UNCHECKED_AUTHOR). */
@@ -1865,12 +1870,14 @@ export function runUpgrades(
   const out: UpgradeReport[] = [];
   for (const u of list) {
     if (done.get(u.name)) continue;
-    const counts = svc.db.transaction(() => {
+    const { counts, ms } = svc.db.transaction(() => {
+      const began = performance.now();
       const c = u.run(svc, ctx);
-      record.run(u.name, svc.store.now(), JSON.stringify(c));
-      return c;
+      const took = Math.round(performance.now() - began);
+      record.run(u.name, svc.store.now(), JSON.stringify({ ...c, ms: took }));
+      return { counts: c, ms: took };
     })();
-    out.push({ name: u.name, words: u.words, counts });
+    out.push({ name: u.name, words: u.words, counts, ms });
   }
   return out;
 }

@@ -20,6 +20,8 @@ export interface RouteContext {
   readonly hub: StreamHub;
   /** The health of one project's LegendKeeper connection (cached a minute per project). */
   readonly health: (project: RouteProject, refresh: boolean) => Promise<Health>;
+  /** PERF-4: the last known health of a project, never asking LegendKeeper; null if it was never checked. */
+  readonly healthKnown: (project: RouteProject) => Health | null;
   readonly now: () => number;
   /**
    * Hotfix (ADR 0033): the names of principal ids (a grant, a PAT or `system`), keyed by id. History rows hold only the

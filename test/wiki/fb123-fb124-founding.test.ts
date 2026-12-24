@@ -116,6 +116,7 @@ it('rechecks only stale prospective findings atomically and records the counts o
       name: PRE_FOUNDING_FINDINGS.name,
       words: PRE_FOUNDING_FINDINGS.words,
       counts: { checked: 2, resolved: 2, stillOpen: 0 },
+      ms: expect.any(Number) as unknown,
     },
   ]);
   expect([finding(a).state, finding(b).state, finding(ordinary).state, finding(late).state]).toEqual([
