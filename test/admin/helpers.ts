@@ -62,6 +62,11 @@ export interface AdminStackOptions {
   readonly toolsSettings?: typeof DEFAULT_TOOLS_SETTINGS;
   /** v3 F8: how "Restart the bridge" exits (a fake in tests; default: never exits). */
   readonly exit?: (code: number) => void;
+  /**
+   * W6.0 (ADR 0166): the LegendKeeper operations the bridge may send. Default: the bridge's own read-only list. Only a
+   * test of the governor itself, which needs a write to meet a write tier, passes another.
+   */
+  readonly lkAllowedOperations?: ReadonlySet<string>;
 }
 
 export interface Reply {
@@ -193,6 +198,7 @@ export async function startAdminStack(o: AdminStackOptions = {}): Promise<AdminS
       : {}),
     pruneIntervalMs: 0,
     ...(o.projectRetryMs ? { projectRetryMs: o.projectRetryMs } : {}),
+    ...(o.lkAllowedOperations ? { lkAllowedOperations: o.lkAllowedOperations } : {}),
     adminSettings,
     maintenanceSettings: defaultMaintenanceSettings({ enabled: false, ...o.maintenance }),
     uiDir,

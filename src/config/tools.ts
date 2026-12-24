@@ -120,6 +120,13 @@ export const TOOLS_ENV_SCHEMA = z.object({
     )
     .refine((v) => v !== '.' && v !== '..', 'Not "." or ".."')
     .default('LK-Bridge feedback'),
+  // ---- W6.0 (ADR 0166): reading LegendKeeper again, for a while
+  /**
+   * The connection profiles that may read LegendKeeper with lk_read: their names, separated by commas (matched without
+   * case). Empty: nobody, and the tool is off. Not the old "low-level tools" switch, whose stored values date from the
+   * LegendKeeper era.
+   */
+  LK_READ_PROFILES: z.string().max(2000).default('Claude'),
   // ---- v2 E1a (ADR 0042): the snapshot store
   /** The snapshot store's directory (objects, manifests). Default: `snapshots/` next to the database. */
   SNAPSHOT_DIR: z.string().min(1).optional(),
@@ -188,6 +195,8 @@ export interface ToolsSettings {
   readonly feedbackDriveExport?: boolean;
   readonly feedbackDriveFolder?: string;
   readonly wikiArtImportMaxBytes?: number;
+  /** W6.0 (ADR 0166): LK_READ_PROFILES, as written (read through `lkReadProfiles`). Optional: the default applies. */
+  readonly lkReadProfiles?: string;
 }
 
 /** v2 E1a (ADR 0042): the snapshot store's settings (env). W7a.5 (ADR 0145): its directories only; the writer has gone. */
@@ -255,6 +264,7 @@ export const DEFAULT_TOOLS_SETTINGS: ToolsSettings = {
   wikiArtImportMaxBytes: 64 * 1024 * 1024,
   feedbackDriveExport: true,
   feedbackDriveFolder: 'LK-Bridge feedback',
+  lkReadProfiles: 'Claude',
 };
 
 /** Parses and validates the tool-layer environment variables. Never echoes values, only names. */
@@ -311,6 +321,7 @@ export function loadToolsConfig(env: NodeJS.ProcessEnv = process.env): ToolsSett
     wikiArtImportMaxBytes: e.WIKI_ART_IMPORT_MAX_BYTES,
     feedbackDriveExport: e.FEEDBACK_DRIVE_EXPORT,
     feedbackDriveFolder: e.FEEDBACK_DRIVE_FOLDER,
+    lkReadProfiles: e.LK_READ_PROFILES,
   };
 }
 

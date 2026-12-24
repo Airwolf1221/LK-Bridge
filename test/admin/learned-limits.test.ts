@@ -4,12 +4,19 @@
  * bridge logs its first sighting once, naming the project, the op and the figures.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { operations } from '../../src/lk/registry.js';
 import { ASSET_ROUTE_TIERS } from '../contract/mock-lk.js';
 import { PROJECT, startAdminStack, type AdminStack } from './helpers.js';
 
 let stack: AdminStack;
 beforeAll(async () => {
-  stack = await startAdminStack({ opTiers: ASSET_ROUTE_TIERS, captureLogs: true });
+  // W6.0 (ADR 0166): the bridge's clients may send only reads now. This test is of the governor's learned limits, which
+  // only an asset write meets, so it opts into every operation (as the governor's own tests do).
+  stack = await startAdminStack({
+    opTiers: ASSET_ROUTE_TIERS,
+    captureLogs: true,
+    lkAllowedOperations: new Set(operations.map((o) => o.operationId)),
+  });
 });
 afterAll(async () => {
   await stack.close();

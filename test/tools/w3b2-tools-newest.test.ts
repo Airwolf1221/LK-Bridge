@@ -10,6 +10,7 @@ import * as z from 'zod';
 import { DEFAULT_TOOLS_SETTINGS } from '../../src/config/index.js';
 import type { McpToolProvider } from '../../src/mcp/server.js';
 import { createBridgeTools, type ToolDeps } from '../../src/mcp/tools/index.js';
+import { lkReadTool } from '../../src/mcp/tools/lk-read.js';
 import { wikiTools } from '../../src/mcp/tools/wiki.js';
 import { wikiWriteTools } from '../../src/mcp/tools/wiki-write.js';
 import {
@@ -30,8 +31,9 @@ const tool = (name: string) =>
     handler: () => ({ content: [] }),
   }) as unknown as McpToolProvider;
 
-/** Earlier stages exclude tools added since. */
-const beforeEnrichment = () => everyTool().filter((t) => t.name !== 'wiki_enrichment');
+/** Earlier stages exclude tools added since. W6.0 (ADR 0166): lk_read is the newest tool. */
+const beforeW6 = () => everyTool().filter((t) => t.name !== 'lk_read');
+const beforeEnrichment = () => beforeW6().filter((t) => t.name !== 'wiki_enrichment');
 const beforeW5c2 = () => beforeEnrichment().filter((t) => t.name !== 'wiki_map');
 /** Every tool but W5b.1's and later. */
 const beforeW5b = () => beforeW5c2().filter((t) => t.name !== 'wiki_timeline');
@@ -43,6 +45,8 @@ function everyTool(): McpToolProvider[] {
   const deps = { settings: DEFAULT_TOOLS_SETTINGS } as unknown as ToolDeps;
   return [
     ...createBridgeTools(deps, { wiki: () => null }),
+    // W6.0 (ADR 0166): listed only for the profiles LK_READ_PROFILES names, but a tool the bridge can list all the same.
+    lkReadTool(deps),
     ...wikiTools(deps, () => null),
     ...wikiWriteTools(deps, () => null),
   ];
@@ -51,7 +55,8 @@ function everyTool(): McpToolProvider[] {
 describe('the stage each tool arrived in', () => {
   it('every tool the bridge can list has one, of the known stages', () => {
     const tools = everyTool();
-    expect(tools).toHaveLength(43); // W7a.2 (ADR 0145): the wiki's 38 tools and five of the bridge's
+    // W7a.2 (ADR 0145): the wiki's 38 tools and five of the bridge's; W6.0 (ADR 0166): and lk_read.
+    expect(tools).toHaveLength(44);
     const missing = tools.filter((t) => stageOf(t) === undefined).map((t) => t.name);
     expect(missing, 'add these to TOOL_STAGES in src/mcp/tool-stages.ts').toEqual([]);
     for (const t of tools) expect(STAGES, t.name).toContain(stageOf(t));
@@ -67,48 +72,53 @@ describe('the stage each tool arrived in', () => {
     }
   });
 
+  it('W6.0: lk_read is the newest tool, for a connection shown it', () => {
+    expect(newestOfAll(everyTool())).toEqual({ stage: 'W6.0', words: ['lk_read'] });
+  });
+
   it('E-24 announces options only for visible tools and keeps earlier stages discoverable', () => {
-    expect(newestOfAll(everyTool())).toEqual({
+    // A connection not shown lk_read (every profile but those LK_READ_PROFILES names) is told of FB-133's option.
+    expect(newestOfAll(beforeW6())).toEqual({
       stage: 'FB-133',
       words: ['wiki_rename correction (a name corrected in place)'],
     });
     const beforeCorrection = LATER_OPTIONS.filter((o) => o.stage !== 'FB-133');
-    expect(newestOfAll(everyTool(), beforeCorrection)).toEqual({
+    expect(newestOfAll(beforeW6(), beforeCorrection)).toEqual({
       stage: 'FB-134',
       words: ['wiki_sweep handed (a lost handout listed again)'],
     });
     const beforeHanded = beforeCorrection.filter((o) => o.stage !== 'FB-134');
-    expect(newestOfAll(everyTool(), beforeHanded)).toEqual({
+    expect(newestOfAll(beforeW6(), beforeHanded)).toEqual({
       stage: 'FB-140',
       words: ['wiki_delete images, into the bin with the owner’s words'],
     });
     const beforeBin = beforeHanded.filter((o) => o.stage !== 'FB-140');
-    expect(newestOfAll(everyTool(), beforeBin)).toEqual({
+    expect(newestOfAll(beforeW6(), beforeBin)).toEqual({
       stage: 'FB-122',
       words: ['wiki_enrichment recover'],
     });
     const beforeRecover = beforeBin.filter((o) => o.stage !== 'FB-122');
-    expect(newestOfAll(everyTool(), beforeRecover)).toEqual({
+    expect(newestOfAll(beforeW6(), beforeRecover)).toEqual({
       stage: 'Enrichment checks',
       words: ['wiki_enrichment checks and resolve'],
     });
     const beforeChecks = beforeRecover.filter((o) => o.stage !== 'Enrichment checks');
-    expect(newestOfAll(everyTool(), beforeChecks)).toEqual({
+    expect(newestOfAll(beforeW6(), beforeChecks)).toEqual({
       stage: 'FB-111',
       words: ['wiki_enrichment release with reason'],
     });
     const beforeRelease = beforeChecks.filter((o) => o.stage !== 'FB-111');
-    expect(newestOfAll(everyTool(), beforeRelease)).toEqual({
+    expect(newestOfAll(beforeW6(), beforeRelease)).toEqual({
       stage: 'Map places',
       words: ['wiki_map places and start with places', 'wiki_create places for maps'],
     });
     const beforePlaces = beforeRelease.filter((o) => o.stage !== 'Map places');
-    expect(newestOfAll(everyTool(), beforePlaces)).toEqual({
+    expect(newestOfAll(beforeW6(), beforePlaces)).toEqual({
       stage: 'FB-107',
       words: ['wiki_map start with image and optional place', 'wiki_create image and place for maps'],
     });
     const beforeMapStart = beforePlaces.filter((o) => o.stage !== 'FB-107');
-    expect(newestOfAll(everyTool(), beforeMapStart)).toEqual({
+    expect(newestOfAll(beforeW6(), beforeMapStart)).toEqual({
       stage: 'ADR 0160',
       words: ['wiki_enrichment'],
     });
@@ -140,6 +150,7 @@ describe('the stage each tool arrived in', () => {
      "bridge_job_status jobId project wait_seconds ",
      "calendar_date date detail endMinutes kcy minutes project ",
      "list_projects  ",
+     "lk_read depth form limit offset page pages project query tab under ",
      "wiki_as_of date entity includeFalse project ",
      "wiki_ask about context point project question revision sides ",
      "wiki_chapter_check chapter continuity number project story ",

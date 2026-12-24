@@ -9,6 +9,7 @@ import type { McpToolContext } from '../server.js';
 import { versionReport } from '../tools-version.js';
 import { defineTool, READ_ANNOTATIONS } from './define.js';
 import { frozenNotice } from '../../wiki/freeze.js';
+import { LK_READ_SENTENCE, mayReadLegendKeeper } from './lk-read-access.js';
 import { followBatch } from './wiki-art.js';
 import { lkHistoryNote, snapshotStoppedNote } from '../../db/lk-archive-record.js';
 import {
@@ -54,7 +55,12 @@ function infoTool(deps: ToolDeps) {
             },
             projects: deps.projects.agentNames(),
             // W4d.3 (ADR 0130, BR-006): LegendKeeper's state apart from the wiki's.
-            ...wikiAndLegendKeeper(deps, ctx.scope ?? null),
+            ...wikiAndLegendKeeper(
+              deps,
+              ctx.scope ?? null,
+              // W6.0 (ADR 0166): whether this profile may read LegendKeeper with lk_read.
+              mayReadLegendKeeper(deps.settings, ctx.principal?.profile),
+            ),
             uploads: {
               maxBytes: deps.settings.upload.maxBytes,
               urlSource: deps.settings.upload.allowUrlSource,
@@ -83,7 +89,12 @@ function infoTool(deps: ToolDeps) {
  * W4d.3 (ADR 0130, BR-006): what bridge_info says of LegendKeeper and of the wiki, each apart. W7a.2 (ADR 0145): the
  * stopped scheduled jobs went with the jobs themselves; LegendKeeper's frozen state and its archive note stay.
  */
-export function wikiAndLegendKeeper(deps: Pick<ToolDeps, 'wikiState' | 'lkArchive'>, scope: string | null) {
+export function wikiAndLegendKeeper(
+  deps: Pick<ToolDeps, 'wikiState' | 'lkArchive'>,
+  scope: string | null,
+  /** W6.0 (ADR 0166): the caller's profile may read LegendKeeper with lk_read (it stays frozen for writing). */
+  mayRead = false,
+) {
   const w = deps.wikiState?.();
   if (!w?.enabled) return {};
   const primary = w.mode === 'primary';
@@ -96,7 +107,8 @@ export function wikiAndLegendKeeper(deps: Pick<ToolDeps, 'wikiState' | 'lkArchiv
       ? {
           state: 'frozen',
           canWrite: false,
-          note: `${frozenNotice(w.primarySince)} Nothing writes to it until W6. ${snapshotStoppedNote(lastFull)}${archive ? ` ${lkHistoryNote(archive)}` : ''}`,
+          note: `${frozenNotice(w.primarySince)} Nothing writes to it until W6. ${snapshotStoppedNote(lastFull)}${archive ? ` ${lkHistoryNote(archive)}` : ''}${mayRead ? ` ${LK_READ_SENTENCE}` : ''}`,
+          ...(mayRead ? { canRead: true, readWith: 'lk_read' } : {}),
           ...(archive ? { archive: archive.file } : {}),
         }
       : {
