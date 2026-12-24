@@ -20,6 +20,8 @@ import {
 /** As much of the Types page's event type as the section reads. */
 export interface EventTypeRow {
   key: string;
+  /** DASH-8 (#330): the type's version, named by every change made here. */
+  version: number;
   fields: {
     key: string;
     values?: string[];
@@ -54,7 +56,13 @@ export function EventCategories({
     setNote(null);
     try {
       const r = await api.post<{ revision: string; message: string }>('/wiki/types/change', {
-        operation: { op: 'change_field', type: event.key, field: CATEGORY_FIELD, ...change },
+        operation: {
+          op: 'change_field',
+          type: event.key,
+          field: CATEGORY_FIELD,
+          version: event.version,
+          ...change,
+        },
       });
       setNote({ ok: true, text: `${r.message} It is on Review, where you can revert it.` });
       onDone();

@@ -29,6 +29,8 @@ export interface FieldGuide {
 
 export interface TypeGuide {
   readonly type: string;
+  /** DASH-8 (#330): its version; a wiki_type change giving it is refused once the type has changed since. */
+  readonly version: number;
   readonly label: string;
   /** Its entities are persons with lives (incarnations). */
   readonly lives: boolean;
@@ -83,6 +85,7 @@ export function typesGuide(store: WikiStore, wikiId: number): TypeGuide[] {
     return [
       {
         type: key,
+        version: store.typeVersion(wikiId, key) ?? 1,
         label: def.label,
         lives: def.incarnations === true,
         ...(def.lifecycle ? { lifecycle: def.lifecycle } : {}),
@@ -158,6 +161,8 @@ export interface EnrichmentPage {
   readonly topic: 'enrichment';
   readonly type: string;
   readonly label: string;
+  /** DASH-8 (#330): the type's version, for a wiki_type change to its checklist. */
+  readonly version: number;
   readonly page: number;
   readonly pages: number;
   /** The page: the checklist (page 1), then the type's levels, stages and fields as its definition gives them. */
@@ -216,6 +221,7 @@ export function enrichmentTopic(store: WikiStore, wikiId: number, type: string, 
     topic: 'enrichment',
     type: t.type,
     label: t.label,
+    version: t.version,
     page,
     pages: pages.length,
     guide: page === 1 ? `${head}\n${lines}` : `${t.label} (${t.type}), fields continued:\n${lines}`,

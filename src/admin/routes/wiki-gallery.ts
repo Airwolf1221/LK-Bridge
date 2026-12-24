@@ -100,6 +100,8 @@ export const registerWikiGallery: Register = (api, ctx) => {
         e.code === 'NOT_FOUND' ? 404 : e.code === 'CONFLICT' ? 409 : 400,
         e.code,
         e.message,
+        // DASH-8 (#330): a refused note says what it holds now, and its version.
+        e.code === 'CONFLICT' && e.details && typeof e.details === 'object' ? { details: e.details } : {},
       );
     throw e;
   };

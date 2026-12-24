@@ -36,7 +36,7 @@ import {
   isUnknownArtist,
   normCredit,
 } from './images/credits.js';
-import { regionSchema, IMAGE_LINK_RELS } from './images/records.js';
+import { imageNoteState, noteVersion, regionSchema, IMAGE_LINK_RELS, type Region } from './images/records.js';
 import { imageUrlOf } from './images/store.js';
 import { thumbUrlOf } from './images/thumbs.js';
 import { cleanTextDate } from './written-dates.js';
@@ -204,13 +204,20 @@ export function imagePage(svc: WikiService, slug: string, ref: string, q: Moment
       'SELECT uid, region, text, canon, rulings FROM image_notes WHERE image_id = ? AND deleted = 0 ORDER BY id',
     )
     .all(e.id)
-    .map((n) => ({
-      uid: n.uid,
-      region: JSON.parse(n.region) as unknown,
-      text: n.text,
-      canon: n.canon === null ? null : n.canon === 1,
-      rulings: (JSON.parse(n.rulings) as string[]).length,
-    }));
+    .map((n) => {
+      const region = JSON.parse(n.region) as Region;
+      const canon = n.canon === null ? null : n.canon === 1;
+      const rulings = JSON.parse(n.rulings) as string[];
+      return {
+        uid: n.uid,
+        region,
+        text: n.text,
+        canon,
+        rulings: rulings.length,
+        // DASH-8 (#330): the form sends it back, so a change made meanwhile is not undone.
+        version: noteVersion({ region, text: n.text, canon, rulings }),
+      };
+    });
   const linkRows = svc.db
     .prepare<
       [number, number],
@@ -475,8 +482,13 @@ export const imageNoteEditSchema = z
     /** true: what the region shows is canon; false: it is not; null: a note only. */
     canon: z.boolean().nullable().optional(),
     delete: z.literal(true).optional(),
+    /** DASH-8 (#330): the note's version the form was opened on (the image page's `notes[].version`). */
+    version: z.string().min(1).max(64).optional(),
   })
   .strict();
+
+const canonWords = (c: boolean | null) =>
+  c === null ? 'a note only' : c ? 'what it shows is canon' : 'what it shows is not canon';
 
 /** Adds, moves, rewords or deletes a note pinned to an image: one owner revision. */
 export function saveImageNote(svc: WikiService, slug: string, input: z.infer<typeof imageNoteEditSchema>) {
@@ -497,6 +509,20 @@ export function saveImageNote(svc: WikiService, slug: string, input: z.infer<typ
     op = { op: 'delete_image_note', note: input.note };
     words = `Deleted a note on ${img.display_name}`;
   } else {
+    // DASH-8 (#330): a form opened before an agent changed the note is refused, saying what it says now; the form
+    // sends only what the owner changed, so saving again keeps the agent's other changes.
+    if (input.version !== undefined) {
+      const cur = imageNoteState(svc.store, input.note);
+      if (cur && !cur.state.deleted && cur.wikiId === svc.wiki(slug).id) {
+        const now = noteVersion(cur.state);
+        if (now !== input.version)
+          throw new WikiError(
+            'CONFLICT',
+            `Not changed: this note was changed since you opened it. It now reads “${cur.state.text}” (${canonWords(cur.state.canon)}). Your changes are still in the form: save again to put them over it (only what you changed is sent).`,
+            { note: input.note, version: now, text: cur.state.text, canon: cur.state.canon },
+          );
+      }
+    }
     op = {
       op: 'edit_image_note',
       note: input.note,

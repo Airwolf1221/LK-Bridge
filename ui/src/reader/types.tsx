@@ -11,6 +11,7 @@
  * take away what facts use is refused in words, with the counts; a type change never deletes facts.
  */
 import { useState, type FormEvent, type ReactNode } from 'react';
+import { ApiError } from '../api';
 import { ErrorNote, Loading } from '../components';
 import { useLiveRead } from './live';
 import { useProjectApi } from '../project';
@@ -40,6 +41,8 @@ interface FieldRow {
 
 interface TypeRow {
   key: string;
+  /** DASH-8 (#330): the type's version, named by every change made here (refused once it has changed since). */
+  version: number;
   label: string;
   about?: string;
   /** E1 (ADR 0146): the owner's enrichment checklist. */
@@ -72,27 +75,54 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 const INVERSE_MAX = 80;
 const HEADING = 'Heading on the page it names';
 
-/** Posts one type change; says back what happened, or why it was refused. */
-function useTypeChange(onDone: () => void) {
+/** DASH-8 (#330): what a type holds now, as a refused change (`CONFLICT`) says it. */
+export interface TypeNow {
+  version: number;
+  label: string;
+  about?: string;
+  lifecycle: string[];
+  checklist: string;
+}
+
+const typeNow = (e: unknown): TypeNow | null => {
+  if (!(e instanceof ApiError) || e.code !== 'CONFLICT') return null;
+  const d = e.extra.details as Partial<TypeNow> | undefined;
+  return d && typeof d.version === 'number' && typeof d.checklist === 'string' ? (d as TypeNow) : null;
+};
+
+/**
+ * Posts one type change; says back what happened, or why it was refused. DASH-8 (#330): every change but a new type's
+ * names the type's version it was made from (`version`, the page's when the form opened); one made since refuses it,
+ * and `now` holds what the type says now (the page is read again too).
+ */
+function useTypeChange(onDone: () => void, version?: number) {
   const api = useProjectApi();
   const [busy, setBusy] = useState(false);
   const [said_, setSaid] = useState<{ ok: boolean; text: string } | null>(null);
-  const send = async (operation: Record<string, unknown>): Promise<boolean> => {
+  const [now, setNow] = useState<TypeNow | null>(null);
+  const send = async (operation: Record<string, unknown>, from = version): Promise<boolean> => {
     setBusy(true);
     setSaid(null);
     try {
-      const r = await api.post<{ revision: string; message: string }>('/wiki/types/change', { operation });
+      const r = await api.post<{ revision: string; message: string }>('/wiki/types/change', {
+        operation:
+          operation.op !== 'add_type' && from !== undefined ? { ...operation, version: from } : operation,
+      });
       setSaid({ ok: true, text: r.message });
+      setNow(null);
       onDone();
       return true;
     } catch (e) {
       setSaid({ ok: false, text: said(e) });
+      const n = typeNow(e);
+      setNow(n);
+      if (n) onDone();
       return false;
     } finally {
       setBusy(false);
     }
   };
-  return { busy, said: said_, send };
+  return { busy, said: said_, send, now, clear: () => setNow(null) };
 }
 
 function Said({ said: s }: { said: { ok: boolean; text: string } | null }) {
@@ -234,7 +264,7 @@ function TypeSection({
   const [editing, setEditing] = useState(false);
   const [adding, setAdding] = useState(false);
   const [listing, setListing] = useState(false);
-  const c = useTypeChange(onDone);
+  const c = useTypeChange(onDone, t.version);
   return (
     <section className="types-type" aria-labelledby={`type-${t.key}`}>
       <h2 id={`type-${t.key}`}>
@@ -349,7 +379,11 @@ function EditType({
   );
 }
 
-/** E1 (ADR 0146): the type's enrichment checklist, whole; emptied, it is taken away. */
+/**
+ * E1 (ADR 0146): the type's enrichment checklist, whole; emptied, it is taken away. DASH-8 (#330): it is sent with the
+ * type's version when the form opened; changed since (an agent's `wiki_type`), it is refused, and the form shows both
+ * texts, keeping the owner's: they save theirs over it, or take the one there now (to edit further, or leave).
+ */
 function EditChecklist({
   type: t,
   change: c,
@@ -360,17 +394,44 @@ function EditChecklist({
   onClose: () => void;
 }) {
   const [text, setText] = useState(t.checklist ?? '');
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    const ok = await c.send({ op: 'change_type', type: t.key, checklist: text.trim() });
+  // The version and text the owner is working from: the page's when the form opened, or the newer one they took.
+  const [base, setBase] = useState({ version: t.version, text: t.checklist ?? '' });
+  const now = c.now;
+  const save = async (version: number) => {
+    const ok = await c.send({ op: 'change_type', type: t.key, checklist: text.trim() }, version);
     if (ok) onClose();
   };
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    void save(base.version);
+  };
   return (
-    <form
-      className="types-form"
-      aria-label={`The enrichment checklist of ${t.label}`}
-      onSubmit={(e) => void submit(e)}
-    >
+    <form className="types-form" aria-label={`The enrichment checklist of ${t.label}`} onSubmit={submit}>
+      {now && (
+        <div className="note note-warn" role="group" aria-label="The checklist was changed meanwhile">
+          <p>
+            The checklist was changed while you were writing (the type is now at version {now.version}). Yours
+            is still in the box below; this is the one there now:
+          </p>
+          <pre className="types-checklist-text">{now.checklist || '(no checklist)'}</pre>
+          <p>
+            <button type="button" disabled={c.busy} onClick={() => void save(now.version)}>
+              Save mine over it
+            </button>{' '}
+            <button
+              type="button"
+              disabled={c.busy}
+              onClick={() => {
+                setText(now.checklist);
+                setBase({ version: now.version, text: now.checklist });
+                c.clear();
+              }}
+            >
+              Take the one there now
+            </button>
+          </p>
+        </div>
+      )}
       <Labelled label="Enrichment checklist (Markdown bullets welcome; empty takes it away)">
         <textarea
           value={text}
@@ -383,11 +444,11 @@ function EditChecklist({
         {text.length.toLocaleString('en-GB')} of {CHECKLIST_MAX.toLocaleString('en-GB')} characters
       </p>
       <p>
-        <button type="submit" disabled={c.busy || text.trim() === (t.checklist ?? '')}>
+        <button type="submit" disabled={c.busy || !!now || text.trim() === base.text}>
           Save the checklist
         </button>{' '}
         <button type="button" className="link-button" onClick={onClose}>
-          Cancel
+          {now ? 'Close' : 'Cancel'}
         </button>
       </p>
     </form>
@@ -538,7 +599,7 @@ function FieldLine({
 }) {
   const [editing, setEditing] = useState(false);
   const [converting, setConverting] = useState(false);
-  const c = useTypeChange(onDone);
+  const c = useTypeChange(onDone, t.version);
   const convertible = (f.kind === 'text' || f.kind === 'vocabulary') && f.facts > 0;
   const holds =
     f.kind === 'vocabulary'
