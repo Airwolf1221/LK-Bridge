@@ -336,7 +336,7 @@ function Shell({ session, control }: { session: SessionInfo; control: ReactNode 
         <RefreshReviewCount.Provider value={wikiReview.reload}>
           {/* DASH-3: a page that fails says so in its place; the sidebar and the rest of the shell stand. */}
           {ready ? (
-            <PartBoundary key={`${selected ?? ''} ${path}`}>
+            <PartBoundary key={selected ?? ''} resetKey={path}>
               <Routes key={selected ?? ''} session={session} />
             </PartBoundary>
           ) : (

@@ -561,8 +561,21 @@ interface BoundaryState {
  * for files that have gone) or to draw says so in its place, and the rest of the page stands. It never reloads by
  * itself: the owner may have unsaved work elsewhere on the page, so Reload waits for the owner.
  */
-export class PartBoundary extends Component<{ children: ReactNode; whole?: boolean }, BoundaryState> {
+export class PartBoundary extends Component<
+  {
+    children: ReactNode;
+    whole?: boolean;
+    /** A change clears a failure (the page's path, say). */ resetKey?: string;
+  },
+  BoundaryState
+> {
   override state: BoundaryState = { failed: false, updated: false };
+
+  // Moving to another page clears a failed one without remounting what stands: the reader keeps its search box.
+  override componentDidUpdate(before: { resetKey?: string }): void {
+    if (this.state.failed && before.resetKey !== this.props.resetKey)
+      this.setState({ failed: false, updated: false });
+  }
 
   static getDerivedStateFromError(): Partial<BoundaryState> {
     return { failed: true };

@@ -20,7 +20,7 @@ import { entityPage, readDate } from '../../src/wiki/reader.js';
 import { renderDocument } from '../../src/wiki/render.js';
 import { WikiService } from '../../src/wiki/service.js';
 import { apiConfig } from '../../ui/src/api';
-import { DASHBOARD_UPDATED, Part, PART_FAILED } from '../../ui/src/components';
+import { DASHBOARD_UPDATED, Part, PART_FAILED, PartBoundary } from '../../ui/src/components';
 import { buildReaderWorld } from '../wiki/reader-world.js';
 import type { Call } from './helpers';
 import { baseRoutes, installApi, openStream, renderApp, useDom } from './helpers';
@@ -223,6 +223,45 @@ describe('DASH-3 a part that fails to load leaves the rest of the page standing'
     page(<Throws />);
     expect(await screen.findByText(PART_FAILED, { exact: false })).toBeInTheDocument();
     expect(screen.getByText('The rest of the page')).toBeInTheDocument();
+  });
+});
+
+describe('DASH-3 moving to another page', () => {
+  it('DASH-3 moving to another page clears a failed part without remounting the page', async () => {
+    installApi(baseRoutes());
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const Page = ({ fails }: { fails: boolean }) => {
+      if (fails) throw new Error('A bug in the page.');
+      return (
+        <label>
+          Search
+          <input defaultValue="" />
+        </label>
+      );
+    };
+    const at = (path: string, fails = false) => (
+      <PartBoundary resetKey={path}>
+        <Page fails={fails} />
+      </PartBoundary>
+    );
+    const { rerender } = render(at('/w/Arka'));
+    await userEvent.type(screen.getByLabelText('Search'), 'Ashar');
+    // Another page: what the owner typed in what stands is kept (nothing is rebuilt).
+    rerender(at('/w/Ashar'));
+    expect(screen.getByLabelText('Search')).toHaveValue('Ashar');
+    // A page that fails says so; moving on to another page clears it.
+    rerender(at('/w/Broken', true));
+    expect(await screen.findByText(PART_FAILED, { exact: false })).toBeInTheDocument();
+    rerender(at('/w/Ashar'));
+    expect(screen.queryByText(PART_FAILED, { exact: false })).toBeNull();
+    expect(screen.getByLabelText('Search')).toBeInTheDocument();
+  });
+
+  it('DASH-3 the dashboard’s page boundary is reset by the path, never keyed by it (which rebuilds the page)', () => {
+    const app = readFileSync(join(__dirname, '../../ui/src/app.tsx'), 'utf8');
+    const boundary = /<PartBoundary\b[^>]*resetKey=\{path\}[^>]*>/.exec(app);
+    expect(boundary?.[0]).toBeDefined();
+    expect(boundary![0]).not.toMatch(/key=\{[^}]*path/);
   });
 });
 
