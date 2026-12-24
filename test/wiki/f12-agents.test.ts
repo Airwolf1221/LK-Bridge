@@ -149,12 +149,17 @@ it('FB-086 refuses a link to a block in a different document and identifies its 
   expect(out.text).toContain('First');
 });
 it('FB-087 lets a later edit include the link staged earlier in the draft', async () => {
-  const { r, edit, act } = setup();
+  const { w, r, edit, act } = setup();
   const document = r.$d;
   expect((await edit({ document, names: [{ name: 'Island', entity: r.$i, blocks: [r.$b] }] })).isError).toBe(
     false,
   );
-  const out = await edit({ document, block: r.$b, markdown: `[[${r.$i}|Island]] sheltered them at dusk.` });
+  // WRITE-1 (ADR 0164): the block as read, with the mark of the read (its anchor's), as an agent sends it.
+  const out = await edit({
+    document,
+    block: `${r.$b}@${w.readMark()}`,
+    markdown: `[[${r.$i}|Island]] sheltered them at dusk.`,
+  });
   expect(out.isError, out.text).toBe(false);
   expect((await act('preview')).text).toContain('at dusk');
   expect((await act('apply')).isError).toBe(false);

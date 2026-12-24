@@ -132,9 +132,10 @@ describe('FB-047: a mention inside a mention’s words is refused, never escaped
 
     const open = await call('wiki_revision', { action: 'open' });
     const rev = open.body.revision as string;
+    // WRITE-1 (ADR 0164): the block as read, with the mark of the read, as an agent sends it.
     const add = await call('wiki_edit', {
       document: r.$d,
-      block: r.$b,
+      block: `${r.$b}@${w.readMark()}`,
       markdown: 'The [[Jabalian Ulema|Ulema]] of [[Ashar]] met.',
       revision: rev,
     });

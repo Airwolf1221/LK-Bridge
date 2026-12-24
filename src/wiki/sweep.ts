@@ -10,6 +10,7 @@
 import { wikiChanged } from './events.js';
 import { createHash } from 'node:crypto';
 import { markdownPage } from './markdown-page.js';
+import { marked } from './read-marks.js';
 import { Findings } from './checks/findings.js';
 import type { WikiService } from './service.js';
 import { hasWikiTable, WikiError, type FactRow } from './store.js';
@@ -257,7 +258,9 @@ export class Sweeps {
 
   /** Each handed-out entity with its documents (sharing one Markdown allowance) and facts, as next and handed give them. */
   private present(picked: readonly HandoutRow[]) {
-    const ctx = this.svc.markdownContext();
+    // WRITE-1 (ADR 0164): what a sweep hands out is an agent's read: anchors and facts carry its moment.
+    const mark = this.svc.readMark();
+    const ctx = { ...this.svc.markdownContext(), readMark: mark };
     let remaining = BATCH_CHARS;
     const excerpt = (uid: string) => {
       // Below wiki_read's minimum page size leave a pointer, without loading all the omitted prose.
@@ -327,7 +330,7 @@ export class Sweeps {
         facts: facts.map((f) => {
           const v = this.svc.factView(f);
           return {
-            fact: v.fact,
+            fact: marked(v.fact, mark),
             ...(f.subject_id !== p.id ? { life: this.svc.store.uidOf('entity', f.subject_id) } : {}),
             property: v.property,
             value: v.value,

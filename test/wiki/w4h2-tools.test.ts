@@ -275,7 +275,9 @@ describe('FB-068: an end “before X” on an existing fact is read against its 
     expect(stored.end_lo).toBeGreaterThanOrEqual(stored.start_lo);
     // The end is somewhere between the start and the date: possibly at a date between.
     const mid = await call(tools, 'wiki_entity', { entity: r.$throne!, asOf: '2A 64000' });
-    expect((mid.body.facts as { fact: string; truth: string }[]).find((f) => f.fact === fact)!.truth).toBe(
+    // WRITE-1 (ADR 0164): the read tools show a fact with the moment of the read.
+    const shown = `${fact}@${w.readMark()}`;
+    expect((mid.body.facts as { fact: string; truth: string }[]).find((f) => f.fact === shown)!.truth).toBe(
       'possibly',
     );
 
