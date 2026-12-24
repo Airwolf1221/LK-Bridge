@@ -281,6 +281,12 @@ export const opSchema = z.discriminatedUnion('op', [
        * never a name the entity lived under; the names in use are not ended by it.
        */
       retrospective: z.literal(true).optional(),
+      /**
+       * FB-133: corrects the current name in place (a name that was never an in-world name: an imported page title, a
+       * typo): the current name fact's value changes, its uid, dates, nameKind and history kept; no new name, no start,
+       * not with retrospective; the old words are kept as neither a former name nor an alias.
+       */
+      correction: z.literal(true).optional(),
     })
     .strict(),
   /**
@@ -2763,6 +2769,8 @@ class Applier {
         return;
       }
       case 'rename_entity':
+        if (o.correction)
+          return this.correctName(o.entity, o.name, o.start, o.retrospective === true, o.nameKind);
         return this.renameEntity(o.entity, o.name, o.start, o.retrospective === true, o.nameKind);
       case 'order_names':
         return this.orderNames(o.entity, o.names, o.field ?? 'name');
@@ -5101,6 +5109,57 @@ class Applier {
       (r) => r.value_text === name && !r.end_date && !datedName(r),
     );
     return same.length === 1 ? same[0] : undefined;
+  }
+
+  /**
+   * FB-133: a name that was never an in-world name (an imported page title, a typo) is corrected where it stands: the
+   * current name fact takes the new words, keeping its uid, dates, nameKind (unless one is given), sources and history.
+   * Nothing is ended or added, so the old words become neither a former name nor an alias. Revert restores the value.
+   */
+  private correctName(
+    entity: string,
+    name: string,
+    start: DateSpec | undefined,
+    retrospective: boolean,
+    nameKind?: NameKind,
+  ) {
+    const e = this.store.entity(this.u(entity));
+    if (e.deleted || e.wiki_id !== this.wiki)
+      throw new WikiError('NOT_FOUND', 'No such entity in this wiki.');
+    if (start || retrospective)
+      throw new WikiError(
+        'INVALID',
+        'A correction changes the current name in place: it takes no from (start) and is not retrospective. A real change of name is a rename from a date, without correction.',
+      );
+    if (e.type_key === IMAGE_TYPE)
+      throw new WikiError(
+        'INVALID',
+        'An image’s title is undated already: retitle it without correction (the old title becomes an alias).',
+      );
+    name = this.dashes.text(name, 'names', `name of ${e.uid}`);
+    const current = this.store.currentNameFact(e.id);
+    if (!current)
+      throw new WikiError(
+        'INVALID',
+        `${e.display_name} has no name fact to correct: give it a name with wiki_set_facts.`,
+      );
+    if (current.text === name && !nameKind)
+      throw new WikiError(
+        'INVALID',
+        `${e.display_name}’s current name is already “${name}”: nothing would change.`,
+      );
+    const f = this.store.fact(current.id);
+    this.store.writeFact(
+      this.wiki,
+      this.rev,
+      f.id,
+      {
+        ...this.store.factState(f),
+        value: { kind: 'text', text: name },
+        ...(nameKind ? { nameKind } : {}),
+      },
+      this.touched,
+    );
   }
 
   private renameEntity(

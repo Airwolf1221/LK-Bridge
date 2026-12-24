@@ -1579,27 +1579,31 @@ export class WikiStore {
     return true;
   }
 
-  /** The entity's current name: an open-ended name fact, the latest begun; its address follows (old ones redirect). */
-  refreshName(wikiId: number, rev: number, entityId: number): void {
-    const e = this.entity(entityId);
+  /**
+   * The name fact that heads the entity's page (FB-133: the one a correction changes in place): in an order (W4f, ADR
+   * 0135, FB-028), the last placed name that has not ended; otherwise an open-ended name fact, the latest begun. Aliases
+   * and retrospective names never head it. Null when the entity has no name fact.
+   */
+  currentNameFact(entityId: number): { id: number; text: string } | null {
     const names = this.stmt.names.all(entityId);
-    if (names.length === 0) return;
-    // W4f (ADR 0135, FB-028): names in an order: the last placed name that has not ended.
+    if (names.length === 0) return null;
     const order = nameOrder(this.db, entityId);
-    if (order.ordered && order.current) {
-      const now = order.current.value_text ?? '';
-      if (now === e.display_name) return;
-      const slug = this.uniqueSlug(wikiId, addressName(now, e.ordinal), e.id, e.type_key);
-      this.writeEntity(wikiId, rev, e.id, { ...this.entityState(e), displayName: now, slug });
-      return;
-    }
+    if (order.ordered && order.current) return { id: order.current.id, text: order.current.value_text ?? '' };
     // A name still in use has no end written (W2a: a former name imported without dates ends at an unknown time, which
     // leaves its latest end open too).
     const written = names.filter((n) => n.open_end === 1);
     const open = written.length > 0 ? written : names.filter((n) => n.end_hi === POS_MAX);
     const pool = open.length > 0 ? open : names;
     pool.sort((a, b) => (open.length > 0 ? b.start_lo - a.start_lo : b.end_hi - a.end_hi) || b.id - a.id);
-    const name = pool[0]!.value_text;
+    return { id: pool[0]!.id, text: pool[0]!.value_text };
+  }
+
+  /** The entity's current name: an open-ended name fact, the latest begun; its address follows (old ones redirect). */
+  refreshName(wikiId: number, rev: number, entityId: number): void {
+    const e = this.entity(entityId);
+    const current = this.currentNameFact(entityId);
+    if (!current) return;
+    const name = current.text;
     if (name === e.display_name) return;
     const slug = this.uniqueSlug(wikiId, addressName(name, e.ordinal), e.id, e.type_key);
     this.writeEntity(wikiId, rev, e.id, { ...this.entityState(e), displayName: name, slug });

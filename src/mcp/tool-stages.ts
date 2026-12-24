@@ -77,6 +77,7 @@ export const STAGES = [
   'FB-122',
   'FB-140',
   'FB-134',
+  'FB-133',
 ] as const;
 
 export type Stage = (typeof STAGES)[number];
@@ -246,6 +247,8 @@ export const LATER_OPTIONS: readonly {
   { tool: 'wiki_delete', words: 'wiki_delete images, into the bin with the owner’s words', stage: 'FB-140' },
   // FB-134: a lost sweep handout listed again.
   { tool: 'wiki_sweep', words: 'wiki_sweep handed (a lost handout listed again)', stage: 'FB-134' },
+  // FB-133: a name that was never an in-world name corrected in place, without a date.
+  { tool: 'wiki_rename', words: 'wiki_rename correction (a name corrected in place)', stage: 'FB-133' },
 ];
 
 /** A tool's stage: its own (`since`, for tools made from data), else the table's; undefined when neither has one. */
