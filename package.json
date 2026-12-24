@@ -37,6 +37,7 @@
     "wiki:measure": "node dist/wiki/measure.js",
     "wiki:images": "node dist/wiki/images/cli.js",
     "wiki:roundtrip": "node dist/wiki/roundtrip.js",
+    "wiki:start-empty": "node dist/wiki/installation.js",
     "secrets": "node dist/secrets/cli.js",
     "build:ui": "vite build --config ui/vite.config.ts",
     "dev:ui": "vite --config ui/vite.config.ts",

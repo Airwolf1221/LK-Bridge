@@ -2,6 +2,7 @@
 import { judgeInterval } from './asof.js';
 import { galleryImage, type Moment } from './gallery.js';
 import { tileOf, type GalleryTile } from './gallery-page.js';
+import { periodHeading, periodsHeading } from './period-heading.js';
 import { resolve } from './reader.js';
 import { readerHref } from './render.js';
 import type { WikiService } from './service.js';
@@ -139,14 +140,24 @@ export function dress(svc: WikiService, slug: string, ref: string, q: Moment | n
       if (!outfits.size) continue;
       const g = galleryImage(svc, id, q);
       if (!g) continue;
-      const period = p?.value_text ?? 'Undated';
+      // UI-4 (ADR 0134): the same rule as the Gallery tab: dates by their dates, a short form by its words; an undated
+      // sentence never makes a heading.
+      const heading = p
+        ? periodHeading(svc.store, culture.wiki_id, p)
+        : periodsHeading(
+            svc.store,
+            culture.wiki_id,
+            facts(id).filter((f) => f.property === 'period' && !dated(f) && sound(f)),
+          );
+      const period = heading?.label ?? 'Undated';
       const sorted = [...outfits.values()].sort(
         (a, b) => a.name.localeCompare(b.name) || a.uid.localeCompare(b.uid),
       );
-      const key = JSON.stringify([g.authority, p?.start_lo, p?.end_hi, period, sorted.map((o) => o.uid)]);
+      const key = JSON.stringify([g.authority, heading?.key ?? '', sorted.map((o) => o.uid)]);
       const group: Group = groups.get(key) ?? {
         period,
-        from: p?.start_lo ?? Number.MAX_SAFE_INTEGER,
+        // Dated earliest first, then forms, then the undated.
+        from: heading?.dated ? heading.from : heading ? Number.MAX_SAFE_INTEGER - 1 : Number.MAX_SAFE_INTEGER,
         outfits: sorted,
         images: [],
       };
