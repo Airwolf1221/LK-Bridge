@@ -56,6 +56,9 @@ function everyTool(): McpToolProvider[] {
   ];
 }
 
+/** FB-147: the options before FB-147's (wiki_entity life). */
+const beforeFb147 = LATER_OPTIONS.filter((o) => o.stage !== 'FB-147');
+
 describe('the stage each tool arrived in', () => {
   it('every tool the bridge can list has one, of the known stages', () => {
     const tools = everyTool();
@@ -77,27 +80,37 @@ describe('the stage each tool arrived in', () => {
     }
   });
 
-  it('W6.0b: lk_draft is the newest tool, for a connection shown it', () => {
-    expect(newestOfAll(everyTool())).toEqual({ stage: 'W6.0b', words: ['lk_draft'] });
+  // FB-147 came after W6.0b: its option of wiki_entity is the newest to every connection. Renamed from “W6.0b: lk_draft
+  // is the newest tool”, which still holds before FB-147.
+  it('FB-147: wiki_entity life is the newest option; before it, W6.0b’s lk_draft for a connection shown it', () => {
+    expect(newestOfAll(everyTool())).toEqual({
+      stage: 'FB-147',
+      words: ['wiki_entity life and lifeFrom (a person’s life in chapters)'],
+    });
+    expect(newestOfAll(everyTool(), beforeFb147)).toEqual({ stage: 'W6.0b', words: ['lk_draft'] });
   });
 
   // FB-145 came between W6.0 and W6.0b: its option of wiki_type is the newest to a connection not shown lk_draft.
   it('FB-145: wiki_type enrichAgain is the newest option; before it, W6.0’s lk_read for a connection shown it', () => {
-    expect(newestOfAll(beforeW6b())).toEqual({
+    expect(newestOfAll(beforeW6b(), beforeFb147)).toEqual({
       stage: 'FB-145',
       words: ['wiki_type enrichAgain (every finished page of the type enriched again)'],
     });
-    const beforeFb145 = LATER_OPTIONS.filter((o) => o.stage !== 'FB-145');
+    const beforeFb145 = beforeFb147.filter((o) => o.stage !== 'FB-145');
     expect(newestOfAll(beforeW6b(), beforeFb145)).toEqual({ stage: 'W6.0', words: ['lk_read'] });
   });
 
   it('E-24 announces options only for visible tools and keeps earlier stages discoverable', () => {
-    // Every connection is told of FB-145's option, whether shown lk_read or not.
+    // Every connection is told of FB-147's option, whether shown lk_read or not; before it, of FB-145's.
     expect(newestOfAll(beforeW6())).toEqual({
+      stage: 'FB-147',
+      words: ['wiki_entity life and lifeFrom (a person’s life in chapters)'],
+    });
+    expect(newestOfAll(beforeW6(), beforeFb147)).toEqual({
       stage: 'FB-145',
       words: ['wiki_type enrichAgain (every finished page of the type enriched again)'],
     });
-    const beforeFb145 = LATER_OPTIONS.filter((o) => o.stage !== 'FB-145');
+    const beforeFb145 = beforeFb147.filter((o) => o.stage !== 'FB-145');
     // Before it, a connection not shown lk_read (every profile but those LK_READ_PROFILES names) is told of FB-133's.
     expect(newestOfAll(beforeW6(), beforeFb145)).toEqual({
       stage: 'FB-133',
@@ -186,7 +199,7 @@ describe('the stage each tool arrived in', () => {
         "wiki_delete document documentName entity factsTo images ownerWords plainText preview project redirect revision summary ",
         "wiki_edit after before block description document documentOrder entity markdown names project revision section summary tags ",
         "wiki_enrichment action entity handout limit neighbour note outcome project reason revisions type workstream {"type":"string","enum":["next","record","release","status","checks","resolve","recover"]}",
-        "wiki_entity asOf entity project questions ",
+        "wiki_entity asOf entity life lifeFrom project questions ",
         "wiki_feedback action canon confidence did differentFrom entry expected fixedIn happened item items kind limit of offset open ownerWords project severity status text title tool workaround workstream {"type":"string","enum":["report","note","status","edit","list","read"]}",
         "wiki_findings action entity finding group kind limit offset project reason revision revisions state {"description":"list (the default) or resolve (a sweep or same_event finding).","type":"string","enum":["list","resolve"]}",
         "wiki_guide page project topic type ",

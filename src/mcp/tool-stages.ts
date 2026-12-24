@@ -81,6 +81,7 @@ export const STAGES = [
   'W6.0',
   'FB-145',
   'W6.0b',
+  'FB-147',
 ] as const;
 
 export type Stage = (typeof STAGES)[number];
@@ -261,6 +262,12 @@ export const LATER_OPTIONS: readonly {
     tool: 'wiki_type',
     words: 'wiki_type enrichAgain (every finished page of the type enriched again)',
     stage: 'FB-145',
+  },
+  // FB-147: a person's life told in chapters, the reader's Life tab as text.
+  {
+    tool: 'wiki_entity',
+    words: 'wiki_entity life and lifeFrom (a person’s life in chapters)',
+    stage: 'FB-147',
   },
 ];
 
