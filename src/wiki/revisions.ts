@@ -964,6 +964,9 @@ const UNCHECKED_AUTHOR = 'importer';
  */
 export const OWNER_AUTHOR = 'owner';
 
+/** TOOL-2 (the owner's decision of 24 December 2026): the advice for an event given a second date. */
+export const ONE_DATE_ADVICE = 'An event has one date. Retract the wrong one, or change it by its fact id.';
+
 /**
  * W3a: properties that hold one value at a time unless a type says otherwise (`single` on its field): when a merge
  * brings two different values of one of these together over the same time, they are contested, not both taken.
@@ -1640,6 +1643,8 @@ export class Revisions {
     for (const op of JSON.parse(rev.ops) as Op[]) run.op(op);
     // FB-148: a title holding the artist is refused, once the call's credits have been recorded.
     run.checkTitles();
+    // TOOL-2: an event has one date, judged at the end of the revision.
+    run.checkEventDates();
     if (repair) {
       if ('dashes' in repair) run.repairDashes(repair);
       else if ('titles' in repair) for (const fact of repair.titles) run.op({ op: 'retract_fact', fact });
@@ -2400,6 +2405,7 @@ function touchedBy(op: Op): [ItemKind, string][] {
 
 /** W4g.2 (FB-055): the image type's key (the import's image entities, src/wiki/images/records.ts). */
 const IMAGE_TYPE = 'image';
+const EVENT_TYPE = 'event';
 
 // ---------------------------------------------------------------------------------------------- the applier
 
@@ -2452,6 +2458,9 @@ class Applier {
   private readonly appendKeys = new Map<number, string[]>();
   /** FB-148: the images given a title in this revision, checked once every operation has run ({@link checkTitles}). */
   private readonly titled = new Set<number>();
+  /** TOOL-2: date facts this revision made on events, and each event's live dates before this revision touched them. */
+  private readonly newEventDates = new Set<number>();
+  private readonly eventDatesBefore = new Map<number, number>();
   /** WRITE-2: documents and questions that followed a merge to the page that survives. */
   readonly followed: Followed[] = [];
 
@@ -2903,6 +2912,7 @@ class Applier {
       case 'retract_fact': {
         const f = this.store.fact(this.u(o.fact));
         if (o.of !== undefined) this.factOf(f, o.of, 'retract');
+        if (f.property === 'date') this.noteEventDates(f.subject_id);
         this.store.writeFact(
           this.wiki,
           this.rev,
@@ -5116,6 +5126,12 @@ class Applier {
   private orderNames(entity: string, given: readonly string[], field: string) {
     const e = this.store.entity(this.u(entity));
     const who = `${e.display_name} (${e.uid})`;
+    // TOOL-2: an event's dates are never put in an order: it has one.
+    if (field === 'date' && e.type_key === EVENT_TYPE)
+      throw new WikiError(
+        'ONE_DATE',
+        `${who}’s dates are not put in an order. ${ONE_DATE_ADVICE} Nothing was changed.`,
+      );
     if (field !== 'name') {
       const def = this.store.typeDef(this.wiki, e.type_key);
       const f = def?.fields.find((x) => x.key === field);
@@ -5476,6 +5492,53 @@ class Applier {
     return r && r.n > 0 ? { position: (r.top ?? 0) + 1 } : {};
   }
 
+  /**
+   * TOOL-2 (finding T-6): an order of lives that their dates certainly contradict is refused: a life put later that
+   * certainly ended before an earlier one began. Uncertain or missing dates refuse nothing (an unresolved birth or
+   * death, a death undone later, a date not yet placed).
+   */
+  private refuseLivesOutOfOrder(p: EntityRow, given: readonly EntityRow[]): void {
+    const at = this.db.prepare<[number, string], FactRow>(
+      "SELECT * FROM facts WHERE subject_id = ? AND property = ? AND deleted = 0 AND status <> 'unresolved' AND value_kind = 'date' ORDER BY id",
+    );
+    const say = describer(this.store, this.wiki);
+    const words = (f: FactRow) => {
+      try {
+        return f.value_date ? say.date(JSON.parse(f.value_date) as DateSpec) : 'a date';
+      } catch {
+        return 'a date';
+      }
+    };
+    const span = given.map((e) => {
+      const born = at.all(e.id, 'born');
+      const died = at.all(e.id, 'died').filter((f) => f.end_date === null);
+      // With more than one birth or death recorded, the earliest birth and the latest death bound the life.
+      const began = born.filter((f) => f.value_lo !== null).sort((a, b) => a.value_lo! - b.value_lo!)[0];
+      const ended = died.filter((f) => f.value_hi !== null).sort((a, b) => b.value_hi! - a.value_hi!)[0];
+      return {
+        e,
+        began: born.length && born.every((f) => f.value_lo !== null) ? began : undefined,
+        ended: died.length && died.every((f) => f.value_hi !== null) ? ended : undefined,
+      };
+    });
+    const problems: string[] = [];
+    span.forEach((later, j) => {
+      if (!later.ended) return;
+      for (const earlier of span.slice(0, j)) {
+        // A date is a half-open range of moments: a death ending as the birth begins is certainly before it.
+        if (!earlier.began || later.ended.value_hi! > earlier.began.value_lo!) continue;
+        problems.push(
+          `${later.e.display_name} (${later.e.uid}) is put after ${earlier.e.display_name} (${earlier.e.uid}), but died ${words(later.ended)}, before ${earlier.e.display_name} was born ${words(earlier.began)}`,
+        );
+      }
+    });
+    if (problems.length)
+      throw new WikiError(
+        'ORDER_CONTRADICTS',
+        `The order of ${p.display_name}’s lives is refused: ${problems.join('; ')}. Give the lives in an order their dates allow, or correct the dates first. Nothing was changed.`,
+      );
+  }
+
   private orderLives(person: string, lives: readonly string[]): void {
     const p = this.store.entity(this.u(person));
     if (p.wiki_id !== this.wiki || p.deleted) throw new WikiError('NOT_FOUND', `No entity ${person}.`);
@@ -5508,6 +5571,7 @@ class Applier {
         'INVALID',
         `${p.display_name}’s lives are already in that order: nothing would change.`,
       );
+    this.refuseLivesOutOfOrder(p, given);
     for (const [i, e] of given.entries()) {
       const ordinal = i + 1;
       if (e.ordinal === ordinal) continue;
@@ -5996,6 +6060,7 @@ class Applier {
     if (o.fact) {
       const f = this.store.fact(this.u(o.fact));
       if (f.deleted) throw new WikiError('NOT_FOUND', `Fact ${f.uid} has been retracted.`);
+      if (f.property === 'date') this.noteEventDates(f.subject_id);
       if (o.of !== undefined) this.factOf(f, o.of, 'change');
       if (o.subject !== undefined) this.factOf(f, o.subject, 'move');
       const cur = this.store.factState(f);
@@ -6059,15 +6124,78 @@ class Applier {
     this.checkStatus(s);
     this.imageFactRules(s, null);
     this.fresh('fact', o.uid);
+    const subject = this.store.entity(s.subject);
+    const eventDate = o.property === 'date' && subject.type_key === EVENT_TYPE;
+    if (eventDate) this.noteEventDates(subject.id);
     const f = this.store.writeFact(
       this.wiki,
       this.rev,
       null,
-      this.dashes.fact(s, this.store.entity(s.subject).type_key === IMAGE_TYPE),
+      this.dashes.fact(s, subject.type_key === IMAGE_TYPE),
       this.touched,
       o.uid,
     );
+    if (eventDate) this.newEventDates.add(f.id);
     this.bind(o.ref, 'fact', f.uid);
+  }
+
+  /** TOOL-2: an event's live dates (an explicitly unresolved one is not counted: it is not a date the event has). */
+  private eventDates(eventId: number): FactRow[] {
+    return this.db
+      .prepare<[number], FactRow>(
+        "SELECT * FROM facts WHERE subject_id = ? AND property = 'date' AND deleted = 0 AND status <> 'unresolved' ORDER BY id",
+      )
+      .all(eventId);
+  }
+
+  /** TOOL-2: how many dates an event had before this revision first touched them. */
+  private noteEventDates(subjectId: number): void {
+    if (this.eventDatesBefore.has(subjectId)) return;
+    if (this.store.entity(subjectId).type_key !== EVENT_TYPE) return;
+    this.eventDatesBefore.set(subjectId, this.eventDates(subjectId).length);
+  }
+
+  /**
+   * TOOL-2 (the owner's decision of 24 December 2026): an event has one date. A new date fact on an event that has
+   * another is refused, naming it, judged once every operation has run (a draft may retract one and add the other in
+   * either order). Not refused: an explicitly unresolved date, a date cited in a contest (two sources that disagree), a
+   * change to a date by its fact id, and an edit to an event that already had two that adds no third. Merges make no
+   * new date facts (they open a contest), and a revert, the import and the bridge's own passes are not checked.
+   */
+  checkEventDates(): void {
+    if (!this.newEventDates.size) return;
+    if (
+      this.row.author === UNCHECKED_AUTHOR ||
+      this.row.reverts !== null ||
+      this.row.author.startsWith('bridge (')
+    )
+      return;
+    const say = describer(this.store, this.wiki);
+    const words = (f: FactRow) => {
+      try {
+        return f.value_date ? say.date(JSON.parse(f.value_date) as DateSpec) : 'no date';
+      } catch {
+        return 'a date';
+      }
+    };
+    for (const id of this.newEventDates) {
+      const f = this.store.fact(id);
+      if (f.deleted || f.status === 'unresolved' || f.contest_id !== null) continue;
+      const live = this.eventDates(f.subject_id);
+      if (live.length <= 1 || live.length <= (this.eventDatesBefore.get(f.subject_id) ?? 0)) continue;
+      const e = this.store.entity(f.subject_id);
+      const others = live.filter((x) => x.id !== f.id);
+      const named = others.map((x) => `fact ${x.uid} (${words(x)})`).join(' and ');
+      throw new WikiError(
+        'ONE_DATE',
+        `${e.display_name} (${e.uid}) already has a date: ${named}. A second date (${words(f)}) is refused. ${ONE_DATE_ADVICE} To change it: set_fact with fact ${others[0]!.uid}; a retraction and the new date in one revision also do. If two sources disagree, cite both dates in a contest instead. Nothing was changed.`,
+        {
+          event: e.uid,
+          existing: others.map((x) => ({ fact: x.uid, date: words(x) })),
+          refused: words(f),
+        },
+      );
+    }
   }
 
   /**
