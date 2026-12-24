@@ -3,8 +3,9 @@
  * estimated size, each through the path an agent's tool call takes (annotated Markdown planned into operations, the
  * revision applied, its changes said in words):
  *
- * - a one-block edit applied: under 300 ms;
- * - a revision across 50 entities (Markdown edits and facts; previewed in words, then applied): under 5 s;
+ * - a one-block edit applied: under 60 ms (PERF-4: 300 until December 2026);
+ * - a revision across 50 entities (Markdown edits and facts; previewed in words, then applied): under 2.5 s
+ *   (PERF-4: 5 s until December 2026);
  * - merging two entities, one with 20 documents and 200 incoming references: under 2 s (each merge then reverted);
  * - a lossless round trip of a document of about 200,000 characters (written as annotated Markdown and read back to no
  *   operations): under 1 s.
@@ -64,7 +65,7 @@ function paragraphOf(doc: string): { uid: string; markdown: string } | null {
 }
 
 describe('agents’ writes (W3a)', () => {
-  it('a one-block edit applied (annotated Markdown, planned, applied, in words): under 300 ms', () => {
+  it('a one-block edit applied (annotated Markdown, planned, applied, in words): under 60 ms', () => {
     const docs = S.documents.filter((d) => paragraphOf(d) !== null).slice(0, 400);
     const xs = sample(200, (i) => {
       const doc = pick(docs);
@@ -74,10 +75,10 @@ describe('agents’ writes (W3a)', () => {
       const r = w.edit(WIKI, { author: 'mcp:perf/writer' }, plan.ops);
       w.revisionInWords(r.revision);
     });
-    budget('W3a one-block edit applied', xs, 300);
+    budget('W3a one-block edit applied', xs, 60);
   });
 
-  it('a revision across 50 entities (Markdown and facts, previewed in words, applied): under 5 s', () => {
+  it('a revision across 50 entities (Markdown and facts, previewed in words, applied): under 2.5 s', () => {
     const withDocs = S.characters
       .map((e) => ({ e, doc: w.entity(WIKI, e).documents[0]?.uid }))
       .filter((x): x is { e: string; doc: string } => x.doc !== undefined && paragraphOf(x.doc) !== null)
@@ -104,7 +105,7 @@ describe('agents’ writes (W3a)', () => {
       },
       1,
     );
-    budget('W3a revision across 50 entities', xs, 5_000);
+    budget('W3a revision across 50 entities', xs, 2_500);
   });
 
   it('merging an entity with 20 documents and 200 incoming references: under 2 s (each reverted)', () => {
@@ -246,7 +247,7 @@ describe('agents’ writes from a marked read (WRITE-1)', () => {
     budget('WRITE-1 a page of wiki_read (marked)', xs, 100);
   });
 
-  it('a one-block edit from a marked read (compared three ways, applied): under 300 ms', () => {
+  it('a one-block edit from a marked read (compared three ways, applied): under 60 ms', () => {
     const docs = S.documents
       .filter((d) => paragraphOf(d) !== null && w.document(d).blocks.length > 1)
       .slice(0, 400);
@@ -263,6 +264,6 @@ describe('agents’ writes from a marked read (WRITE-1)', () => {
       const r = w.edit(WIKI, { author: 'mcp:perf/writer' }, plan.ops);
       w.revisionInWords(r.revision);
     });
-    budget('WRITE-1 one-block edit from a marked read applied', xs, 300);
+    budget('WRITE-1 one-block edit from a marked read applied', xs, 60);
   });
 });

@@ -27,6 +27,8 @@ import type { ArtImports } from '../../wiki/images/art-import.js';
 import type { Thumbnails } from '../../wiki/images/thumbs.js';
 import { errorResult, projectArg, render, withProject, type ProjectDeps, type ToolDeps } from './shape.js';
 import { markUids, stripMarks } from '../../wiki/read-marks.js';
+import { lifeTab, lifeText, LIFE_TEXT_MAX } from '../../wiki/life-tab.js';
+import { readDate } from '../../wiki/reader.js';
 
 /** The most characters one `wiki_read` call returns (design 5B: never a whole 150,000-character page at once). */
 export const WIKI_READ_MAX_CHARS = 40_000;
@@ -193,9 +195,21 @@ export function wikiTools(
     name: 'wiki_entity',
     title: 'An entity in the wiki (read-only)',
     access: 'read',
-    description: `An entity, found by uid, address or any name it has ever had (a former name is labelled): type, names with dates, its description (null: none), documents with scopes in the page's order (documentOrder; routing: an old [INDEX] page, last), facts as of a date (default the present) with each one's truth and reason (asOf adds nameAsOf), a person’s pronouns (null: none recorded; past its last life, that life’s: pronounsFrom), relationships, typed links, tags, its unresolved points and, apart, open questions naming it. A shared name returns the matches by type with address: ask again by uid or address. An exact name wins; names only beginning with it are also. A folded, merged or deleted uid says what became of it.${SHADOW} Cost: none.`,
+    description: `An entity, found by uid, address or any name it has ever had (a former name is labelled): type, names with dates, its description (null: none), documents with scopes in the page's order (documentOrder; routing: an old [INDEX] page, last), facts as of a date (default the present) with each one's truth and reason (asOf adds nameAsOf), a person’s pronouns (null: none recorded; past its last life, that life’s: pronounsFrom), relationships, typed links, tags, its unresolved points and, apart, open questions naming it. A shared name returns the matches by type with address: ask again by uid or address. An exact name wins; names only beginning with it are also. A folded, merged or deleted uid says what became of it. To follow a person's life, use life: true, not many wiki_as_of calls.${SHADOW} Cost: none.`,
     inputSchema: z.object({
       entity: ref('Entity uid (e_…), address or any name, current or former.'),
+      life: z
+        .literal(true)
+        .optional()
+        .describe(
+          "FB-147: the person's life told in chapters, one per name borne: each chapter's dates and lines (offices, homes, people, turning points) with their fact uids, open points, and a count of further events. At most 12,000 characters.",
+        ),
+      lifeFrom: z
+        .number()
+        .int()
+        .min(0)
+        .optional()
+        .describe('With life: the chapter to continue from (the answer gives it as lifeFrom).'),
       questions: z
         .literal('related')
         .optional()
@@ -237,6 +251,18 @@ export function wikiTools(
         // W3b.2: a uid folded, merged or deleted says so before the entity it now leads to.
         const gone = svc.whereabouts(slug, a.entity);
         const e = svc.entity(slug, primary[0]?.uid ?? a.entity);
+        // FB-147: the same chapters as the reader's Life tab, as text.
+        if (a.life) {
+          const tab = lifeTab(svc, slug, e.uid, readDate(svc, slug, a.asOf ?? null));
+          const told = lifeText(tab, a.lifeFrom ?? 0, LIFE_TEXT_MAX);
+          return {
+            entity: tab.uid,
+            name: tab.name,
+            asOf: tab.date.text,
+            life: told.text,
+            ...(told.lifeFrom !== null ? { lifeFrom: told.lifeFrom } : {}),
+          };
+        }
         const matched = e.names.find((n) => n.name.toLowerCase() === a.entity.toLowerCase());
         const date = dateOf(svc, slug, a.asOf);
         // W4h (ADR 0147, FB-063): every fact of a life is listed with its truth and reason (one no longer holding too);

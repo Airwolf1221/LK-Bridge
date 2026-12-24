@@ -842,4 +842,29 @@ export class DateParser {
   }
 }
 
+/**
+ * PERF-4 (issue #279, part 1): one reader per calendar engine. A reader compiles every form's patterns when it is
+ * made and holds no state between calls (its patterns have no `g` or `y` flag, so nothing carries a `lastIndex`), so
+ * one engine's reader can read every date written in it. Keyed by the engine: a changed calendar is a new engine, and
+ * so gets a new reader; an engine no longer used takes its reader with it.
+ */
+const sharedReaders = new WeakMap<CalendarEngine, DateParser>();
+let readersBuilt = 0;
+
+/** The shared reader of a calendar engine's dates, made the first time it is asked for. */
+export function parserFor(engine: CalendarEngine): DateParser {
+  let parser = sharedReaders.get(engine);
+  if (!parser) {
+    parser = new DateParser(engine);
+    readersBuilt++;
+    sharedReaders.set(engine, parser);
+  }
+  return parser;
+}
+
+/** How many shared readers have been made since the process started (the PERF-4 tests count them). */
+export function sharedReadersBuilt(): number {
+  return readersBuilt;
+}
+
 export { tokenize };

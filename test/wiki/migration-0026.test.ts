@@ -123,6 +123,7 @@ it('carries every finding of an imported wiki forward, takes same_event, and the
       name: 'w5b2-same-event-pairs',
       words: STORED_SAME_EVENTS.words,
       counts: { wikis: 1, events: 2, pairs: 0, names: 0, participant: 0, edges: 0, raised: 0 },
+      ms: expect.any(Number) as unknown,
     },
   ]);
   expect(runUpgrades(svc, [STORED_SAME_EVENTS])).toEqual([]);

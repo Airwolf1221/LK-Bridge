@@ -76,12 +76,14 @@ it('adds the answers’ records to an imported wiki, and the passes log their co
       name: 'w5b3-same-event-occasions',
       words: SAME_EVENT_OCCASIONS.words,
       counts: { wikis: 1, closed: 0, unmatched: 0, occasions: 0, raised: 0, largest: 0, sizes: [] },
+      ms: expect.any(Number) as unknown,
     },
     {
       // W5b.3 fix (ADR 0144, amendment 1): the pass runs under its second name, and logs its time.
       name: 'w5b3-answers-carried-out-2',
       words: ANSWERS_CARRIED_OUT.words,
       counts: { wikis: 1, carriedOut: 1, revisions: 1, toDo: 0, ms: expect.any(Number) as unknown },
+      ms: expect.any(Number) as unknown,
     },
   ]);
   expect(svc.questions('arkona', { state: 'all', uid: asked }).questions[0]!.carryOut).toMatchObject({

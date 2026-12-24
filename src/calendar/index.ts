@@ -4,7 +4,7 @@
  * text) and the parser of the owner's date forms.
  */
 import { CalendarEngine } from './engine.js';
-import { DateParser } from './parse.js';
+import { parserFor, type DateParser } from './parse.js';
 
 export { CalendarEngine, type DateFields, type Detail, type EventDate, type Moment } from './engine.js';
 export {
@@ -66,5 +66,5 @@ export interface Calendar {
 /** Builds the engine and parser from a definition (throws `CalendarError` `CALENDAR_UNSUPPORTED`). */
 export function createCalendar(definition: unknown): Calendar {
   const engine = CalendarEngine.fromDefinition(definition);
-  return { engine, parser: new DateParser(engine) };
+  return { engine, parser: parserFor(engine) };
 }

@@ -163,6 +163,7 @@ it('adds the history’s indexes to a wiki as Arkona holds it, and the renamed p
       name: 'w5b3-answers-carried-out-2',
       words: ANSWERS_CARRIED_OUT.words,
       counts: { wikis: 1, carriedOut: 1, revisions: 1, toDo: 0, ms: expect.any(Number) as unknown },
+      ms: expect.any(Number) as unknown,
     },
   ]);
   expect(svc.questions('arkona', { state: 'all', uid: asked }).questions[0]!.carryOut).toEqual({
