@@ -227,6 +227,34 @@ with seven categories and their colours` with `wikis`, `seeded`, `had`, `noEvent
   screenshots light and dark, wide and narrow, and the Types page's categories. `test/e2e/timeline.spec.ts` opens the
   chart with `view=chart`.
 
+## Amendment of 24 December 2026 — How long between, exactly (UI-2, #295)
+
+The owner's request of 23 December 2026; the two rules marked “the owner's” are his. This replaces the margin's
+“days below two years (731 days), else whole years; months below 24, else years” in the R1.2 amendment above.
+
+- **Between two dates known to the day**: whole years, then whole months, then the days left over
+  (“14 years, 5 months and 1 day later”). Every month counts as a month, however short (the owner's): a month has
+  passed when the same day of a later month is reached, or, where that month is too short to have the day (or that
+  year lacks it), when it is over, on the first of the month after it. So from Sarias 18th, Highsun 4th is “2 weeks
+  later” and Surion 1st “1 month later”.
+- **Under a year**, the days left over are said in the calendar's own weeks (`weekdays.length`; eight days in the
+  Kumikan calendar) and days; at a year or more, in days. A calendar without weekdays says days. Never more than three
+  parts; nothing parts are left out; the last two are joined with “and”.
+- **The days elapsed** follow in brackets (the owner's), with thousands separators, except where the words are already
+  only days (“3 days later”). The margin puts them on a line of their own under the words, in its muted text, kept on
+  one line; in the narrow layout (under 26rem) both stay inline. A span's length on its card reads in one run: “for 2
+  months (34 days)”.
+- **Known to the month**: years and months (“2 years and 3 months later”), no day count; **to the year**: years. The
+  same day, month or year, “then”, “the same day, order not known”, “within a day”, and no gap where either date is too
+  uncertain are unchanged.
+- **How**: `src/wiki/timeline-gaps.ts` works out the parts once for both the gap and a span's length, from the engine's
+  month lengths (`WikiCalendar.monthLength`, 0 where a year lacks the month) and KCY years with no year 0 where the
+  calendar has none. Whole years by subtraction, then at most a year's months stepped through, never every month
+  between. `arrange` only tells same-day events apart; the words are worked out as a row is drawn.
+- **Tests**: `test/wiki/ui2-timeline-gaps.test.ts` (the owner's table, the short months, a gap never going backwards over
+  three years of days from several starts, month and year precision across the missing year 0, a calendar without
+  weekdays) and the margin in `test/ui/r1-timeline-list.test.tsx`.
+
 ## Amendment of 20 December 2026 — Compare lives (P-07)
 
 Owner approval, 20 December 2026

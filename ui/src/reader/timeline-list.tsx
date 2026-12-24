@@ -3,8 +3,8 @@
  * shown (an entity's Timeline tab, Chronology, a saved timeline, a timeline block). The chart stays a click away.
  *
  * - **The line**: one card per item down a vertical line, a marker on the line for each. In the margin, the date at the
- *   precision it is known to and the time since the item before it (“571 days later”, “2 years later”), worked out by
- *   the calendar engine (src/wiki/timeline-gaps.ts); no gap where either date is too uncertain.
+ *   precision it is known to and the time since the item before it (“2 weeks later (16 days)”, “14 years later”), worked
+ *   out by the calendar engine (src/wiki/timeline-gaps.ts); no gap where either date is too uncertain.
  * - **The card**: its track's chip (an event's category in its colour, a dated fact's kind, both with their names), the
  *   title (a link), the date as written with its precision, and ⋮: the item's panel (where it is told, and for the
  *   owner its date to edit) and “Add to timeline”.
@@ -22,7 +22,15 @@ import { Empty, ErrorNote, Loading } from '../components';
 import { useRoute } from '../router';
 import type { WikiCalendar } from '../../../src/wiki/dates';
 import { checkColour, UNCATEGORISED, type Category } from '../../../src/wiki/categories';
-import { gapWords, lastedWords, marginDate, placeOf, type Placed } from '../../../src/wiki/timeline-gaps';
+import {
+  daysWords,
+  gapOf,
+  lastedWords,
+  marginDate,
+  placeOf,
+  sameDay,
+  type Placed,
+} from '../../../src/wiki/timeline-gaps';
 import { laneParam, type LaneSpec } from '../../../src/wiki/timeline-lanes';
 import type { AgeBand } from '../../../src/wiki/timescale';
 import { useListPlace } from './list-place';
@@ -63,7 +71,10 @@ interface Item {
   track: string;
   place: Placed | null;
   sort: number;
-  gap: string | null;
+  /** UI-2: where the item before it stands, its gap worked out only as the row is drawn. */
+  since: Placed | null;
+  /** Two events on the same day: whether their order is known (“then”) or not. */
+  order: 'then' | 'the same day, order not known' | null;
 }
 
 interface Divider {
@@ -152,7 +163,8 @@ export function buildList(data: ListData, cal: WikiCalendar) {
           track,
           place: placeOf(cal, m.shape),
           sort: m.sequencePos ?? m.sort,
-          gap: null,
+          since: null,
+          order: null,
         });
       }
       row.undated.forEach((u, i) =>
@@ -224,17 +236,22 @@ export function arrange(
       entries.push(lives[li++]!);
     }
     enter(item.sort);
-    let gap = before ? gapWords(cal, before.place, item.place) : null;
-    if (gap === 'the same day' && before?.mark.kind === 'event' && item.mark.kind === 'event') {
+    // UI-2: the gap's words are worked out as a row is drawn (`EntryView`), not here for every row of a long timeline.
+    let order: Item['order'] = null;
+    if (
+      before?.mark.kind === 'event' &&
+      item.mark.kind === 'event' &&
+      sameDay(cal, before.place, item.place)
+    ) {
       const a = before.mark,
         b = item.mark;
       const timed = a.shape.kind === 'point' && b.shape.kind === 'point' && a.shape.hi <= b.shape.lo;
-      gap =
+      order =
         timed || (a.byHand && b.byHand) || (a.entity && b.knownAfter?.includes(a.entity))
           ? 'then'
           : 'the same day, order not known';
     }
-    entries.push({ ...item, gap });
+    entries.push({ ...item, since: before?.place ?? null, order });
     before = item;
   }
   while (li < lives.length) {
@@ -645,6 +662,7 @@ function EntryView({
   const faded = s.kind === 'approximate' || m.truth === 'possibly';
   const margin = marginOf(cal, e);
   const lasted = lastedWords(cal, s);
+  const gap = e.order ? { words: e.order, days: null } : gapOf(cal, e.since, e.place);
   return (
     <li
       className={['tl-item', `tl-at-${s.kind}`, faded ? 'tl-faded' : ''].filter(Boolean).join(' ')}
@@ -653,7 +671,8 @@ function EntryView({
     >
       <div className="tl-when">
         {margin && <span className="tl-when-date">{margin}</span>}
-        {e.gap && <span className="tl-gap">{e.gap}</span>}
+        {gap && <span className="tl-gap">{gap.words}</span>}
+        {gap?.days != null && <span className="tl-gap-days">{daysWords(gap.days)}</span>}
       </div>
       <span className={`tl-marker tl-marker-${s.kind}`} aria-hidden="true" />
       <div className="tl-card">
