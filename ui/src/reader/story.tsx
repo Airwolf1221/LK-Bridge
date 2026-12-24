@@ -2,7 +2,7 @@
  * W4b.1 (ADR 0120): a story in the reader: its map, its acts, and each chapter position in order with its plan and its
  * chapter, their numbers and datelines, and the plan's Question Gate. Read-only, like the rest of the reader.
  */
-import { Badge, Empty, ErrorNote, Loading } from '../components';
+import { Badge, Empty, ErrorNote, Loading, RefreshError } from '../components';
 import { useLiveRead } from './live';
 import { WLink, useTabTitle } from './common';
 import { WithContents } from './contents';
@@ -83,12 +83,13 @@ export function StoryView({ uid }: { uid: string }) {
     (s) => !!s.wikiDocuments && !!s.tabs,
   );
   useTabTitle(r.data ? r.data.story.title : undefined);
-  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (r.error && r.data === undefined) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   const { story, acts, chapters, hasActs } = r.data;
   // R1.1 (ADR 0151): its contents beside it: the acts, and each chapter.
   return (
     <WithContents contentsKey={uid}>
+      <RefreshError of={r} />
       <article>
         <p className="entity-type">
           <WLink href="/w/documents">Stories</WLink> · {story.continuity}

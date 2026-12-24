@@ -41,7 +41,7 @@ export interface EntityPageData {
     /** R1.1 (ADR 0151): the address named this life of the person's page (the reader rewrites it to `?life=`). */
     life?: string;
     via?: {
-      kind: 'former' | 'folded' | 'merged' | 'deleted';
+      kind: 'former' | 'address' | 'folded' | 'merged' | 'deleted';
       words: string;
       formerly?: string;
       from?: string;
@@ -347,6 +347,7 @@ export function WLink({
   const full = `${BASE}${path}${paramsOf(p, extra)}${hash ? `#${hash}` : ''}`;
   return (
     <a
+      dir="auto"
       href={full}
       className={className}
       title={title}

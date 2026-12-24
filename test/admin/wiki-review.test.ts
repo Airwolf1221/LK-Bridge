@@ -344,7 +344,10 @@ describe('the Wiki review routes', () => {
       outcome: 'nothing_to_change',
       reason: 'Already recorded.',
     });
-    const revision = w.edit(name, { author }, [{ op: 'open_question', text: 'A follow-up?' }]).revision;
+    // TOOL-6: the revision cited names the question, so it has to do with what it asks.
+    const revision = w.edit(name, { author, summary: `Follow-up to ${ids[2]!}` }, [
+      { op: 'open_question', text: 'A follow-up?' },
+    ]).revision;
     const marked = w.markAnswer(name, ids[2]!, {
       answerVersion: w.questions(name, { uid: ids[2]!, state: 'answered' }).questions[0]!.answerVersion!,
       outcome: 'carried_out',
@@ -423,9 +426,10 @@ describe('the Wiki review routes', () => {
   });
 
   it('FB-113 sets a nothing-to-change answer back using the answered table’s decision version', async () => {
+    // TOOL-6: not the words of the question above, which the owner has already answered.
     const tarek = w.entity(name, 'Tarek Voss').uid;
     const q = w.edit(name, { author: 'mcp:Claude desktop/writer' }, [
-      { op: 'open_question', ref: '$q', text: 'Is Tarek the younger?', items: [tarek] },
+      { op: 'open_question', ref: '$q', text: 'Is Tarek the younger of the two?', items: [tarek] },
     ]).refs.$q!;
     w.answerQuestion(name, q, { answer: 'No.' });
     const queue = await stack.get('/api/admin/wiki/questions?state=to_carry_out');

@@ -79,6 +79,8 @@ export interface Arrival {
   /** How the address reached it, when it was not its current address or uid. */
   readonly via?:
     | { readonly kind: 'former'; readonly words: string; readonly formerly: string }
+    /** DASH-11: an old address no name it has had was made from (a corrected spelling): not a former name. */
+    | { readonly kind: 'address'; readonly words: string; readonly from: string }
     | { readonly kind: 'folded' | 'merged' | 'deleted'; readonly words: string; readonly from: string };
 }
 
@@ -117,6 +119,9 @@ export function resolve(svc: WikiService, slug: string, ref: string): Arrival {
     if (at.deleted) return resolve(svc, slug, at.uid);
     if (at.slug === r) return { uid: at.uid };
     const name = formerNameOf(svc, at, r);
+    // DASH-11: after a correction (wiki_rename correction: true) the old words are no name it has had, so the old
+    // address is only an address: say so, never “formerly”.
+    if (name === null) return { uid: at.uid, via: { kind: 'address', words: ADDRESS_CHANGED, from: r } };
     return {
       uid: at.uid,
       via: { kind: 'former', formerly: name, words: `${at.display_name} was formerly ${name}.` },
@@ -141,8 +146,10 @@ export function resolve(svc: WikiService, slug: string, ref: string): Arrival {
   return { uid: m.uid };
 }
 
-/** The name a former address was made from (else the address itself). */
-function formerNameOf(svc: WikiService, e: EntityRow, address: string): string {
+export const ADDRESS_CHANGED = 'This page’s address has changed.';
+
+/** The name a former address was made from, or null when no name it has had (current or former) makes it. */
+function formerNameOf(svc: WikiService, e: EntityRow, address: string): string | null {
   const names = svc.db
     .prepare<[number], { value_text: string | null }>(
       "SELECT value_text FROM facts WHERE subject_id = ? AND property = 'name' AND deleted = 0 ORDER BY start_lo",
@@ -150,7 +157,7 @@ function formerNameOf(svc: WikiService, e: EntityRow, address: string): string {
     .all(e.id)
     .map((f) => f.value_text ?? '');
   const base = address.replace(/-\d+$/, '');
-  return names.find((n) => slugify(n) === address || slugify(n) === base) ?? address;
+  return names.find((n) => slugify(n) === address || slugify(n) === base) ?? null;
 }
 
 // ------------------------------------------------------------------------------------------------ facts in words

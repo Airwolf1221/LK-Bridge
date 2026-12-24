@@ -11,7 +11,7 @@
  * take away what facts use is refused in words, with the counts; a type change never deletes facts.
  */
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { ErrorNote, Loading } from '../components';
+import { ErrorNote, Loading, RefreshError } from '../components';
 import { useLiveRead } from './live';
 import { useProjectApi } from '../project';
 import { useTabTitle, WLink } from './common';
@@ -148,11 +148,12 @@ export function TypesPage() {
     () => !!document.querySelector('.types-page .types-form'),
   );
   useTabTitle('Types');
-  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (r.error && r.data === undefined) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   const { types, writable } = r.data;
   return (
     <article className="types-page">
+      <RefreshError of={r} />
       <h1>Types</h1>
       <p className="muted">
         Every type of the wiki, its fields, and what uses each.{' '}

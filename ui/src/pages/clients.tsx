@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { api } from '../api';
 import {
   Badge,
@@ -10,6 +10,7 @@ import {
   PageHeader,
   useAction,
   useConfirm,
+  RefreshError,
 } from '../components';
 import { fmtAgo, fmtTime } from '../format';
 import { useApi, useNow, useReloadOn } from '../hooks';
@@ -35,7 +36,7 @@ export function ClientsPage({ session }: { session?: SessionInfo }) {
   const c = useApi<ClientsResponse>('/clients');
   useReloadOn(['policy'], c.reload, 300);
   const now = useNow();
-  if (c.error) return <ErrorNote error={c.error} onRetry={c.reload} />;
+  if (c.error && c.data === undefined) return <ErrorNote error={c.error} onRetry={c.reload} />;
   if (!c.data) return <Loading />;
   const d = c.data;
   const byProfile = new Map<string, Connection[]>();
@@ -59,6 +60,7 @@ export function ClientsPage({ session }: { session?: SessionInfo }) {
 
   return (
     <>
+      <RefreshError of={c} />
       <PageHeader title="Clients & Access" />
       <p className="muted">
         Every connection (an OAuth grant or a personal access token) acts under a <strong>profile</strong>,
@@ -734,6 +736,23 @@ interface Created {
   pat: { id: string; name: string };
 }
 
+/**
+ * DASH-3: a new token is kept apart from the list (whose refresh may fail, or the page be drawn again) and stays until
+ * the owner closes it. Only in this tab's memory: never stored, never requested again.
+ */
+let heldToken: Created | null = null;
+const tokenWatchers = new Set<() => void>();
+const holdToken = (c: Created | null) => {
+  heldToken = c;
+  for (const w of tokenWatchers) w();
+};
+const watchToken = (w: () => void) => {
+  tokenWatchers.add(w);
+  return () => {
+    tokenWatchers.delete(w);
+  };
+};
+
 function PatCard({
   profiles,
   publicUrl,
@@ -749,8 +768,9 @@ function PatCard({
   const [name, setName] = useState('');
   const [profileId, setProfileId] = useState('');
   const [days, setDays] = useState('90');
-  // The token lives only in this state, until the owner dismisses it. It is never stored or requested again.
-  const [created, setCreated] = useState<Created | null>(null);
+  // The token lives only in this tab's memory, until the owner dismisses it. It is never stored or requested again.
+  const created = useSyncExternalStore(watchToken, () => heldToken);
+  const setCreated = holdToken;
   const chosen = profileId || profiles.find((p) => p.label === 'claude-code')?.id || profiles[0]?.id || '';
   const command = created
     ? `claude mcp add --transport http lk-bridge ${publicUrl}/mcp --scope user -H "Authorization: Bearer ${created.token}"`

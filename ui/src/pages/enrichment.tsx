@@ -1,5 +1,15 @@
 import { useState } from 'react';
-import { Badge, Button, Empty, ErrorNote, Loading, PageHeader, useAction, useConfirm } from '../components';
+import {
+  Badge,
+  Button,
+  Empty,
+  ErrorNote,
+  Loading,
+  PageHeader,
+  useAction,
+  useConfirm,
+  RefreshError,
+} from '../components';
 import { fmtTime } from '../format';
 import { useProject, useProjectApi } from '../project';
 import { useLiveApi } from '../reader/live';
@@ -46,11 +56,13 @@ function OpenChecks({ type, offset }: { type: string; offset: number }) {
     '/wiki/enrichment?checks=1&type=' + encodeURIComponent(type) + '&offset=' + offset,
     (s, _d, c) => c.change === 'enrichment' || !!s.entities || !!s.types,
   );
-  if (result.error) return <ErrorNote error={result.error} onRetry={result.reload} />;
+  if (result.error && result.data === undefined)
+    return <ErrorNote error={result.error} onRetry={result.reload} />;
   if (!result.data) return <Loading />;
   const link = (start: number) => '/enrichment?checks=' + encodeURIComponent(type) + '&offset=' + start;
   return (
     <>
+      <RefreshError of={result} />
       <PageHeader title="Open checks" project={selected}>
         <Link to={'/w/browse?type=' + encodeURIComponent(type)}>Browse {type}</Link>
       </PageHeader>
@@ -155,7 +167,8 @@ function Inferred() {
     '/wiki/enrichment',
     (s, _d, c) => c.change === 'enrichment' || !!s.workstreams || !!s.names,
   );
-  if (result.error) return <ErrorNote error={result.error} onRetry={result.reload} />;
+  if (result.error && result.data === undefined)
+    return <ErrorNote error={result.error} onRetry={result.reload} />;
   if (!result.data) return <Loading />;
   const { rows, holds, writable } = result.data;
   async function release(h: Hold) {
@@ -245,6 +258,7 @@ function Inferred() {
   }
   return (
     <>
+      <RefreshError of={result} />
       <PageHeader title="Enrichment" project={selected}>
         <Link to="/w/browse">Browse by type</Link>
       </PageHeader>

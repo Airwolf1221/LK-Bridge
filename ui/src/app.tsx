@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { ConfirmProvider, Loading, ToastProvider } from './components';
+import { ConfirmProvider, Loading, PartBoundary, ToastProvider } from './components';
 import { PROJECT_STATUS_LABELS, fmtAgo } from './format';
 import { Link, Router, useRoute } from './router';
 import { Sidebar, type NavItem } from './sidebar';
@@ -334,7 +334,14 @@ function Shell({ session, control }: { session: SessionInfo; control: ReactNode 
         {control}
         {/* Scoped pages wait for the project list; a new project remounts the page, so nothing of the last one stays. */}
         <RefreshReviewCount.Provider value={wikiReview.reload}>
-          {ready ? <Routes key={selected ?? ''} session={session} /> : <Loading />}
+          {/* DASH-3: a page that fails says so in its place; the sidebar and the rest of the shell stand. */}
+          {ready ? (
+            <PartBoundary key={selected ?? ''} resetKey={path}>
+              <Routes key={selected ?? ''} session={session} />
+            </PartBoundary>
+          ) : (
+            <Loading />
+          )}
         </RefreshReviewCount.Provider>
       </main>
     </div>
@@ -361,19 +368,22 @@ function Frame({ session }: { session: SessionInfo }) {
 }
 
 export function App({ session, createSource }: { session: SessionInfo; createSource?: SourceFactory }) {
+  // DASH-3: the last resort: nothing that fails below ever turns the whole dashboard white.
   return (
-    <ToastProvider>
-      <ConfirmProvider>
-        <Router>
-          <StreamProvider {...(createSource ? { createSource } : {})}>
-            <ProjectProvider>
-              <ReauthProvider totp={session.totpEnabled === true}>
-                <Frame session={session} />
-              </ReauthProvider>
-            </ProjectProvider>
-          </StreamProvider>
-        </Router>
-      </ConfirmProvider>
-    </ToastProvider>
+    <PartBoundary whole>
+      <ToastProvider>
+        <ConfirmProvider>
+          <Router>
+            <StreamProvider {...(createSource ? { createSource } : {})}>
+              <ProjectProvider>
+                <ReauthProvider totp={session.totpEnabled === true}>
+                  <Frame session={session} />
+                </ReauthProvider>
+              </ProjectProvider>
+            </StreamProvider>
+          </Router>
+        </ConfirmProvider>
+      </ToastProvider>
+    </PartBoundary>
   );
 }

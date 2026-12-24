@@ -1,5 +1,31 @@
 # Changelog
 
+Entries not yet folded in are in [`docs/changelog/unreleased/`](changelog/unreleased/), one file per issue.
+
+## Unreleased — A quicker CI run: the speed tests in two halves (LEFT-4)
+
+- The wiki's speed tests (`npm run test:perf`, 24 files) now run in two CI jobs, `perf (half 1/2)` and `perf (half 2/2)`, on separate runners. Each builds its own fixture world and runs its files one at a time, as before, so the measurements stay fair; the halves are balanced by each file's recorded time (`scripts/ci-shard.ts perf-files`, `test/ci-perf-timings.json`, refreshed with `perf-refresh` from the jobs' `perf-timings-*` reports). No test was dropped and no speed budget changed.
+- The ordinary tests run in four shards instead of nine: each took 1 to 2½ minutes, mostly its own set-up, and four still finish well inside the slower `perf` half.
+- Measured on PR 369: the slowest job went from 8 m 52 s (`perf`, run 51649843451) to 5 m 0 s (the slower `perf` half, run 51674222072), (6 m 45 s on the slower runners of run 51673101082), so a run with free runners takes 5 to 7 minutes instead of about 9. `check` still waits for every job, both `perf` halves included.
+
+## Unreleased — Small corrections to the dashboard (DASH-11)
+
+- **Feedback** shows every entry, a hundred at a time, with **Newer** and **Older** and the total. **Copy for a build brief** with nothing ticked covers everything the filter matches, not only the page shown, and says how many it left out past 500
+- **Confirmations** keep the keyboard: Tab stays inside, Escape cancels, and the focus goes back to the button you pressed. A dangerous one starts on **Cancel**, so Enter doesn't confirm it
+- **Errors** stay until you dismiss them; messages of success still go by themselves
+- **Questions** keep their ids (`q_…`, `b_…`) behind **Details**, where one click shows them, each with its Copy button
+- **Right-to-left** headings, passages, names and titles (Arabic and the like) are laid out right to left, in the reader, the editor and the lists
+- After a corrected spelling, an old address says “This page’s address has changed” instead of calling it a former name
+- The faint **Edit** links and the green badge are easier to read, in light and dark
+
+## Unreleased — Timelines give the right role and side, and say when something is hidden (DASH-9)
+
+- An event two people share gives the role and side of the person shown: with one switched off, the card no longer says the other's. With both shown it gives each, with their names.
+- When a range applies, the list says so above it, “Showing 5A 820 to 5A 830”, with **Show everything**. That covers a saved timeline's own range and one left by zooming the chart. On a saved timeline, “From” and “To” now hold the range.
+- A lane of more than 100 members says on the list, as on the chart, that some are not drawn.
+- A lane typed as a name two pages share says so and offers them to choose from, instead of breaking the whole timeline. The other lanes are drawn.
+- Chronology's undated count is the total, not the number loaded so far.
+
 ## Unreleased — Off-site copies on a new server (L-1)
 
 - A server without the old snapshot store (a new installation, since nothing has made one since W7a) now makes its off-site copy: the database copies, the wiki's copy and images, the deleted-images list and the archives all go to Drive, and the run's result says once that there is no snapshot store to copy. The monthly verify no longer reports the store missing when there never was one. A store that was copied before and is now gone, empty or incomplete still stops the copy, so Drive's copy is never overwritten by an empty folder; the message says to restore it from Drive instead of pointing at the old Snapshots page.
@@ -13,6 +39,10 @@
 ## Unreleased — Draft pages in LegendKeeper, for a while (W6.0b)
 
 - Claude can build a draft page in your LegendKeeper with `lk_draft`, so you can judge a template as a real page. Every draft is hidden and sits beneath one hidden page, “Template drafts”. The bridge refuses to write to any page it didn't make itself, so your pages and templates can't be touched. Move a draft elsewhere and it becomes yours: the bridge leaves it alone. Deleted drafts go to LegendKeeper's trash. Settings → `LK_DRAFT_PROFILES` chooses which profiles may use it (they need write scope too); empty turns it off. See [ADR 0167](adr/0167-w6-0b-draft-pages-in-legendkeeper.md).
+
+## Unreleased — Is that failure a fluke? (FLAKE-2)
+
+- **`npm run ci:history [run id | PR number]`** says whether a failed CI test is a known intermittent failure. It reads the failed tests of the run (the current branch's newest by default), looks through the last seven days of CI runs for the same test, and prints where and when it failed before, whether the error was the same, whether one commit has both passed and failed, and a verdict (known intermittent failure, seen once before, or new here), ending with a line to paste in the pull request. A session runs it before re-running anything; see the runbook's section on checks.
 
 ## Unreleased — A new field no longer sends finished pages back to enrichment (FB-145)
 
@@ -2015,7 +2045,7 @@ runs and ends with a clear result; nothing is a silent wait or needs code pasted
   renamed last. The age's automation, repairs and timeline tools wait while it runs.
 - Every chronology path reads all of an age's parts. A row in the wrong part is a new finding,
   `chronology_row_in_wrong_part`, with a one-job fix. Four new settings in the Chronology group.
-  [ADR 0090](adr/0090-v3-f15-chronology-ages-in-parts.md) · [Runbook](runbook-chronology-split.md)
+  [ADR 0090](adr/0090-v3-f15-chronology-ages-in-parts.md) · [Runbook](archive/runbook-chronology-split.md)
 
 ## Unreleased — K5 Skills v2
 
@@ -3629,7 +3659,7 @@ ChatGPT at scope `propose` until this is deployed. An independent review of ever
   `test/tools/assumptions-r2-dryrun.test.ts`. Round 1's A10 now restores through the governor.
 - Docs: [policy.md](policy.md) (the rails table, "The second review's changes"), [auth.md](auth.md) (the scope
   raises), [bridge-guide.md](bridge-guide.md), [tools.md](tools.md), [dashboard.md](dashboard.md),
-  [packs.md](packs.md), [assets.md](assets.md), [snapshots.md](snapshots.md), [chronology.md](chronology.md),
+  [packs.md](archive/packs.md), [assets.md](archive/assets.md), [snapshots.md](archive/snapshots.md), [chronology.md](archive/chronology.md),
   `.env.example` (what the URL switch covers), ADR 0055 (a note).
 - Tests: `test/review/r2-*/` (the four adversarial passes), `test/admin/r2-*.test.ts`, `test/chronology/r2-*.test.ts`,
   `test/snapshots/r2-*.test.ts`, `test/tools/assumptions-r2-dryrun.test.ts`; `test/admin/actions.test.ts`,
@@ -3891,10 +3921,10 @@ fixtures. Nothing in `src/packs/`, the pack tools or the Packs page was touched 
 - **`lastMajorRevision: "auto" | "set" | "skip"`** on `write_page`, `set_facts`, `lk_api_write`, `lk_api_batch`, the four
   chronology tools and `restore_snapshot`. The answer (`lastMajorRevision`) and the proposal say which applied and why
   (`Last Major Revision skipped: Subject: a trimmed value, not a major revision`).
-- **Same-day pairing without guessing** ([docs/chronology.md](chronology.md#same-day-pairing-without-guessing-v3-f3c)):
+- **Same-day pairing without guessing** ([docs/archive/chronology.md](archive/chronology.md#same-day-pairing-without-guessing-v3-f3c)):
   a day with two or more rows and as many events pairs by unique names and stored links only; what is left pairs by the
   date only when it is one row and one event, and otherwise is a tie shown with F2.1's buttons. Never paired by order.
-- **A deleted image is restored without `LK-Bridge staging`** ([docs/snapshots.md](snapshots.md)): its bytes wait on the
+- **A deleted image is restored without `LK-Bridge staging`** ([docs/archive/snapshots.md](archive/snapshots.md)): its bytes wait on the
   bridge's server; the proposal names the image, its folder and its name; approval uploads it straight into its folder
   (found, or made again by its path) and rewrites the pages that showed it in the same job, with If-Match. A page edited
   meanwhile stops the job after the upload with an `image_relink_failed` follow-up (on the restore's record too), never
@@ -3926,7 +3956,7 @@ A UI change only: no ADR, no migration. Nothing was run against a live system.
 projects, versions and reservations). Nothing was run against a live system: every test uses the mock LegendKeeper and
 Arkona-shaped fixtures.
 
-- **Setting packs** ([docs/packs.md](packs.md)): a setting's rules held as data (types, roles, templates by role, names,
+- **Setting packs** ([docs/archive/packs.md](archive/packs.md)): a setting's rules held as data (types, roles, templates by role, names,
   placement, sidebar facts, the closed tag grammar with its token maps, text rules), versioned, attached to projects
   (template ids worked out per project from the home project's template names), and approved by the owner against the
   governance pages they were derived from. A changed governance page, or rules edited since the approval, fails closed:
@@ -4027,7 +4057,7 @@ uses the mock LegendKeeper and fixtures.
 
 ## Unreleased: E6 "Chronology II" (16 November 2026): qualified dates, better pairing, events without a row, named proposals
 
-[ADR 0048](adr/0048-chronology-ii.md) (accepted 16 November 2026: owner decisions A–C as built); the new [docs/chronology.md](chronology.md); a
+[ADR 0048](adr/0048-chronology-ii.md) (accepted 16 November 2026: owner decisions A–C as built); the new [docs/archive/chronology.md](archive/chronology.md); a
 PLAN-v2 note after D1.1. Migration `2700` (`chronology_table_only`). Nothing was run against a live system: every test
 uses the mock LegendKeeper and fixtures built from Arkona's real date forms.
 
@@ -4128,7 +4158,7 @@ the owner to run.
 ## Unreleased: E5.4 (15 November 2026): label sizes are never sent, unreadable maps, and faster sampled rehearsals
 
 [ADR 0046](adr/0046-e4-owner-decisions.md) decision 14 (it supersedes decision 11's label-size mapping); notes in ADR 0040
-and ADR 0042; new [docs/snapshots.md](snapshots.md) and the bug report for LegendKeeper,
+and ADR 0042; new [docs/archive/snapshots.md](archive/snapshots.md) and the bug report for LegendKeeper,
 [docs/reviews/lk-bug-labelsize.md](reviews/lk-bug-labelsize.md). No migration. Nothing was run against a live system:
 every test uses the mock LegendKeeper, which now reproduces the bug. The sandbox check LS1 is for the owner to run.
 
@@ -4177,7 +4207,7 @@ every test uses the mock LegendKeeper, which now reproduces the bug. The sandbox
 ## Unreleased: E5.3 (15 November 2026): Arkona's first audit; Reference Types that resemble, race values by their anchor, and areas without CANON
 
 [ADR 0046](adr/0046-e4-owner-decisions.md) decisions 12 and 13; [ADR 0044](adr/0044-audits.md)'s note of 15 November; new
-[docs/audits.md](audits.md). No migration. Nothing was run against a live system: every test uses the mock and the audit
+[docs/archive/audits.md](archive/audits.md). No migration. Nothing was run against a live system: every test uses the mock and the audit
 fixtures; no sandbox run is needed.
 
 - **`unknown_reference_type` no longer flags every "… Reference" value** (588 of Arkona's 589 Facts warnings, with
@@ -5433,7 +5463,7 @@ by two empty paragraphs, and passed on a re-run. It was a real bug in `src/markd
 
 ## Unreleased: v2 A4 follow-up, the registry wiring and two deploy fixes (10 November 2026)
 
-- **The planner uses A3's type registry** ([docs/assets.md](assets.md#placement-planning), ADR 0027). The project's
+- **The planner uses A3's type registry** ([docs/archive/assets.md](archive/assets.md#placement-planning), ADR 0027). The project's
   `character` type supplies the **asset root folder name**, the **Characters index page** (below the project's own
   `charactersRootId` setting), the **unknown-race folder** (`unknownIndexName`) and the **Core Reference Type**; each
   falls back to the old bridge's literal ("Characters", "Undetermined / Unknown", "Character Core") when the project has
@@ -5459,7 +5489,7 @@ by two empty paragraphs, and passed on a re-run. It was a real bug in `src/markd
 
 Projects and their API keys, the owner password and the authenticator app are managed on the dashboard; the env file
 keeps only the bootstrap secrets ([ADR 0028](adr/0028-secrets-on-the-dashboard.md); how to use it in
-[runbook-deploy.md](runbook-deploy.md#managing-projects-from-the-dashboard-ops2), [projects.md](projects.md) and
+[runbook-deploy.md](runbook-deploy.md#managing-projects-from-the-dashboard-ops2), [projects.md](archive/projects.md) and
 [auth.md](auth.md)).
 
 - **Encrypted secret store** (migration 1000, `src/secrets/`). AES-256-GCM under a key derived from the new
@@ -5499,7 +5529,7 @@ keeps only the bootstrap secrets ([ADR 0028](adr/0028-secrets-on-the-dashboard.m
 
 Where each kind of page lives, and how the bridge finds and places pages ([docs/PLAN-v2.md](PLAN-v2.md) 4.3, 4.4, 4.5
 and section 9; design in [ADR 0026](adr/0026-type-registry-and-name-resolution.md); how to use it in
-[docs/registry.md](registry.md)). No MCP tools and no LegendKeeper writes: the services, storage and dashboard the
+[docs/archive/registry.md](archive/registry.md)). No MCP tools and no LegendKeeper writes: the services, storage and dashboard the
 phase C write tools will use.
 
 - **Storage (migration 0800).** Per project: types, taxonomy entries, the last read of the project's templates, and
@@ -5546,7 +5576,7 @@ phase C write tools will use.
 
 The bridge's own model of each project's asset library, and the old bridge's folder placement rules as a pure planning
 function ([docs/PLAN-v2.md](PLAN-v2.md) 4.6 and section 9; design in [ADR 0027](adr/0027-asset-tree.md); how to use it
-in [docs/assets.md](assets.md)). No MCP tools, no uploads and no writes to LegendKeeper: D3 (images) and B2 (Discover
+in [docs/archive/assets.md](archive/assets.md)). No MCP tools, no uploads and no writes to LegendKeeper: D3 (images) and B2 (Discover
 tools) build on its query layer and planner.
 
 - **Storage (migration 0900).** Per project: folders (id, name, parent, depth, cached path) and assets (id, name,
@@ -5593,7 +5623,7 @@ tools) build on its query layer and planner.
 ## Unreleased: v2 A2, the repository tree (10 November 2026)
 
 The bridge's own model of each project's AI REPOSITORY ([docs/PLAN-v2.md](PLAN-v2.md) 4.2; design and concurrency rules
-in [ADR 0025](adr/0025-repository-tree.md); how to use it in [docs/tree.md](tree.md)). No MCP tools yet: later
+in [ADR 0025](adr/0025-repository-tree.md); how to use it in [docs/archive/tree.md](archive/tree.md)). No MCP tools yet: later
 sessions (A3, B2) build on its query layer.
 
 - **Storage (migration 0700).** One row per page under the project's root (the root included), every row with
@@ -5679,7 +5709,7 @@ hand-editing secrets ([ADR 0024](adr/0024-env-sync.md); runbook:
 ## Unreleased: v2 session B1, the Markdown converter (9 November 2026)
 
 The library every v2 Markdown read and write goes through ([docs/PLAN-v2.md](PLAN-v2.md) 4.7; decisions in
-[ADR 0022](adr/0022-markdown-converter.md); the agent-facing guide is [docs/markdown.md](markdown.md)). It is a library
+[ADR 0022](adr/0022-markdown-converter.md); the agent-facing guide is [docs/archive/markdown.md](archive/markdown.md)). It is a library
 only: no MCP tools, no database tables, no LegendKeeper calls. No existing behaviour changes.
 
 - **`src/markdown`.** `toMarkdown(document)` writes a page in the owner's schema (headings, paragraphs, lists, task
@@ -5724,7 +5754,7 @@ only: no MCP tools, no database tables, no LegendKeeper calls. No existing behav
 ## Unreleased: v2 A1, several LegendKeeper projects in one bridge (9 November 2026)
 
 One bridge now serves several LegendKeeper projects at once (PLAN-v2 4.1; [ADR 0023](adr/0023-project-model.md),
-[projects.md](projects.md)). Moving the live env file: [runbook](runbook-deploy.md#moving-to-several-projects-v2-a1).
+[projects.md](archive/projects.md)). Moving the live env file: [runbook](runbook-deploy.md#moving-to-several-projects-v2-a1).
 
 - **Configuration.** Keys stay in the env file: `LK_PROJECTS` (names), `LK_PROJECT_<NAME>_API_KEY` (one key each),
   `LK_DEFAULT_PROJECT`, and `REQUIRE_PROJECT_FOR_WRITES` (default `true`). Everything else is in the new `projects`
@@ -6037,7 +6067,7 @@ and `refresh_token` ([ADR 0017](adr/0017-unsupported-client-grant-types-ignored.
   - Placeholders, not implementable: `assign-block-ids-sweep`, `tree-snapshot`, `orphan-and-link-audit`, `tag-audit`.
   - New settings `MAINTENANCE_ENABLED`, `MAINTENANCE_DEFER_SECONDS`, `MAINTENANCE_HISTORY_RUNS`
     (`src/config/maintenance.ts`). **Removed:** `ADMIN_BUDGET_SAMPLE_SECONDS` and `AdminSettings.budgetSampleMs`.
-- **Repository mappings** (`src/mappings/`, [docs/mappings.md](mappings.md)): mapping sets (at most one active), type rules
+- **Repository mappings** (`src/mappings/`, [docs/archive/mappings.md](archive/mappings.md)): mapping sets (at most one active), type rules
   (subtree, template or tag → semantic type, with priority), field maps (sidebar property, infobox row, or heading/block
   → expected kind), notes and timestamps; owner CRUD (audited, evented); versioned JSON export and validated import;
   a readable summary; a read-only preview through the governor at P0. No inference engine and no MCP tool.

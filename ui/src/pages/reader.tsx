@@ -12,15 +12,16 @@
  *   `/w/doc/<document>`, `/w/story/<story>` (W4b.1), `/w/search`, `/w/browse`, `/w/geography`, `/w/documents`, `/w/chronology`, `/w/gallery` (W5a.2), `/w/types` (W4f), `/w/timelines`, `/w/timelines/<slug>` and `/w/timeline` (W5b.1), `/w/maps` and
  *   `/w/map/<map>` (W5c.1, ADR 0142: the viewer in its own chunk); `#b_…` reaches a block. W4c.2: `/w/new` (`?name=&type=`) makes an entity, where the wiki is writable.
  */
-import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
+import { lazy, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError } from '../api';
-import { Loading } from '../components';
+import { ErrorNote, Loading, RefreshError, Part } from '../components';
 import { Link, useRoute } from '../router';
 import { useProject, useProjectApi } from '../project';
 import { ReaderInfo, useGo, useReadApi, useReaderParams, WLink, type InfoData } from '../reader/common';
 import { LiveReader } from '../reader/live';
 import { useReaderCacheEvents } from '../reader/cache';
 import { LinkPreviews } from '../reader/preview';
+import { MeasureProvider, useMeasure } from '../reader/measure';
 import { EntityView, WikiDocumentView } from '../reader/entity';
 import { CollectionsView, CollectionView } from '../reader/collections';
 import { StoryView } from '../reader/story';
@@ -46,6 +47,20 @@ const NewTimelinePage = lazy(() =>
 const SavedTimelinePage = lazy(() =>
   import('../reader/timeline').then((m) => ({ default: m.SavedTimelinePage })),
 );
+/** UI-3: the measuring bar, in its own chunk, loaded only while measuring. */
+const MeasureBar = lazy(() => import('../reader/measure-bar'));
+
+/** UI-3: the bar at the reader's foot while two events are being measured. */
+function Measuring() {
+  const m = useMeasure();
+  if (!m?.from) return null;
+  return (
+    <Part fallback={null}>
+      <MeasureBar />
+    </Part>
+  );
+}
+
 /** W4f (ADR 0135): the Types page, in its own chunk. */
 const TypesPage = lazy(() => import('../reader/types').then((m) => ({ default: m.TypesPage })));
 
@@ -168,7 +183,7 @@ function Body() {
   if (first === 'collections') return <CollectionsView />;
   if (first === 'timelines' || first === 'timeline')
     return (
-      <Suspense fallback={<Loading />}>
+      <Part fallback={<Loading />}>
         {first === 'timelines' && second ? (
           <SavedTimelinePage key={second} slug={second} />
         ) : first === 'timelines' ? (
@@ -176,28 +191,28 @@ function Body() {
         ) : (
           <NewTimelinePage />
         )}
-      </Suspense>
+      </Part>
     );
   if (first === 'gallery')
     return (
-      <Suspense fallback={<Loading />}>
+      <Part fallback={<Loading />}>
         <GalleryPage />
-      </Suspense>
+      </Part>
     );
   if (first === 'types')
     return (
-      <Suspense fallback={<Loading />}>
+      <Part fallback={<Loading />}>
         <TypesPage />
-      </Suspense>
+      </Part>
     );
   if (first === 'maps') return <MapsView />;
   if (first === 'map' && second) return <MapPage uid={second} />;
   if (first === 'collection' && second) return <CollectionView key={second} uid={second} />;
   if (first === 'new')
     return (
-      <Suspense fallback={<Loading />}>
+      <Part fallback={<Loading />}>
         <NewEntityPage />
-      </Suspense>
+      </Part>
     );
   if (first === 'doc' && second) return <WikiDocumentView uid={second} />;
   if (first === 'story' && second) return <StoryView uid={second} />;
@@ -264,82 +279,84 @@ export function ReaderPage() {
     return () => o.disconnect();
   }, []);
   return (
-    <LiveReader wiki={info.data?.slug} enabled>
-      {(control) => (
-        <div ref={page} className="reader">
-          <a className="skip" href="#reader-content">
-            Skip to content
-          </a>
-          <header ref={header} className="reader-header">
-            <div className="reader-bar">
-              <Link to="/" className="reader-back">
-                ← Dashboard
-              </Link>
-              <WLink href="/w" className="reader-brand">
-                {info.data?.name ?? 'The wiki'}
-              </WLink>
-              {control}
-              <HeaderSearch />
-            </div>
-            <div className="reader-bar reader-bar-2">
-              <DateControl info={info.data} />
-              <nav className="reader-nav" aria-label="The wiki">
-                <WLink href="/w/browse" className={path.startsWith('/w/browse') ? 'on' : ''}>
-                  Browse
+    <MeasureProvider>
+      <LiveReader wiki={info.data?.slug} enabled>
+        {(control) => (
+          <div ref={page} className="reader">
+            <a className="skip" href="#reader-content">
+              Skip to content
+            </a>
+            <header ref={header} className="reader-header">
+              <div className="reader-bar">
+                <Link to="/" className="reader-back">
+                  ← Dashboard
+                </Link>
+                <WLink href="/w" className="reader-brand">
+                  {info.data?.name ?? 'The wiki'}
                 </WLink>
-                <WLink href="/w/geography" className={path.startsWith('/w/geography') ? 'on' : ''}>
-                  Geography
-                </WLink>
-                <WLink href="/w/documents" className={path.startsWith('/w/documents') ? 'on' : ''}>
-                  Documents
-                </WLink>
-                <WLink href="/w/chronology" className={path.startsWith('/w/chronology') ? 'on' : ''}>
-                  Chronology
-                </WLink>
-                <WLink href="/w/collections" className={path.startsWith('/w/collection') ? 'on' : ''}>
-                  Collections
-                </WLink>
-                <WLink href="/w/timelines" className={path.startsWith('/w/timeline') ? 'on' : ''}>
-                  Timelines
-                </WLink>
-                <WLink href="/w/gallery" className={path.startsWith('/w/gallery') ? 'on' : ''}>
-                  Gallery
-                </WLink>
-                <WLink href="/w/maps" className={path.startsWith('/w/map') ? 'on' : ''}>
-                  Maps
-                </WLink>
-                <WLink href="/w/types" className={path.startsWith('/w/types') ? 'on' : ''}>
-                  Types
-                </WLink>
-                {info.data?.writable && (
-                  <WLink href="/w/new" className={path.startsWith('/w/new') ? 'on' : ''}>
-                    New
+                {control}
+                <HeaderSearch />
+              </div>
+              <div className="reader-bar reader-bar-2">
+                <DateControl info={info.data} />
+                <nav className="reader-nav" aria-label="The wiki">
+                  <WLink href="/w/browse" className={path.startsWith('/w/browse') ? 'on' : ''}>
+                    Browse
                   </WLink>
-                )}
-              </nav>
-            </div>
-          </header>
-          <main ref={main} id="reader-content" className={`reader-main${wide ? ' reader-main-wide' : ''}`}>
-            {badDate ? (
-              <p className="note note-bad" role="alert">
-                {info.error?.message} <Link to={path}>Read as of the present</Link>
-              </p>
-            ) : info.error ? (
-              <p className="note note-bad" role="alert">
-                {info.error.message}
-              </p>
-            ) : !ready || !info.data ? (
-              <Loading />
-            ) : (
-              <ReaderInfo.Provider value={info.data}>
-                <Body />
-              </ReaderInfo.Provider>
-            )}
-          </main>
-          {/* R2.2 (ADR 0152): a link's preview card, on a desktop's hover. */}
-          {info.data && <LinkPreviews root={main} />}
-        </div>
-      )}
-    </LiveReader>
+                  <WLink href="/w/geography" className={path.startsWith('/w/geography') ? 'on' : ''}>
+                    Geography
+                  </WLink>
+                  <WLink href="/w/documents" className={path.startsWith('/w/documents') ? 'on' : ''}>
+                    Documents
+                  </WLink>
+                  <WLink href="/w/chronology" className={path.startsWith('/w/chronology') ? 'on' : ''}>
+                    Chronology
+                  </WLink>
+                  <WLink href="/w/collections" className={path.startsWith('/w/collection') ? 'on' : ''}>
+                    Collections
+                  </WLink>
+                  <WLink href="/w/timelines" className={path.startsWith('/w/timeline') ? 'on' : ''}>
+                    Timelines
+                  </WLink>
+                  <WLink href="/w/gallery" className={path.startsWith('/w/gallery') ? 'on' : ''}>
+                    Gallery
+                  </WLink>
+                  <WLink href="/w/maps" className={path.startsWith('/w/map') ? 'on' : ''}>
+                    Maps
+                  </WLink>
+                  <WLink href="/w/types" className={path.startsWith('/w/types') ? 'on' : ''}>
+                    Types
+                  </WLink>
+                  {info.data?.writable && (
+                    <WLink href="/w/new" className={path.startsWith('/w/new') ? 'on' : ''}>
+                      New
+                    </WLink>
+                  )}
+                </nav>
+              </div>
+            </header>
+            <main ref={main} id="reader-content" className={`reader-main${wide ? ' reader-main-wide' : ''}`}>
+              {badDate ? (
+                <p className="note note-bad" role="alert">
+                  {info.error?.message} <Link to={path}>Read as of the present</Link>
+                </p>
+              ) : info.error && info.data === undefined ? (
+                <ErrorNote error={info.error} onRetry={info.reload} />
+              ) : !ready || !info.data ? (
+                <Loading />
+              ) : (
+                <ReaderInfo.Provider value={info.data}>
+                  <RefreshError of={info} />
+                  <Body />
+                </ReaderInfo.Provider>
+              )}
+            </main>
+            {info.data && ready && <Measuring />}
+            {/* R2.2 (ADR 0152): a link's preview card, on a desktop's hover. */}
+            {info.data && <LinkPreviews root={main} />}
+          </div>
+        )}
+      </LiveReader>
+    </MeasureProvider>
   );
 }

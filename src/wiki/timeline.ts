@@ -23,7 +23,14 @@ import { eventSequence, type EventLinks } from './sequence.js';
 import { LifeSpans } from './checks/live.js';
 import { readerHref } from './render.js';
 import { occurrences, type RecurringSpec } from './recurring.js';
-import { browse, participantsBySide, resolve, type BrowseFilter, type ReaderDate } from './reader.js';
+import {
+  Ambiguous,
+  browse,
+  participantsBySide,
+  resolve,
+  type BrowseFilter,
+  type ReaderDate,
+} from './reader.js';
 import { SINGLE_VALUED } from './revisions.js';
 import type { WikiService } from './service.js';
 import { maximumDatedPosition, hasWikiTable, WikiError, type EntityRow, type FactRow } from './store.js';
@@ -215,7 +222,20 @@ export interface Lane {
   /** Members past {@link MAX_MEMBERS}, or a list's entries no longer in the wiki. */
   readonly more?: number;
   readonly goneMembers?: number;
+  /** DASH-9: the name it was typed as means several pages; the lane draws nothing and offers them to choose from. */
+  readonly ambiguous?: { readonly ref: string; readonly choices: readonly LaneChoice[] };
 }
+
+/** DASH-9: one of the pages an ambiguous lane's name means. */
+export interface LaneChoice {
+  readonly uid: string;
+  readonly name: string;
+  readonly type: string;
+  readonly address: string;
+}
+
+const choicesOf = (a: Ambiguous): LaneChoice[] =>
+  a.choices.map(({ uid, name, type, address }) => ({ uid, name, type, address }));
 
 export interface TimelineScaleInfo {
   readonly calendar: { readonly version: number; readonly definition: unknown };
@@ -1153,6 +1173,18 @@ function entityLane(c: Ctx, spec: Extract<LaneSpec, { kind: 'entity' }>): Lane {
     const { uid } = resolve(c.svc, c.slug, spec.entity);
     e = c.svc.store.follow(c.svc.store.entity(uid));
   } catch (err) {
+    // DASH-9: a name two pages share is this lane's question, not the whole timeline's failure.
+    if (err instanceof Ambiguous)
+      return {
+        param,
+        spec,
+        kind: 'entity',
+        name: spec.entity,
+        ambiguous: { ref: err.ref, choices: choicesOf(err) },
+        bands: [],
+        rows: [],
+        extent: null,
+      };
     if (err instanceof WikiError && err.code === 'NOT_FOUND')
       return {
         param,
@@ -1345,7 +1377,23 @@ function allLane(c: Ctx, spec: Extract<LaneSpec, { kind: 'all' }>): Lane {
     words.push(`with a ${(c.svc.store.typeDef(c.wikiId, spec.type)?.label ?? spec.type).toLowerCase()}`);
   }
   if (spec.participant) {
-    const { uid } = resolve(c.svc, c.slug, spec.participant);
+    let uid: string;
+    try {
+      uid = resolve(c.svc, c.slug, spec.participant).uid;
+    } catch (err) {
+      // DASH-9: a participant typed as a name two pages share: this lane asks which, and the others are drawn.
+      if (!(err instanceof Ambiguous)) throw err;
+      return {
+        param: laneParam(spec),
+        spec,
+        kind: 'all',
+        name: 'Every event',
+        ambiguous: { ref: err.ref, choices: choicesOf(err) },
+        bands: [],
+        rows: [],
+        extent: null,
+      };
+    }
     const e = c.svc.store.follow(c.svc.store.entity(uid));
     where.push(`EXISTS (SELECT 1 FROM facts p WHERE p.subject_id = ev.id AND p.property = 'participant'
         AND p.deleted = 0 AND p.value_entity IN (SELECT value FROM json_each(@ids)))`);
