@@ -219,7 +219,8 @@ export function saveMap(svc: WikiService, slug: string, input: z.infer<typeof ma
         ? `Edited the map “${e.display_name}”: ${words.join(', ')} feature${added + changed + deleted === 1 ? '' : 's'}`
         : `Edited the map “${e.display_name}”`),
   );
-  return done(r);
+  // DASH-1: the uid each new feature was given, in the order sent, so a change made to it meanwhile goes to it.
+  return { ...done(r), added: Array.from({ length: added }, (_, i) => r.refs[`$f${i}`] ?? '') };
 }
 
 /** The moments a map's political layers and painted images begin, in order, with their ranges. */

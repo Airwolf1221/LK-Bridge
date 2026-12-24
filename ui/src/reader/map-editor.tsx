@@ -95,7 +95,52 @@ export function withDrafts(
     if (!d) out.push(f);
     else if (d.kind !== 'delete') out.push(d.f);
   }
-  for (const d of drafts.values()) if (d.kind === 'add') out.push(d.f);
+  const held = new Set(features.map((f) => f.uid));
+  // DASH-1: a feature first saved while the owner changed it, until the map is read again with it.
+  for (const d of drafts.values())
+    if (d.kind === 'add' || (d.kind === 'change' && !held.has(d.f.uid))) out.push(d.f);
+  return out;
+}
+
+/**
+ * DASH-1: the drafts left after a save. `sent` is the drafts as Save sent them; `now` as they are when the reply
+ * comes; `added` the uids the reply gave the new features, in the order sent. A draft sent and unchanged since is
+ * dropped; one changed since is kept, over the version just saved; a new feature changed (or removed) since becomes a
+ * change (or deletion) of the feature it became, never a second new one. A draft begun during the save is kept.
+ */
+export function afterSave(
+  now: ReadonlyMap<string, Draft>,
+  sent: ReadonlyMap<string, Draft>,
+  added: readonly string[],
+): Map<string, Draft> {
+  const given = new Map<string, string>();
+  let i = 0;
+  for (const [k, d] of sent) if (d.kind === 'add') given.set(k, added[i++] ?? '');
+  // As saved; version -1 so the map's next read always carries the draft onto the stored feature (`rebased`).
+  const savedAs = (d: Draft, uid: string): MapFeature => ({ ...d.f, uid, version: -1 });
+  const out = new Map<string, Draft>();
+  for (const [k, d] of now) {
+    const s = sent.get(k);
+    if (s === d) continue;
+    const uid = s?.kind === 'add' ? given.get(k) : undefined;
+    if (!s || !uid) {
+      out.set(k, d);
+      continue;
+    }
+    const was = savedAs(s, uid);
+    out.set(
+      uid,
+      d.kind === 'delete'
+        ? { kind: 'delete', f: was, was }
+        : { kind: 'change', f: { ...d.f, uid, bounds: boundsOf(d.f.geometry) }, was },
+    );
+  }
+  for (const [k, s] of sent) {
+    const uid = given.get(k);
+    if (s.kind !== 'add' || now.has(k) || !uid) continue;
+    const was = savedAs(s, uid);
+    out.set(uid, { kind: 'delete', f: was, was });
+  }
   return out;
 }
 
