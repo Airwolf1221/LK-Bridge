@@ -33,7 +33,7 @@ export function wikiEnrichmentTool(kit: Pick<FictionKit, 'write' | 'read'>, cap?
     settingsByAction: {
       key: 'action',
       takes: {
-        next: ['type', 'workstream', 'limit'],
+        next: ['type', 'workstream', 'limit', 'retry'],
         record: ['handout', 'outcome', 'note', 'revisions', 'workstream'],
         release: ['handout', 'reason'],
         status: ['type'],
