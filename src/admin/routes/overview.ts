@@ -104,7 +104,7 @@ export const registerOverview: Register = (api, ctx) => {
     // PERF-4 (issue #279, part 3): LegendKeeper is frozen and the wiki is the primary, so loading the Overview never
     // asks LegendKeeper or waits for it: the Health card shows the last known state, or "not checked", and only the
     // page's Refresh button (`refresh`) asks. In shadow mode the check runs as before (cached a minute).
-    const askLk = deps.runtime.config.wiki.mode !== 'primary' || q.refresh;
+    const askLk = deps.runtime.wiki?.mode !== 'primary' || q.refresh;
     const health: OverviewHealth = served
       ? askLk
         ? await ctx.health({ id: project.id!, name: project.name }, q.refresh)
