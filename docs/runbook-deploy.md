@@ -2064,8 +2064,10 @@ kept them, the Drive keys, the Google client) and the GitHub repository are what
    **A server without a snapshot store needs no flag** (since L-2): when the copy came from a server installed after W7a,
    Drive holds no `store/STORE.json`, so the restore leaves the store out, says once "The copy holds no snapshot store
    (none was made on the server it came from)", and pulls and checks everything else (both databases and the wiki's
-   images); the printed commands then move no store. If this database recorded a copy that sent a store to that folder
-   and it is now missing from Drive, the restore stops instead
+   images); the printed commands then move no store. If a copy that sent a store to that folder is recorded, and the
+   store is now missing from Drive, the restore stops instead. That holds on a fresh server too: the record is looked for
+   in this database and in the bridge database copy the restore pulls from the folder. It also stops when Drive's
+   `store/` holds objects or manifests but no `STORE.json` (a copy of the store that never finished)
    ([issue #381](https://github.com/Airwolf1221/LK-Bridge/issues/381)).
 
    **It says what it is doing as it goes** (since OPS1): each step as it starts (`Step: pulling the snapshot store’s

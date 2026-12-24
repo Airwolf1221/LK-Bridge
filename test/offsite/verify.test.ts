@@ -349,6 +349,55 @@ describe('L-2 (issue #381): a full restore on a server with no snapshot store', 
   });
 });
 
+describe('L-2 follow-up: a missing or unfinished store stops a restore on a fresh server', () => {
+  /**
+   * A copy that sends the store, and a database copy taken after it (so the copy run is recorded in it), sent to Drive by
+   * a second copy; then the local off-site records are cleared, as on the fresh database a disaster recovery restores
+   * with (runbook, "Disaster recovery from Google Drive", step 4).
+   */
+  async function copiedWithStoreThenFresh(): Promise<void> {
+    expect(w.store.run(await w.runner().copy('request'))!.state).toBe('succeeded');
+    const raw = join(w.dir, 'bridge-copy.db');
+    w.db.exec(`VACUUM INTO '${raw}'`);
+    writeFileSync(join(w.backupDir, 'nightly-20261114T041500Z.db.gz'), gzipSync(readFileSync(raw)), {
+      mode: 0o600,
+    });
+    rmSync(raw);
+    expect(w.store.run(await w.runner().copy('request'))!.state).toBe('succeeded');
+    expect(existsSync(join(w.remote, 'database/nightly-20261114T041500Z.db.gz'))).toBe(true);
+    w.db.exec('DELETE FROM offsite_findings; DELETE FROM offsite_runs; DELETE FROM offsite_folders;');
+  }
+
+  it('L-2 a recorded store that is missing stops the restore on a fresh database', async () => {
+    await copiedWithStoreThenFresh();
+    rmSync(join(w.remote, 'store'), { recursive: true, force: true });
+    const lines: string[] = [];
+    const r = await w.runner({ log: (l) => lines.push(l) }).restore({ dest: join(w.dir, 'restored') });
+    expect(r.ok).toBe(false);
+    expect(r.report.join('\n')).toMatch(
+      /FAILED: The Drive folder has no snapshot store \(store\/STORE\.json\), but copy run \d+ \(recorded in the database copy nightly-20261114T041500Z\.db\.gz\) sent one there/,
+    );
+    expect(w.store.run(r.runId)!.state).toBe('failed');
+    // It never says there was no store to restore.
+    expect(lines.join('\n')).not.toMatch(/The copy holds no snapshot store/);
+  });
+
+  it('L-2 store objects on Drive without STORE.json stop the restore', async () => {
+    await copiedWithStoreThenFresh();
+    rmSync(join(w.remote, 'store/STORE.json'));
+    rmSync(join(w.remote, 'store/manifests'), { recursive: true, force: true });
+    expect(readdirSync(join(w.remote, 'store/objects')).length).toBeGreaterThan(0);
+    const lines: string[] = [];
+    const r = await w.runner({ log: (l) => lines.push(l) }).restore({ dest: join(w.dir, 'restored') });
+    expect(r.ok).toBe(false);
+    expect(r.report.join('\n')).toMatch(
+      /FAILED: The Drive folder holds part of a snapshot store \(objects or manifests under store\/\) but no store\/STORE\.json/,
+    );
+    expect(lines.join('\n')).not.toMatch(/The copy holds no snapshot store/);
+    expect(existsSync(join(w.dir, 'restored', 'bridge.db'))).toBe(false);
+  });
+});
+
 describe('deploy/offsite.sh', () => {
   it('check-rclone and status work without printing a secret', async () => {
     const s = scripted(w);

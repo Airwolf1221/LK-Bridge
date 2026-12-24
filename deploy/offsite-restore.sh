@@ -8,8 +8,9 @@
 # A whole restore takes a while: the 13 December 2026 rehearsal (26,974 objects and 12,756 manifests) took about 90
 # minutes (runbook, "Disaster recovery from Google Drive", for a rough duration from the store's size).
 # A copy made on a server without a snapshot store (installed after W7a) holds none: the restore then leaves the store
-# out, says so once, and restores everything else, with no flag needed (L-2). A store that a copy recorded here sent to
-# Drive, and is now missing, still stops it.
+# out, says so once, and restores everything else, with no flag needed (L-2). A store that a copy sent to
+# Drive (recorded in this database or in the database copy pulled from the folder), and is now missing, still stops it,
+# as do store objects or manifests on Drive without STORE.json.
 # --wiki-only pulls and checks just the wiki's newest database copy and its images (not the snapshot store or the
 # bridge's database), for rehearsing the wiki.
 #

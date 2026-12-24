@@ -1365,17 +1365,25 @@ export class OffsiteRunner {
           return r;
         };
         // L-2 (issue #381): a copy made without a store (a server installed after W7a, L-1) has no `store/STORE.json`
-        // on Drive. Then a full restore leaves the store's parts out, unless a copy into this folder was recorded as
-        // sending the store: a store that was sent and is gone still stops the restore.
+        // on Drive. Then a full restore leaves the store's parts out, unless a store was sent there: a store that was
+        // sent and is gone still stops the restore. "Sent" is this database's record, or (on a fresh server, as a
+        // disaster recovery runs) the record in the bridge database copy pulled from the folder, read once it is
+        // unpacked below. Store objects or manifests without the marker (an interrupted copy) also stop it.
         let storeOnDrive = !o.wikiOnly;
-        if (!o.wikiOnly && !(await remoteStoreMarker(s))) {
-          const sent = this.sentStoreTo(folderPath);
-          if (sent !== null)
+        if (!o.wikiOnly) {
+          const remote = await remoteStoreState(s);
+          if (remote === 'partial')
             throw new Error(
-              `The Drive folder has no snapshot store (store/STORE.json), but copy run ${sent} sent one there. Stopping, so a lost store is not passed over: check the folder (--folder, offsite.sh generations) or restore with --wiki-only.`,
+              'The Drive folder holds part of a snapshot store (objects or manifests under store/) but no store/STORE.json, so a copy of the store never finished there. Stopping, so an incomplete store is not passed over: check the folder (--folder, offsite.sh generations) or restore with --wiki-only.',
             );
-          storeOnDrive = false;
-          this.log(`Step: ${NO_STORE_RESTORE}`);
+          if (remote === 'none') {
+            const sent = this.sentStoreTo(folderPath);
+            if (sent !== null) throw new Error(storeLostMessage(`copy run ${sent}`));
+            storeOnDrive = false;
+            this.log(
+              'Step done: Drive holds no snapshot store (store/STORE.json); the database copy is checked for a record of one before the store is left out.',
+            );
+          }
         }
         if (storeOnDrive) {
           for (const [name, what, args] of [
@@ -1481,8 +1489,17 @@ export class OffsiteRunner {
           if (d.ok) dbOk = true;
           else findings.push({ kind: 'database_bad', path: out.dbName, detail: d.detail });
           this.log(`Step done: ${d.ok ? 'integrity_check ok' : `FAILED: ${d.detail}`}.`);
+          // L-2 follow-up: the pulled database's own record of a copy that sent the store into this folder.
+          if (dbOk && !out.storeOnDrive) {
+            const sent = storeSentIn(join(o.dest, 'bridge.db'), folderPath);
+            if (sent !== null)
+              throw new Error(
+                storeLostMessage(`copy run ${sent} (recorded in the database copy ${out.dbName})`),
+              );
+          }
         } else
           findings.push({ kind: 'database_missing', path: 'database/', detail: 'no database copy on Drive' });
+        if (!out.storeOnDrive) this.log(`Step: ${NO_STORE_RESTORE}`);
       }
       // W2b (ADR 0108): the wiki's database checked, then every image it refers to present and whole.
       let wikiLine: string | null = null;
@@ -2295,6 +2312,64 @@ async function localStore(dir: string): Promise<'present' | 'empty' | 'incomplet
 /** L-2 (issue #381): said once when a full restore leaves out a store that was never copied. */
 const NO_STORE_RESTORE =
   'The copy holds no snapshot store (none was made on the server it came from), so the store was not pulled; everything else was.';
+
+/** L-2: the stop for a store that a copy (`by`) sent to the folder and Drive no longer holds. */
+function storeLostMessage(by: string): string {
+  return `The Drive folder has no snapshot store (store/STORE.json), but ${by} sent one there. Stopping, so a lost store is not passed over: check the folder (--folder, offsite.sh generations) or restore with --wiki-only.`;
+}
+
+/**
+ * L-2 follow-up (issue #381): the id of a successful copy into the folder at `path` that sent the store's marker, as
+ * recorded in another bridge database (the copy a restore pulled), or null. Opened read-only; a database without the
+ * off-site tables records none.
+ */
+function storeSentIn(dbPath: string, path: string): number | null {
+  const db = new Database(dbPath, { readonly: true, fileMustExist: true });
+  try {
+    const rows = db
+      .prepare(
+        "SELECT id, detail_json FROM offsite_runs WHERE kind = 'copy' AND state = 'succeeded' AND folder = ? ORDER BY id DESC",
+      )
+      .all(path) as { id: number; detail_json: string | null }[];
+    for (const r of rows) {
+      try {
+        const steps = (JSON.parse(r.detail_json ?? 'null') as { steps?: unknown } | null)?.steps;
+        if (
+          Array.isArray(steps) &&
+          (steps as StepRecord[]).some((st) => st.name === 'store-marker' && st.code === 0)
+        )
+          return r.id;
+      } catch {
+        // a detail that cannot be read records no store
+      }
+    }
+    return null;
+  } catch (e) {
+    if (/no such table/.test((e as Error).message)) return null;
+    throw e;
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * L-2 follow-up: what Drive's `store/` holds. `marker`: `STORE.json`. `partial`: objects or manifests without it (a copy
+ * of the store that never finished). `none`: nothing.
+ */
+async function remoteStoreState(s: Session): Promise<'marker' | 'partial' | 'none'> {
+  if (await remoteStoreMarker(s)) return 'marker';
+  const r = await s.rc(['lsjson', '-R', '--files-only', `${CRYPT_REMOTE}:store`, ...s.common]);
+  if (r.code === 3) return 'none';
+  if (r.code !== 0)
+    throw new Error(
+      `rclone could not list the store on Drive (exit ${r.code ?? r.signal}): ${r.logTail.slice(-2).join(' | ')}`,
+    );
+  try {
+    return (JSON.parse(r.stdout || '[]') as unknown[]).length > 0 ? 'partial' : 'none';
+  } catch {
+    throw new Error('rclone listed the store on Drive in a form that could not be read.');
+  }
+}
 
 /** L-1: whether the Drive folder holds the store's marker, `store/STORE.json` (an earlier run copied a store there). */
 async function remoteStoreMarker(s: Session): Promise<boolean> {
