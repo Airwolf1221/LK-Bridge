@@ -31,6 +31,7 @@ describe('tools configuration', () => {
       slowRequestRepeatMs: 60_000,
       eventLoopLagWarnMs: 2_000,
       memoryWarnFraction: 0.7,
+      diskWarnGb: 10, // BACKUP-1 (issue #321)
       // I1.2 (ADR 0097): the legacy era dates and the current-canon patterns (W7a.4: the wiki's canon check).
       legacyEraMap: DEFAULT_LEGACY_ERA_MAP,
       // C1.2 (ADR 0100): layered over the defaults; nothing added or removed.

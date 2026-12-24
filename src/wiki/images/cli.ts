@@ -31,15 +31,15 @@ export function main(argv: readonly string[]): number {
     process.stderr.write('Name the wiki file: --wiki /path/to/wiki.db\n');
     return 2;
   }
-  // BACKUP-1 (issue #321): a report never creates the wiki's file (opening a missing one would make an empty wiki).
-  if (!existsSync(wikiPath)) {
-    process.stderr.write(`There is no wiki file at ${wikiPath}: nothing was created.\n`);
-    return 2;
-  }
   // OPS3 (ADR 0115): opening the file may migrate it, so the command holds the writer lock beside it while it runs.
   const lock = lockForCommand(wikiPath, `wiki:images ${argv.join(' ')}`.trim());
   if (!lock) return LOCKED_EXIT;
   try {
+    // BACKUP-1 (issue #321): a report never creates the wiki's file (opening a missing one would make an empty wiki).
+    if (!existsSync(wikiPath)) {
+      process.stderr.write(`There is no wiki file at ${wikiPath}: nothing was created.\n`);
+      return 2;
+    }
     const svc = WikiService.open(wikiPath, { bridgeDbPath: process.env.DB_PATH ?? './data/bridge.db' });
     try {
       let slug = arg(argv, '--wiki-slug');

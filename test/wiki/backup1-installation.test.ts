@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runMigrations } from '../../src/db/migrate.js';
 import { openDatabase, type Db } from '../../src/db/open.js';
 import {
@@ -19,6 +19,7 @@ import {
   START_EMPTY_COMMAND,
   wikiFileProblem,
 } from '../../src/wiki/installation.js';
+import { main as imagesCli } from '../../src/wiki/images/cli.js';
 import { markPrimary } from '../../src/wiki/mode.js';
 import { WikiService } from '../../src/wiki/service.js';
 import { ARKONA_CALENDAR } from './helpers.js';
@@ -88,6 +89,18 @@ describe('BACKUP-1: the record that this installation has a wiki', () => {
       recordedAt: DEC_17,
     });
     svc.close();
+  });
+
+  it('the wiki:images report never creates a missing wiki file', () => {
+    const err: string[] = [];
+    const spy = vi.spyOn(process.stderr, 'write').mockImplementation((c) => (err.push(String(c)), true));
+    try {
+      expect(imagesCli(['--wiki', wikiPath])).toBe(2);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(err.join('')).toContain(`There is no wiki file at ${wikiPath}: nothing was created.`);
+    expect(existsSync(wikiPath)).toBe(false);
   });
 
   it('records nothing from a file that holds no wiki yet', () => {
