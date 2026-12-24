@@ -65,7 +65,10 @@ beforeAll(() => {
 afterAll(() => {
   w?.close();
   rmSync(dir, { recursive: true, force: true });
-  summarise('Wiki performance budgets (PERF-4: one block on a long page)', `Budget multiplier ${MULTIPLIER}.`);
+  summarise(
+    'Wiki performance budgets (PERF-4: one block on a long page)',
+    `Budget multiplier ${MULTIPLIER}.`,
+  );
 });
 
 describe('one block on a long page (PERF-4)', () => {
@@ -78,14 +81,18 @@ describe('one block on a long page (PERF-4)', () => {
           block,
           content: {
             type: 'paragraph',
-            content: [{ type: 'text', text: `In 4A ${300 + (Math.abs(i) % 200)} the mills turned again (${i}).` }],
+            content: [
+              { type: 'text', text: `In 4A ${300 + (Math.abs(i) % 200)} the mills turned again (${i}).` },
+            ],
           },
         },
       ]);
     });
     const name = 'PERF-4 one block changed on a page of 1,400 blocks';
     const m = record({ name, unit: 'ms', ...stats(xs), budget: 50 });
-    console.log(`${name}: p50 ${m.p50.toFixed(2)} ms, p95 ${m.p95.toFixed(2)} ms, max ${m.max.toFixed(2)} ms`);
+    console.log(
+      `${name}: p50 ${m.p50.toFixed(2)} ms, p95 ${m.p95.toFixed(2)} ms, max ${m.max.toFixed(2)} ms`,
+    );
     expect(m.p95, `${name} p95 (budget 50 ms × ${MULTIPLIER})`).toBeLessThanOrEqual(50 * MULTIPLIER);
   });
 });

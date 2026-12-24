@@ -3,7 +3,8 @@
  * times Arkona's estimated size, through the function the save endpoint calls (`saveDocument`):
  *
  * - a one-block save with all the live checks (the paragraph gains a sentence with a proper name new to the world, left
- *   unlinked, so the names phase finds it and files an `unlinked_name` finding): under 300 ms.
+ *   unlinked, so the names phase finds it and files an `unlinked_name` finding): under 60 ms
+ *   (PERF-4: 300 until December 2026).
  *
  * Opening the document for the editor (`editorDocument`) is measured too, and reported without a budget.
  */
@@ -66,7 +67,7 @@ const editable = () =>
     .slice(0, 600);
 
 describe('the owner’s editor (W4c.1)', () => {
-  it('a one-block owner save with the live checks: under 300 ms', () => {
+  it('a one-block owner save with the live checks: under 60 ms', () => {
     const docs = editable();
     expect(docs.length).toBeGreaterThan(0);
     const opened: number[] = [];
@@ -100,7 +101,7 @@ describe('the owner’s editor (W4c.1)', () => {
     for (let i = 0; i < 20; i++) one(-1 - i);
     for (let i = 0; i < 200; i++) one(i);
     expect(unlinked).toBeGreaterThan(0);
-    budget('W4c.1 one-block owner save with live checks', saved, 300);
+    budget('W4c.1 one-block owner save with live checks', saved, 60);
     budget('W4c.1 opening a document for the editor', opened, null);
   });
 });
