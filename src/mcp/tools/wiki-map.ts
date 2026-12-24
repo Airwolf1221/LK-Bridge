@@ -92,6 +92,22 @@ export function wikiMapTool(
       })
       // Drawing is the owner's: geometry, style, hidden and the like are refused, never silently dropped.
       .strict(),
+    // TOOL-1: the settings each action takes; any other is refused, naming the one that takes it.
+    settingsByAction: {
+      key: 'action',
+      takes: {
+        start: ['image', 'place', 'places', 'map', 'summary'],
+        places: ['place', 'places', 'map', 'version', 'summary'],
+        read: ['map', 'type', 'group', 'offset', 'asOf'],
+        where: ['entity', 'asOf'],
+        at: ['map', 'at', 'asOf'],
+        held: ['map', 'entity', 'asOf'],
+        distance: ['map', 'from', 'to', 'path', 'asOf'],
+        link: ['feature', 'version', 'entity', 'summary'],
+        date: ['feature', 'version', 'start', 'end', 'certainty', 'meaning', 'summary'],
+        rename: ['feature', 'version', 'name', 'summary'],
+      },
+    },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     handler: (a, ctx) => {
       const needMap = () => {

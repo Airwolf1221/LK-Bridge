@@ -12,7 +12,8 @@
  *
  * The scale and the speeds were already the owner's to edit (W5c.1), in the map's side panel.
  */
-import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react';
+import { lazy, useEffect, useState, type FormEvent } from 'react';
+import { Part } from '../components';
 import { useProjectApi } from '../project';
 import type { Saved } from './editable';
 import { EntityPicker } from './facts';
@@ -91,13 +92,13 @@ export function MapOwnerMenu({
       />
       {open?.kind === 'rename' && (
         <Dialog label={`Rename ${data.name}`} onClose={close} testid="map-rename-dialog">
-          <Suspense fallback={loading}>
+          <Part fallback={loading}>
             <RenameForm
               entity={data.uid}
               name={data.name}
               onDone={(s: Saved | null) => (s ? done(s.message) : close())}
             />
-          </Suspense>
+          </Part>
         </Dialog>
       )}
       {open?.kind === 'place' && <PlaceDialog data={data} onClose={close} onDone={done} />}
@@ -118,9 +119,9 @@ export function MapOwnerMenu({
         />
       )}
       {open?.kind === 'delete' && (
-        <Suspense fallback={loading}>
+        <Part fallback={loading}>
           <DeleteEntityDialog entity={data.uid} name={data.name} onClose={close} onDeleted={onDeleted} />
-        </Suspense>
+        </Part>
       )}
     </>
   );

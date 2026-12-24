@@ -92,7 +92,7 @@ built in place while the bridge was stopped. A fresh install still starts that w
   reject names that resolve to private or CGNAT addresses. Do **not** add an `AAAA` record unless this server's IPv6 is
   fully working. Check from your own computer: `dig +short A lk.ottomoons.co.uk`.
 - **LegendKeeper.** An API key (ADMIN role) for each project the bridge will serve: the test world's to start with
-  (v2 A1: one bridge serves several projects, each with its own key; [projects.md](projects.md)). Project ids are not
+  (v2 A1: one bridge serves several projects, each with its own key; [legendkeeper.md](legendkeeper.md)). Project ids are not
   needed: the bridge learns each project's id from its key. Keep the keys somewhere you can copy from in step 6; do not
   email or message them.
 - **GitHub.** You will add a deploy key to the repository in step 3 (repository _Settings → Deploy keys_).
@@ -260,7 +260,7 @@ Fill in:
 | `OWNER_PASSWORD_HASH`               | step 7 gives you this line                                                                                                      |
 
 `LK_API_KEY`, `LK_PROJECT_ID` (the v1 single-project form) and `LK_SANDBOX_API_KEY`, `LK_SANDBOX_PROJECT_ID` are no longer
-used in a new file ([projects.md](projects.md)). An existing file moves to the new form as in
+used in a new file ([legendkeeper.md](legendkeeper.md)). An existing file moves to the new form as in
 [Moving to several projects (v2 A1)](#moving-to-several-projects-v2-a1).
 
 Already set for production: `BRIDGE_PUBLIC_URL=https://lk.ottomoons.co.uk`, `TRUST_PROXY=loopback`,
@@ -2111,7 +2111,7 @@ page's verify after the restore instead).
 
 ## Moving to several projects (v2 A1)
 
-Since v2 A1 one bridge serves several LegendKeeper projects, each with its own key ([projects.md](projects.md),
+Since v2 A1 one bridge serves several LegendKeeper projects, each with its own key ([legendkeeper.md](legendkeeper.md),
 [ADR 0023](adr/0023-project-model.md)). The release adds migration **`0600_projects.sql`**, which gives every stored row a
 project and assigns all existing rows (jobs, journal, proposals, errors, budget history, mappings, maintenance runs, the
 governor's saved counts) to the project the bridge serves today: the one in `LK_PROJECT_ID`, named `test` (or

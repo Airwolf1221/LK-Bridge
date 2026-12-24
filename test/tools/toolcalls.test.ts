@@ -116,16 +116,31 @@ describe('the log of real calls', () => {
     expect(row.resultChars).toBeGreaterThan(0);
   });
 
-  it('records an assistant inventing arguments, which the SDK refuses before the tool runs', async () => {
+  it('records an assistant sending arguments that do not validate, which the SDK refuses before the tool runs', async () => {
     const t = stack.newToken('inventor', 'write');
+    const c = await stack.connect(t.token);
+    const res = await c.callTool({
+      name: 'bridge_errors_recent',
+      arguments: { grouped: 'yes', limit: 'many' },
+    });
+    expect(res.isError).toBe(true);
+    const row = log().list({ profile: 'inventor' }).rows[0]!;
+    expect(row).toMatchObject({ tool: 'bridge_errors_recent', outcome: 'error', code: 'INVALID_ARGUMENTS' });
+    expect(row.args.map((a) => a.name).sort()).toEqual(['grouped', 'limit']);
+  });
+
+  // TOOL-1 (brief #334): an invented argument used to be an input-validation error alongside the others; it is now
+  // refused first as a setting the tool doesn't know, before the tool runs, and logged with that code.
+  it('TOOL-1 records an assistant inventing a setting, refused as UNKNOWN_SETTING before the tool runs', async () => {
+    const t = stack.newToken('inventor-2', 'write');
     const c = await stack.connect(t.token);
     const res = await c.callTool({
       name: 'bridge_errors_recent',
       arguments: { grouped: 'yes', madeUpArgument: 'x'.repeat(10), limit: 'many' },
     });
     expect(res.isError).toBe(true);
-    const row = log().list({ profile: 'inventor' }).rows[0]!;
-    expect(row).toMatchObject({ tool: 'bridge_errors_recent', outcome: 'error', code: 'INVALID_ARGUMENTS' });
+    const row = log().list({ profile: 'inventor-2' }).rows[0]!;
+    expect(row).toMatchObject({ tool: 'bridge_errors_recent', outcome: 'error', code: 'UNKNOWN_SETTING' });
     expect(row.args.map((a) => a.name).sort()).toEqual(['grouped', 'limit', 'madeUpArgument']);
   });
 
