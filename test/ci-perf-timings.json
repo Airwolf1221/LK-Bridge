@@ -14,6 +14,7 @@
     "test/wiki/perf/perf1.perf.ts": 6.8,
     "test/wiki/perf/perf2.perf.ts": 4.9,
     "test/wiki/perf/perf3.perf.ts": 34.3,
+    "test/wiki/perf/perf4.perf.ts": 5.0,
     "test/wiki/perf/startup.perf.ts": 17.1,
     "test/wiki/perf/store-dont-rederive.perf.ts": 3.4,
     "test/wiki/perf/sweep.perf.ts": 3.4,
