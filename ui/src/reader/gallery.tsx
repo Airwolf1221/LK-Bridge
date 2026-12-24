@@ -124,7 +124,13 @@ interface EntityGallery {
     authority: Authority;
     label: string;
     count: number;
-    groups: { key: string; label: string; images: Tile[] }[];
+    groups: {
+      key: string;
+      label: string;
+      images: Tile[];
+      /** UI-4: split by a dated period or a short form; a null label comes first, with no smaller heading. */
+      parts: { key: string; label: string | null; images: Tile[] }[];
+    }[];
   }[];
   unreviewed: { count: number; images: Tile[] };
   retired: { count: number; images: Tile[] | null };
@@ -595,8 +601,16 @@ export function GalleryTab({ uid }: { uid: string }) {
             </h3>
             {s.groups.map((grp) => (
               <div key={grp.key} className="gallery-group">
-                {(s.groups.length > 1 || grp.label) && <h4 className="small-text">{grp.label || 'Other'}</h4>}
-                <TileGrid images={grp.images} label={`${s.label}${grp.label ? `: ${grp.label}` : ''}`} />
+                <h4 className="small-text">{grp.label}</h4>
+                {grp.parts.map((part) => (
+                  <div key={part.key} className="gallery-part">
+                    {part.label && <h5 className="small-text muted">{part.label}</h5>}
+                    <TileGrid
+                      images={part.images}
+                      label={[s.label, grp.label, part.label].filter(Boolean).join(': ')}
+                    />
+                  </div>
+                ))}
               </div>
             ))}
           </section>
