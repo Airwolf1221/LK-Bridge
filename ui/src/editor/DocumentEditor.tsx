@@ -201,6 +201,9 @@ export function DocumentEditor({
   const keyRef = useRef(draftKey(uid));
   /** The section held (null: the whole document). */
   const sectionRef = useRef<SectionInfo | null>(null);
+  // Whether a section is open, for drawing: known from the first render (the effect below can still find the
+  // passage gone and open the whole document), so "Edit the whole document" never waits on a later render.
+  const [inSection, setInSection] = useState(section != null);
 
   const mount = useRef<HTMLDivElement>(null);
   const editorRef = useRef<Editor | null>(null);
@@ -328,6 +331,7 @@ export function DocumentEditor({
       }
     }
     sectionRef.current = sec;
+    setInSection(sec !== null);
     keyRef.current = draftKey(uid, sec?.start);
     onSection?.(sec);
     const held = sec ? opened.blocks.filter((b) => sec.uids.includes(b.uid)) : opened.blocks;
@@ -1199,7 +1203,7 @@ export function DocumentEditor({
               {offered.length} new {offered.length === 1 ? 'name' : 'names'}
             </button>
           )}
-          {sectionRef.current && onWhole && (
+          {inSection && onWhole && (
             <button type="button" className="small link-button" onClick={whole}>
               Edit the whole document
             </button>
