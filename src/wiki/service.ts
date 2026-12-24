@@ -56,6 +56,7 @@ import {
 } from './dates.js';
 import { openWikiDatabase, type OpenWikiOptions } from './db.js';
 import { entityImpact, impactOf, unlinkedText, type EntityImpact, type Impact } from './impact.js';
+import { EMPTY as EMPTY_LOOSE_ENDS, looseEndsOfRevision, type LooseEnds } from './loose-ends.js';
 import { viewHref, type WikiView } from './views.js';
 import { RevisionScope } from './scope.js';
 import { wikiChanged } from './events.js';
@@ -1607,6 +1608,37 @@ export class WikiService {
   }
 
   /** W2b (amendment C): an entity's full impact, its incarnations and documents included, with what it covered. */
+  /**
+   * FB-146 (issue #271): a revision's loose ends again, in full, as things stand now: its corrections (from what it
+   * changed), then what still says the old value and what depends on it. None for a revert, or a revision reverted since.
+   */
+  looseEnds(wiki: string, revision: string): LooseEnds & { revision: string; reverted: boolean } {
+    const r = this.revisionOf(wiki, revision);
+    const reverted =
+      r.reverts !== null || this.db.prepare<[number, number]>(REVERTED_BY_SQL).get(r.id, r.id) !== undefined;
+    if (reverted || (r.state !== 'applied' && r.state !== 'verified'))
+      return { revision, reverted, ...EMPTY_LOOSE_ENDS };
+    const l = looseEndsOfRevision(this.store, r);
+    const kept = new Map(
+      this.db
+        .prepare<[number], { uid: string; item_kind: 'block' | 'fact'; item_id: number }>(
+          `SELECT f.uid, f.item_kind, f.item_id FROM findings f JOIN finding_revisions fr ON fr.finding_id = f.id
+            WHERE fr.revision_id = ? AND f.kind = 'loose_end' AND f.state = 'open'`,
+        )
+        .all(r.id)
+        .map((f) => [`${f.item_kind}:${this.store.uidOf(f.item_kind, f.item_id)}`, f.uid]),
+    );
+    return {
+      revision,
+      reverted,
+      ...l.ends,
+      saysOld: l.ends.saysOld.map((e) => {
+        const f = kept.get(`${e.item.kind}:${e.item.uid}`);
+        return f ? { ...e, finding: f } : e;
+      }),
+    };
+  }
+
   entityImpact(uid: string, o: { depth?: number; limit?: number; textLimit?: number } = {}): EntityImpact {
     return entityImpact(this.store, uid, o);
   }
@@ -3224,7 +3256,8 @@ export class WikiService {
         : f.kind === 'sweep' && f.state === 'resolved'
           ? { resolvedWithoutRevision: true as const }
           : {}),
-      ...(f.reason && (f.state === 'dismissed' || f.kind === 'sweep' || f.kind === 'same_event')
+      ...(f.reason &&
+      (f.state === 'dismissed' || f.kind === 'sweep' || f.kind === 'same_event' || f.kind === 'loose_end')
         ? { reason: f.reason }
         : {}),
       ...(different ? { different: { by: different.author, at: different.at } } : {}),
@@ -3307,6 +3340,16 @@ export class WikiService {
               : `Finding ${finding} pairs two events. If they are one, merge them with wiki_merge and the finding closes automatically.`),
         );
       const out = this.findingView(new Findings(this.store).resolveDifferent(w.id, finding, reason, author));
+      wikiChanged({
+        wiki,
+        change: 'finding',
+        scope: { findings: [finding], entities: out.entity ? [out.entity] : [] },
+      });
+      return out;
+    }
+    // FB-146 (issue #271): a loose end whose words are right as they are: closed with the reason, never raised again.
+    if (fr.wiki_id === w.id && fr.kind === 'loose_end') {
+      const out = this.findingView(new Findings(this.store).resolveLooseEnd(w.id, finding, reason));
       wikiChanged({
         wiki,
         change: 'finding',

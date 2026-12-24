@@ -153,6 +153,15 @@ import { eventsChanged, reconcileSameEvents } from './checks/same-event.js';
 import { between, spread } from './order.js';
 import { Findings, type FindingRow, type Found } from './checks/findings.js';
 import {
+  hasLooseEnds,
+  LOOSE_END_REVERTED,
+  LOOSE_END_WORDS_CHANGED,
+  LooseEndFinder,
+  looseEndsOfRevision,
+  shownLooseEnds,
+  type LooseEnds,
+} from './loose-ends.js';
+import {
   changedBy,
   checkDeductions,
   checkIntegrity,
@@ -1092,6 +1101,11 @@ export interface ApplyResult {
    * on the page it was merged into instead (followed through every merge): what, the page named and the page it went to.
    */
   readonly followed?: readonly Followed[];
+  /**
+   * FB-146 (issue #271): a correction's loose ends: what still says the old (saysOld, kept as `loose_end` findings) and
+   * what depends on it (dependsOn, to read), at most 20 of each, with the count of the rest. Listed, never changed.
+   */
+  readonly looseEnds?: LooseEnds;
 }
 
 /** WRITE-2: a record that followed a merge to the page that survives. */
@@ -1760,6 +1774,7 @@ export class Revisions {
           },
         );
     }
+    const loose = this.looseEnds(rev, preview, repair);
     const changesNow = live
       ? (this.db
           .prepare<[number], { n: number }>('SELECT COUNT(*) AS n FROM changes WHERE revision_id = ?')
@@ -1800,8 +1815,9 @@ export class Revisions {
       ...(run.notLinked.length ? { notLinked: run.notLinked } : {}),
       ...(run.notEntityOnce.length ? { notEntityOnce: run.notEntityOnce } : {}),
       ...(run.followed.length ? { followed: run.followed } : {}),
+      ...(loose.ends ? { looseEnds: loose.ends } : {}),
     };
-    const state = live && live.raised.length + live.again.length === 0 ? 'verified' : 'applied';
+    const state = live && live.raised.length + live.again.length + loose.kept === 0 ? 'verified' : 'applied';
     this.db
       .prepare(
         `UPDATE revisions SET state=?, applied_at=?, result=?, housekeeping=?${principalId ? ', applying_principal=?' : ''} WHERE id=?`,
@@ -1846,6 +1862,62 @@ export class Revisions {
       });
     }
     return result;
+  }
+
+  /**
+   * FB-146 (issue #271): a correction's loose ends, listed (never changed). List A is kept as `loose_end` findings when
+   * the live checks run. A kept one on a passage or fact this revision changed closes when its words no longer say the old
+   * value; a revert closes those its targets raised. Not for the import, a repair or a revert's own changes.
+   */
+  private looseEnds(rev: RevisionRow, preview: boolean, repair?: Repair): { ends?: LooseEnds; kept: number } {
+    void preview;
+    if (rev.author === UNCHECKED_AUTHOR || repair) return { kept: 0 };
+    const findings = new Findings(this.store);
+    const changed = changedBy(this.store, rev.id);
+    const finder = new LooseEndFinder(this.store, rev.wiki_id);
+    // Kept loose ends on what this revision changed close once their words no longer say the old value.
+    const onItem = this.db.prepare<[string, number], FindingRow>(
+      "SELECT * FROM findings WHERE item_kind = ? AND item_id = ? AND state = 'open' AND kind = 'loose_end'",
+    );
+    const gone: number[] = [];
+    for (const c of changed)
+      if (c.kind === 'block' || c.kind === 'fact')
+        for (const f of onItem.all(c.kind, c.id)) if (!finder.stillSays(f)) gone.push(f.id);
+    if (gone.length) findings.resolveFor(gone, rev.id, LOOSE_END_WORDS_CHANGED);
+    if (rev.reverts !== null) {
+      const targets = new Set(this.targetsOf(rev).map((id) => this.byId(id).uid));
+      const raised = this.db
+        .prepare<[number], { id: number; details: string }>(
+          "SELECT id, details FROM findings WHERE wiki_id = ? AND kind = 'loose_end' AND state = 'open'",
+        )
+        .all(rev.wiki_id)
+        .filter((f) => targets.has((JSON.parse(f.details) as { revision?: string }).revision ?? ''))
+        .map((f) => f.id);
+      if (raised.length) findings.resolveFor(raised, rev.id, LOOSE_END_REVERTED);
+      return { kept: 0 };
+    }
+    const l = looseEndsOfRevision(this.store, rev, { changed });
+    if (!hasLooseEnds(l.ends)) return { kept: 0 };
+    let ends = l.ends;
+    let kept = 0;
+    if (this.store.liveChecks) {
+      const rows = l.finder.keep(rev, ends.saysOld, l.corrections);
+      kept = rows.length;
+      const byKey = new Map(
+        rows.map((r) => [
+          `${r.item_kind}:${this.store.uidOf(r.item_kind as 'block' | 'fact', r.item_id!)}`,
+          r.uid,
+        ]),
+      );
+      ends = {
+        ...ends,
+        saysOld: ends.saysOld.map((e) => {
+          const uid = byKey.get(`${e.item.kind}:${e.item.uid}`);
+          return uid ? { ...e, finding: uid } : e;
+        }),
+      };
+    }
+    return { ends: shownLooseEnds(ends), kept };
   }
 
   /**

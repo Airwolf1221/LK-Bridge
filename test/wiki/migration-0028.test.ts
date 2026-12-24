@@ -100,6 +100,7 @@ it('adds the history’s indexes to a wiki as Arkona holds it, and the renamed p
     expect.stringMatching(/^0051/),
     expect.stringMatching(/^0052/),
     expect.stringMatching(/^0053/),
+    expect.stringMatching(/^0054/),
   ]);
   // 0041 adds application order and answer identity without changing old columns.
   for (const row of kept.revisions!)
@@ -120,8 +121,8 @@ it('adds the history’s indexes to a wiki as Arkona holds it, and the renamed p
   for (const row of kept.facts!) Object.assign(row as Record<string, unknown>, { name_kind: null });
   for (const row of kept.points!) Object.assign(row as Record<string, unknown>, { narrowed_rev: null });
   for (const [t, rows] of Object.entries(kept)) expect(all(t), t).toEqual(rows);
-  // 0036 and 0037 widen the finding kinds only.
-  expect(findingsSql().replace(", 'sequence', 'name'", '')).toBe(findingsBefore);
+  // 0036, 0037 and 0054 widen the finding kinds only.
+  expect(findingsSql().replace(", 'sequence', 'name', 'loose_end'", '')).toBe(findingsBefore);
   expect(
     db
       .prepare<string[], { name: string }>(
