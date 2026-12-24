@@ -1,8 +1,10 @@
 # LK-Bridge
 
-A LegendKeeper v3 API bridge for Claude: a rate governor, a resumable job engine with concurrent writers, an MCP surface behind OAuth 2.1, and a dashboard.
+Arkona's own wiki: the store of the world's canon, with a dashboard for the owner and MCP tools for agents (Claude,
+Claude Code and ChatGPT) behind OAuth 2.1. LegendKeeper is read-only to it, apart from temporary hidden draft pages.
 
-Start with [`docs/PLAN.md`](docs/PLAN.md) and [`CLAUDE.md`](CLAUDE.md). Decisions are recorded in [`docs/adr`](docs/adr).
+Start with [`docs/now.md`](docs/now.md) and [`CLAUDE.md`](CLAUDE.md). Decisions are recorded in [`docs/adr`](docs/adr);
+[`docs/PLAN.md`](docs/PLAN.md) is the first bridge's plan, kept as history.
 
 ## Development
 
@@ -23,21 +25,18 @@ The owner dashboard (`/ui`), its admin API and live stream are described in [`do
 
 Connecting Claude, the OAuth endpoints and personal access tokens are described in [`docs/auth.md`](docs/auth.md).
 
-Several LegendKeeper projects in one bridge: [`docs/projects.md`](docs/projects.md). The repository tree (each project's
-AI REPOSITORY, kept current by the bridge): [`docs/tree.md`](docs/tree.md). The asset tree (each project's asset
-library, and where a character's images go): [`docs/assets.md`](docs/assets.md). Setting packs (a setting's rules as
-data, and the Arkona character tool): [`docs/packs.md`](docs/packs.md).
+The tools: [`docs/tools.md`](docs/tools.md). LegendKeeper projects, their keys and the kept snapshot:
+[`docs/legendkeeper.md`](docs/legendkeeper.md).
 
 Never commit secrets. Copy `.env.example` for local values; `.env` is git-ignored.
 
 ### Parallel sessions
 
 Several sessions often build at once, each on its own branch. Numbers that must be unique are taken **when you merge,
-not when you start**: a PLAN amendment, an ADR, an ADR's amendment, a migration (`src/db/migrations`) and a pack seed's
-date. Twice two sessions picked the same PLAN or ADR amendment number because each counted from the `main` it started
+not when you start**: a PLAN amendment, an ADR, an ADR's amendment and a migration (`src/db/migrations` or
+`src/wiki/migrations`). Twice two sessions picked the same PLAN or ADR amendment number because each counted from the `main` it started
 from. Before you merge, merge `main` in again and take the next free number then. Renumber your own additions (and
-every reference to them) if another branch merged first. A seed is named by the rule in
-[`docs/packs.md`](docs/packs.md) ("Naming a new seed").
+every reference to them) if another branch merged first.
 
 ### Timing tests
 
@@ -47,7 +46,7 @@ at once) without loosening its limit:
 - Files that measure time run in the `timing` project (`vitest.config.ts`): one file at a time, after the others.
 - A rule about how much one thing adds to another (F6c's and F6d's 10%) compares the main thread's CPU time, not wall
   time, pair by pair over interleaved runs, and takes more pairs while the result is within two standard errors of the
-  limit (`test/f6a1/overhead.ts`). The limit itself never moves.
+  limit. The limit itself never moves.
 - A test waits for the state it needs (an archive marked done, a poll armed, a thread started), never for a fixed time
   and then checks.
 - R4 B18 measured the flaky ones 20 times each, before and after, under three busy CPUs: the pull request has the rates.

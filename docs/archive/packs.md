@@ -1,5 +1,7 @@
 # Setting packs (v3 F3a, F3b and F3c)
 
+> **Archived.** This page describes a feature withdrawn in W7a ([ADR 0145](../adr/0145-w7a-retiring-the-legendkeeper-era-code.md)); it is kept as history. What the bridge is now: [now.md](../now.md).
+
 A **setting pack** holds one setting's rules as data, above the general bridge (PLAN-v2 section 10): which pages a kind
 of subject gets, from which templates, under which names and in which place, with which sidebar facts and tags, and the
 text rules its pages follow. The bridge's code holds the engine that applies any pack's rules and a few small hooks for
@@ -18,25 +20,25 @@ what data cannot say. The first pack is **Arkona**, attached to the `arkona` and
 | `arkona_visual_hygiene`      | nothing: the visual references, candidates only                                                                                    | F3c   |
 | `arkona_appraisal_fix`       | Repairs one appraisal finding with a deterministic fix: at scope `write` at once (it follows the scope; v3 F12), else ONE proposal | F3c   |
 
-Design: [ADR 0050](adr/0050-setting-packs-and-the-arkona-character-tool.md) and the owner-approved
-[character pack design](design/F3-character-pack.md) (F3a); [ADR 0052](adr/0052-arkona-pack-owners-relationships-art-and-the-brief.md)
-and the owner-approved [F3b design](design/F3b-owner-tools.md) (F3b); [ADR 0054](adr/0054-arkona-appraisal-tools-and-full-text-search.md)
-and the owner-approved [F3c design](design/F3c-appraisal.md) (F3c). The tools' reference:
-[tools.md](tools.md#setting-packs-arkona_create_character-v3-f3a),
-[tools.md](tools.md#setting-packs-owners-relationships-art-and-the-brief-v3-f3b) and
-[tools.md](tools.md#setting-packs-appraisal-and-full-text-search-v3-f3c). The agents' guide: the "Setting packs
-(Arkona)" section of [bridge-guide.md](bridge-guide.md), a part per tool. The dashboard pages:
-[dashboard.md](dashboard.md#packs-v3-f3a) and [Appraisal](dashboard.md#appraisal-v3-f3c).
+Design: [ADR 0050](../adr/0050-setting-packs-and-the-arkona-character-tool.md) and the owner-approved
+[character pack design](../design/F3-character-pack.md) (F3a); [ADR 0052](../adr/0052-arkona-pack-owners-relationships-art-and-the-brief.md)
+and the owner-approved [F3b design](../design/F3b-owner-tools.md) (F3b); [ADR 0054](../adr/0054-arkona-appraisal-tools-and-full-text-search.md)
+and the owner-approved [F3c design](../design/F3c-appraisal.md) (F3c). The tools' reference:
+[tools.md](../tools.md#setting-packs-arkona_create_character-v3-f3a),
+[tools.md](../tools.md#setting-packs-owners-relationships-art-and-the-brief-v3-f3b) and
+[tools.md](../tools.md#setting-packs-appraisal-and-full-text-search-v3-f3c). The agents' guide: the "Setting packs
+(Arkona)" section of [bridge-guide.md](../bridge-guide.md), a part per tool. The dashboard pages:
+[dashboard.md](../dashboard.md#packs-v3-f3a) and [Appraisal](../dashboard.md#appraisal-v3-f3c).
 
 ## What a pack holds
 
 One versioned JSON document, its **rules** (`src/packs/types.ts` checks its shape):
 
-- **settings**: empty since v3 F12 ([ADR 0081](adr/0081-v3-f12-direct-writes-review-safety-net.md), seed
+- **settings**: empty since v3 F12 ([ADR 0081](../adr/0081-v3-f12-direct-writes-review-safety-net.md), seed
   `arkona-2026-11-28-f12`). Every pack tool follows its connection's scope: at scope `write` the package runs directly,
   canon included, and the owner reviews it afterwards on the Review page with Revert; at `propose` it is one proposal.
   The former `alwaysPropose` (every package a proposal, whatever the agent's scope) and v3 F3.4's **`tools`** (a switch
-  per writing tool, `propose` or `scope`; [ADR 0055](adr/0055-write-scope-review-revert-rails.md) decision D) are
+  per writing tool, `propose` or `scope`; [ADR 0055](../adr/0055-write-scope-review-revert-rails.md) decision D) are
   ignored when read and dropped by the seed upgrade; the Packs page's switches, **Save tool switches**
   (`pack.set_tool_modes`) and `PUT /packs/:id/tools` are removed.
 - **tags**: the status tags (`CANON` for Authoritative, `Working` for Working, first and with no `CANON`), the AU rule
@@ -183,7 +185,7 @@ derived" and must "compare policy version/digest before writing". So:
   Hierarchy and Standardised Navigation”)"), or says the change is outside the pinned sections; the Packs page shows
   each section's state, and a picker for a pinned heading the page no longer has. The document's version still decides:
   a change anywhere on a governance page stops the pack, as before.
-- since v3 F5b ([ADR 0068](adr/0068-v3-f5b-automatic-actions-for-audits.md) decision 3) the bridge's OWN write of a
+- since v3 F5b ([ADR 0068](../adr/0068-v3-f5b-automatic-actions-for-audits.md) decision 3) the bridge's OWN write of a
   bridge-managed paragraph of Repository Automation (the owner switching an automation on or off) carries the approval
   over it: once the page reads exactly as the write planned and the approval recorded the version written over, each
   source kept on that page takes the new version and its pinned sections' digests (audited `pack.carry_approval`).
@@ -234,7 +236,7 @@ approves it again. Since v3 F3d the lifecycle tools, the lifecycle audit and the
 
 ## The lifecycle tag and AU in the lifecycle tools (v3 F3d)
 
-[ADR 0053](adr/0053-v3-f3d-lifecycle-tag-leads-au-in-the-lifecycle-routing-lines.md). Two rules reach the bridge-wide
+[ADR 0053](../adr/0053-v3-f3d-lifecycle-tag-leads-au-in-the-lifecycle-routing-lines.md). Two rules reach the bridge-wide
 lifecycle tools (`archive_page`, `unarchive_page`, `move_to_working`, `promote_page`), the lifecycle audit and the
 lifecycle guard from the pack attached to a project, from its **approved** version only (a version waiting for approval
 does not apply; a project with no approved pack keeps ADR 0035's behaviour):
@@ -275,7 +277,7 @@ Review page with Revert), or, at `propose`, as **one proposal** that runs on app
 Compact Reference gets an index in its place when it gains siblings (its id kept), `upgradeToCore` makes it a Core (and
 v3 F7.1, ADR 0072: any package that leaves a character with an index and several owners makes it its Core in the same
 proposal, whichever tool it comes from), and the index's routing section gains a line per new page. Its gate: a new character's six identity fields are required,
-and an agent asks the owner rather than guess. The full reference is in [tools.md](tools.md#setting-packs-arkona_create_character-v3-f3a).
+and an agent asks the owner rather than guess. The full reference is in [tools.md](../tools.md#setting-packs-arkona_create_character-v3-f3a).
 
 ## The owner table (v3 F3b)
 
@@ -374,7 +376,7 @@ proposal's summary and each page's line say what was decided and why.
 
 ## Appraisal (v3 F3c)
 
-The read-only half of the pack ([ADR 0054](adr/0054-arkona-appraisal-tools-and-full-text-search.md)). Repository
+The read-only half of the pack ([ADR 0054](../adr/0054-arkona-appraisal-tools-and-full-text-search.md)). Repository
 Automation sets the boundary: "Automations are diagnostic and read-only by default. Report detected issues and the
 appropriate interactive follow-up; do not silently perform the repair." So:
 
@@ -402,15 +404,15 @@ appropriate interactive follow-up; do not silently perform the repair." So:
   one proposal); the switch of v3 F3.4 was removed in F12. Sibling order and tags go to the audits' own fixes. A
   `judgement` names the tool and what has to be decided, and is the owner's.
 - **Reports are not written to LegendKeeper.** The bridge keeps the latest run of each tool and scope in its own database
-  for comparison, as the audits do ([dashboard.md](dashboard.md#appraisal-v3-f3c)).
+  for comparison, as the audits do ([dashboard.md](../dashboard.md#appraisal-v3-f3c)).
 
 The full-text index also serves the general `search` tool (`content: true`), for every project with snapshots, not
 only Arkona's: the pack decides only the appraisal tools.
 
 ## Renames, items and resuming a package (v3 F3d (renames))
 
-[ADR 0058](adr/0058-v3-f3d-renames-selective-approval-resume.md); the owner-approved design:
-[design/F3d-renames.md](design/F3d-renames.md). The tool: [tools.md](tools.md#arkona_rename).
+[ADR 0058](../adr/0058-v3-f3d-renames-selective-approval-resume.md); the owner-approved design:
+[design/F3d-renames.md](../design/F3d-renames.md). The tool: [tools.md](../tools.md#arkona_rename).
 
 **`arkona_rename`** renames a character or an owner everywhere it is named, as one package made of **items** (one
 direct job at scope `write` since v3 F12; one canonical proposal at `propose`):
@@ -462,8 +464,8 @@ its own (`ownIds`), and an image this job already placed is not "busy". Nothing 
 
 ## Splits (v3 F3e)
 
-[ADR 0059](adr/0059-v3-f3e-splits.md); the owner-approved design: [design/F3e-splits.md](design/F3e-splits.md). The
-tools: [tools.md](tools.md#setting-packs-splits-v3-f3e).
+[ADR 0059](../adr/0059-v3-f3e-splits.md); the owner-approved design: [design/F3e-splits.md](../design/F3e-splits.md). The
+tools: [tools.md](../tools.md#setting-packs-splits-v3-f3e).
 
 **The split rules are pack data** (`rules.splits`, new in `arkona-2026-11-18-f3e`; the owner approves the version on the
 Packs page before either split tool works, and tunes any of it with a new version). D4's thresholds and what the
@@ -505,7 +507,7 @@ a deletion proposal).
 
 ## Retagging (v3 F3f)
 
-[ADR 0060](adr/0060-v3-f3f-retag-audit-and-apply.md). The tools: [tools.md](tools.md#setting-packs-retagging-v3-f3f).
+[ADR 0060](../adr/0060-v3-f3f-retag-audit-and-apply.md). The tools: [tools.md](../tools.md#setting-packs-retagging-v3-f3f).
 The Controlled Native Tagging Standard asks the Bridge for "dry-run preview, read-only policy audit, separately approved
 guarded apply, and resumable reconciliation", using a versioned machine-readable translation "explicitly identified as
 derived and never a competing source". The translation is this pack's data, approved by the owner like every rule.
@@ -555,7 +557,7 @@ repointed line, F3e's index lines) emit plain mentions, which always show the pa
 
 ## Approved Supplementary Tags and the owner's rulings (v3 F5a)
 
-[ADR 0067](adr/0067-v3-f5a-supplementary-tags-rulings-bulk-actions-and-unknown-outcomes.md); the seed
+[ADR 0067](../adr/0067-v3-f5a-supplementary-tags-rulings-bulk-actions-and-unknown-outcomes.md); the seed
 `arkona-2026-11-23-f5a`. The Tagging Standard's section "Approved Supplementary Tags" (the author's ruling of 23
 November 2026) is pinned, and its list is pack data, `retag.supplementary` (Cosmology, Chronology, Setting Framework in
 the seed). At each governance check the section's sentence ("… permitted supplementary tags …: A, B and C.") is parsed;
@@ -571,7 +573,7 @@ then one revertible job; the pack then offers its new version). Agents suggest e
 
 ## Where `arkona_get_art` reads an image's authority (v3 F7b)
 
-`arkona-2026-11-23-f7b` ([ADR 0071](adr/0071-v3-f7b-seeing-character-art.md)): `artView = { ownerPages: {
+`arkona-2026-11-23-f7b` ([ADR 0071](../adr/0071-v3-f7b-seeing-character-art.md)): `artView = { ownerPages: {
 referenceTypes: ['Character Art', 'Character Physical & Visual Reference', 'Character Wardrobe & Personal Presentation
 Reference'], tags: ['Character Art', 'Visual Reference', 'Wardrobe'] }, textChars: 1200 }`. A page with one of these
 Reference Types or tags (or the character's Art page by name) is an owner page: listed first within its lifecycle in an
@@ -581,7 +583,7 @@ no switch: `arkona_get_art` is read-only.
 
 ## `arkona_identity_reconcile`'s switch (v3 F5c)
 
-`arkona-2026-11-23-f5c` ([ADR 0069](adr/0069-v3-f5c-orchestration-identity-reconcile-query-facts-workstreams.md)) added
+`arkona-2026-11-23-f5c` ([ADR 0069](../adr/0069-v3-f5c-orchestration-identity-reconcile-query-facts-workstreams.md)) added
 the per-tool switch `arkona_identity_reconcile: scope` (then: direct at `write` for 10 pages or fewer, the bulk rail's
 proposal beyond, a proposal at `propose`). Since v3 F12 the switch and the bulk rail are gone: the tool is direct at
 `write` whatever its size, and a proposal at `propose`. The tool reads the character
@@ -589,17 +591,17 @@ type's identity fields, the race and culture maps and the retag rules from the a
 
 ## Automation's caps and Repository Automation (v3 F5b)
 
-`arkona-2026-11-23-f5b` ([ADR 0068](adr/0068-v3-f5b-automatic-actions-for-audits.md)): `automation = { source:
+`arkona-2026-11-23-f5b` ([ADR 0068](../adr/0068-v3-f5b-automatic-actions-for-audits.md)): `automation = { source:
 'repository-automation', section: 'Approved Narrow Automations', sweepMarker: 'Assign Block IDs Sweep' }`: where the
 automation framework records each code the owner switches on (after the block-id sweep's paragraph). Its caps were pack
 rules (`perCode: 25`, `perRun: 100`) until `arkona-2026-11-28-f5b1` (ADR 0068 amendment 2): they are now the settings
 `AUTOMATION_CAP_PER_CODE` and `AUTOMATION_CAP_PER_RUN`, and a stored version that still carries them is read without them. Which codes run is never pack data: it is the owner's setting per project on the Automation
-page ([dashboard.md](dashboard.md#automation-v3-f5b)). Repository Automation is a governance source with its Default
+page ([dashboard.md](../dashboard.md#automation-v3-f5b)). Repository Automation is a governance source with its Default
 Boundary, Approved Narrow Automations and Source Boundaries pinned; while any source drifts, no automation runs.
 
 ## Governance drift, names and briefs (v3 F4a)
 
-[ADR 0063](adr/0063-v3-f4a-governance-drift-names-and-briefs.md). The tools: [tools.md](tools.md#setting-packs-briefs-and-names-v3-f4a);
+[ADR 0063](../adr/0063-v3-f4a-governance-drift-names-and-briefs.md). The tools: [tools.md](../tools.md#setting-packs-briefs-and-names-v3-f4a);
 the audit: [audits.md](audits.md#governance-drift-category-governance-v3-f4a). Two sections are new in
 `arkona-2026-11-19-f4a`, which the owner approves on the Packs page before they apply (both are read from the approved
 version):
