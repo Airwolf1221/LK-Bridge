@@ -69,10 +69,15 @@ describe('the stage each tool arrived in', () => {
 
   it('E-24 announces options only for visible tools and keeps earlier stages discoverable', () => {
     expect(newestOfAll(everyTool())).toEqual({
+      stage: 'FB-133',
+      words: ['wiki_rename correction (a name corrected in place)'],
+    });
+    const beforeCorrection = LATER_OPTIONS.filter((o) => o.stage !== 'FB-133');
+    expect(newestOfAll(everyTool(), beforeCorrection)).toEqual({
       stage: 'FB-134',
       words: ['wiki_sweep handed (a lost handout listed again)'],
     });
-    const beforeHanded = LATER_OPTIONS.filter((o) => o.stage !== 'FB-134');
+    const beforeHanded = beforeCorrection.filter((o) => o.stage !== 'FB-134');
     expect(newestOfAll(everyTool(), beforeHanded)).toEqual({
       stage: 'FB-140',
       words: ['wiki_delete images, into the bin with the owner’s words'],
@@ -160,7 +165,7 @@ describe('the stage each tool arrived in', () => {
      "wiki_promote_from_chapter chapter continuity items names number ownerAsked project story ",
      "wiki_read block document documentName from fromChar fromRow maxChars project section ",
      "wiki_rehome document facts project revision summary to ",
-     "wiki_rename document entity from name nameKind project retrospective revision summary ",
+     "wiki_rename correction document entity from name nameKind project retrospective revision summary ",
      "wiki_revert project revision summary together ",
      "wiki_revision action index markdown names operations project revision summary workstream {"type":"string","enum":["open","add","remove","replace","preview","apply","abandon","show"]}",
      "wiki_ruling decidedOn project revision scope summary supersedes words ",
