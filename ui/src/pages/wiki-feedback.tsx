@@ -1,6 +1,16 @@
 import { useLayoutEffect, useState } from 'react';
 import { useUnsaved } from '../unsaved';
-import { Badge, Button, copyText, Empty, ErrorNote, Loading, PageHeader, useAction } from '../components';
+import {
+  Badge,
+  Button,
+  copyText,
+  Empty,
+  ErrorNote,
+  Loading,
+  PageHeader,
+  useAction,
+  RefreshError,
+} from '../components';
 import { api as plainApi } from '../api';
 import { fmtAgo, fmtTime } from '../format';
 import { useApi, useNow } from '../hooks';
@@ -305,7 +315,8 @@ export function WikiFeedbackPage() {
             <textarea readOnly rows={8} value={brief.text} aria-label="The build brief, as Markdown" />
           </div>
         )}
-        {list.error ? (
+        <RefreshError of={list} />
+        {list.error && list.data === undefined ? (
           <ErrorNote error={list.error} onRetry={list.reload} />
         ) : !list.data ? (
           <Loading />

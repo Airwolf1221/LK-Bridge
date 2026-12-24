@@ -3,7 +3,8 @@
  * its form in place (click it, or its Edit button), and each list offers "Add". The forms are their own chunk
  * (`./facts`), loaded on the first edit; reading loads none of it.
  */
-import { createContext, lazy, Suspense, useContext, useState, type MouseEvent, type ReactNode } from 'react';
+import { createContext, lazy, useContext, useState, type MouseEvent, type ReactNode } from 'react';
+import { Part } from '../components';
 import type { FactTarget, Saved } from './facts';
 
 const FactForm = lazy(() => import('./facts').then((m) => ({ default: m.FactForm })));
@@ -94,7 +95,7 @@ export function EditableFact({
         )}
       </span>
       {open && (
-        <Suspense fallback={opening}>
+        <Part fallback={opening}>
           <FactForm
             action={open}
             target={{ fact }}
@@ -103,7 +104,7 @@ export function EditableFact({
               saved(s);
             }}
           />
-        </Suspense>
+        </Part>
       )}
     </>
   );
@@ -130,7 +131,7 @@ export function AddFact({
         </button>
       )}
       {open && (
-        <Suspense fallback={opening}>
+        <Part fallback={opening}>
           <FactForm
             target={target}
             onDone={(s) => {
@@ -138,7 +139,7 @@ export function AddFact({
               saved(s);
             }}
           />
-        </Suspense>
+        </Part>
       )}
     </div>
   );
@@ -163,7 +164,7 @@ export function AddName({
   const [open, setOpen] = useState(false);
   if (!writable) return null;
   return open ? (
-    <Suspense fallback={opening}>
+    <Part fallback={opening}>
       <RenameForm
         entity={entity}
         name={name}
@@ -174,7 +175,7 @@ export function AddName({
           saved(s);
         }}
       />
-    </Suspense>
+    </Part>
   ) : (
     <button type="button" className="link-button small-text" onClick={() => setOpen(true)}>
       {undated ? 'A new title' : across ? 'A new name across all lives' : 'A new name from a date'}
@@ -188,7 +189,7 @@ export function AddLink({ entity }: { entity: string }) {
   const [open, setOpen] = useState(false);
   if (!writable) return null;
   return open ? (
-    <Suspense fallback={opening}>
+    <Part fallback={opening}>
       <LinkForm
         entity={entity}
         onDone={(s) => {
@@ -196,7 +197,7 @@ export function AddLink({ entity }: { entity: string }) {
           saved(s);
         }}
       />
-    </Suspense>
+    </Part>
   ) : (
     <button type="button" className="link-button small-text" onClick={() => setOpen(true)}>
       Add a link
@@ -214,7 +215,7 @@ export function RemoveLink(props: {
   const [problem, setProblem] = useState<string | null>(null);
   if (!writable) return null;
   return (
-    <Suspense fallback={null}>
+    <Part fallback={null}>
       <RemoveLinkLazy
         {...props}
         onDone={(s, p) => {
@@ -228,7 +229,7 @@ export function RemoveLink(props: {
           {problem}
         </span>
       )}
-    </Suspense>
+    </Part>
   );
 }
 
@@ -247,7 +248,7 @@ export function AddDocument({
   const [open, setOpen] = useState(false);
   if (!writable) return null;
   return open ? (
-    <Suspense fallback={opening}>
+    <Part fallback={opening}>
       <NewDocumentForm
         entity={entity}
         onCancel={() => setOpen(false)}
@@ -257,7 +258,7 @@ export function AddDocument({
           onMade(doc);
         }}
       />
-    </Suspense>
+    </Part>
   ) : (
     <button
       type="button"
@@ -273,9 +274,9 @@ export function AddDocument({
 /** What the last save said, under the page's header. */
 export function SavedNote({ saved, onClose }: { saved: Saved; onClose: () => void }) {
   return (
-    <Suspense fallback={null}>
+    <Part fallback={null}>
       <SavedNoteLazy saved={saved} onClose={onClose} />
-    </Suspense>
+    </Part>
   );
 }
 
@@ -295,7 +296,7 @@ export function DocumentMenu({
   if (!writable) return null;
   if (retiring)
     return (
-      <Suspense fallback={opening}>
+      <Part fallback={opening}>
         <RetireFormLazy
           document={doc}
           onCancel={() => setRetiring(false)}
@@ -305,7 +306,7 @@ export function DocumentMenu({
             onRetired(entity);
           }}
         />
-      </Suspense>
+      </Part>
     );
   return (
     <details className="doc-menu" data-testid="document-menu">

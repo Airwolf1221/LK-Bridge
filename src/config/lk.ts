@@ -23,9 +23,10 @@ export {
 } from './floors.js';
 
 /**
- * The governor's request classes (PLAN §5.2). P4 (bulk, v3 F9, ADR 0074) is the whole-repository and whole-library
- * walks: the nightly full snapshot, the full tree and asset passes. It is a request class only: a job row is never P4
- * (`src/jobs/types.ts` `PriorityClass` is P0 to P3).
+ * The governor's request classes (PLAN §5.2). P4 (bulk, v3 F9, ADR 0074) was for the whole-repository and
+ * whole-library walks (the nightly full snapshot, the full tree and asset passes). W7a (ADR 0145) retired those walks,
+ * so nothing sends a P4 request now; the class and its floor stay until the LegendKeeper tie decides what the governor
+ * keeps (W7b).
  */
 export type PriorityClass = 'P0' | 'P1' | 'P2' | 'P3' | 'P4';
 

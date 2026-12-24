@@ -38,7 +38,7 @@ describe('the owner’s docs on the step-up (R4 A2-08)', () => {
 
   it('no owner doc says a route that no longer asks needs the password or a fresh code again', () => {
     const flat = (s: string) => s.replace(/\s+/g, ' ');
-    const docs = ['dashboard.md', 'policy.md', 'packs.md', 'projects.md'].map(
+    const docs = ['dashboard.md', 'policy.md', 'archive/packs.md', 'archive/projects.md'].map(
       (n) => [n, flat(doc(n))] as const,
     );
     for (const [name, text] of docs) {
@@ -61,7 +61,7 @@ describe('the owner’s docs on the step-up (R4 A2-08)', () => {
     expect(flat(doc('tools.md'))).not.toMatch(
       /stays a proposal at every scope|still a proposal at every scope/,
     );
-    expect(flat(doc('chronology.md'))).toMatch(
+    expect(flat(doc('archive/chronology.md'))).toMatch(
       /at scope `write` it is direct, on the owner's Review page, whose Revert takes the link off/,
     );
   });

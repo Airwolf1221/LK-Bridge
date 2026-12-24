@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { Badge, Button, Empty, ErrorNote, Loading, PageHeader, useAction } from '../components';
+import { Badge, Button, Empty, ErrorNote, Loading, PageHeader, useAction, RefreshError } from '../components';
 import { fmtAgo, fmtTime } from '../format';
 import { useNow } from '../hooks';
 import { useProject, useProjectApi } from '../project';
@@ -133,7 +133,8 @@ function Workstreams() {
         </div>
         <span className="muted small-text">Quiet after 7 days without activity</span>
       </div>
-      {list.error ? (
+      <RefreshError of={list} />
+      {list.error && list.data === undefined ? (
         <ErrorNote error={list.error} onRetry={list.reload} />
       ) : !rows ? (
         <Loading />
