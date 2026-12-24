@@ -133,3 +133,10 @@ per event, took 30 s.
 - Three or more copies of one event are raised as their pairs, not as a group.
 - A timeline block's lanes are chosen in the editor as a saved timeline or the entity's own; other lanes are written in
   Markdown.
+
+## Amendment (24 December 2026, TOOL-7, issue #340): ordinals
+
+Names that number their events differently are not similar for that reason: “First Siege of Duskcairn” and “Second
+Siege of Duskcairn”, or “I” and “II”, no longer pair by their words. Ordinals, Roman numerals (to 39) and numbers are
+read as their value, so “Third Council of Isar” and “Council of Isar III” still pair. A real duplicate with the same
+ordinal, or with none on either side, is judged as before.

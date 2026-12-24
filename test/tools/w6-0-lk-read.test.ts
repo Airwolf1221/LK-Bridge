@@ -10,8 +10,8 @@
  * - `outline`: several pages, one of them missing.
  * - Who may use it: another profile is neither shown the tool nor able to call it; an empty setting turns it off; the
  *   instructions, `bridge_info` and `wiki_guide` tell a profile that may read.
- * - Read-only by construction: a write through a project's client is refused (`OPERATION_NOT_ALLOWED`) and nothing is
- *   sent; the key check and the health check still work.
+ * - A write to any page but the bridge's own drafts (W6.0b, ADR 0167) is refused (`NOT_A_DRAFT`) and nothing is sent;
+ *   the key check and the health check still work.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHealthCheck } from '../../src/admin/health.js';
@@ -453,7 +453,7 @@ describe('W6.0 the running bridge: who is shown lk_read, and read-only by constr
           idempotencyKey: 'lkb.test.write.0',
         },
       ),
-    ).rejects.toMatchObject({ code: 'OPERATION_NOT_ALLOWED' });
+    ).rejects.toMatchObject({ code: 'NOT_A_DRAFT' });
     await expect(
       callOp(
         lk,
@@ -465,7 +465,7 @@ describe('W6.0 the running bridge: who is shown lk_read, and read-only by constr
           ifMatch: 'v1',
         },
       ),
-    ).rejects.toMatchObject({ code: 'OPERATION_NOT_ALLOWED' });
+    ).rejects.toMatchObject({ code: 'NOT_A_DRAFT' });
     expect(stack.mock.calls.slice(before).filter((c) => c.method !== 'GET')).toEqual([]);
     expect(stack.mock.calls.length).toBe(before);
     // The key check (at start, and for a new key) and the health check still go through.

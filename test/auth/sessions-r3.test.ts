@@ -39,13 +39,20 @@ describe('a sliding 30-day session (ADR 0062 decision 1)', () => {
         method: 'S256',
       });
       const browser = new Browser(bridge);
+      // FLAKE-3: the clock is read on both sides of the sign-in, as in the loop below, and the session's own
+      // `last_seen_at` is the sign-in time: a reading taken only afterwards was a second late whenever one passed
+      // during `login()` under the full suite's load.
+      const from = bridge.clock.now();
       await browser.login();
+      const to = bridge.clock.now();
       const row = () =>
         bridge.db.prepare('SELECT expires_at, last_seen_at FROM auth_owner_sessions').get() as {
           expires_at: number;
           last_seen_at: number;
         };
-      const signedIn = bridge.clock.now();
+      const signedIn = row().last_seen_at;
+      expect(signedIn).toBeGreaterThanOrEqual(from);
+      expect(signedIn).toBeLessThanOrEqual(to);
       expect(row().expires_at).toBe(signedIn + 30 * DAY);
       // Within the minute: nothing written.
       bridge.clock.advance(30);

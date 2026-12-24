@@ -18,7 +18,7 @@ import { AGENT_BIN_MAX, binImages, binPreview } from '../../wiki/images/bin.js';
 import { WikiError } from '../../wiki/store.js';
 import { stripMarks, withReadMarks } from '../../wiki/read-marks.js';
 import { defineTool } from './define.js';
-import { LK_READ_SENTENCE, mayReadLegendKeeper } from './lk-read-access.js';
+import { legendKeeperSentences } from './lk-draft-access.js';
 import { errorResult, projectArg, render, withProject, type ToolDeps } from './shape.js';
 import { dateOf, wikiCall, type Ctx } from './wiki.js';
 import type { WikiMode } from '../../wiki/mode.js';
@@ -1789,13 +1789,16 @@ export function wikiWriteTools(
       }
       return withProject(deps, a.project, 'read', (pd) => {
         const topic = a.topic ?? 'overview';
-        // W6.0 (ADR 0166): a profile that may read LegendKeeper is told so in one sentence naming lk_read.
-        const lkRead = topic === 'overview' && mayReadLegendKeeper(deps.settings, ctx.principal?.profile);
+        // W6.0 (ADR 0166), W6.0b (ADR 0167): a profile that may read or draft in LegendKeeper is told so.
+        const legendKeeper =
+          topic === 'overview'
+            ? legendKeeperSentences(deps.settings, ctx.principal?.profile, ctx.scope)
+            : null;
         return render(
           {
             topic,
             guide: WIKI_GUIDE[topic],
-            ...(lkRead ? { legendKeeper: LK_READ_SENTENCE } : {}),
+            ...(legendKeeper !== null ? { legendKeeper } : {}),
             topics: [...Object.keys(WIKI_GUIDE), 'types'],
           },
           pd,

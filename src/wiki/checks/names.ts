@@ -110,6 +110,9 @@ const TITLES = new Set(
   ).split(' '),
 );
 
+/** TOOL-7 (issue #340): whether a word (lower case) is a title, rank or office (“regent”, “lieutenant”). */
+export const isTitle = (word: string): boolean => TITLES.has(word);
+
 export interface NameHit {
   /** The name as written. */
   readonly name: string;

@@ -45,7 +45,9 @@ import { wikiWriteTools } from './mcp/tools/wiki-write.js';
 import { WIKI_PRIMARY_INSTRUCTIONS } from './wiki/mode.js';
 import { LK_ALLOWED_OPERATIONS } from './lk/allowed.js';
 import { lkReadTool } from './mcp/tools/lk-read.js';
-import { LK_READ_SENTENCE, mayReadLegendKeeper } from './mcp/tools/lk-read-access.js';
+import { legendKeeperSentences, mayDraftInLegendKeeper } from './mcp/tools/lk-draft-access.js';
+import { lkDraftTool } from './mcp/tools/lk-draft.js';
+import { mayReadLegendKeeper } from './mcp/tools/lk-read-access.js';
 import { primarySinceOf } from './wiki/freeze.js';
 import { LkArchiveView } from './db/lk-archive-record.js';
 import { createWikiRuntime, type WikiRuntime } from './wiki/runtime.js';
@@ -125,7 +127,7 @@ export interface Runtime {
   readonly resources: readonly McpResourceProvider[];
   readonly instructions: string;
   /** W6.0 (ADR 0166): the instructions for a profile, when they differ from `instructions` (undefined: the same). */
-  readonly instructionsFor?: (profile: string | null) => string | undefined;
+  readonly instructionsFor?: (profile: string | null, scope: string | null) => string | undefined;
   /** The configuration the components were built from: the environment plus the dashboard's stored settings. */
   readonly config: Config;
   /** The environment's values alone (what clearing a dashboard setting falls back to). */
@@ -174,7 +176,7 @@ export interface RuntimeOptions {
   /**
    * v2 E5 hotfix (ADR 0046): the only registry operations any project's governor may send; anything else is refused
    * before a request. W6.0 (ADR 0166): unset means `LK_ALLOWED_OPERATIONS` (src/lk/allowed.ts), the key check's, the
-   * health check's and lk_read's reads, so the bridge never writes to LegendKeeper until W6 changes that list. Only a
+   * health check's, lk_read's reads and lk_draft's writes to its own drafts (ADR 0167), until W6 changes that list. Only a
    * test of the governor itself passes another set.
    */
   readonly lkAllowedOperations?: ReadonlySet<string>;
@@ -288,7 +290,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     },
     ...(o.clock ? { clock: o.clock } : {}),
     ...(o.projectRetryMs ? { retryMs: o.projectRetryMs } : {}),
-    // W6.0 (ADR 0166): read-only towards LegendKeeper by construction.
+    // W6.0 (ADR 0166), W6.0b (ADR 0167): reads, and the writes that build the bridge's own hidden drafts.
     allowedOperations: o.lkAllowedOperations ?? LK_ALLOWED_OPERATIONS,
   });
   const selector = new ProjectSelector(projects, config.lk.requireProjectForWrites);
@@ -512,6 +514,8 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     ...bridgeTools,
     // W6.0 (ADR 0166): reading LegendKeeper again, read-only and for a while, for the profiles LK_READ_PROFILES names.
     lkReadTool(toolDeps),
+    // W6.0b (ADR 0167): hidden draft pages in LegendKeeper, for a while, for the profiles LK_DRAFT_PROFILES names.
+    lkDraftTool(toolDeps),
     // W2a (ADR 0105): the wiki's read tools, only when WIKI_ENABLED; W3a (ADR 0113): its write tools.
     ...(config.wiki.enabled
       ? [
@@ -550,6 +554,8 @@ export function createRuntime(o: RuntimeOptions): Runtime {
         showLowLevelTools: p.showLowLevelTools,
         // W6.0 (ADR 0166): LK_READ_PROFILES decides who is shown lk_read.
         lkRead: mayReadLegendKeeper(toolsSettings, p.label),
+        // W6.0b (ADR 0167): LK_DRAFT_PROFILES decides who is shown lk_draft.
+        lkDraft: mayDraftInLegendKeeper(toolsSettings, p.label),
       })),
     // CR-2026-11-R4 (LD-03, LD-04): a connection moved to another profile tells its sessions.
     connections: () => policy.store.connectionProfiles(),
@@ -610,11 +616,13 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     resources: [],
     // W3b (ADR 0114): in primary, the MCP instructions point to the wiki guide.
     instructions: config.wiki.mode === 'primary' ? WIKI_PRIMARY_INSTRUCTIONS : BRIDGE_INSTRUCTIONS,
-    // W6.0 (ADR 0166): a profile that may read LegendKeeper is told so in one sentence naming lk_read.
-    instructionsFor: (profile) =>
-      mayReadLegendKeeper(toolsSettings, profile)
-        ? `${config.wiki.mode === 'primary' ? WIKI_PRIMARY_INSTRUCTIONS : BRIDGE_INSTRUCTIONS}\n${LK_READ_SENTENCE}`
-        : undefined,
+    // W6.0 (ADR 0166), W6.0b (ADR 0167): a profile that may read or draft in LegendKeeper is told so, a sentence each.
+    instructionsFor: (profile, scope) => {
+      const said = legendKeeperSentences(toolsSettings, profile, scope);
+      return said === null
+        ? undefined
+        : `${config.wiki.mode === 'primary' ? WIKI_PRIMARY_INSTRUCTIONS : BRIDGE_INSTRUCTIONS}\n${said}`;
+    },
     config,
     envConfig,
     configSettings: { live: configLive, env: settingsEnv, restart, dropped: o.droppedSettings ?? [] },

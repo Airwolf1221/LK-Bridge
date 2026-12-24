@@ -314,10 +314,10 @@ export interface McpServerInfo {
   readonly version: string;
   readonly instructions?: string;
   /**
-   * W6.0 (ADR 0166): the instructions for a caller's profile (its name; null for an unknown caller), worked out for each
+   * W6.0 (ADR 0166): the instructions for a caller's profile and scope (null for an unknown caller), worked out for each
    * request; `instructions` when absent or when it answers undefined.
    */
-  readonly instructionsFor?: (profile: string | null) => string | undefined;
+  readonly instructionsFor?: (profile: string | null, scope: string | null) => string | undefined;
 }
 
 /** R4 B3: the tools version's inputs (src/mcp/tools-version.ts). */
@@ -353,9 +353,9 @@ export function createMcpServerFactory(
     log.warn({ component: 'mcp' }, 'MCP SDK internals changed: the tool-call log cannot record calls');
   };
   /** W6.0: the instructions for a caller's profile, or the bridge's own. */
-  const instructionsOf = (profile: string | null): string | undefined => {
+  const instructionsOf = (profile: string | null, scope: string | null): string | undefined => {
     try {
-      return info.instructionsFor?.(profile) ?? info.instructions;
+      return info.instructionsFor?.(profile, scope) ?? info.instructions;
     } catch {
       return info.instructions;
     }
@@ -364,7 +364,9 @@ export function createMcpServerFactory(
     // Per request, so a scope change shows in the very next tools/list. Unknown callers see read tools only.
     const caller = ctx?.authInfo?.extra?.caller as CallerIdentity | undefined;
     const policy = access ? (access.resolve(caller) ?? null) : null;
-    const instructions = access ? instructionsOf(policy?.principal.profile ?? null) : info.instructions;
+    const instructions = access
+      ? instructionsOf(policy?.principal.profile ?? null, policy?.scope ?? null)
+      : info.instructions;
     const server = new McpServer(
       { name: info.name, version: info.version },
       {
