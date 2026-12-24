@@ -5,8 +5,8 @@
  * - The entity sidebar's Maps section: its own maps ("Open the map of Ranalore") and the maps it is shown on.
  * - W5c.2 (ADR 0143): the owner's "New map" (its form is in the editor's chunk).
  */
-import { lazy, Suspense, useState } from 'react';
-import { Loading } from '../components';
+import { lazy, useState } from 'react';
+import { Loading, RefreshError, Part } from '../components';
 import { useLiveRead, includes, touches } from './live';
 import { useReaderInfo, useTabTitle, WLink, type ReaderDate } from './common';
 import { SideSection } from './side';
@@ -17,9 +17,9 @@ export const NewMapForm = lazy(() => import('./map-editor').then((m) => ({ defau
 
 export function MapPage({ uid }: { uid: string }) {
   return (
-    <Suspense fallback={<Loading />}>
+    <Part fallback={<Loading />}>
       <MapViewer key={uid} uid={uid} />
-    </Suspense>
+    </Part>
   );
 }
 
@@ -85,7 +85,7 @@ export function MapsView() {
   const info = useReaderInfo();
   const [making, setMaking] = useState(false);
   useTabTitle(r.data ? 'Maps' : undefined);
-  if (r.error)
+  if (r.error && r.data === undefined)
     return (
       <p className="note note-bad" role="alert">
         {r.error.message}
@@ -95,11 +95,12 @@ export function MapsView() {
   return (
     <section aria-labelledby="maps-h">
       <h1 id="maps-h">Maps</h1>
+      <RefreshError of={r} />
       {info?.writable &&
         (making ? (
-          <Suspense fallback={<Loading />}>
+          <Part fallback={<Loading />}>
             <NewMapForm onCancel={() => setMaking(false)} />
-          </Suspense>
+          </Part>
         ) : (
           <p>
             <button type="button" className="small" onClick={() => setMaking(true)}>
