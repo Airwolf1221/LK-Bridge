@@ -1,5 +1,7 @@
 # Repository mappings (chunk 6)
 
+> **Archived.** This page describes a feature withdrawn in W7a ([ADR 0145](../adr/0145-w7a-retiring-the-legendkeeper-era-code.md)); it is kept as history. What the bridge is now: [now.md](../now.md).
+
 The data model, owner CRUD, import and export, a read-only preview, and the Repository Mappings page (PLAN §8 page 7).
 **There is no inference engine and no MCP tool**: nothing reads a mapping set yet. It is the record the later
 "intelligent mapping" work will use. Code: `src/mappings/`, routes in `src/admin/routes/mappings.ts`, page in

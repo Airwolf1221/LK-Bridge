@@ -1,11 +1,13 @@
 # The asset tree (v2 A4)
 
+> **Archived.** This page describes a feature withdrawn in W7a ([ADR 0145](../adr/0145-w7a-retiring-the-legendkeeper-era-code.md)); it is kept as history. What the bridge is now: [now.md](../now.md).
+
 The bridge's own model of each project's **asset library** (PLAN-v2 4.6): its folders, and the images, maps and audio
 in them. LegendKeeper lists one folder level at a time, so the bridge walks every folder. Later v2 tools (the Discover
 tools, the image pipeline) answer from it, so most questions about the library cost no LegendKeeper request. It also
 decides **where a character's images go**: the old bridge's placement rules, as a pure planning function.
 
-Design and concurrency rules: [ADR 0027](adr/0027-asset-tree.md). Source: `src/assets/`. Migration:
+Design and concurrency rules: [ADR 0027](../adr/0027-asset-tree.md). Source: `src/assets/`. Migration:
 `0900_asset_tree.sql`. Tests: `test/assets/`, `test/ui/assets.test.tsx`. It is the asset-side twin of the
 [repository tree](tree.md) and follows the same rules.
 
@@ -29,15 +31,15 @@ continues from its stored cursor). The regular refresh and the nightly check sta
 
 ## What each row holds
 
-| Table / field                                                          | From                                                                                                                                                                                                                                                                                             |
-| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Folder**: id, name, parent, depth, path                              | A `FOLDER` asset. The path (ids and names, cached) is recomputed whenever a folder is renamed or moved, with everything below it.                                                                                                                                                                |
-| **Asset**: id, name, folder, type, url                                 | Any other asset (`IMAGE`, `MAP`, `AUDIO`). A folder of `null` is the library's root.                                                                                                                                                                                                             |
-| width, height                                                          | LegendKeeper's, where given (images).                                                                                                                                                                                                                                                            |
-| size                                                                   | Bytes, **when LegendKeeper says**. Its `Asset` carries no size today, so this is empty; the column is kept for E1 and is read if LegendKeeper ever adds it.                                                                                                                                      |
-| SHA-256                                                                | Recorded for images the bridge uploads once their stored file is verified (v2 D3, [ADR 0041](adr/0041-image-pipeline.md)), with the size; otherwise empty until E1 downloads images for backups. A recorded hash is kept across refreshes and dropped when the image's `url` changes (new file). |
-| hidden, created                                                        | LegendKeeper's.                                                                                                                                                                                                                                                                                  |
-| last read (when, and by `build`, `write`, `refresh` or `check`); stale | The tree itself.                                                                                                                                                                                                                                                                                 |
+| Table / field                                                          | From                                                                                                                                                                                                                                                                                                |
+| ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Folder**: id, name, parent, depth, path                              | A `FOLDER` asset. The path (ids and names, cached) is recomputed whenever a folder is renamed or moved, with everything below it.                                                                                                                                                                   |
+| **Asset**: id, name, folder, type, url                                 | Any other asset (`IMAGE`, `MAP`, `AUDIO`). A folder of `null` is the library's root.                                                                                                                                                                                                                |
+| width, height                                                          | LegendKeeper's, where given (images).                                                                                                                                                                                                                                                               |
+| size                                                                   | Bytes, **when LegendKeeper says**. Its `Asset` carries no size today, so this is empty; the column is kept for E1 and is read if LegendKeeper ever adds it.                                                                                                                                         |
+| SHA-256                                                                | Recorded for images the bridge uploads once their stored file is verified (v2 D3, [ADR 0041](../adr/0041-image-pipeline.md)), with the size; otherwise empty until E1 downloads images for backups. A recorded hash is kept across refreshes and dropped when the image's `url` changes (new file). |
+| hidden, created                                                        | LegendKeeper's.                                                                                                                                                                                                                                                                                     |
+| last read (when, and by `build`, `write`, `refresh` or `check`); stale | The tree itself.                                                                                                                                                                                                                                                                                    |
 
 ## Status
 
@@ -209,7 +211,7 @@ Errors: `409 PASS_RUNNING`, `NOTHING_TO_CONFIRM`, `NOTHING_TO_CANCEL`; `400 INVA
 
 ## Seeing an asset's image: `arkona_get_art` and the art cache (v3 F7b)
 
-`arkona_get_art` ([ADR 0071](adr/0071-v3-f7b-seeing-character-art.md)) reads image assets from this tree (an id or a
+`arkona_get_art` ([ADR 0071](../adr/0071-v3-f7b-seeing-character-art.md)) reads image assets from this tree (an id or a
 file URL it lacks is read live: `getAsset`, or F7's throttled listing for a URL) and gives each image's file URL exactly
 as the tree holds it. Its inline images are downloaded through `downloadAsset` (one read each, counted on the project's
 budget) and kept, resized, in the art cache: `ART_CACHE_DIR` (default `art-cache/` beside the database, so inside the

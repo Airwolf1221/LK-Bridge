@@ -710,6 +710,20 @@ export function wikiWriteTools(
       names: namesArg,
       project: projectArg,
     }),
+    // TOOL-1: the settings each action takes; any other is refused, naming the one that takes it.
+    settingsByAction: {
+      key: 'action',
+      takes: {
+        open: ['summary', 'workstream'],
+        add: ['revision', 'operations', 'markdown', 'names'],
+        remove: ['revision', 'index'],
+        replace: ['revision', 'index', 'operations'],
+        preview: ['revision'],
+        apply: ['revision'],
+        abandon: ['revision'],
+        show: ['revision'],
+      },
+    },
     annotations: WRITE_ANNOTATIONS,
     handler: (a, ctx) =>
       write(a, (c) => {
@@ -1299,7 +1313,7 @@ export function wikiWriteTools(
     title: 'Merge one wiki entity into another, or fold it in as documents',
     access: 'write',
     description:
-      'as entity (the default) merges from into into: two records of one thing. Its documents (a clashing name is told apart), facts (duplicates collapse; two different values of a one-at-a-time field are contested, never chosen), names (aliases of into unless already its own), references with their words, links, tags, depictions, relationship participation, and question and ruling scope; from becomes a redirect. Different types only with allowTypeChange. as documents folds from in: it was a part of into, not another name for it (a polity’s government pages). Its documents move, each titled by from’s name less into’s, with its facts; references, links, tags and questions follow; its uid and addresses redirect to into, but its names are not added to into’s. Any types; check wiki_impact first. Revertible (wiki_revert restores both, later edits kept). Cost: none (the wiki only).',
+      'as entity (the default) merges from into into: two records of one thing. Its documents (a clashing name is told apart), facts (duplicates collapse; two different values of a one-at-a-time field are contested, never chosen), names (aliases of into unless already its own), references with their words, links, tags, depictions, relationship participation, and question and ruling scope; from becomes a redirect. Different types only with allowTypeChange. as documents folds from in: it was a part of into, not another name for it (a polity’s government pages). Its documents move, each titled by from’s name less into’s, with its facts; references, links, tags and questions follow; its uid and addresses redirect to into, but its names are not added to into’s. Any types; check wiki_impact or preview first. Revertible (wiki_revert restores both, later edits kept). Cost: none (the wiki only).',
     inputSchema: z.object({
       from: ref('The entity merged or folded away (uid, address or name; in a draft also its $ref).'),
       into: ref('The entity that remains.'),
@@ -1310,6 +1324,10 @@ export function wikiWriteTools(
           'entity: the same thing recorded twice (the default). documents: a part of into, folded in as its documents.',
         ),
       allowTypeChange: z.boolean().optional(),
+      preview: z
+        .boolean()
+        .optional()
+        .describe('Say what the merge or fold would change and what depends on it. Changes nothing.'),
       summary: summaryArg,
       revision: revisionArg,
       project: projectArg,
@@ -1317,6 +1335,11 @@ export function wikiWriteTools(
     annotations: { ...WRITE_ANNOTATIONS, destructiveHint: true },
     handler: (a, ctx) =>
       write(a, (c) => {
+        if (a.preview && a.revision)
+          throw new WikiError(
+            'INVALID',
+            'preview is for a merge on its own: in a draft, wiki_revision preview says what the whole draft would change. Nothing was done.',
+          );
         const from = entityOf(c, a.from, a.revision);
         const into = entityOf(c, a.into, a.revision);
         if (from === into && a.from.trim() !== a.into.trim()) {
@@ -1327,16 +1350,27 @@ export function wikiWriteTools(
               `${prior.name} was already merged into ${prior.into.name} by ${prior.revision}.`,
             );
         }
-        return run(
-          c,
-          ctx,
-          [
-            a.as === 'documents'
-              ? { op: 'fold_entity', from, into }
-              : { op: 'merge_entities', from, into, ...(a.allowTypeChange ? { allowTypeChange: true } : {}) },
-          ],
-          a,
-        );
+        const ops = [
+          a.as === 'documents'
+            ? { op: 'fold_entity', from, into }
+            : { op: 'merge_entities', from, into, ...(a.allowTypeChange ? { allowTypeChange: true } : {}) },
+        ];
+        // TOOL-1: as wiki_delete's preview, what it would do; nothing is kept, not even a draft.
+        if (a.preview) {
+          const p = c.svc.previewEdit(c.slug, authorshipOf(ctx), ops);
+          const wouldChange = shownChanges(p.changes, CHANGES_SHOWN);
+          return {
+            preview: true,
+            applied: false,
+            operations: p.operations ?? [],
+            wouldChange,
+            ...(p.changes.length > wouldChange.length ? { more: p.changes.length - wouldChange.length } : {}),
+            dependsOnIt: p.impact,
+            ...previewChecks(p.result),
+            next: 'call again without preview to apply it',
+          };
+        }
+        return run(c, ctx, ops, a);
       }),
   });
 
@@ -1612,6 +1646,19 @@ export function wikiWriteTools(
         .describe('close or reopen: the hand-off (what was done and is left) or why it reopens.'),
       project: projectArg,
     }),
+    // TOOL-1: the settings each action takes; any other is refused, naming the one that takes it.
+    settingsByAction: {
+      key: 'action',
+      takes: {
+        list: ['state', 'offset', 'limit'],
+        open: ['title'],
+        decide: ['workstream', 'decision'],
+        retire: ['workstream', 'decisionId'],
+        show: ['workstream', 'limit', 'revisionAfter'],
+        close: ['workstream', 'summary'],
+        reopen: ['workstream', 'summary'],
+      },
+    },
     annotations: WRITE_ANNOTATIONS,
     handler: (a, ctx) =>
       write(a, (c) => {

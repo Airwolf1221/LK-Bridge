@@ -28,6 +28,19 @@ export function wikiEnrichmentTool(kit: Pick<FictionKit, 'write' | 'read'>, cap?
       note: z.string().trim().min(1).max(600).optional(),
       project: projectArg,
     }),
+    // TOOL-1: the settings each action takes; any other is refused, naming the one that takes it.
+    settingsByAction: {
+      key: 'action',
+      takes: {
+        next: ['type', 'workstream', 'limit'],
+        record: ['handout', 'outcome', 'note', 'revisions', 'workstream'],
+        release: ['handout', 'reason'],
+        status: ['type'],
+        checks: ['type', 'limit'],
+        resolve: ['handout', 'entity', 'neighbour', 'outcome', 'revisions'],
+        recover: [],
+      },
+    },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     handler: (a, ctx) =>
       (a.action === 'status' ? kit.read : kit.write)(a, (c) => {

@@ -3690,6 +3690,33 @@ export class WikiService {
     }
   }
 
+  /**
+   * TOOL-1 (brief #334): what these operations would change if they were applied now, in words, keeping nothing: the
+   * draft they are previewed in is rolled back with everything else, so not even an abandoned revision is left.
+   */
+  previewEdit(
+    wiki: string,
+    o: Authorship,
+    ops: readonly unknown[],
+  ): ReturnType<WikiService['previewInWords']> {
+    const rollback = new Error('preview');
+    let out: ReturnType<WikiService['previewInWords']> | undefined;
+    const n = this.store.typeWrites;
+    try {
+      this.db.transaction(() => {
+        const rev = this.revisions.open(this.wiki(wiki).id, o);
+        this.addOperations(rev, ops, { principalId: o.principalId });
+        out = this.previewInWords(rev);
+        throw rollback;
+      })();
+    } catch (e) {
+      if (e !== rollback) throw e;
+    } finally {
+      if (this.store.typeWrites !== n) this.store.forgetTypes();
+    }
+    return out!;
+  }
+
   revert(wiki: string, revision: string, o: Authorship): ApplyResult {
     return this.revisions.revert(this.wiki(wiki).id, revision, o);
   }

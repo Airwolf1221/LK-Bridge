@@ -1,13 +1,15 @@
 # The repository tree (v2 A2)
 
+> **Archived.** This page describes a feature withdrawn in W7a ([ADR 0145](../adr/0145-w7a-retiring-the-legendkeeper-era-code.md)); it is kept as history. What the bridge is now: [now.md](../now.md).
+
 The bridge's own model of each project's **AI REPOSITORY** (PLAN-v2 4.2): every page under the project's AI
 REPOSITORY page, with its kind, place, tags, aliases, documents and catalogue fields. Later v2 tools (name resolution,
 ordering, the Discover tools) answer from it, so most questions cost no LegendKeeper request. Pages outside the root
 are never stored.
 
-See [LegendKeeper API quirks](lk-quirks.md#purged-resources-can-return-a-rank-validation-error) for how the tree handles purged pages.
+See [LegendKeeper API quirks](../lk-quirks.md#purged-resources-can-return-a-rank-validation-error) for how the tree handles purged pages.
 
-Its asset-library twin, which reuses these rules: [assets.md](assets.md). Design and concurrency rules: [ADR 0025](adr/0025-repository-tree.md). Source: `src/tree/`. Migration:
+Its asset-library twin, which reuses these rules: [assets.md](assets.md). Design and concurrency rules: [ADR 0025](../adr/0025-repository-tree.md). Source: `src/tree/`. Migration:
 `0700_repository_tree.sql`. Tests: `test/tree/`, `test/ui/tree.test.tsx`.
 
 ## Setting it up on the server
@@ -54,7 +56,7 @@ count. A move, rename or sweep can change a page’s classification, and start-u
 `rank`). The tree stores them in tab order: a `getResource` read sorts them by `rank`; a listing keeps the stored order
 when the set is the same, and when it changed keeps the stored order for the documents still there and adds new ones
 after them, until the next `getResource` read. They are compared as a set of `{ id, name, type }`: an order alone is no
-correction ([ADR 0046](adr/0046-e4-owner-decisions.md) decision 10).
+correction ([ADR 0046](../adr/0046-e4-owner-decisions.md) decision 10).
 
 ## Status
 

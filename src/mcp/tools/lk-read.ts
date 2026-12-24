@@ -968,6 +968,17 @@ export function lkReadTool(deps: ToolDeps) {
         ),
       project: projectArg,
     }),
+    // TOOL-1: the settings each form takes; any other is refused, naming the one that takes it.
+    settingsByAction: {
+      key: 'form',
+      takes: {
+        tree: ['under', 'depth', 'offset', 'limit'],
+        templates: ['under', 'depth', 'offset', 'limit'],
+        page: ['page', 'tab', 'offset', 'limit'],
+        outline: ['pages', 'page'],
+        search: ['query', 'page', 'limit'],
+      },
+    },
     annotations: READ_ANNOTATIONS,
     availableTo: (profile) => mayReadLegendKeeper(deps.settings, profile),
     handler: (a, ctx) =>

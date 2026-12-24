@@ -622,6 +622,23 @@ export function lkDraftTool(deps: ToolDeps) {
     description:
       'Builds draft pages in the owner’s LegendKeeper, for a while, so they can judge a page template as a real page (W6 replaces it). Only when the owner asked for it. It touches only pages it made itself, always hidden, beneath one hidden page, “Template drafts”; never the owner’s pages or templates. Sample text only: headings, labels and filler, never prose or canon. Actions: list, create (name, tags, aliases, tabs with blocks), read (a tab’s blocks as LegendKeeper holds them, with ids and version), write (a whole tab), edit (insert, replace, update, move or delete blocks, in order; stops at the first failure and says which), update (name, tags, aliases), add_tab, rename_tab, order_tabs, delete_tab, delete (both to LegendKeeper’s trash). write and edit need the version last read. Blocks are LegendKeeper’s own: {kind: "heading", level: 3, content: [{text}]}; {kind: "paragraph", content: [{text, bold}, {mention: {resourceId, text}}]}; {kind: "rule"}; {kind: "callout", tone: "custom", icon: "users", color: "#3B82F6", children}; {kind: "layout", children: [{kind: "layoutColumn", width: 50, children}]}; {kind: "infobox", layout: "wrapRight", width: 41, rows: [{kind: "keyValue", title, isTitleHidden, rows: [{key, text}]}, {kind: "textField", title, children}, {kind: "image", url}]}; {kind: "secret", children}. An image’s url is one already in the project’s library. Give a block an id to keep it. Icons go by bare name; look at the page to see that one is drawn. Cost: LegendKeeper requests through the governor; each answer says how many.',
     inputSchema,
+    // TOOL-1: the settings each action takes; any other is refused, naming the one that takes it.
+    settingsByAction: {
+      key: 'action',
+      takes: {
+        list: [],
+        create: ['name', 'tags', 'aliases', 'tabs'],
+        read: ['page', 'tab'],
+        write: ['page', 'tab', 'version', 'blocks'],
+        edit: ['page', 'tab', 'version', 'edits'],
+        update: ['page', 'name', 'tags', 'aliases'],
+        add_tab: ['page', 'name'],
+        rename_tab: ['page', 'tab', 'name'],
+        order_tabs: ['page', 'tabs'],
+        delete_tab: ['page', 'tab'],
+        delete: ['page'],
+      },
+    },
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,

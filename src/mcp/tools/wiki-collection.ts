@@ -48,6 +48,16 @@ export function wikiCollectionTool(
       summary: z.string().min(1).max(300).optional(),
       project: projectArg,
     }),
+    // TOOL-1: the settings each action takes; any other is refused, naming the one that takes it.
+    settingsByAction: {
+      key: 'action',
+      takes: {
+        list: ['entity'],
+        read: ['collection', 'asOf', 'offset'],
+        make: ['title', 'description', 'list', 'query', 'summary'],
+        change: ['collection', 'title', 'description', 'list', 'query', 'add', 'remove', 'delete', 'summary'],
+      },
+    },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     handler: (a, ctx) => {
       if (a.action === 'list')
