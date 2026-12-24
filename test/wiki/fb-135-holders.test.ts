@@ -24,6 +24,7 @@ import { INVERSE_LABELS, runUpgrades } from '../../src/wiki/upgrades.js';
 import { Enrichment } from '../../src/wiki/enrichment.js';
 import { dueIndex } from '../../src/wiki/enrichment-due.js';
 import { AGENT } from './w5a-tools.js';
+import { typesPage } from '../../src/wiki/type-changes.js';
 import { textDate } from '../../src/wiki/written-dates.js';
 import type { DateSpec } from '../../src/wiki/dates.js';
 import { ARKONA_CALENDAR } from './helpers.js';
@@ -250,6 +251,24 @@ describe('FB-135: reverse labels on the types', () => {
       ),
     ).toEqual(['Holders', 'Members', 'Sworn to it', 'Nationals', 'Residents']);
     expect(IMPORT_TYPES.office!.fields.find((f) => f.key === 'of')!.inverse).toBe('Offices');
+  });
+
+  it('FB-135 typesPage returns inverse for the fields that have one (#261)', () => {
+    open();
+    const page = typesPage(svc.store, svc.wiki(W).id, () => false);
+    const fieldOf = (type: string, key: string) =>
+      page.find((t) => t.key === type)!.fields.find((f) => f.key === key)!;
+    expect(fieldOf('character', 'office').inverse).toBe('Holders');
+    expect(fieldOf('character', 'member_of').inverse).toBe('Members');
+    expect(fieldOf('artefact', 'held_by').inverse).toBe('Holds');
+    expect(fieldOf('character', 'title')).not.toHaveProperty('inverse');
+    // An entity field without one (shown elsewhere on its page) says nothing either.
+    expect(fieldOf('event', 'participant')).not.toHaveProperty('inverse');
+    svc.edit(W, OWNER, [{ op: 'change_field', type: 'artefact', field: 'held_by', inverse: '' }]);
+    const after = typesPage(svc.store, svc.wiki(W).id, () => false);
+    expect(
+      after.find((t) => t.key === 'artefact')!.fields.find((f) => f.key === 'held_by'),
+    ).not.toHaveProperty('inverse');
   });
 
   it('change_field names one, renames it, or takes it away; a text field has none', () => {

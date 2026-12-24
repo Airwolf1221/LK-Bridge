@@ -164,6 +164,125 @@ describe('the Types page', () => {
     expect(revs).toEqual([{ author: 'owner' }, { author: 'owner' }]);
   });
 
+  it('FB-135 the Types page shows and edits a field’s heading on the page it names', async () => {
+    const api = installApi(routes());
+    renderApp('/ui/w/types');
+    await screen.findByRole('heading', { level: 1, name: 'Types' });
+    const row = (label: string) =>
+      within(characterSection())
+        .getByRole('button', { name: `Edit the field ${label} of Character` })
+        .closest('tr')!;
+    // Shown for an entity field, in words; absent for a text field.
+    expect(row('Office held').textContent).toContain('Listed on the page it names as: Holders');
+    expect(row('Title').textContent).not.toMatch(
+      /Listed on the page it names|Not listed on the page it names/,
+    );
+
+    // An unchanged heading is not sent.
+    await userEvent.click(
+      within(characterSection()).getByRole('button', { name: 'Edit the field Title of Character' }),
+    );
+    let form = within(characterSection()).getByRole('form', { name: 'Edit the field Title' });
+    expect(within(form).queryByLabelText(/^Heading on the page it names/)).toBeNull();
+    await userEvent.click(
+      within(characterSection()).getByRole('button', { name: 'Edit the field Office held of Character' }),
+    );
+    form = within(characterSection()).getByRole('form', { name: 'Edit the field Office held' });
+    const heading = within(form).getByLabelText(/^Heading on the page it names/);
+    expect((heading as HTMLInputElement).value).toBe('Holders');
+    await userEvent.click(within(form).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.find('POST', '/wiki/types/change')).toHaveLength(1));
+    expect(api.find('POST', '/wiki/types/change')[0]!.body).toEqual({
+      operation: { op: 'change_field', type: 'character', field: 'office' },
+    });
+
+    // Changed: sent as `inverse`, one owner revision, and the life-level copy on incarnation goes with it.
+    await waitFor(() =>
+      expect(
+        within(characterSection()).queryByRole('form', { name: 'Edit the field Office held' }),
+      ).toBeNull(),
+    );
+    await userEvent.click(
+      within(characterSection()).getByRole('button', { name: 'Edit the field Office held of Character' }),
+    );
+    form = within(characterSection()).getByRole('form', { name: 'Edit the field Office held' });
+    const box = within(form).getByLabelText(/^Heading on the page it names/);
+    await userEvent.clear(box);
+    await userEvent.type(box, 'Office holders');
+    await userEvent.click(within(form).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.find('POST', '/wiki/types/change')).toHaveLength(2));
+    expect(api.find('POST', '/wiki/types/change')[1]!.body).toEqual({
+      operation: { op: 'change_field', type: 'character', field: 'office', inverse: 'Office holders' },
+    });
+    await waitFor(() =>
+      expect(row('Office held').textContent).toContain('Listed on the page it names as: Office holders'),
+    );
+    const wid = svc.wiki(W).id;
+    const inverse = (type: string) =>
+      svc.store.typeDef(wid, type)!.fields.find((f) => f.key === 'office')!.inverse;
+    expect(inverse('character')).toBe('Office holders');
+    expect(inverse('incarnation')).toBe('Office holders');
+
+    // Emptied: sent as an empty string, and the field is no longer listed there.
+    await waitFor(() =>
+      expect(
+        within(characterSection()).queryByRole('form', { name: 'Edit the field Office held' }),
+      ).toBeNull(),
+    );
+    await userEvent.click(
+      within(characterSection()).getByRole('button', { name: 'Edit the field Office held of Character' }),
+    );
+    form = within(characterSection()).getByRole('form', { name: 'Edit the field Office held' });
+    await userEvent.clear(within(form).getByLabelText(/^Heading on the page it names/));
+    await userEvent.click(within(form).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.find('POST', '/wiki/types/change')).toHaveLength(3));
+    expect(api.find('POST', '/wiki/types/change')[2]!.body).toEqual({
+      operation: { op: 'change_field', type: 'character', field: 'office', inverse: '' },
+    });
+    await waitFor(() => expect(row('Office held').textContent).toContain('Not listed on the page it names'));
+    expect(inverse('character')).toBeUndefined();
+    expect(inverse('incarnation')).toBeUndefined();
+    const revs = svc.db.prepare("SELECT author FROM revisions WHERE summary LIKE 'Type change:%'").all();
+    expect(revs).toEqual([{ author: 'owner' }, { author: 'owner' }, { author: 'owner' }]);
+  });
+
+  it('FB-135 adding an entity field with a heading on the page it names sends it', async () => {
+    const api = installApi(routes());
+    renderApp('/ui/w/types');
+    await screen.findByRole('heading', { level: 1, name: 'Types' });
+    await userEvent.click(within(characterSection()).getByRole('button', { name: 'Add a field' }));
+    const form = within(characterSection()).getByRole('form', { name: /Add a field to Character/ });
+    // Only an entity field takes one; the hint says what an empty one means.
+    expect(within(form).queryByLabelText(/^Heading on the page it names/)).toBeNull();
+    await userEvent.type(within(form).getByLabelText(/^Key/), 'mentor');
+    await userEvent.type(within(form).getByLabelText(/^Label/), 'Mentor');
+    await userEvent.selectOptions(within(form).getByLabelText(/^Holds/), 'entity');
+    await userEvent.type(within(form).getByLabelText(/^Of the types/), 'character');
+    expect(within(form).getByText(/its key’s usual heading, if it has one/)).toBeTruthy();
+    await userEvent.type(within(form).getByLabelText(/^Heading on the page it names/), 'Pupils');
+    await userEvent.type(within(form).getByLabelText(/^A line for agents/), 'Who taught them.');
+    await userEvent.click(within(form).getByRole('button', { name: 'Add the field' }));
+    expect(await within(characterSection()).findByText(/Done: adds the field mentor/)).toBeTruthy();
+    expect(api.find('POST', '/wiki/types/change')[0]!.body).toEqual({
+      operation: {
+        op: 'add_field',
+        type: 'character',
+        field: {
+          key: 'mentor',
+          label: 'Mentor',
+          value: 'entity',
+          types: ['character'],
+          level: 'life',
+          inverse: 'Pupils',
+          about: 'Who taught them.',
+        },
+      },
+    });
+    expect(
+      svc.store.typeDef(svc.wiki(W).id, 'character')!.fields.find((f) => f.key === 'mentor')!.inverse,
+    ).toBe('Pupils');
+  });
+
   it('is read only where the wiki is not writable', async () => {
     installApi(routes(false));
     renderApp('/ui/w/types');
