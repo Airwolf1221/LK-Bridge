@@ -29,12 +29,13 @@ import {
   type PointerEvent,
 } from 'react';
 import { apiConfig, dashboardWrite } from '../api';
-import { Empty, ErrorNote, Loading } from '../components';
+import { Empty, ErrorNote, Loading, useToast } from '../components';
 import type { Resource } from '../hooks';
 import { includes, touches, useLiveApi } from './live';
 import { useListPlace } from './list-place';
 import { useProject, useProjectApi } from '../project';
 import { useRoute } from '../router';
+import { useUnsaved } from '../unsaved';
 import { useReaderInfo, useReaderParams, useTabTitle, WLink } from './common';
 import { EntityPicker } from './facts';
 import { Dialog, useHeldFocus } from './owner';
@@ -680,6 +681,12 @@ function NoteForm({
   const [canon, setCanon] = useState<string>(
     initial.canon === null ? 'note' : initial.canon ? 'canon' : 'not',
   );
+  // DASH-2: leaving with the note changed and not saved asks first.
+  useUnsaved(
+    text !== initial.text || canon !== (initial.canon === null ? 'note' : initial.canon ? 'canon' : 'not')
+      ? 'The note on the image is not saved. Leave anyway?'
+      : null,
+  );
   return (
     <form
       className="note-form"
@@ -1166,6 +1173,11 @@ function ImageCredits({ page, writable }: { page: ImageData; writable: boolean }
   const [artist, setArtist] = useState('');
   const [source, setSource] = useState('');
   const [note, setNote] = useState('');
+  useUnsaved(
+    artist.trim() || source.trim() || note.trim()
+      ? 'The credits you typed are not saved. Leave anyway?'
+      : null,
+  );
   const artists = page.artists ?? [];
   const known = artists.filter((a) => !isUnknown(a));
   const change = (body: Record<string, unknown>, done: string) =>
@@ -1965,11 +1977,27 @@ function BulkBar({ selected, onDone }: { selected: string[]; onDone: () => void 
   const [deleting, setDeleting] = useState(false);
   const gone = useRef(false);
   const n = selected.length;
+  // DASH-2: what the owner has typed here and not saved. A form is cleared only after its own save succeeded, and the
+  // selection (and with it this bar) is kept while anything else typed here is unsaved.
+  const typed = useRef({ period: false, credit: false });
+  typed.current = { period: !!period.trim(), credit: !!credit.text.trim() };
+  useUnsaved(
+    typed.current.period || typed.current.credit
+      ? 'What you typed for the selected images is not saved. Leave anyway?'
+      : null,
+  );
   const change = useCallback(
-    (body: Record<string, unknown>, done: string) =>
+    (body: Record<string, unknown>, done: string, clears?: 'period' | 'credit') =>
       out
         .run(() => api.post<Revised>('bulk', { images: selected, ...body }), done)
-        .then((ok) => ok && onDone()),
+        .then((ok) => {
+          if (!ok) return false;
+          if (clears === 'period') setPeriod('');
+          if (clears === 'credit') setCredit((c) => ({ ...c, text: '' }));
+          const left = { ...typed.current, ...(clears ? { [clears]: false } : {}) };
+          if (!left.period && !left.credit) onDone();
+          return true;
+        }),
     [out, api, selected, onDone],
   );
   useEffect(() => {
@@ -2029,7 +2057,8 @@ function BulkBar({ selected, onDone }: { selected: string[]; onDone: () => void 
           className="row"
           onSubmit={(e) => {
             e.preventDefault();
-            if (period.trim() && n) void change({ period: { add: period.trim() } }, 'The period was added.');
+            if (period.trim() && n)
+              void change({ period: { add: period.trim() } }, 'The period was added.', 'period');
           }}
         >
           <input
@@ -2055,7 +2084,8 @@ function BulkBar({ selected, onDone }: { selected: string[]; onDone: () => void 
           void change(
             body,
             credit.kind === 'artist' ? `${t} is recorded as their artist.` : 'Their credits were saved.',
-          ).then(() => setCredit((c) => ({ ...c, text: '' })));
+            'credit',
+          );
         }}
       >
         <select
@@ -2125,11 +2155,26 @@ function BulkBar({ selected, onDone }: { selected: string[]; onDone: () => void 
  * The art import. R2.2 (ADR 0152): an entity page's Add opens it with the entity already named as what it depicts
  * (`depicting`); it holds focus while open and gives it back when it closes.
  */
-export function ImportDialog({ onClose, depicting }: { onClose: () => void; depicting?: Picked }) {
+export function ImportDialog({ onClose: close, depicting }: { onClose: () => void; depicting?: Picked }) {
   const api = useGalleryApi();
+  const toast = useToast();
   const [files, setFiles] = useState<File[]>([]);
   const [depicts, setDepicts] = useState<Picked[]>(depicting ? [depicting] : []);
   const box = useRef<HTMLDivElement>(null);
+  // DASH-2: Escape (or Close) while the files are being sent asks first; a failure after closing is still said.
+  const sendingRef = useRef(false);
+  const closed = useRef(false);
+  const onClose = () => {
+    if (
+      sendingRef.current &&
+      !window.confirm(
+        'Your files are still being sent. Close anyway? The import goes on, and says if it fails.',
+      )
+    )
+      return;
+    closed.current = true;
+    close();
+  };
   const onKey = useHeldFocus(box, onClose);
   const [outfit, setOutfit] = useState<Picked | null>(null);
   const [period, setPeriod] = useState('');
@@ -2140,6 +2185,8 @@ export function ImportDialog({ onClose, depicting }: { onClose: () => void; depi
   const [source, setSource] = useState('');
   const [name, setName] = useState('');
   const [sending, setSending] = useState<string | null>(null);
+  sendingRef.current = sending !== null;
+  useUnsaved(sending !== null ? 'Your files are still being sent to the import. Leave anyway?' : null);
   const [problem, setProblem] = useState<string | null>(null);
   const [batch, setBatch] = useState<string | null>(null);
   const [over, setOver] = useState(false);
@@ -2194,6 +2241,7 @@ export function ImportDialog({ onClose, depicting }: { onClose: () => void; depi
       setBatch(r.batch);
     } catch (e) {
       setProblem(said(e));
+      if (closed.current) toast('error', `The import did not start: ${said(e)}`);
       if (upload) void api.post('import/discard', { upload }).catch(() => undefined);
     } finally {
       setSending(null);

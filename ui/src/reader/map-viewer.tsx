@@ -29,6 +29,7 @@ import {
   type ReactElement,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { ApiError } from '../api';
 import {
   boundsOf,
@@ -52,6 +53,7 @@ import { PinnedDates, PinDate, type Pin } from './map-comparison';
 import { PlaceLinks } from './maps';
 import { MapOwnerMenu } from './map-owner';
 import { useRoute } from '../router';
+import { dropKept, keep, readKept, useUnsaved } from '../unsaved';
 import {
   FactValue,
   Truth,
@@ -66,6 +68,12 @@ import {
 // ------------------------------------------------------------------------------------------------ the server's shapes
 
 type Pixel = [number, number];
+/** DASH-2: an unsaved drawing, as kept in the browser. */
+interface MapDrawing {
+  drafts: [string, Draft][];
+  sketch: Pixel[];
+  tool: Tool;
+}
 type Geometry = { point: Pixel } | { polygons: Pixel[][] } | { line: Pixel[] };
 type Truthy = 'true' | 'false' | 'possibly';
 
@@ -558,12 +566,41 @@ function Viewer({
     // A reload (after a conflict, or a new date): the drafts are carried onto the features as they are now.
     setDrafts((d) => (d.size ? rebased(data.features, d) : d));
   }, [data.features]);
+  // DASH-2: the drawing (an unfinished region or path included) is kept in the browser, offered back when the map is
+  // opened for editing again, and dropped once saved or discarded; leaving with it unsaved asks first.
+  const keptKey = `map:${data.uid}`;
+  const restored = useRef<string | null>(null);
   useEffect(() => {
-    if (!drafts.size) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [drafts.size]);
+    if (!editing || restored.current === keptKey) return;
+    restored.current = keptKey;
+    const k = readKept<MapDrawing>(keptKey);
+    if (!k || (!k.value.drafts.length && !k.value.sketch.length)) return;
+    const back = new Map(k.value.drafts);
+    for (const key of back.keys()) {
+      const n = /^new-(\d+)$/.exec(key);
+      if (n) added.current = Math.max(added.current, Number(n[1]));
+    }
+    setDrafts(rebased(data.features, back));
+    if (k.value.sketch.length) {
+      setTool(k.value.tool);
+      setSketch(k.value.sketch);
+    }
+    setSaid({
+      bad: false,
+      text: `Your unsaved drawing from ${new Date(k.at).toLocaleString()} is back. Save it, or Discard to start again from the map as it is.`,
+    });
+  }, [editing, keptKey]);
+  const drawing = drafts.size > 0 || sketch.length > 0;
+  useEffect(() => {
+    if (!editing || restored.current !== keptKey) return;
+    if (drawing) keep<MapDrawing>(keptKey, { drafts: [...drafts], sketch, tool });
+    else dropKept(keptKey);
+  }, [editing, keptKey, drawing, drafts, sketch, tool]);
+  useUnsaved(
+    editing && drawing
+      ? 'Your changes to this map are not saved. Leave anyway? (They are kept as a draft.)'
+      : null,
+  );
   const draft = useCallback(
     (f: MapFeature) =>
       setDrafts((d) => {
@@ -630,8 +667,13 @@ function Viewer({
     }
   };
   const done = () => {
-    if (drafts.size && !window.confirm('Leave the editor and discard the unsaved changes?')) return;
-    setDrafts(new Map());
+    if (drawing && !window.confirm('Leave the editor and discard the unsaved changes?')) return;
+    // Discarded now, so leaving does not ask a second time.
+    flushSync(() => {
+      setDrafts(new Map());
+      setSketch([]);
+    });
+    dropKept(keptKey);
     go(`/w/map/${data.uid}`, chosen && !chosen.startsWith('new-') ? { feature: chosen } : {});
   };
   const tilesDone = useCallback(() => {
@@ -1186,7 +1228,9 @@ function Viewer({
           busy={saving}
           onSave={() => void save()}
           onDiscard={() => {
-            if (window.confirm('Discard the unsaved changes?')) setDrafts(new Map());
+            if (!window.confirm('Discard the unsaved changes?')) return;
+            setDrafts(new Map());
+            setSketch([]);
           }}
           onMoment={() => setForm('moment')}
           onPainted={() => setForm('painted')}

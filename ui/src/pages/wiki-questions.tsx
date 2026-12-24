@@ -1,4 +1,4 @@
-import { useState, useCallback, useLayoutEffect, useMemo, useRef } from 'react';
+import { useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import type { WikiChange } from '../../../src/wiki/events';
 import type { WikiScope } from '../../../src/wiki/scope-types';
 import { apiConfig, ApiError } from '../api';
@@ -6,6 +6,7 @@ import { Badge, Button, Empty, ErrorNote, Loading, PageHeader, useAction } from 
 import { EntityPicker } from '../reader/facts';
 import { fmtAgo, fmtTime } from '../format';
 import { useNow } from '../hooks';
+import { dropKept, keep, readKept, useUnsaved } from '../unsaved';
 import { useActivity, questionsChanged, useListFilter } from './wiki-live';
 import { useLiveApi } from '../reader/live';
 import { useProject, useProjectApi } from '../project';
@@ -702,6 +703,14 @@ function AnswerRow({
   );
 }
 
+/** DASH-2: an answer not yet sent, as kept in the browser. */
+interface AnswerDraft {
+  words: string;
+  makeRuling: boolean;
+  summary: string;
+  settles: boolean;
+}
+
 /** One open question: its sides as one-click answers, or the owner's own words; and, optionally, a ruling. */
 function Question(props: {
   q: QuestionView;
@@ -713,22 +722,44 @@ function Question(props: {
   onAnswer: (words: string, ruling: string | null, settles: boolean) => Promise<boolean>;
 }) {
   const { q } = props;
-  const [words, setWords] = useState('');
-  const [makeRuling, setMakeRuling] = useState(false);
-  const [summary, setSummary] = useState('');
+  // DASH-2: an unsent answer is kept in the browser, and offered back when the question is opened again.
+  const draftKey = `answer:${q.question}`;
+  const [kept] = useState(() => readKept<AnswerDraft>(draftKey));
+  const [words, setWords] = useState(kept?.value.words ?? '');
+  const [makeRuling, setMakeRuling] = useState(kept?.value.makeRuling ?? false);
+  const [summary, setSummary] = useState(kept?.value.summary ?? '');
   // W4c.6 (ADR 0127): a question about an open point: the answer can settle it. W5a (ADR 0133, FB-020): only when the
   // owner ticks it, never by default: a narrow answer (what type a thing is) must not settle a broad point it is part of.
   const canSettle = q.point?.state === 'open';
-  const [settles, setSettles] = useState(false);
+  const [settles, setSettles] = useState(kept?.value.settles ?? false);
+  const [keptNote, setKeptNote] = useState(kept !== null);
   const dirty = !!(words || makeRuling || summary || settles);
   useLayoutEffect(() => props.onDraft(dirty), [dirty]);
+  useEffect(() => {
+    if (dirty) keep<AnswerDraft>(draftKey, { words, makeRuling, summary, settles });
+    else dropKept(draftKey);
+  }, [draftKey, dirty, words, makeRuling, summary, settles]);
+  useUnsaved(
+    dirty ? `Your answer to ${q.question} is not sent. Leave anyway? (It is kept as a draft.)` : null,
+  );
   const send = async (text: string) => {
     if (await props.onAnswer(text, makeRuling ? summary : null, canSettle && settles)) {
       setWords('');
       setMakeRuling(false);
       setSummary('');
       setSettles(false);
+      setKeptNote(false);
+      dropKept(draftKey);
     }
+  };
+  // DASH-2: an offered answer never discards typed words silently.
+  const sendSide = (side: string) => {
+    if (
+      words.trim() &&
+      !window.confirm(`Send “${side}” and discard what you wrote?\n\nYou wrote: “${words.trim()}”`)
+    )
+      return;
+    void send(side);
   };
   const off = !props.writable || props.displaced;
   return (
@@ -738,6 +769,25 @@ function Question(props: {
       data-question={q.question}
       data-live-row={q.question}
     >
+      {keptNote && kept && dirty && (
+        <p role="status" className="note note-info">
+          Your unsent answer from {fmtTime(kept.at)} is back.{' '}
+          <button
+            type="button"
+            className="link-button"
+            onClick={() => {
+              setWords('');
+              setMakeRuling(false);
+              setSummary('');
+              setSettles(false);
+              setKeptNote(false);
+              dropKept(draftKey);
+            }}
+          >
+            Discard it
+          </button>
+        </p>
+      )}
       {props.displaced && (
         <p role="status">
           This question has left the open list. Your draft is kept here.{' '}
@@ -773,7 +823,7 @@ function Question(props: {
               key={s}
               busy={props.busy}
               disabled={off}
-              onClick={() => void send(s)}
+              onClick={() => sendSide(s)}
               aria-label={`This side is right: ${s}`}
             >
               {s}

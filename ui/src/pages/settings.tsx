@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useUnsaved } from '../unsaved';
 import { api } from '../api';
 import { Badge, Button, ErrorNote, Loading, PageHeader, useAction, useConfirm } from '../components';
 import { fmtTime } from '../format';
@@ -639,6 +640,9 @@ function entryProblem(list: ConfigListView, value: string): string | null {
   return null;
 }
 
+const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) =>
+  a.size === b.size && [...a].every((x) => b.has(x));
+
 const keyOf = (list: ConfigListView, v: string) =>
   list.kind === 'terms' ? v.trim().toLowerCase() : v.trim();
 
@@ -667,7 +671,18 @@ function ListSettingEditor({
   const [removed, setRemoved] = useState<Set<string>>(initialRemoved);
   const [adds, setAdds] = useState<Addition[]>(initialAdds);
   const [draft, setDraft] = useState<Addition>({ value: '', note: '' });
+  // DASH-2: the page refreshed underneath (another setting saved): the owner's unsaved edits to this list are kept;
+  // only an untouched list takes the new values.
+  const shown = useRef({ removed: initialRemoved, adds: initialAdds });
+  const mine = useRef({ removed, adds });
+  mine.current = { removed, adds };
   useEffect(() => {
+    const was = shown.current;
+    shown.current = { removed: initialRemoved, adds: initialAdds };
+    const untouched =
+      sameSet(mine.current.removed, was.removed) &&
+      JSON.stringify(mine.current.adds) === JSON.stringify(was.adds);
+    if (!untouched) return;
     setRemoved(initialRemoved);
     setAdds(initialAdds);
   }, [initialRemoved, initialAdds]);
@@ -680,6 +695,7 @@ function ListSettingEditor({
     removed.size !== initialRemoved.size ||
     [...removed].some((r) => !initialRemoved.has(r)) ||
     JSON.stringify(adds) !== JSON.stringify(initialAdds);
+  useUnsaved(dirty || draft.value.trim() ? `Your changes to ${e.label} are not saved. Leave anyway?` : null);
   const problems = adds
     .map((a, i) => {
       const p = entryProblem(list, a.value);

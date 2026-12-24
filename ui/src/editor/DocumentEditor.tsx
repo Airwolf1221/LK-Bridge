@@ -17,7 +17,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { createPortal } from 'react-dom';
 import { ApiError } from '../api';
 import { useProjectApi } from '../project';
-import { useLeaveGuard } from '../router';
+import { useUnsaved } from '../unsaved';
 import { blocksToDoc, docToHtml } from '../../../src/wiki/schema';
 import type { BlockContent } from '../../../src/wiki/content';
 import {
@@ -245,20 +245,11 @@ export function DocumentEditor({
     return el;
   }, []);
 
-  useLeaveGuard(
+  useUnsaved(
     dirty
       ? `You have unsaved changes to this ${section ? 'section' : 'document'}. Leave anyway? (They are kept as a draft.)`
       : null,
   );
-  useEffect(() => {
-    if (!dirty) return;
-    const on = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = '';
-    };
-    window.addEventListener('beforeunload', on);
-    return () => window.removeEventListener('beforeunload', on);
-  }, [dirty]);
 
   /** Learns what new references show (mentions and fact references the editor has not drawn yet). */
   const learn = useCallback(

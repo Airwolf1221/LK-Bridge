@@ -16,6 +16,7 @@ import { useLiveRead } from './live';
 import { useProjectApi } from '../project';
 import { useTabTitle, WLink } from './common';
 import { EventCategories } from './categories';
+import { useChanged, useUnsaved } from '../unsaved';
 
 type Kind = 'text' | 'entity' | 'date' | 'number' | 'vocabulary' | 'recurring';
 const KINDS: readonly Kind[] = ['text', 'entity', 'date', 'number', 'vocabulary', 'recurring'];
@@ -73,6 +74,12 @@ const INVERSE_MAX = 80;
 const HEADING = 'Heading on the page it names';
 
 /** Posts one type change; says back what happened, or why it was refused. */
+/** DASH-2: a form changed and not saved asks before the owner leaves. */
+function useAskBeforeLeaving(value: unknown, what: string): void {
+  const { changed } = useChanged(value);
+  useUnsaved(changed ? `${what} is not saved. Leave anyway?` : null);
+}
+
 function useTypeChange(onDone: () => void) {
   const api = useProjectApi();
   const [busy, setBusy] = useState(false);
@@ -174,6 +181,7 @@ function AddType({ onDone }: { onDone: () => void }) {
   const [open, setOpen] = useState(false);
   const c = useTypeChange(onDone);
   const [v, setV] = useState({ key: '', label: '', about: '', lives: false });
+  useAskBeforeLeaving(open ? v : null, 'The new type');
   if (!open)
     return (
       <p>
@@ -192,7 +200,10 @@ function AddType({ onDone }: { onDone: () => void }) {
       about: v.about.trim(),
       ...(v.lives ? { lives: true } : {}),
     });
-    if (ok) setOpen(false);
+    if (ok) {
+      setOpen(false);
+      setV({ key: '', label: '', about: '', lives: false });
+    }
   };
   return (
     <form className="types-form" aria-label="Add a type" onSubmit={(e) => void submit(e)}>
@@ -312,6 +323,7 @@ function EditType({
   onClose: () => void;
 }) {
   const [v, setV] = useState({ label: t.label, about: t.about ?? '', stages: '', again: false });
+  useAskBeforeLeaving(v, `The change to ${t.label}`);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     const stages = list(v.stages);
@@ -360,6 +372,7 @@ function EditChecklist({
   onClose: () => void;
 }) {
   const [text, setText] = useState(t.checklist ?? '');
+  useAskBeforeLeaving(text, `The checklist of ${t.label}`);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     const ok = await c.send({ op: 'change_type', type: t.key, checklist: text.trim() });
@@ -416,6 +429,7 @@ function AddField({
     about: '',
     again: false,
   });
+  useAskBeforeLeaving(v, 'The new field');
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     const values = list(v.values);
@@ -647,6 +661,7 @@ function EditField({
     inverse: f.inverse ?? '',
     again: false,
   });
+  useAskBeforeLeaving(v, `The change to ${f.label}`);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     const values = list(v.values);
@@ -747,6 +762,7 @@ function ConvertField({
 }) {
   const api = useProjectApi();
   const [types, setTypes] = useState(f.key);
+  useAskBeforeLeaving(types, `The conversion of ${f.label}`);
   const [preview, setPreview] = useState<ConvertPreview | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [choice, setChoice] = useState<Record<string, Choice>>({});

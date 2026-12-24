@@ -19,6 +19,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ApiError } from '../api';
 import { useProjectApi } from '../project';
 import { useRoute } from '../router';
+import { useChanged, useUnsaved } from '../unsaved';
 import { useGo, useReaderInfo, useReaderParams, useTabTitle, WLink } from './common';
 
 /**
@@ -990,6 +991,22 @@ function FactFields({
   const [problem, setProblem] = useState<string | null>(null);
   const [conflict, setConflict] = useState<Conflict[] | null>(null);
   const [confirmRetract, setConfirmRetract] = useState(action === 'retract');
+  // DASH-2: leaving with the fact half-made asks first.
+  const { changed } = useChanged([
+    property,
+    level,
+    value,
+    nameKind,
+    role,
+    start,
+    end,
+    status,
+    sources,
+    pointChoice,
+    pointText,
+    note,
+  ]);
+  useUnsaved(changed ? 'This fact is not saved. Leave anyway?' : null);
 
   useEffect(() => {
     if (form || !field) return;
@@ -1434,6 +1451,8 @@ export function RenameForm({
   const [busy, setBusy] = useState(false);
   /** FB-148: a title refused for holding the artist: the title without it, and the artist for the credits. */
   const [move, setMove] = useState<{ title: string; artist?: string } | null>(null);
+  // DASH-2: leaving with a new name typed asks first.
+  useUnsaved(next.trim() ? 'The new name is not saved. Leave anyway?' : null);
   const send = async (name: string, artist?: string) => {
     setBusy(true);
     setMove(null);
@@ -1532,6 +1551,8 @@ export function LinkForm({ entity, onDone }: { entity: string; onDone: (s: Saved
   const [to, setTo] = useState<{ uid: string; name: string } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // DASH-2: leaving with a link chosen but not saved asks first.
+  useUnsaved(to ? 'The link is not saved. Leave anyway?' : null);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!to) return setProblem('Choose what it links to.');
