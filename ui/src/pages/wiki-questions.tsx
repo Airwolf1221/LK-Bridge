@@ -769,7 +769,7 @@ function Question(props: {
     else dropKept(draftKey);
   }, [draftKey, dirty, words, makeRuling, summary, settles]);
   useUnsaved(
-    dirty ? `Your answer to ${q.question} is not sent. Leave anyway? (It is kept as a draft.)` : null,
+    dirty ? `Your answer to “${shortQuestion(q.text)}” is not sent. Leave anyway? (It is kept as a draft.)` : null,
   );
   const send = async (text: string) => {
     if (await props.onAnswer(text, makeRuling ? summary : null, canSettle && settles)) {
@@ -919,4 +919,9 @@ function Question(props: {
       </div>
     </article>
   );
+}
+
+/** DASH-2: a question named in a leave question, by its words, cut short. */
+function shortQuestion(text: string): string {
+  return text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text;
 }

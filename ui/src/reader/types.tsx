@@ -73,13 +73,16 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 const INVERSE_MAX = 80;
 const HEADING = 'Heading on the page it names';
 
-/** Posts one type change; says back what happened, or why it was refused. */
+/** The Add a type form with nothing in it. */
+const NO_TYPE = { key: '', label: '', about: '', lives: false };
+
 /** DASH-2: a form changed and not saved asks before the owner leaves. */
 function useAskBeforeLeaving(value: unknown, what: string): void {
   const { changed } = useChanged(value);
   useUnsaved(changed ? `${what} is not saved. Leave anyway?` : null);
 }
 
+/** Posts one type change; says back what happened, or why it was refused. */
 function useTypeChange(onDone: () => void) {
   const api = useProjectApi();
   const [busy, setBusy] = useState(false);
@@ -180,8 +183,9 @@ export function TypesPage() {
 function AddType({ onDone }: { onDone: () => void }) {
   const [open, setOpen] = useState(false);
   const c = useTypeChange(onDone);
-  const [v, setV] = useState({ key: '', label: '', about: '', lives: false });
-  useAskBeforeLeaving(open ? v : null, 'The new type');
+  const [v, setV] = useState(NO_TYPE);
+  // DASH-2: an open form with nothing typed in it never asks; the comparison is with the empty form.
+  useAskBeforeLeaving(open ? v : NO_TYPE, 'The new type');
   if (!open)
     return (
       <p>
@@ -202,7 +206,7 @@ function AddType({ onDone }: { onDone: () => void }) {
     });
     if (ok) {
       setOpen(false);
-      setV({ key: '', label: '', about: '', lives: false });
+      setV(NO_TYPE);
     }
   };
   return (

@@ -65,7 +65,7 @@ describe('DASH-2 leaving with unsaved work asks', () => {
     // A link.
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     await user.click(screen.getByRole('link', { name: 'Overview' }));
-    expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/Your answer to q_1 is not sent/));
+    expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/Your answer to “Was Soraya born Rangawan or Khayali\?” is not sent/));
     expect(window.location.pathname).toBe('/ui/wiki-questions');
     // Back.
     confirm.mockClear();
