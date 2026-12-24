@@ -159,6 +159,8 @@ export const LIVE_TOOL_SETTINGS: Readonly<Record<string, readonly [Section, stri
   SLOW_REQUEST_REPEAT_MS: [null, 'slowRequestRepeatMs'],
   EVENT_LOOP_LAG_WARN_MS: [null, 'eventLoopLagWarnMs'],
   MEMORY_WARN_FRACTION: [null, 'memoryWarnFraction'],
+  // BACKUP-1 (issue #321): read by the Overview's disk line on each check.
+  DISK_WARN_GB: [null, 'diskWarnGb'],
   // I1.2 (ADR 0097); W7a.4 (ADR 0145): read by the wiki's canon check on each page write.
   LEGACY_ERA_MAP: [null, 'legacyEraMap'],
   CLEANUP_HEADING_PATTERNS: [null, 'cleanupHeadingPatterns'],

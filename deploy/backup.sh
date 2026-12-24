@@ -17,7 +17,8 @@
 # same copy, check and retention, as wiki-<label>-<UTC timestamp>.db.gz, and refused unless the copy is
 # the wiki's (its SQLite application_id). The wiki's images are files named by their fingerprint
 # (WIKI_IMAGE_DIR, default wiki-images/ next to the database): they never change, so they are not copied here; the
-# off-site copy sends each one to Google Drive once.
+# off-site copy sends each one to Google Drive once. BACKUP-1 (issue #321): when bridge.db records a wiki and wiki.db is
+# not there, the bridge's copy is still written, then an ERROR is printed and the exit is non-zero.
 # OPS1 (ADR 0111): "Copying <file> ..." is printed as each copy starts; the off-site runner reads it to name the file a
 # time-out stopped (its limit scales with the databases' sizes: src/offsite/runner.ts, databaseCopyLimitMs).
 #
@@ -151,8 +152,15 @@ copy_db "$db" "$label"
 
 # W2b (ADR 0108): the wiki's database (its application_id is 0x574b4931, "WKI1", 1464551729), when it exists.
 wiki="${WIKI_DB_PATH:-$(dirname "$db")/wiki.db}"
+# BACKUP-1 (issue #321): bridge.db records whether this installation has a wiki (migration 5910). A recorded wiki whose
+# file is missing is an ERROR (after the bridge's own copy above is written): never a quiet skip, as nightly copies of a
+# missing wiki would otherwise stop without a word. The off-site runner turns the exit into a warning on the Overview.
+recorded="$(sqlite3 -readonly "$db" "SELECT slug FROM wiki_installation WHERE id = 1;" 2>/dev/null || true)"
+wiki_missing=""
 if [[ -f "$wiki" ]]; then
   copy_db "$wiki" "wiki-${label}" 1464551729
+elif [[ -n "$recorded" ]]; then
+  wiki_missing=1
 fi
 
 # OPS4: one line with the totals of each phase (both databases), which deploy.sh repeats in its downtime line.
@@ -164,3 +172,8 @@ for ((i = 0; i < ${#timings[@]}; i += 3)); do
   gzips+=("${timings[i + 2]}")
 done
 echo "Backup timings: copy $(sum_of "${copies[*]}") s, check $(sum_of "${checks[*]}") s, compress $(sum_of "${gzips[*]}") s"
+
+if [[ -n "$wiki_missing" ]]; then
+  echo "ERROR: bridge.db records that this installation has the wiki ${recorded}, but its database is missing (${wiki}): only the bridge's database was copied. Restore the wiki (docs/runbook-deploy.md, \"Backups and restore\") before the good copies age out." >&2
+  exit 1
+fi
