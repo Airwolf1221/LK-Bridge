@@ -16,6 +16,7 @@ export { REVERTED_BY_SQL } from './reverted.js';
 import { SideEffects, type Stmt } from './side-effects.js';
 import { NAME_KINDS, type NameKind } from './name-kind.js';
 import { OPEN_QUESTION, SET_WITHDRAWAL_REASON } from './question-state.js';
+import { insertedBy, listEntriesAddedBy, pageHoldings } from './holdings.js';
 import { checkNameParts } from './checks/name-parts.js';
 import { eventFolds, combinedRole, datesDisagree, type Fold } from './event-facts.js';
 import { checkRecurring, readRecurring, recurringSpecSchema } from './recurring.js';
@@ -33,6 +34,7 @@ import * as z from 'zod';
 import type { Database } from 'better-sqlite3';
 import {
   plainText,
+  referencesOf,
   anchorTextIn,
   blockContentSchema,
   mapRuns,
@@ -1061,12 +1063,37 @@ export interface ApplyResult {
    * (“Rangawan” within “restored Rangawan Empire”): that link took them; the shorter name linked its other occurrences.
    */
   readonly taken?: readonly { name: string; block: string; by: string }[];
+  /**
+   * WRITE-2: a document or question made on a page merged away since the operation was written (a draft's, say), put
+   * on the page it was merged into instead (followed through every merge): what, the page named and the page it went to.
+   */
+  readonly followed?: readonly Followed[];
+}
+
+/** WRITE-2: a record that followed a merge to the page that survives. */
+export interface Followed {
+  readonly kind: 'document' | 'question';
+  readonly uid: string;
+  /** The page the operation named, merged away. */
+  readonly from: string;
+  /** The page it went on instead. */
+  readonly onto: string;
+  readonly words: string;
 }
 
 export interface RevertReport {
   readonly reverted: string;
-  /** Records put back as they were before the reverted revision. */
-  readonly restored: readonly { kind: ItemKind; uid: string; merged?: boolean }[];
+  /**
+   * Records put back as they were before the reverted revision. WRITE-2: `onto`, for a document put back on the page
+   * its own was merged into (its name as `name` when it had to change).
+   */
+  readonly restored: readonly {
+    kind: ItemKind;
+    uid: string;
+    merged?: boolean;
+    onto?: string;
+    name?: string;
+  }[];
   /** Overlaps with later edits: a question each, nothing overwritten. */
   readonly questions: readonly {
     question: string;
@@ -1743,6 +1770,7 @@ export class Revisions {
       ...(overlaps.length ? { overlaps } : {}),
       ...(run.newTags.length ? { newTags: run.newTags } : {}),
       ...(run.taken.length ? { taken: run.taken } : {}),
+      ...(run.followed.length ? { followed: run.followed } : {}),
     };
     const state = live && live.raised.length + live.again.length === 0 ? 'verified' : 'applied';
     this.db
@@ -1912,7 +1940,7 @@ export class Revisions {
         );
     }
     const changed = changedBy(this.store, rev.id);
-    checkIntegrity(this.store, changed);
+    checkIntegrity(this.store, changed, rev.id);
     // W4e (ADR 0132): a document brought back (a revert of its retirement) has its blocks checked again, as blocks brought
     // back, so the findings its retirement resolved are raised again where they still hold.
     const restored = this.restoredBlocks(changed);
@@ -2387,6 +2415,35 @@ class Applier {
   private readonly appendKeys = new Map<number, string[]>();
   /** FB-148: the images given a title in this revision, checked once every operation has run ({@link checkTitles}). */
   private readonly titled = new Set<number>();
+  /** WRITE-2: documents and questions that followed a merge to the page that survives. */
+  readonly followed: Followed[] = [];
+
+  /**
+   * WRITE-2: the page a document or question goes on: the one named, or, when that was merged away since, the page it
+   * was merged into (followed through every merge, and said in the answer). A page deleted outright is refused.
+   */
+  private livePage(ref: string, what: 'document' | 'question'): { page: EntityRow; from: EntityRow | null } {
+    const named = this.store.entity(this.u(ref));
+    if (named.wiki_id !== this.wiki) throw new WikiError('NOT_FOUND', `No entity ${ref}.`);
+    if (!named.deleted) return { page: named, from: null };
+    const page = this.store.follow(named);
+    if (page.id === named.id || page.deleted)
+      throw new WikiError(
+        'NOT_FOUND',
+        `${named.display_name} (${named.uid}) has been deleted: a ${what} cannot go on it.${page.id !== named.id ? ` It was merged into ${page.display_name} (${page.uid}), which has been deleted too.` : ''}`,
+      );
+    return { page, from: named };
+  }
+
+  private noteFollowed(kind: Followed['kind'], uid: string, from: EntityRow, onto: EntityRow) {
+    this.followed.push({
+      kind,
+      uid,
+      from: from.uid,
+      onto: onto.uid,
+      words: `${from.display_name} (${from.uid}) was merged into ${onto.display_name} (${onto.uid}), so the ${kind} ${uid} is on ${onto.display_name}.`,
+    });
+  }
 
   constructor(
     private readonly store: WikiStore,
@@ -2810,10 +2867,15 @@ class Applier {
           ...(o.uid ? { uid: o.uid } : {}),
         });
       case 'create_document': {
-        const e = o.entity !== undefined ? this.store.entity(this.u(o.entity)) : null;
+        // WRITE-2: never on a page merged away (it follows the merge) or deleted (refused).
+        const at = o.entity !== undefined ? this.livePage(o.entity, 'document') : null;
+        const e = at?.page ?? null;
+        if (at?.from && o.description && this.descriptionOf(at.page.id))
+          throw new WikiError(
+            'CONFLICT',
+            `${at.from.display_name} (${at.from.uid}) was merged into ${at.page.display_name} (${at.page.uid}), which has a description of its own: edit that instead.`,
+          );
         this.fresh('document', o.uid);
-        if (o.description && e && (e.deleted || e.wiki_id !== this.wiki))
-          throw new WikiError('NOT_FOUND', `No entity ${o.entity}.`);
         const d = this.store.writeDocument(
           this.wiki,
           this.rev,
@@ -2839,6 +2901,7 @@ class Applier {
           this.dashes,
         );
         this.bind(o.ref, 'document', d.uid);
+        if (at?.from) this.noteFollowed('document', d.uid, at.from, at.page);
         const n = o.ref ? this.pendingNewDocAppends.get(o.ref) : undefined;
         if (n) this.appendKeys.set(d.id, spread(null, null, n));
         return;
@@ -2906,7 +2969,16 @@ class Applier {
         const point = o.point !== undefined ? this.store.point(this.u(o.point)) : null;
         if (point && point.wiki_id !== this.wiki)
           throw new WikiError('NOT_FOUND', `No unresolved point ${point.uid}.`);
-        const items = (o.items ?? []).map((i) => this.u(i));
+        // WRITE-2: a page it names that was merged away since is followed to the page that survives; one deleted
+        // outright is refused.
+        const moved: [EntityRow, EntityRow][] = [];
+        const items = (o.items ?? []).map((i) => {
+          const u = this.u(i);
+          if (kindOfUid(u) !== 'entity') return u;
+          const at = this.livePage(u, 'question');
+          if (at.from) moved.push([at.from, at.page]);
+          return at.page.uid;
+        });
         if (point && !items.length) items.push(this.store.uidOf('entity', point.entity_id));
         const q = this.openQuestion(
           'open',
@@ -2916,6 +2988,7 @@ class Applier {
           o.uid,
           point?.id,
         );
+        for (const [from, onto] of moved) this.noteFollowed('question', q, from, onto);
         this.bind(o.ref, 'question', q);
         return;
       }
@@ -5425,47 +5498,22 @@ class Applier {
     this.checkExternalPoints(e.id);
     // R2.2 (ADR 0152): its description goes with it (retired: Revert brings it back).
     this.retireDescriptionOf(e.id);
-    const count = (sql: string, ...p: number[]) => this.db.prepare<number[], { n: number }>(sql).get(...p)!.n;
-    const docs = this.db
-      .prepare<[number], { name: string }>(
-        "SELECT name FROM documents WHERE entity_id = ? AND deleted = 0 AND kind = 'entity' ORDER BY name",
-      )
-      .all(e.id);
+    // WRITE-2: what sits on it, from the one list a revert and the integrity check read too.
+    const h = pageHoldings(this.db, e.id);
+    const docs = h.documents.filter((d) => d.kind === 'entity').sort((a, b) => (a.name < b.name ? -1 : 1));
     if (docs.length)
       throw new WikiError(
         'IN_USE',
         `${e.display_name} still has ${docs.length} document${docs.length === 1 ? '' : 's'} (${docs.map((d) => d.name).join(', ')}): rehome or fold them first.`,
       );
-    const lives = count('SELECT COUNT(*) AS n FROM entities WHERE person_id = ? AND deleted = 0', e.id);
-    const questions = this.store.openQuestionsNaming([e.id]);
+    const questions = h.questions;
     const users: [string, number][] = [
-      [
-        'mentions and facts',
-        count(
-          `SELECT COUNT(*) AS n FROM refs r WHERE r.to_kind = 'entity' AND r.to_id = ? AND NOT (r.from_kind = 'fact'
-             AND EXISTS (SELECT 1 FROM facts f WHERE f.id = r.from_id AND f.subject_id = ?))`,
-          e.id,
-          e.id,
-        ),
-      ],
-      [
-        'facts naming it',
-        count(
-          "SELECT COUNT(*) AS n FROM facts WHERE value_kind = 'entity' AND value_entity = ? AND deleted = 0 AND subject_id <> ?",
-          e.id,
-          e.id,
-        ),
-      ],
-      [
-        'links to it',
-        count('SELECT COUNT(*) AS n FROM links WHERE to_entity = ? AND from_entity <> ?', e.id, e.id),
-      ],
+      ['mentions and facts', h.refs.length],
+      ['facts naming it', h.naming.length],
+      ['links to it', h.linksTo.length],
       ['questions', questions.length],
-      [
-        'rulings',
-        count("SELECT COUNT(*) AS n FROM ruling_scope WHERE item_kind = 'entity' AND item_id = ?", e.id),
-      ],
-      ['incarnations', lives],
+      ['rulings', h.rulings.length],
+      ['incarnations', h.lives.length],
     ];
     const inUse = users.filter(([, n]) => n > 0);
     if (inUse.length)
@@ -5474,9 +5522,7 @@ class Applier {
         `${e.display_name} is still referred to (${inUse.map(([k, n]) => (k === 'questions' ? `${n} open question${n === 1 ? '' : 's'} (${questions.map((q) => q.uid).join(', ')})` : `${n} ${k}`)).join(', ')}): give a redirect (the entity they should lead to), or check wiki_impact and change them first.`,
         { references: Object.fromEntries(inUse) },
       );
-    for (const { id } of this.db
-      .prepare<[number], { id: number }>('SELECT id FROM facts WHERE subject_id = ? AND deleted = 0')
-      .all(e.id)) {
+    for (const id of h.facts) {
       const f = this.store.fact(id);
       this.store.writeFact(
         this.wiki,
@@ -5489,8 +5535,24 @@ class Applier {
     this.withdrawOwnPoints(e.id);
     this.dropRows('tags', 'entity_id', e.id);
     this.dropRows('links', 'from_entity', e.id);
+    // WRITE-2: its list entries go with it, as its tags do (Revert puts them back).
+    this.dropFromLists(e);
     this.updateMapPlaces(e);
     this.store.writeEntity(this.wiki, this.rev, e.id, { ...this.store.entityState(e), deleted: true });
+  }
+
+  /** WRITE-2: takes an entity out of every list it is an entry of (a collection change, reverted with the revision). */
+  private dropFromLists(e: EntityRow): void {
+    for (const c of this.db
+      .prepare<[number, string], CollectionRow>(
+        "SELECT * FROM collections WHERE wiki_id = ? AND deleted = 0 AND kind = 'list' AND items LIKE ?",
+      )
+      .all(this.wiki, `%${e.uid}%`)) {
+      const st = stateOf(c);
+      const items = st.items.filter((i) => i.entity !== e.uid);
+      if (items.length !== st.items.length)
+        writeCollection(this.store, this.wiki, this.rev, c.id, { ...st, items });
+    }
   }
 
   /**
@@ -5700,16 +5762,7 @@ class Applier {
     this.dropRows('tags', 'entity_id', e.id);
     this.withdrawOwnPoints(e.id);
     // 4. Its collection entries, the timeline lanes following it, map features linked to it and maps showing it.
-    for (const c of this.db
-      .prepare<[number, string], CollectionRow>(
-        "SELECT * FROM collections WHERE wiki_id = ? AND deleted = 0 AND kind = 'list' AND items LIKE ?",
-      )
-      .all(this.wiki, `%${e.uid}%`)) {
-      const st = stateOf(c);
-      const items = st.items.filter((i) => i.entity !== e.uid);
-      if (items.length !== st.items.length)
-        writeCollection(this.store, this.wiki, this.rev, c.id, { ...st, items });
-    }
+    this.dropFromLists(e);
     for (const t of this.db
       .prepare<[number, string], TimelineRow>(
         'SELECT * FROM timelines WHERE wiki_id = ? AND deleted = 0 AND lanes LIKE ?',
@@ -6085,10 +6138,25 @@ class Applier {
       const k = kindOfUid(i);
       if (k !== 'entity' && k !== 'fact' && k !== 'block' && k !== 'document')
         throw new WikiError('INVALID', `A question is about entities, facts, blocks or documents, not ${i}.`);
+      // WRITE-2: never on a page that is gone. A page merged away is followed to the page that survives; a revert's
+      // question about a page deleted outright names it in its details only.
+      let page: EntityRow | null = null;
+      if (k === 'entity') {
+        const named = this.store.entity(i);
+        page = named.deleted ? this.store.follow(named) : named;
+        if (page.deleted) {
+          if (kind === 'open')
+            throw new WikiError(
+              'NOT_FOUND',
+              `${named.display_name} (${named.uid}) has been deleted: a question cannot go on it.`,
+            );
+          continue;
+        }
+      }
       // W4b.1 (ADR 0120): a question about a document (a chapter plan's Question Gate).
       const itemId =
         k === 'entity'
-          ? this.store.entity(i).id
+          ? page!.id
           : k === 'fact'
             ? this.store.fact(i).id
             : k === 'block'
@@ -6139,9 +6207,11 @@ class Applier {
           after,
         });
     }
-    const restored: { kind: ItemKind; uid: string; merged?: boolean }[] = [];
+    const restored: RevertReport['restored'][number][] = [];
     const questions: RevertReport['questions'][number][] = [];
-    const ownKeys = new Set(items.keys());
+    // WRITE-2: what this revert removes, and what stays because later work stands on it (decided before anything goes,
+    // so a page keeps its own name and a document its page when something left behind a question sits in them).
+    const plan = this.removalPlan(targetId, items);
     const ask = (kind: ItemKind, id: number, why: string, extra: object, users?: readonly string[]) => {
       const uid = this.store.uidOf(kind, id);
       const later = this.laterRevisions(users ?? [`${kind}:${id}`], targetId);
@@ -6173,23 +6243,70 @@ class Applier {
     revertTypes(this.store, this.wiki, this.rev, targetId, target.uid, 'first', () => '');
     // Documents whose restored name another document of this revert still holds: renamed through a temporary name.
     const renamedLater: { kind: ItemKind; id: number; goal: ItemState }[] = [];
+    // WRITE-2: the documents this revert brings back, their index rebuilt from their words once everything is back;
+    // the pages it removes, whose questions from an earlier try at this same revert are moot.
+    const broughtBack: number[] = [];
+    const removedPages: number[] = [];
     for (const it of list) {
       const current = this.store.stateOf(it.kind, it.id);
-      const goal: ItemState = it.before ?? { ...it.after, deleted: true };
+      let goal: ItemState = it.before ?? { ...it.after, deleted: true };
       if (canonical(current) === canonical(goal)) continue; // already as it was
       if (canonical(current) === canonical(it.after)) {
         // Untouched since: it goes back, unless later work now depends on a record the revert would remove.
         if ((goal as { deleted: boolean }).deleted && !(current as { deleted: boolean }).deleted) {
-          const users = this.laterUsers(it.kind, it.id, ownKeys, targetId);
-          if (users.length > 0) {
+          const key = `${it.kind}:${it.id}`;
+          const users = plan.held.get(key);
+          if (users) {
             ask(
               it.kind,
               it.id,
-              `it was created by the reverted revision and ${users.length} later records refer to it`,
+              `it was created by the reverted revision and ${users.length} later ${users.length === 1 ? 'record stands' : 'records stand'} on it`,
               {},
               users,
             );
             continue;
+          }
+          // A page's own name, or a person's life, kept with the page.
+          if (plan.keptWith.has(key)) continue;
+        }
+        // WRITE-2: a document put back goes on the page its own was merged into; on a page deleted outright, it stays
+        // retired, asking.
+        let onto: { onto: string; name?: string } | null = null;
+        if (it.kind === 'document') {
+          const g = goal as DocumentState;
+          const page =
+            !g.deleted && (current as DocumentState).deleted && g.entity ? this.store.entity(g.entity) : null;
+          // A page this revert brings back too is no page gone (a revision that retired its documents and deleted it).
+          const back = page ? items.get(`entity:${page.id}`) : undefined;
+          if (page?.deleted && !(back?.before && !(back.before as EntityState).deleted)) {
+            const survivor = this.store.follow(page);
+            const description = g.kind === DESCRIPTION_KIND;
+            if (
+              survivor.id === page.id ||
+              survivor.deleted ||
+              (description && this.descriptionOf(survivor.id))
+            ) {
+              ask(
+                'document',
+                it.id,
+                survivor.id === page.id || survivor.deleted
+                  ? `its page ${page.display_name} (${page.uid}) has been deleted since, so it stays retired`
+                  : `its page ${page.display_name} (${page.uid}) was merged into ${survivor.display_name} (${survivor.uid}), which has a description of its own, so it stays retired`,
+                {},
+                [`entity:${page.id}`],
+              );
+              continue;
+            }
+            const { position: _p, ...rest } = g;
+            void _p;
+            const name = description ? g.name : this.arrivingName(g.name, survivor.id, page.display_name);
+            goal = {
+              ...rest,
+              ...(description ? {} : this.arrivingPosition(survivor.id)),
+              entity: survivor.uid,
+              name,
+            };
+            onto = { onto: survivor.uid, ...(name !== g.name ? { name } : {}) };
           }
         }
         try {
@@ -6213,7 +6330,11 @@ class Applier {
           );
           renamedLater.push({ kind: it.kind, id: it.id, goal });
         }
-        restored.push({ kind: it.kind, uid: this.store.uidOf(it.kind, it.id) });
+        restored.push({ kind: it.kind, uid: this.store.uidOf(it.kind, it.id), ...(onto ?? {}) });
+        if (it.kind === 'entity' && (goal as EntityState).deleted && !(current as EntityState).deleted)
+          removedPages.push(it.id);
+        if (it.kind === 'document' && (current as DocumentState).deleted && !(goal as DocumentState).deleted)
+          broughtBack.push(it.id);
         continue;
       }
       // Changed since. A prose block may still go back word by word, where the later edit touched other words.
@@ -6293,6 +6414,30 @@ class Applier {
       );
       questions.push({ question, kind, uid, why });
     });
+    // WRITE-2: a document brought back has its index rebuilt from its words (the references its retirement lifted were
+    // the words as they stood then, which this revert may have changed); the live integrity check then holds them.
+    for (const id of broughtBack) this.reindexDocument(id);
+    for (const q of removedPages.length
+      ? this.db
+          .prepare<[string, string], { id: number }>(
+            `SELECT DISTINCT q.id FROM questions q JOIN question_items i ON i.question_id = q.id AND i.item_kind = 'entity'
+              WHERE q.kind = 'revert_overlap' AND json_extract(q.details, '$.reverting') = ? AND ${OPEN_QUESTION}
+                AND i.item_id IN (SELECT value FROM json_each(?)) ORDER BY q.id`,
+          )
+          .all(target.uid, JSON.stringify(removedPages))
+      : []) {
+      this.withdrawQuestion(q.id);
+      this.side(
+        {
+          sql: SET_WITHDRAWAL_REASON,
+          params: [`${target.uid} was reverted, removing what it asked about`, q.id],
+        },
+        {
+          sql: "UPDATE questions SET details = json_remove(details, '$.withdrawalReason') WHERE id = ?",
+          params: [q.id],
+        },
+      );
+    }
     // FB-140 (ADR 0162): an image taken out of the bin leaves it; one binned again by reverting that waits again.
     if (hasWikiTable(this.db, 'image_bin')) afterRevert(this.db, targetId, this.rev, this.store.now());
     // Withdraw last so the guard on a question’s point link sees the state
@@ -6307,6 +6452,46 @@ class Applier {
       ...(asked.withdrawn.length ? { withdrawn: asked.withdrawn } : {}),
       ...(asked.notWithdrawn.length ? { notWithdrawn: asked.notWithdrawn } : {}),
     };
+  }
+
+  /** WRITE-2: a document's references made again from its live blocks' words, recorded with their undoing. */
+  private reindexDocument(docId: number): void {
+    const blocks = this.db
+      .prepare<[number], { id: number; content: string }>(
+        'SELECT id, content FROM blocks WHERE document_id = ? AND deleted = 0 ORDER BY id',
+      )
+      .all(docId);
+    if (!blocks.length) return;
+    const ids = JSON.stringify(blocks.map((b) => b.id));
+    const key = (r: readonly (string | number)[]) => r.join('|');
+    const now = this.db
+      .prepare<[string], { from_id: number; to_kind: string; to_id: number; rel: string }>(
+        `SELECT from_id, to_kind, to_id, rel FROM refs WHERE from_kind = 'block'
+           AND from_id IN (SELECT value FROM json_each(?)) ORDER BY from_id, to_kind, to_id, rel`,
+      )
+      .all(ids)
+      .map((r) => [r.from_id, r.to_kind, r.to_id, r.rel] as const);
+    const want: (readonly [number, string, number, string])[] = [];
+    for (const b of blocks) {
+      const refs = referencesOf(JSON.parse(b.content) as BlockContent);
+      for (const u of new Set(refs.entities)) want.push([b.id, 'entity', this.store.entity(u).id, 'mention']);
+      for (const u of new Set(refs.facts)) want.push([b.id, 'fact', this.store.fact(u).id, 'factref']);
+    }
+    want.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
+    const sorted = [...now].sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
+    if (sorted.map(key).join(',') === want.map(key).join(',')) return;
+    const del: Stmt = {
+      sql: "DELETE FROM refs WHERE from_kind = 'block' AND from_id IN (SELECT value FROM json_each(?))",
+      params: [ids],
+    };
+    const ins = (rows: readonly (readonly [number, string, number, string])[]): Stmt => ({
+      sql: `INSERT OR IGNORE INTO refs (from_kind, from_id, to_kind, to_id, rel)
+              SELECT 'block', json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'),
+                     json_extract(value, '$[3]') FROM json_each(?)`,
+      params: [JSON.stringify(rows)],
+    });
+    this.side(del, ins(sorted));
+    this.side(ins(want), del);
   }
 
   private withdrawQuestion(id: number) {
@@ -6357,44 +6542,181 @@ class Applier {
    * 0133): "after" is the order they were applied in, not the order they were opened.
    */
   private laterRevisions(keys: readonly string[], targetId: number): string[] {
-    const out = new Set<string>();
-
-    const q = this.db.prepare<[string, number, number, number], { uid: string }>(
-      `SELECT r.uid FROM changes c JOIN revisions r ON r.id = c.revision_id
-        WHERE c.item_kind = ? AND c.item_id = ? AND r.application_seq > (SELECT application_seq FROM revisions WHERE id=?) AND r.id <> ? AND r.state IN ('applied', 'verified')
-        GROUP BY r.uid ORDER BY MAX(r.application_seq) DESC`,
+    const out = new Map<string, number>();
+    const seq = this.db
+      .prepare<[number], { s: number }>('SELECT application_seq AS s FROM revisions WHERE id = ?')
+      .get(targetId)!.s;
+    const add = (rows: readonly { uid: string; s: number }[]) => {
+      for (const r of rows) out.set(r.uid, Math.max(out.get(r.uid) ?? 0, r.s));
+    };
+    const later = `r.application_seq > ${Number(seq)} AND r.id <> ${Number(this.rev)} AND r.state IN ('applied', 'verified')`;
+    const q = this.db.prepare<[string, number], { uid: string; s: number }>(
+      `SELECT r.uid, MAX(r.application_seq) AS s FROM changes c JOIN revisions r ON r.id = c.revision_id
+        WHERE c.item_kind = ? AND c.item_id = ? AND ${later} GROUP BY r.uid`,
     );
+    // WRITE-2: what later work put on a page: the revision that made it.
+    const made = (table: 'questions' | 'points' | 'rulings', id: number) =>
+      this.db
+        .prepare<[number], { uid: string; s: number }>(
+          `SELECT r.uid, r.application_seq AS s FROM ${table} x JOIN revisions r ON r.id = x.created_rev WHERE x.id = ? AND ${later}`,
+        )
+        .all(id);
+    const inserted = (
+      table: 'tags' | 'links',
+      entities: readonly string[],
+      match: (row: Record<string, string | number | null>) => boolean,
+    ) => {
+      const rows: { uid: string; s: number }[] = [];
+      // The statement's parameters hold the entity's id (`[wiki,id,…]`): a cheap filter before each is read.
+      for (const r of this.db
+        .prepare<string[], { id: number; uid: string; s: number }>(
+          `SELECT DISTINCT r.id, r.uid, r.application_seq AS s FROM side_effects x JOIN revisions r ON r.id = x.revision_id
+            WHERE x.do_stmt LIKE ? AND (${entities.map(() => 'x.do_stmt LIKE ?').join(' OR ')}) AND ${later}`,
+        )
+        .all(`%INTO ${table}%`, ...entities.map((e) => `%,${e},%`)))
+        if (insertedBy(this.db, r.id, table).some(match)) rows.push(r);
+      return rows;
+    };
     for (const k of keys) {
-      const [kind, id] = k.split(':') as [string, string];
-      for (const r of q.all(kind, Number(id), targetId, this.rev)) out.add(r.uid);
+      const [kind, rest] = [k.slice(0, k.indexOf(':')), k.slice(k.indexOf(':') + 1)];
+      if (kind === 'question' || kind === 'point' || kind === 'ruling') add(made(`${kind}s`, Number(rest)));
+      else if (kind === 'tag') {
+        const [entity, ...tag] = rest.split(':');
+        add(
+          inserted('tags', [entity ?? ''], (r) => String(r.entity_id) === entity && r.tag === tag.join(':')),
+        );
+      } else if (kind === 'link') {
+        const [from, rel, to, doc] = rest.split('|');
+        add(
+          inserted(
+            'links',
+            [from ?? '', to ?? ''].filter(Boolean),
+            (r) =>
+              String(r.from_entity) === from &&
+              r.rel === rel &&
+              String(r.to_entity ?? '') === to &&
+              String(r.to_document ?? '') === doc,
+          ),
+        );
+      } else if (kind === 'list') {
+        const [collection = '', entity = ''] = rest.split(':');
+        for (const r of this.db
+          .prepare<[number], { id: number; uid: string; s: number }>(
+            `SELECT DISTINCT r.id, r.uid, r.application_seq AS s FROM collection_changes x JOIN revisions r ON r.id = x.revision_id
+              WHERE x.collection_id = ? AND ${later}`,
+          )
+          .all(Number(collection)))
+          if (listEntriesAddedBy(this.db, r.id).get(Number(collection))?.has(entity)) add([r]);
+      } else add(q.all(kind, Number(rest)));
       if (out.size >= 5) break;
     }
-    return [...out].slice(0, 5);
+    return [...out]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5)
+      .map(([uid]) => uid);
   }
 
-  private laterUsers(kind: ItemKind, id: number, own: Set<string>, targetId: number): string[] {
-    const users: string[] = [];
-    if (kind === 'entity' || kind === 'fact') {
-      for (const r of this.db
-        .prepare<[string, number], { from_kind: string; from_id: number }>(
-          'SELECT r.from_kind, r.from_id FROM refs r WHERE r.to_kind = ? AND r.to_id = ?',
+  /**
+   * WRITE-2: what a revert removes of what its revision made, and what it leaves. A record the revision made goes back
+   * (is removed) unless later work stands on it: a passage, fact or page left behind a question counts, as does what a
+   * later revision put on a page (a point, a tag, a link, a question, a list entry, a ruling). Decided to a fixed point
+   * before anything goes, so a document that keeps a passage keeps its page, and a page kept keeps its own name and, for
+   * a person, its lives.
+   */
+  private removalPlan(
+    targetId: number,
+    items: Map<string, { kind: ItemKind; id: number; before: ItemState | null; after: ItemState }>,
+  ): { held: Map<string, string[]>; keptWith: Set<string> } {
+    // What the revert puts back (as it was, or merged word by word), and of that what it removes.
+    const going = new Set<string>();
+    const removals: string[] = [];
+    for (const [key, it] of items) {
+      const current = this.store.stateOf(it.kind, it.id);
+      const goal: ItemState = it.before ?? { ...it.after, deleted: true };
+      if (canonical(current) === canonical(goal)) continue;
+      if (canonical(current) !== canonical(it.after)) {
+        if (
+          it.kind === 'block' &&
+          it.before !== null &&
+          mergeBlock(it.before as BlockState, it.after as BlockState, current as BlockState)
         )
-        .all(kind, id))
+          going.add(key);
+        continue;
+      }
+      going.add(key);
+      if ((goal as { deleted: boolean }).deleted && !(current as { deleted: boolean }).deleted)
+        removals.push(key);
+    }
+    const held = new Map<string, string[]>();
+    const keptWith = new Set<string>();
+    if (!removals.length) return { held, keptWith };
+    const keep = (entityId: number) => {
+      for (const { id } of this.db
+        .prepare<[number], { id: number }>(
+          "SELECT id FROM facts WHERE subject_id = ? AND property = 'name' AND deleted = 0",
+        )
+        .all(entityId))
+        if (going.delete(`fact:${id}`)) keptWith.add(`fact:${id}`);
+      for (const { id } of this.db
+        .prepare<[number], { id: number }>('SELECT id FROM entities WHERE person_id = ? AND deleted = 0')
+        .all(entityId))
+        if (going.delete(`entity:${id}`)) {
+          keptWith.add(`entity:${id}`);
+          keep(id);
+        }
+    };
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const key of removals) {
+        if (!going.has(key) || held.has(key)) continue;
+        const [kind, id] = key.split(':') as [ItemKind, string];
+        const users = this.laterUsers(kind, Number(id), going, targetId);
+        if (!users.length) continue;
+        going.delete(key);
+        held.set(key, users);
+        changed = true;
+        if (kind === 'entity') keep(Number(id));
+      }
+    }
+    return { held, keptWith };
+  }
+
+  private laterUsers(kind: ItemKind, id: number, going: Set<string>, targetId: number): string[] {
+    const users: string[] = [];
+    if (kind === 'fact') {
+      for (const r of this.db
+        .prepare<[number], { from_kind: string; from_id: number }>(
+          "SELECT r.from_kind, r.from_id FROM refs r WHERE r.to_kind = 'fact' AND r.to_id = ?",
+        )
+        .all(id))
         users.push(`${r.from_kind}:${r.from_id}`);
     }
     if (kind === 'entity') {
-      for (const r of this.db
-        .prepare<[number], { id: number }>('SELECT id FROM facts WHERE subject_id = ? AND deleted = 0')
-        .all(id))
-        users.push(`fact:${r.id}`);
-      for (const r of this.db
-        .prepare<[number], { id: number }>('SELECT id FROM documents WHERE entity_id = ? AND deleted = 0')
-        .all(id))
-        users.push(`document:${r.id}`);
-      for (const r of this.db
-        .prepare<[number], { id: number }>('SELECT id FROM entities WHERE person_id = ? AND deleted = 0')
-        .all(id))
-        users.push(`entity:${r.id}`);
+      // WRITE-2: everything on the page, from the list deleting a page reads. Of what has no history of its own (a
+      // question, a point, a ruling, a tag, a link, a list entry), only what a later revision put there is later work;
+      // a revert's own question about this very revert is not.
+      const h = pageHoldings(this.db, id);
+      const uid = this.store.uidOf('entity', id);
+      const target = this.db
+        .prepare<[number], { uid: string }>('SELECT uid FROM revisions WHERE id = ?')
+        .get(targetId)?.uid;
+      for (const r of h.refs) users.push(`${r.from_kind}:${r.from_id}`);
+      for (const f of h.facts) users.push(`fact:${f}`);
+      for (const d of h.documents) users.push(`document:${d.id}`);
+      for (const l of h.lives) users.push(`entity:${l}`);
+      const small = [
+        ...h.questions
+          .filter((q) => !(q.kind === 'revert_overlap' && q.reverting === target))
+          .map((q) => `question:${q.id}`),
+        ...h.points.map((p) => `point:${p.id}`),
+        ...h.rulings.map((r) => `ruling:${r.id}`),
+        ...h.tags.map((t) => `tag:${id}:${t}`),
+        ...[...h.linksFrom, ...h.linksTo].map(
+          (l) => `link:${l.from_entity}|${l.rel}|${l.to_entity ?? ''}|${l.to_document ?? ''}`,
+        ),
+        ...h.lists.map((c) => `list:${c.id}:${uid}`),
+      ];
+      for (const k of small) if (this.laterRevisions([k], targetId).length) users.push(k);
     }
     // W4e (ADR 0132): a document's blocks are later work only when changed after the reverted revision (a retired
     // document's own blocks, untouched since, are not: reverting the revert of a retirement retires it again).
@@ -6409,8 +6731,13 @@ class Applier {
         )
         .all(id, targetId, this.rev))
         users.push(`block:${r.id}`);
+      // WRITE-2: facts a later revision gave the document to own.
+      for (const r of this.db
+        .prepare<[number], { id: number }>('SELECT id FROM facts WHERE document_id = ? AND deleted = 0')
+        .all(id))
+        users.push(`fact:${r.id}`);
     }
-    return users.filter((u) => !own.has(u));
+    return [...new Set(users)].filter((u) => !going.has(u));
   }
 
   /** Later work that depends on what the revision changed: references to its records from records changed after it. */

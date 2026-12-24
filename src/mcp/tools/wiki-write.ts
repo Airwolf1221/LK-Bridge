@@ -578,6 +578,8 @@ export function wikiWriteTools(
           overlapWarnings: r.overlaps.map((o) => ({ facts: o.facts, days: o.days, text: o.text })),
         }
       : {}),
+    // WRITE-2: a document or question named for a page merged away, put on the page that survives.
+    ...(r.followed?.length ? { followedMerge: r.followed.map((f) => f.words) } : {}),
     // W4h (ADR 0147, FB-060): a name whose words a longer name of the same call took, never a refusal.
     ...(r.taken?.length
       ? { namesTaken: r.taken.map((t) => `“${t.name}” in ${t.block}: taken by “${t.by}” in the same call`) }

@@ -3672,6 +3672,12 @@ export class WikiService {
     for (const x of r.restored) if (x.kind !== 'entity') counts.set(x.kind, (counts.get(x.kind) ?? 0) + 1);
     const rest = [...counts].map(([k, n]) => `${n} ${k}${n === 1 ? '' : 's'}`);
     if (rest.length) parts.push(`put back ${rest.join(', ')} as they were`);
+    // WRITE-2: a document put back on the page its own was merged into.
+    for (const x of r.restored)
+      if (x.onto)
+        parts.push(
+          `put the document ${x.uid} on ${say(x.onto)}, which its page was merged into${x.name ? `, as “${x.name}”` : ''}`,
+        );
     if (r.questions.length)
       parts.push(
         `left ${r.questions.length} question${r.questions.length === 1 ? '' : 's'} where later work changed the same thing${r.questions.some((q) => q.later?.length) ? ` (in the way: ${[...new Set(r.questions.flatMap((q) => q.later ?? []))].join(', ')})` : ''}`,
