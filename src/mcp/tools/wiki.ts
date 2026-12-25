@@ -197,7 +197,7 @@ export function wikiTools(
     name: 'wiki_entity',
     title: 'An entity in the wiki (read-only)',
     access: 'read',
-    description: `An entity, found by uid, address or any name it has ever had (a former name is labelled): type, names with dates, its description (null: none), documents with scopes in the page's order (documentOrder; routing: an old [INDEX] page, last), facts as of a date (default the present) with each one's truth and reason (asOf adds nameAsOf), a person’s pronouns (null: none recorded; past its last life, that life’s: pronounsFrom), relationships, typed links, tags, its unresolved points and, apart, open questions naming it. A shared name returns the matches by type with address: ask again by uid or address. An exact name wins; names only beginning with it are also. A folded, merged or deleted uid says what became of it. To follow a person's life, use life: true, not many wiki_as_of calls.${SHADOW} Cost: none.`,
+    description: `An entity, found by uid, address or any name it has ever had (a former name is labelled): type, names with dates, its description (null: none), documents with scopes in the page's order (documentOrder; routing: an old [INDEX] page, last), facts as of a date (default the present) with each one's truth and reason (asOf adds nameAsOf), a person’s pronouns (null: none recorded; past its last life, that life’s: pronounsFrom), relationships, typed links, tags, unresolved points, rulings and, apart, open questions naming it. A shared name returns the matches by type with address: ask again by uid or address. An exact name wins; names only beginning with it are also. A folded, merged or deleted uid says what became of it. To follow a person's life, use life: true, not many wiki_as_of calls.${SHADOW} Cost: none.`,
     inputSchema: z.object({
       entity: ref('Entity uid (e_…), address or any name, current or former.'),
       life: z
@@ -278,6 +278,7 @@ export function wikiTools(
           state: 'all',
           entities: [e.uid, ...e.incarnations.map((l) => l.uid)],
         }).points;
+        const rulings = svc.rulingsAbout(slug, [e.uid, ...e.incarnations.map((l) => l.uid)]);
         const related = a.questions === 'related';
         const historyFilter = {
           entity: e.uid,
@@ -454,6 +455,9 @@ export function wikiTools(
             ...(p.items.length ? { about: p.items } : {}),
             ...(p.settlement ? { settledBy: p.settlement } : {}),
           })),
+          // FB-151: the owner's rulings scoped to it (or one of its lives); superseded ones stay listed and say so.
+          rulings: rulings.rulings,
+          ...(rulings.more ? { moreRulings: rulings.more } : {}),
           openQuestions: questions,
           ...(answers && open
             ? {
