@@ -19,7 +19,7 @@ import { refuseRepeat } from './question-repeats.js';
 import { OPEN_QUESTION, SET_WITHDRAWAL_REASON } from './question-state.js';
 import { insertedBy, listEntriesAddedBy, pageHoldings } from './holdings.js';
 import { checkNameParts } from './checks/name-parts.js';
-import { eventFolds, combinedRole, datesDisagree, spanEndFolds, type Fold } from './event-facts.js';
+import { eventFolds, combinedRole, datesDisagree, joinNotes, spanEndFolds, type Fold } from './event-facts.js';
 import {
   pairKey,
   participantRepeats,
@@ -1133,6 +1133,8 @@ export interface ApplyResult {
   readonly lifeNames?: readonly LifeName[];
   /** MERGE-1: a span's own first or last date folded into it by a merge of events, in words. */
   readonly spanFolds?: readonly string[];
+  /** WRITE-5: what cited a retracted fact: moved to its twin, or named to check. */
+  readonly retractions?: readonly string[];
 }
 
 /** TOOL-3: what a rename did to the life a person's name is borne in (or to a life's person), in words. */
@@ -1856,6 +1858,7 @@ export class Revisions {
       ...(loose.ends ? { looseEnds: loose.ends } : {}),
       ...(run.lifeNames.length ? { lifeNames: run.lifeNames } : {}),
       ...(run.spanFolds.length ? { spanFolds: run.spanFolds } : {}),
+      ...(run.retractions.length ? { retractions: run.retractions } : {}),
     };
     const state = live && live.raised.length + live.again.length + loose.kept === 0 ? 'verified' : 'applied';
     this.db
@@ -2322,7 +2325,7 @@ export class Revisions {
   private restoredBlocks(changed: readonly Changed[]): Changed[] {
     const out: Changed[] = [];
     const blocks = this.db.prepare<[number], { id: number }>(
-      'SELECT id FROM blocks WHERE document_id = ? AND deleted = 0 ORDER BY position',
+      'SELECT id FROM blocks WHERE document_id = ? AND deleted = 0 ORDER BY position, id',
     );
     for (const c of changed)
       if (c.kind === 'document' && c.before?.deleted === true && c.after.deleted === false)
@@ -2678,7 +2681,7 @@ class Applier {
     // Documents created in this revision are planned when created (their uid is not known yet): see createDocument.
     for (const [doc, n] of counts) {
       const d = this.store.document(doc);
-      this.appendKeys.set(d.id, spread(this.lastPosition(d.id), null, n));
+      this.appendKeys.set(d.id, spread(this.lastPosition(d.id, true), null, n));
     }
     this.pendingNewDocAppends = new Map();
     for (const o of ops)
@@ -2687,21 +2690,59 @@ class Applier {
   }
   private pendingNewDocAppends = new Map<string, number>();
 
-  private lastPosition(docId: number): string | null {
+  /**
+   * The last position in use in a document. WRITE-5: with `any`, deleted passages count too, so a passage appended
+   * after the last one was deleted never takes the deleted one's place (a revert would put both in one place).
+   */
+  private lastPosition(docId: number, any = false): string | null {
     return (
       this.db
         .prepare<[number], { position: string }>(
-          'SELECT position FROM blocks WHERE document_id = ? AND deleted = 0 ORDER BY position DESC LIMIT 1',
+          `SELECT position FROM blocks WHERE document_id = ?${any ? '' : ' AND deleted = 0'} ORDER BY position DESC, id DESC LIMIT 1`,
         )
         .get(docId)?.position ?? null
     );
   }
 
+  /**
+   * WRITE-5: `pos`, or failing that a position between it and `upper` that no passage of the document holds, deleted or
+   * not (a deleted passage keeps its place, for a revert to put it back there).
+   */
+  private freePosition(docId: number, pos: string, upper: string | null, except?: number): string {
+    const taken = this.db.prepare<[number, string, number], { n: number }>(
+      'SELECT count(*) AS n FROM blocks WHERE document_id = ? AND position = ? AND id <> ?',
+    );
+    for (let i = 0; i < 64 && taken.get(docId, pos, except ?? -1)!.n > 0; i++) pos = between(pos, upper);
+    return pos;
+  }
+
+  /**
+   * WRITE-5: a passage a revert puts back, at its own place unless another live passage holds that place now (then
+   * just after it, at a free position).
+   */
+  private restoredPlace(id: number, goal: BlockState): BlockState {
+    if (goal.deleted) return goal;
+    const docId = this.store.document(goal.document).id;
+    const held = this.db
+      .prepare<[number, string, number], { n: number }>(
+        'SELECT count(*) AS n FROM blocks WHERE document_id = ? AND position = ? AND id <> ? AND deleted = 0',
+      )
+      .get(docId, goal.position, id)!.n;
+    if (!held) return goal;
+    const next =
+      this.db
+        .prepare<[number, string], { position: string }>(
+          'SELECT position FROM blocks WHERE document_id = ? AND position > ? ORDER BY position, id LIMIT 1',
+        )
+        .get(docId, goal.position)?.position ?? null;
+    return { ...goal, position: this.freePosition(docId, between(goal.position, next), next, id) };
+  }
+
   private neighbour(docId: number, position: string, dir: 'next' | 'prev'): string | null {
     const sql =
       dir === 'next'
-        ? 'SELECT position FROM blocks WHERE document_id = ? AND deleted = 0 AND position > ? ORDER BY position LIMIT 1'
-        : 'SELECT position FROM blocks WHERE document_id = ? AND deleted = 0 AND position < ? ORDER BY position DESC LIMIT 1';
+        ? 'SELECT position FROM blocks WHERE document_id = ? AND deleted = 0 AND position > ? ORDER BY position, id LIMIT 1'
+        : 'SELECT position FROM blocks WHERE document_id = ? AND deleted = 0 AND position < ? ORDER BY position DESC, id DESC LIMIT 1';
     return (
       this.db.prepare<[number, string], { position: string }>(sql).get(docId, position)?.position ?? null
     );
@@ -2718,17 +2759,23 @@ class Applier {
       const a = this.store.block(this.u(after));
       if (a.document_id !== docId || a.deleted)
         throw new WikiError('INVALID', `Block ${a.uid} is not in that document.`);
-      return between(a.position, this.neighbourSkipping(docId, a.position, 'next', self));
+      const next = this.neighbourSkipping(docId, a.position, 'next', self);
+      return this.freePosition(docId, between(a.position, next), next, self);
     }
     if (before != null) {
       const b = this.store.block(this.u(before));
       if (b.document_id !== docId || b.deleted)
         throw new WikiError('INVALID', `Block ${b.uid} is not in that document.`);
-      return between(this.neighbourSkipping(docId, b.position, 'prev', self), b.position);
+      return this.freePosition(
+        docId,
+        between(this.neighbourSkipping(docId, b.position, 'prev', self), b.position),
+        b.position,
+        self,
+      );
     }
     const planned = this.appendKeys.get(docId);
-    if (planned && planned.length > 0) return planned.shift()!;
-    return between(this.lastPosition(docId), null);
+    if (planned && planned.length > 0) return this.freePosition(docId, planned.shift()!, null, self);
+    return this.freePosition(docId, between(this.lastPosition(docId, true), null), null, self);
   }
 
   private neighbourSkipping(
@@ -3037,6 +3084,7 @@ class Applier {
         const f = this.store.fact(this.u(o.fact));
         if (o.of !== undefined) this.factOf(f, o.of, 'retract');
         if (f.property === 'date') this.noteEventDates(f.subject_id);
+        this.retractCited(f);
         this.store.writeFact(
           this.wiki,
           this.rev,
@@ -4477,6 +4525,10 @@ class Applier {
     const sameDates = (a: FactState, b: FactState) =>
       canonical(a.start) === canonical(b.start) && canonical(a.end) === canonical(b.end);
     const overlaps = (a: FactRow, b: FactRow) => a.start_lo <= b.end_hi && b.start_lo <= a.end_hi;
+    // WRITE-5: facts that differ in status, point or side stay apart, as event facts do (an established fact never
+    // folds into an unresolved one).
+    const sameStanding = (a: FactState, b: FactState) =>
+      a.status === b.status && a.point === b.point && canonical(a.side ?? null) === canonical(b.side ?? null);
 
     // 1. Facts about from.
     const retract = (id: number) =>
@@ -4508,6 +4560,7 @@ class Applier {
           return (
             gs.property === 'name' &&
             canonical(gs.value) === canonical(fs.value) &&
+            sameStanding(gs, fs) &&
             (sameDates(gs, fs) ||
               (fs.start === null && fs.end === null) ||
               (gs.start === null && gs.end === null))
@@ -4543,6 +4596,7 @@ class Applier {
           gs.property === fs.property &&
           gs.role === fs.role &&
           canonical(gs.value) === canonical(fs.value) &&
+          sameStanding(gs, fs) &&
           (sameDates(gs, fs) || (fs.start === null && fs.end === null))
         );
       });
@@ -4776,9 +4830,48 @@ class Applier {
     for (const { drop, keep } of pairs) this.collapseFact(this.store.fact(drop), this.store.fact(keep), true);
   }
 
-  /** A duplicate fact folds into the one it repeats: what cited it cites that one. */
-  private collapseFact(f: FactRow, keep: FactRow, event = false): void {
+  /**
+   * WRITE-5: before a fact is retracted, what cites it. With a live twin (same subject, property and value) it cites the
+   * twin instead, in this revision; otherwise the retraction goes through and the answer names what cites it (an
+   * established fact among them gets a finding, as a deduction does).
+   */
+  private retractCited(f: FactRow): void {
+    const citing = this.db
+      .prepare<[number], { from_kind: 'fact' | 'block'; from_id: number }>(
+        "SELECT DISTINCT from_kind, from_id FROM refs WHERE to_kind = 'fact' AND to_id = ?",
+      )
+      .all(f.id)
+      .filter((r) => !(r.from_kind === 'fact' ? this.store.fact(r.from_id) : this.store.block(r.from_id)).deleted)
+      .filter((r) => !(r.from_kind === 'fact' && r.from_id === f.id));
+    if (!citing.length) return;
+    const fs = this.store.factState(f);
+    const twin = this.db
+      .prepare<[number, string, number], { id: number }>(
+        `SELECT id FROM facts WHERE subject_id = ? AND property = ? AND deleted = 0 AND id <> ?
+          ORDER BY status = 'established' DESC, id`,
+      )
+      .all(f.subject_id, f.property, f.id)
+      .map((r) => this.store.fact(r.id))
+      .find((g) => canonical(this.store.factState(g).value) === canonical(fs.value));
+    const what = `fact ${f.uid} (${this.store.entity(f.subject_id).display_name}: ${f.property})`;
+    if (twin) {
+      const moved = this.citeInstead(f, twin);
+      this.retractions.push(
+        `${what} is retracted; ${moved.join(', ')} ${moved.length === 1 ? 'cited it and cites' : 'cited it and cite'} ${twin.uid}, its twin, instead.`,
+      );
+      return;
+    }
+    const uids = citing.map((r) => this.store.uidOf(r.from_kind, r.from_id));
+    this.retractions.push(
+      `${what} is retracted, and nothing else says the same: ${uids.join(', ')} still ${uids.length === 1 ? 'cites' : 'cite'} it. Check ${uids.length === 1 ? 'it' : 'each'} still stands, and cite something else or nothing.`,
+    );
+  }
+  readonly retractions: string[] = [];
+
+  /** What cites `f` (facts' sources, passages' references) cites `keep` instead; the uids of those it changed. */
+  private citeInstead(f: FactRow, keep: FactRow): string[] {
     const swap = (u: string) => (u === f.uid ? keep.uid : u);
+    const citers: string[] = [];
     for (const r of this.db
       .prepare<[number], { from_kind: 'fact' | 'block'; from_id: number }>(
         "SELECT DISTINCT from_kind, from_id FROM refs WHERE to_kind = 'fact' AND to_id = ?",
@@ -4788,6 +4881,7 @@ class Applier {
         const b = this.store.block(r.from_id);
         if (b.deleted) continue;
         const st = this.store.blockState(b);
+        citers.push(b.uid);
         this.store.writeBlock(this.wiki, this.rev, b.id, {
           ...st,
           content: normalContent(mapReferences(st.content, (x) => x, swap)),
@@ -4796,15 +4890,22 @@ class Applier {
         const g = this.store.fact(r.from_id);
         if (g.deleted) continue;
         const gs = this.store.factState(g);
+        citers.push(g.uid);
         this.store.writeFact(
           this.wiki,
           this.rev,
           g.id,
-          { ...gs, sources: [...new Set(gs.sources.map(swap))] },
+          { ...gs, sources: [...new Set(gs.sources.map(swap))].filter((u) => u !== g.uid) },
           this.touched,
         );
       }
     }
+    return citers;
+  }
+
+  /** A duplicate fact folds into the one it repeats: what cited it cites that one. */
+  private collapseFact(f: FactRow, keep: FactRow, event = false): void {
+    this.citeInstead(f, keep);
     this.repoint('question_items', ['question_id', 'item_kind', 'item_id'], 'item_id', f.id, keep.id, 'fact');
     this.repoint('point_items', ['point_id', 'item_kind', 'item_id'], 'item_id', f.id, keep.id, 'fact');
     this.repointById('knowledge', 'fact_id', f.id, keep.id);
@@ -4817,12 +4918,9 @@ class Applier {
       keep.id,
       {
         ...ks,
-        ...(event
-          ? {
-              role: combinedRole(ks.role, fs.role),
-              ...(fs.note ? { note: [...new Set([ks.note, fs.note].filter(Boolean))].join('\n') } : {}),
-            }
-          : {}),
+        ...(event ? { role: combinedRole(ks.role, fs.role) } : {}),
+        // WRITE-5: both notes are kept, each line once (the owner's note never vanishes into the kept fact).
+        ...(fs.note ? { note: joinNotes(ks.note, fs.note) ?? fs.note } : {}),
         sources: [...new Set([...ks.sources, ...fs.sources])].filter((u) => u !== keep.uid && u !== f.uid),
         rulings: [...new Set([...ks.rulings, ...fs.rulings])],
         document: ks.document ?? fs.document,
@@ -5486,7 +5584,8 @@ class Applier {
       return;
     const open = this.db
       .prepare<[number, number], { id: number }>(
-        "SELECT id FROM facts WHERE subject_id = ? AND property = 'name' AND deleted = 0 AND end_hi = ?",
+        `SELECT id FROM facts WHERE subject_id = ? AND property = 'name' AND deleted = 0 AND end_hi = ?
+            AND ifnull(role, '') NOT IN ('alias', '${RETROSPECTIVE}')`,
       )
       .all(e.id, POS_MAX);
     const ended = this.endNames(
@@ -5660,13 +5759,14 @@ class Applier {
     const person = along.how === 'life' ? e : o;
     const life = along.how === 'life' ? o : e;
     const open = this.db
-      .prepare<[number, number], { id: number; text: string | null; property: string }>(
-        `SELECT id, value_text AS text, property FROM facts
+      .prepare<[number, number], { id: number; text: string | null; property: string; role: string | null }>(
+        `SELECT id, value_text AS text, property, role FROM facts
           WHERE subject_id = ? AND property IN ('name', 'alias') AND deleted = 0 AND end_hi = ?
             AND (role IS NULL OR role != '${RETROSPECTIVE}')`,
       )
       .all(o.id, POS_MAX);
-    const names = open.filter((r) => r.property === 'name');
+    // WRITE-5 (ADR 0150): aliases run alongside the name in use, so only the name lived under ends.
+    const names = open.filter((r) => r.property === 'name' && r.role !== 'alias');
     if (!ended.size || !names.length) return;
     const own = names.filter((r) => r.text === null || (!ended.has(r.text) && r.text !== name));
     if (own.length) {
@@ -7204,6 +7304,7 @@ class Applier {
             onto = { onto: survivor.uid, ...(name !== g.name ? { name } : {}) };
           }
         }
+        if (it.kind === 'block') goal = this.restoredPlace(it.id, goal as BlockState);
         try {
           this.store.writeState(this.wiki, this.rev, it.kind, it.id, goal, this.touched);
         } catch (e) {
@@ -7236,7 +7337,7 @@ class Applier {
       if (it.kind === 'block' && it.before !== null) {
         const merged = mergeBlock(it.before as BlockState, it.after as BlockState, current as BlockState);
         if (merged) {
-          this.store.writeState(this.wiki, this.rev, 'block', it.id, merged, this.touched);
+          this.store.writeState(this.wiki, this.rev, 'block', it.id, this.restoredPlace(it.id, merged), this.touched);
           restored.push({ kind: 'block', uid: this.store.uidOf('block', it.id), merged: true });
           continue;
         }

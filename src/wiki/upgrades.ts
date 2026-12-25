@@ -1836,6 +1836,49 @@ export const PARTICIPANT_REPEATS: Upgrade = {
   },
 };
 
+/**
+ * WRITE-5 (issue #303, part 3): a date that moved from one event to another (a merge of events, or its revert) left
+ * what counts from the event it left counting from the old date, because only the event it arrived at was
+ * recalculated. Every fact anchored to an event is recalculated once through the ordinary `recompute`, passes repeated
+ * while an anchored event's own date moves. Positions only: no stored date changes, no revision, no page made due for
+ * enrichment, no finding or question raised (a date that cannot be placed is counted and left as it is). Logs the
+ * facts examined, those that moved and those that could not be placed.
+ */
+export const ANCHORED_DATES_RECALCULATED: Upgrade = {
+  name: 'write5-anchored-dates-recalculated',
+  words: 'every date anchored to an event recalculated (positions only), after the fix to merged events’ dates',
+  run(svc) {
+    let examined = 0;
+    const moved = new Set<number>();
+    const unplaced = new Set<number>();
+    for (const w of svc.db.prepare<[], { id: number }>('SELECT id FROM wikis ORDER BY id').all()) {
+      const anchored = svc.db.prepare<[number], { id: number }>(
+        `SELECT DISTINCT f.id FROM facts f JOIN refs r ON r.from_kind = 'fact' AND r.from_id = f.id AND r.rel = 'anchor'
+          WHERE f.wiki_id = ? AND f.deleted = 0 ORDER BY f.id`,
+      );
+      const ids = anchored.all(w.id).map((r) => r.id);
+      examined += ids.length;
+      for (let pass = 0; pass < 50; pass++) {
+        let changed = 0;
+        for (const id of ids) {
+          if (unplaced.has(id)) continue;
+          try {
+            if (svc.store.recompute(w.id, svc.store.fact(id))) {
+              changed++;
+              moved.add(id);
+            }
+          } catch (e) {
+            if (!(e instanceof DateProblem)) throw e;
+            unplaced.add(id);
+          }
+        }
+        if (changed === 0) break;
+      }
+    }
+    return { examined, moved: moved.size, unplaced: unplaced.size };
+  },
+};
+
 export const UPGRADES: Upgrade[] = [
   SPANS_FROM_TIMELINE_RANGES,
   CONTESTS_RECALCULATED,
@@ -1897,6 +1940,8 @@ export const UPGRADES: Upgrade[] = [
   ENRICHMENT_CITATIONS_MARKED,
   // FB-152: people already in an event twice, as findings.
   PARTICIPANT_REPEATS,
+  // WRITE-5: dates anchored to an event recalculated, after the fix to a merged event's dates.
+  ANCHORED_DATES_RECALCULATED,
 ];
 
 /** Runs each upgrade the file has not had yet, in order, each in its own transaction; returns those run now. */

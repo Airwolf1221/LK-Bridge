@@ -275,7 +275,7 @@ export class Sweeps {
       if (remaining < 500) {
         const row = this.db
           .prepare<[string], { totalBlocks: number; nextBlock: string | null }>(
-            `SELECT COUNT(*) AS totalBlocks, (SELECT uid FROM blocks WHERE document_id=d.id AND deleted=0 ORDER BY position LIMIT 1) AS nextBlock
+            `SELECT COUNT(*) AS totalBlocks, (SELECT uid FROM blocks WHERE document_id=d.id AND deleted=0 ORDER BY position, id LIMIT 1) AS nextBlock
              FROM documents d JOIN blocks b ON b.document_id=d.id WHERE d.uid=? AND b.deleted=0`,
           )
           .get(uid)!;

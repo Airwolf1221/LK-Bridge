@@ -336,7 +336,7 @@ export class Fiction {
     if (!r) return [];
     return this.db
       .prepare<[number], { content: string }>(
-        'SELECT content FROM blocks WHERE document_id = ? AND deleted = 0 ORDER BY position',
+        'SELECT content FROM blocks WHERE document_id = ? AND deleted = 0 ORDER BY position, id',
       )
       .all(r.id)
       .map((b) => JSON.parse(b.content) as BlockContent)

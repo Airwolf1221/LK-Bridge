@@ -83,7 +83,7 @@ export function* planNamesLinks(svc: WikiService, wikiId: number): Steps<Plan> {
     )
     .all(wikiId);
   const blocksOf = db.prepare<[number], { uid: string; content: string }>(
-    'SELECT uid, content FROM blocks WHERE document_id = ? AND deleted = 0 ORDER BY position',
+    'SELECT uid, content FROM blocks WHERE document_id = ? AND deleted = 0 ORDER BY position, id',
   );
   /** The entity a mention points at (followed through merges; persons for lives), or null when it is gone. */
   const target = (uid: string): { id: number; person: number; uid: string } | null => {

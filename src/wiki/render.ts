@@ -129,7 +129,7 @@ export function renderDocument(svc: WikiService, wiki: string, uid: string): Ren
   if (d.deleted) throw new WikiError('NOT_FOUND', `Document ${uid} has been deleted.`);
   const marks = svc.db
     .prepare<[number], { uid: string; version: number; position: string }>(
-      'SELECT uid, version, position FROM blocks WHERE document_id = ? AND deleted = 0 ORDER BY position',
+      'SELECT uid, version, position FROM blocks WHERE document_id = ? AND deleted = 0 ORDER BY position, id',
     )
     .all(d.id);
   const h = createHash('sha1');
@@ -143,7 +143,7 @@ export function renderDocument(svc: WikiService, wiki: string, uid: string): Ren
     html = renderBlocks(
       svc.db
         .prepare<[number], { uid: string; content: string }>(
-          'SELECT uid, content FROM blocks WHERE document_id = ? AND deleted = 0 ORDER BY position',
+          'SELECT uid, content FROM blocks WHERE document_id = ? AND deleted = 0 ORDER BY position, id',
         )
         .all(d.id)
         .map((b) => ({ uid: b.uid, content: JSON.parse(b.content) as BlockContent })),

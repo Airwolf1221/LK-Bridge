@@ -1400,7 +1400,7 @@ export function mentionsTab(
     >(
       `SELECT DISTINCT b.uid AS buid, b.content, b.text, d.uid AS duid, d.name AS dname, o.uid AS ouid,
               o.display_name AS oname, o.slug AS oslug ${base}
-        ORDER BY o.display_name COLLATE NOCASE, d.name, b.position LIMIT ? OFFSET ?`,
+        ORDER BY o.display_name COLLATE NOCASE, d.name, b.position, b.id LIMIT ? OFFSET ?`,
     )
     .all(...ids, ...ids, limit, offset);
   return {

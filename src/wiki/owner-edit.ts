@@ -61,7 +61,7 @@ export interface EditorDocument {
 const liveBlocks = (svc: WikiService, docId: number): BlockRow[] =>
   svc.db
     .prepare<[number], BlockRow>(
-      'SELECT * FROM blocks WHERE document_id = ? AND deleted = 0 ORDER BY position',
+      'SELECT * FROM blocks WHERE document_id = ? AND deleted = 0 ORDER BY position, id',
     )
     .all(docId);
 
