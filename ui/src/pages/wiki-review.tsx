@@ -20,6 +20,7 @@ import { Link } from '../router';
 import { TextChangesList } from '../text-change';
 import type { MarkdownDiff, TextChange } from '../types';
 import { MarkdownDiffView } from '../markdown-diff';
+import { LooseEndsLine, LooseEndsOf } from './wiki-loose-ends';
 
 /**
  * W4c.5 (ADR 0126): Review, for the wiki, on the LegendKeeper-era Review page's structure (ADR 0055, 0081). Every
@@ -51,7 +52,8 @@ export interface FindingView {
     | 'overlap'
     | 'sequence'
     | 'name'
-    | 'same_event';
+    | 'same_event'
+    | 'loose_end';
   state: 'open' | 'resolved' | 'dismissed';
   text: string;
   entity: string | null;
@@ -100,6 +102,8 @@ const KIND_WORDS: Record<FindingView['kind'], string> = {
   sequence: 'event order',
   name: 'name and its parts',
   same_event: 'same event?',
+  // FB-146 (#272): a place still saying what a correction changed; listed on its revision too.
+  loose_end: 'loose end',
 };
 
 export interface OverlapQuestion {
@@ -142,6 +146,8 @@ export interface WikiReviewItem {
   createdAt: number;
   canRevert: boolean;
   openFindings: number;
+  /** FB-146 (#272): its open loose ends (not among its open findings). */
+  looseEnds?: number;
 }
 
 interface ReviewPayload {
@@ -273,7 +279,8 @@ export function WikiReviewPage() {
   const [findingOffset, setFindingOffset] = useListFilter<number>(selected + '.findingOffset', 0);
   const [differentOffset, setDifferentOffset] = useListFilter<number>(selected + '.differentOffset', 0);
   const open = useLiveApi<FindingsPayload>(
-    `/wiki/findings${qs({ limit: PAGE, offset: findingOffset, kind: kind || undefined })}`,
+    // FB-146 (#272): loose ends are a filter of their own, never among “All kinds” (they are not what needs the owner).
+    `/wiki/findings${qs({ limit: PAGE, offset: findingOffset, kind: kind || undefined, notKind: kind ? undefined : 'loose_end' })}`,
     (s, d, c) =>
       c.change === 'finding' ||
       !!s.findings ||
@@ -380,9 +387,13 @@ export function WikiReviewPage() {
   };
 
   const dismiss = (f: FindingView, reason: string) =>
-    act(`Dismissing ${f.finding}…`, () =>
-      api.post<{ message: string }>(`/wiki/findings/${f.finding}/dismiss`, { reason }),
-    );
+    f.kind === 'loose_end'
+      ? act(`Closing ${f.finding} as fine…`, () =>
+          api.post<{ message: string }>(`/wiki/findings/${f.finding}/fine`, reason.trim() ? { reason } : {}),
+        )
+      : act(`Dismissing ${f.finding}…`, () =>
+          api.post<{ message: string }>(`/wiki/findings/${f.finding}/dismiss`, { reason }),
+        );
 
   const reopen = (f: FindingView) =>
     act(`Reopening ${f.finding}…`, () => api.post<{ message: string }>(`/wiki/findings/${f.finding}/reopen`));
@@ -433,6 +444,7 @@ export function WikiReviewPage() {
             busy={busy}
             onDismiss={(f, reason) => void dismiss(f, reason)}
           />
+          <LooseEndsOf revision={linked} onChange={reloadAll} />
         </section>
       )}
 
@@ -579,6 +591,7 @@ export function WikiReviewPage() {
                 })
               }
               onDismiss={(f, reason) => void dismiss(f, reason)}
+              onChanged={reloadAll}
             />
           ))}
           <div className="actions">
@@ -787,6 +800,7 @@ interface RowActions {
   onRevert: (rev: string) => void;
   onEntity: (e: { uid: string; name: string }) => void;
   onDismiss: (f: FindingView, reason: string) => void;
+  onChanged: () => void;
 }
 
 function ReviewGroup(props: RowActions & { group: ReviewGroupOf }) {
@@ -929,6 +943,7 @@ function ItemRow(props: RowActions & { r: WikiReviewItem }) {
           {r.housekeeping && <Badge tone="neutral">housekeeping</Badge>}
         </div>
       </div>
+      <LooseEndsLine revision={r.revision} count={r.looseEnds ?? 0} onChange={props.onChanged} />
       <div className="row">
         <Button className="small" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
           {open ? 'Hide the changes' : 'Show the changes'}
@@ -1197,9 +1212,9 @@ function Finding(props: {
           <Button
             busy={props.busy}
             onClick={() => props.onDismiss(reason)}
-            aria-label={`Dismiss ${f.finding}`}
+            aria-label={f.kind === 'loose_end' ? `Fine as it is: ${f.finding}` : `Dismiss ${f.finding}`}
           >
-            Dismiss
+            {f.kind === 'loose_end' ? 'Fine as it is' : 'Dismiss'}
           </Button>
         </span>
       )}

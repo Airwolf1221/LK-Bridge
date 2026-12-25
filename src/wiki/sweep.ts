@@ -11,7 +11,7 @@ import { wikiChanged } from './events.js';
 import { createHash } from 'node:crypto';
 import { markdownPage } from './markdown-page.js';
 import { marked } from './read-marks.js';
-import { Findings } from './checks/findings.js';
+import { Findings, type FindingRow } from './checks/findings.js';
 import type { WikiService } from './service.js';
 import { hasWikiTable, WikiError, type FactRow } from './store.js';
 
@@ -133,7 +133,7 @@ export class Sweeps {
     const rankJoin = stored ? 'LEFT JOIN sweep_rank sr ON sr.person_id = e.id' : '';
     return this.db
       .prepare<
-        [number, number, number, number, number],
+        [number, number, number, number, number, number],
         {
           id: number;
           uid: string;
@@ -144,8 +144,15 @@ export class Sweeps {
           reviewed_seq: number | null;
         }
       >(
-        `WITH cand AS MATERIALIZED (
+        // FB-146 (#272): a page with an open loose end (a passage still saying what a correction changed) comes before
+        // the ordinary due pages; the answers to carry out come before the queue altogether.
+        `WITH loose AS MATERIALIZED (
+           SELECT DISTINCT COALESCE(le.person_id, le.id) AS id
+             FROM findings f JOIN entities le ON le.id = f.entity_id
+            WHERE f.wiki_id = ? AND f.kind = 'loose_end' AND f.state = 'open'),
+         cand AS MATERIALIZED (
            SELECT e.id, r.reviewed_at, v.application_seq AS reviewed_seq,
+                  e.id IN (SELECT id FROM loose) AS loose,
                   ${lastSeq} AS last_seq,
                   CASE WHEN r.id IS NULL THEN 0
                        ELSE ${lastSeq} > COALESCE(v.application_seq, 0) END AS changed
@@ -164,13 +171,13 @@ export class Sweeps {
                  WHERE h.entity_id = e.id AND o.wiki_id = e.wiki_id AND o.id <> ? AND o.finished_at IS NULL
                    AND COALESCE(o.active_at, o.started_at) >= ?
                    AND NOT EXISTS (SELECT 1 FROM sweep_reviews r WHERE r.run_id = o.id AND r.entity_id = e.id))
-            ORDER BY changed DESC, r.reviewed_at, e.id LIMIT ?)
+            ORDER BY loose DESC, changed DESC, r.reviewed_at, e.id LIMIT ?)
          SELECT e.id, e.uid, e.display_name AS name, e.type_key AS type, c.last_seq,
                 c.reviewed_at, c.reviewed_seq
            FROM cand c JOIN entities e ON e.id = c.id
-          ORDER BY c.changed DESC, c.reviewed_at, e.id`,
+          ORDER BY c.loose DESC, c.changed DESC, c.reviewed_at, e.id`,
       )
-      .all(this.w.id, run.id, run.id, since, limit);
+      .all(this.w.id, this.w.id, run.id, run.id, since, limit);
   }
 
   /**
@@ -284,8 +291,13 @@ export class Sweeps {
     const subjects =
       'deleted = 0 AND (subject_id = ? OR subject_id IN (SELECT id FROM entities WHERE person_id = ? AND deleted = 0))';
     const when = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+    const looseOf = this.db.prepare<[number, number], FindingRow>(
+      `SELECT f.* FROM findings f JOIN entities le ON le.id = f.entity_id
+        WHERE (le.id = ? OR le.person_id = ?) AND f.kind = 'loose_end' AND f.state = 'open' ORDER BY f.id LIMIT 20`,
+    );
     return picked.map((p) => {
       const e = this.svc.entity(this.wiki, p.uid);
+      const loose = looseOf.all(p.id, p.id);
       const documents = (owner: typeof e, life?: string) =>
         owner.documents.map((d) => ({
           document: d.uid,
@@ -318,8 +330,9 @@ export class Sweeps {
         entity: p.uid,
         name: p.name,
         type: p.type,
-        why:
-          p.reviewed_at === null
+        why: loose.length
+          ? `an open loose end to work through: ${loose.length === 1 ? 'a passage still says' : `${loose.length} passages still say`} what a correction changed`
+          : p.reviewed_at === null
             ? 'never reviewed'
             : p.last_seq > (p.reviewed_seq ?? 0)
               ? `changed since its last review (${when(p.reviewed_at)})`
@@ -341,6 +354,18 @@ export class Sweeps {
         }),
         ...(moreFacts ? { moreFacts } : {}),
         openFindings: this.svc.findings(this.wiki, { entity: p.uid, state: 'open', limit: 1 }).total,
+        // FB-146 (#272): fix the words, or leave them (they may be right): the sweep raises no loose end of its own.
+        ...(loose.length
+          ? {
+              looseEnds: loose.map((f) => {
+                const d = JSON.parse(f.details) as {
+                  words?: string;
+                  old?: { words?: string; text?: string };
+                };
+                return { finding: f.uid, words: d.words ?? f.text, old: d.old?.words ?? d.old?.text ?? '' };
+              }),
+            }
+          : {}),
       };
     });
   }

@@ -1633,7 +1633,6 @@ export class WikiService {
     return impactOf(this.store, uid, o);
   }
 
-  /** W2b (amendment C): an entity's full impact, its incarnations and documents included, with what it covered. */
   /**
    * FB-146 (issue #271): a revision's loose ends again, in full, as things stand now: its corrections (from what it
    * changed), then what still says the old value and what depends on it. None for a revert, or a revision reverted since.
@@ -1665,6 +1664,7 @@ export class WikiService {
     };
   }
 
+  /** W2b (amendment C): an entity's full impact, its incarnations and documents included, with what it covered. */
   entityImpact(uid: string, o: { depth?: number; limit?: number; textLimit?: number } = {}): EntityImpact {
     return entityImpact(this.store, uid, o);
   }
@@ -3433,6 +3433,8 @@ export class WikiService {
     o: {
       entity?: string;
       kind?: FindingKind;
+      /** FB-146 (issue #272): every kind but this one. */
+      notKind?: FindingKind;
       revision?: string;
       state?: 'open' | 'resolved' | 'dismissed' | 'all';
       different?: boolean;
@@ -3447,6 +3449,7 @@ export class WikiService {
     const r = new Findings(this.store).list(w.id, {
       ...(entity !== undefined ? { entity } : {}),
       ...(o.kind ? { kind: o.kind } : {}),
+      ...(o.notKind ? { notKind: o.notKind } : {}),
       ...(revision !== undefined ? { revision } : {}),
       ...(o.state ? { state: o.state } : {}),
       ...(o.different ? { different: true } : {}),
