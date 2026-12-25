@@ -258,7 +258,9 @@ describe('finding things', () => {
     ]);
   });
 
-  it('browse by type, with filters on identity facts as of the date, and hide stubs', () => {
+  // DASH-10 renamed it and changed one count on purpose: Mehrana's first life was human, but at the present her page
+  // shows her second, a djinn, so Human counts Tarek alone (it counted both).
+  it('browse by type, with filters on identity facts as her page shows them at the date, and hide stubs', () => {
     const all = browse(svc, W, at(), { type: 'character' });
     expect(all.entities.map((e) => [e.name, e.stub])).toEqual([
       ['Mehrana the Twice-Born', false],
@@ -277,7 +279,7 @@ describe('finding things', () => {
     ]);
     expect(all.facets.species).toEqual(
       expect.arrayContaining([
-        { value: 'Human', n: 2 },
+        { value: 'Human', n: 1 },
         { value: 'Djinn', n: 1 },
       ]),
     );

@@ -27,6 +27,8 @@ import type { ArtImports } from '../../wiki/images/art-import.js';
 import type { Thumbnails } from '../../wiki/images/thumbs.js';
 import { errorResult, projectArg, render, withProject, type ProjectDeps, type ToolDeps } from './shape.js';
 import { markUids, stripMarks } from '../../wiki/read-marks.js';
+import { lifeTab, lifeText, LIFE_TEXT_MAX } from '../../wiki/life-tab.js';
+import { readDate } from '../../wiki/reader.js';
 
 /** The most characters one `wiki_read` call returns (design 5B: never a whole 150,000-character page at once). */
 export const WIKI_READ_MAX_CHARS = 40_000;
@@ -193,9 +195,21 @@ export function wikiTools(
     name: 'wiki_entity',
     title: 'An entity in the wiki (read-only)',
     access: 'read',
-    description: `An entity, found by uid, address or any name it has ever had (a former name is labelled): type, names with dates, its description (null: none), documents with scopes in the page's order (documentOrder; routing: an old [INDEX] page, last), facts as of a date (default the present) with each one's truth and reason (asOf adds nameAsOf), a person’s pronouns (null: none recorded; past its last life, that life’s: pronounsFrom), relationships, typed links, tags, its unresolved points and, apart, open questions naming it. A shared name returns the matches by type with address: ask again by uid or address. An exact name wins; names only beginning with it are also. A folded, merged or deleted uid says what became of it.${SHADOW} Cost: none.`,
+    description: `An entity, found by uid, address or any name it has ever had (a former name is labelled): type, names with dates, its description (null: none), documents with scopes in the page's order (documentOrder; routing: an old [INDEX] page, last), facts as of a date (default the present) with each one's truth and reason (asOf adds nameAsOf), a person’s pronouns (null: none recorded; past its last life, that life’s: pronounsFrom), relationships, typed links, tags, its unresolved points and, apart, open questions naming it. A shared name returns the matches by type with address: ask again by uid or address. An exact name wins; names only beginning with it are also. A folded, merged or deleted uid says what became of it. To follow a person's life, use life: true, not many wiki_as_of calls.${SHADOW} Cost: none.`,
     inputSchema: z.object({
       entity: ref('Entity uid (e_…), address or any name, current or former.'),
+      life: z
+        .literal(true)
+        .optional()
+        .describe(
+          "FB-147: the person's life told in chapters, one per name borne: each chapter's dates and lines (offices, homes, people, turning points) with their fact uids, open points, and a count of further events. At most 12,000 characters.",
+        ),
+      lifeFrom: z
+        .number()
+        .int()
+        .min(0)
+        .optional()
+        .describe('With life: the chapter to continue from (the answer gives it as lifeFrom).'),
       questions: z
         .literal('related')
         .optional()
@@ -237,6 +251,18 @@ export function wikiTools(
         // W3b.2: a uid folded, merged or deleted says so before the entity it now leads to.
         const gone = svc.whereabouts(slug, a.entity);
         const e = svc.entity(slug, primary[0]?.uid ?? a.entity);
+        // FB-147: the same chapters as the reader's Life tab, as text.
+        if (a.life) {
+          const tab = lifeTab(svc, slug, e.uid, readDate(svc, slug, a.asOf ?? null));
+          const told = lifeText(tab, a.lifeFrom ?? 0, LIFE_TEXT_MAX);
+          return {
+            entity: tab.uid,
+            name: tab.name,
+            asOf: tab.date.text,
+            life: told.text,
+            ...(told.lifeFrom !== null ? { lifeFrom: told.lifeFrom } : {}),
+          };
+        }
         const matched = e.names.find((n) => n.name.toLowerCase() === a.entity.toLowerCase());
         const date = dateOf(svc, slug, a.asOf);
         // W4h (ADR 0147, FB-063): every fact of a life is listed with its truth and reason (one no longer holding too);
@@ -770,7 +796,9 @@ export function wikiTools(
     access: 'read',
     description: `What depends on an entity, fact or block, to a depth (default 3): what a change to it would reach. For an entity: everything pointing at it, its documents and its incarnations (mentions, typed links, facts with it as their value, events it took part in); then, apart, "unlinked text": blocks naming it in words without linking it (full-text search; the name may be another's). "covered" says what was searched, so an empty answer never reads as "nothing depends on this".${SHADOW} Cost: none.`,
     inputSchema: z.object({
-      item: ref('An entity (uid or any name), a fact (f_…) or a block (b_…).'),
+      item: ref(
+        'An entity (uid or any name), a fact (f_…), a block (b_…), or a revision (r_…): its loose ends (what still says what it corrected, and what to read).',
+      ),
       depth: z.number().int().min(1).max(6).optional(),
       limit: z.number().int().min(1).max(500).optional(),
       project: projectArg,
@@ -780,6 +808,8 @@ export function wikiTools(
       call(a, ({ svc, slug }) => {
         const depth = a.depth ?? 3;
         const limit = a.limit ?? 200;
+        // FB-146 (issue #271): a revision's loose ends, in full, as things stand now.
+        if (/^r_[0-9a-z]{16}$/.test(a.item)) return { item: a.item, looseEnds: svc.looseEnds(slug, a.item) };
         if (!/^[fb]_[0-9a-z]{16}$/.test(a.item)) {
           return svc.entityImpact(svc.entity(slug, a.item).uid, { depth, limit });
         }
@@ -949,12 +979,12 @@ export function wikiTools(
     name: 'wiki_findings',
     title: 'List findings or resolve a finding',
     access: 'read',
-    description: `List live findings by entity, kind, group, revision or state, newest first. These include facts outside a lifespan, contradictory prose, changed deduction sources, unlinked names, sweep findings and possible duplicate events. A revision can close a finding and the owner can dismiss it. To resolve a sweep finding, give action resolve, finding, reason and the revisions that fixed it. Omit revisions for a tool fix or recheck. For a same_event pair or occasion, use the reason “different events: …” without revisions. The decision stands until the owner reopens it. If the events are one, use wiki_merge.${SHADOW} Cost: none.`,
+    description: `List live findings by entity, kind, group, revision or state, newest first. These include facts outside a lifespan, contradictory prose, changed deduction sources, unlinked names, sweep findings and possible duplicate events. A revision can close a finding and the owner can dismiss it. To resolve a sweep finding, give action resolve, finding, reason and the revisions that fixed it. Omit revisions for a tool fix or recheck. For a same_event pair or occasion, use the reason “different events: …” without revisions. A loose_end whose words are right as they are: the reason, without revisions. The decision stands until the owner reopens it. If the events are one, use wiki_merge.${SHADOW} Cost: none.`,
     inputSchema: z.object({
       action: z
         .enum(['list', 'resolve'])
         .optional()
-        .describe('list (the default) or resolve (a sweep or same_event finding).'),
+        .describe('list (the default) or resolve (a sweep, same_event or loose_end finding).'),
       finding: z.string().min(1).max(100).optional().describe('resolve: the finding (fi_…).'),
       reason: z.string().min(1).max(1000).optional().describe('resolve: why it is resolved, in a sentence.'),
       revisions: z
@@ -968,7 +998,7 @@ export function wikiTools(
         .enum(FINDING_KINDS)
         .optional()
         .describe(
-          'lifespan, prose, deduction, sweep, unlinked_name, name, sequence or same_event (identity_copy: retired).',
+          'lifespan, prose, deduction, sweep, unlinked_name, name, sequence, same_event or loose_end (identity_copy: retired).',
         ),
       group: z
         .enum(['pairs', 'occasions'])

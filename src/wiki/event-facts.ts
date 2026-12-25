@@ -1,4 +1,12 @@
-import { isSpan, type DateSpec } from './dates.js';
+import {
+  isSpan,
+  pointDetail,
+  spanBounds,
+  supportedPointRange,
+  type DatePoint,
+  type DateSpec,
+  type WikiCalendar,
+} from './dates.js';
 import type { FactRow } from './store.js';
 
 export interface Fold {
@@ -78,6 +86,92 @@ export function eventFolds(rows: FactRow[], pass?: 'roles' | 'dates'): Fold[] {
       const match = kept.find((k) => f.property !== 'date' || contains(f, k));
       if (match) folds.push({ drop: f.id, keep: match.id });
       else kept.push(f);
+    }
+  }
+  return folds;
+}
+
+/** MERGE-1: a lone date folded into the span it begins or ends; `end` says which. */
+export interface SpanEndFold extends Fold {
+  end: 'first' | 'last';
+}
+
+/**
+ * MERGE-1: on a merge of events, a lone date that is exactly a span's first or last date (the same date at the same
+ * precision as that end, by the calendar) says what the span says: the lone date folds into the span, which is kept.
+ * Unlike {@link eventFolds}, this keeps the wider claim, so it is its own step (the EVENT_DATES start-up pass never runs
+ * it). Only facts with the same role, status, point, side and validity fold, neither in a contest; a date in a span's
+ * middle or outside it, a more or less precise one, two spans, and two lone dates are left for the contest.
+ */
+export function spanEndFolds(cal: WikiCalendar, rows: FactRow[]): SpanEndFold[] {
+  const spec = (f: FactRow) =>
+    f.property === 'date' &&
+    f.value_kind === 'date' &&
+    f.value_date &&
+    !f.date_problem &&
+    f.contest_id === null
+      ? (JSON.parse(f.value_date) as DateSpec)
+      : null;
+  const key = (f: FactRow) =>
+    JSON.stringify([
+      f.subject_id,
+      f.side_text,
+      f.side_entity,
+      f.start_date,
+      f.end_date,
+      f.status,
+      f.point_id,
+      f.role,
+    ]);
+  const range = (p: DatePoint) => {
+    try {
+      return supportedPointRange(cal, p);
+    } catch {
+      return null;
+    }
+  };
+  const same = (p: DatePoint, end: DatePoint, r: { lo: number; hi: number }) => {
+    const q = range(p);
+    return !!q && pointDetail(p) === pointDetail(end) && q.lo === r.lo && q.hi === r.hi;
+  };
+  const spans: {
+    f: FactRow;
+    from: DatePoint;
+    to: DatePoint | null;
+    start: { lo: number; hi: number };
+    through: { lo: number; hi: number } | null;
+  }[] = [];
+  const lone: { f: FactRow; p: DatePoint }[] = [];
+  for (const f of rows) {
+    const d = spec(f);
+    if (!d) continue;
+    if (d.kind === 'span' || d.kind === 'ongoing') {
+      try {
+        const b = spanBounds(cal, d);
+        // An ongoing span's confirmation is only the last date known, never its end.
+        spans.push(
+          d.kind === 'span'
+            ? { f, from: d.from, to: d.to, start: b.start, through: b.through }
+            : { f, from: d.from, to: null, start: b.start, through: null },
+        );
+      } catch {
+        // A span the calendar cannot read is left as it is.
+      }
+    } else if (d.kind === 'exact' || d.kind === 'month' || d.kind === 'year') lone.push({ f, p: d });
+  }
+  const folds: SpanEndFold[] = [];
+  for (const { f, p } of lone) {
+    for (const s of spans) {
+      if (key(s.f) !== key(f)) continue;
+      const end = same(p, s.from, s.start)
+        ? 'first'
+        : s.to && s.through && same(p, s.to, s.through)
+          ? 'last'
+          : null;
+      if (end) {
+        folds.push({ drop: f.id, keep: s.f.id, end });
+        break;
+      }
     }
   }
   return folds;

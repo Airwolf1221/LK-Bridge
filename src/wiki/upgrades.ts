@@ -7,6 +7,7 @@
 import { WIKI_DASHES } from './dash-repair.js';
 import { SideEffects } from './side-effects.js';
 import { ENRICHMENT_INFERRED } from './enrichment-inference.js';
+import { ENRICHMENT_CITATIONS_MARKED } from './enrichment-citations.js';
 import {
   ENRICHMENT_CHECKS_REDERIVED,
   ENRICHMENT_CHECKS_REAL_CHANGES,
@@ -65,6 +66,11 @@ export interface UpgradeReport {
   readonly name: string;
   readonly words: string;
   readonly counts: UpgradeCounts;
+  /**
+   * PERF-4 (issue #279, part 4): how long the pass took, in whole milliseconds (its work, inside its transaction). Also
+   * in its stored report (`ms`, beside the counts) and its start-up log line.
+   */
+  readonly ms: number;
 }
 
 /** The import's own author (src/wiki/revisions.ts, UNCHECKED_AUTHOR). */
@@ -1849,6 +1855,8 @@ export const UPGRADES: Upgrade[] = [
   IMAGE_ARTISTS_FROM_TITLES,
   // CAL-1 (ADR 0163): Highsun and Redfall given thirty days.
   KUMIKAN_768_DAY_YEAR,
+  // TOOL-5: the revisions past enrichment records cite are enrichment.
+  ENRICHMENT_CITATIONS_MARKED,
 ];
 
 /** Runs each upgrade the file has not had yet, in order, each in its own transaction; returns those run now. */
@@ -1862,12 +1870,14 @@ export function runUpgrades(
   const out: UpgradeReport[] = [];
   for (const u of list) {
     if (done.get(u.name)) continue;
-    const counts = svc.db.transaction(() => {
+    const { counts, ms } = svc.db.transaction(() => {
+      const began = performance.now();
       const c = u.run(svc, ctx);
-      record.run(u.name, svc.store.now(), JSON.stringify(c));
-      return c;
+      const took = Math.round(performance.now() - began);
+      record.run(u.name, svc.store.now(), JSON.stringify({ ...c, ms: took }));
+      return { counts: c, ms: took };
     })();
-    out.push({ name: u.name, words: u.words, counts });
+    out.push({ name: u.name, words: u.words, counts, ms });
   }
   return out;
 }

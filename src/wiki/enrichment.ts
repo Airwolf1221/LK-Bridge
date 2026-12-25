@@ -39,6 +39,83 @@ function whatsNew(
   return Object.values(changes).some((x) => x.length) ? { checklistChanges: changes } : {};
 }
 
+// ADR 0157's shared subject index does not cover the map or point journals.
+// Consult those journals only when validating a citation (ADR 0160).
+export function citationTouchesPage(svc: WikiService, page: number, revision: number, applied: number) {
+  const db = svc.db;
+  if (db.prepare('SELECT 1 FROM revision_entities WHERE person_id=? AND revision_id=?').get(page, revision))
+    return true;
+  const uid = svc.store.uidOf('entity', page);
+  // TOOL-5: a fact whose value is the page or one of its lives, before or after (an event made for it, its
+  // participant above all). Only for citing: this never makes a page due or raises a check.
+  if (
+    db
+      .prepare(
+        `SELECT 1 FROM changes c, json_each(json_array(c.before ->> '$.value.entity', c.after ->> '$.value.entity')) v
+       WHERE c.revision_id=@revision AND c.item_kind='fact'
+         AND v.value IN (SELECT uid FROM entities WHERE id=@page OR person_id=@page) LIMIT 1`,
+      )
+      .get({ revision, page })
+  )
+    return true;
+  if (
+    db
+      .prepare(
+        `SELECT 1 FROM map_changes WHERE revision_id=? AND
+     ((kind='map' AND item_id=?) OR (kind='feature' AND ? IN (before ->> '$.map',after ->> '$.map'))) LIMIT 1`,
+      )
+      .get(revision, page, uid)
+  )
+    return true;
+
+  // Guards capture both sides, including a transfer and its inverse. A point
+  // belongs to one entity regardless of how many scope items the guard lists.
+  // For legacy creations, record_point itself names the original entity.
+  const owners = db
+    .prepare<[number, number], { owner: number }>(
+      `SELECT owner.value AS owner FROM side_effects s,
+       json_each(json_array(s.do_stmt ->> '$.guard.before[0].entity_id',
+                            s.do_stmt ->> '$.guard.after[0].entity_id')) owner
+     WHERE s.revision_id=? AND owner.type='integer'
+       AND s.do_stmt ->> '$.guard.query.sql' LIKE '%FROM points p LEFT JOIN point_items %'
+     UNION
+     SELECT e.id FROM revisions r, json_each(r.ops) op
+     JOIN entities e ON e.uid=op.value ->> '$.entity' AND e.wiki_id=r.wiki_id
+     WHERE r.id=? AND r.reverts IS NULL AND op.value ->> '$.op'='record_point'`,
+    )
+    .all(revision, revision);
+  // A life may since have moved. Read its last recorded entity image at
+  // application, or its first later before-image when early history is absent.
+  return owners.some(
+    ({ owner }) =>
+      owner === page ||
+      !!db
+        .prepare(
+          `SELECT 1 WHERE COALESCE(
+        (SELECT c.after FROM changes c JOIN revisions r ON r.id=c.revision_id
+         WHERE c.item_kind='entity' AND c.item_id=@owner AND r.application_seq<=@applied
+         ORDER BY r.application_seq DESC,c.id DESC LIMIT 1),
+        (SELECT c.before FROM changes c JOIN revisions r ON r.id=c.revision_id
+         WHERE c.item_kind='entity' AND c.item_id=@owner AND r.application_seq>@applied
+         ORDER BY r.application_seq,c.id LIMIT 1)
+      ) ->> '$.person' = @uid`,
+        )
+        .get({ owner, applied, uid }),
+  );
+}
+
+/** TOOL-5: marks revisions as enrichment; returns how many were not marked before. Each is queued as a plain id (its whole circle). */
+export function markEnrichment(svc: WikiService, ids: readonly number[]) {
+  const fix = svc.db.prepare('INSERT OR IGNORE INTO enrichment_fixes VALUES(?)');
+  const pending = svc.db.prepare('INSERT OR IGNORE INTO enrichment_pending VALUES(?)');
+  let marked = 0;
+  for (const id of ids) {
+    marked += fix.run(id).changes;
+    pending.run(id);
+  }
+  return marked;
+}
+
 export class Enrichment {
   constructor(
     readonly svc: WikiService,
@@ -78,6 +155,7 @@ export class Enrichment {
           holds: string;
           neverState: number;
           dueState: number;
+          waitingState: number;
           enriched: number;
         } & Record<(typeof priority)[number], number>
       >(
@@ -86,7 +164,7 @@ export class Enrichment {
         json_group_array(json_object('entity',d.uid,'name',d.name,'connection',h.author,'until',h.expires)
           ORDER BY h.expires,d.uid) FILTER(WHERE h.entity_id IS NOT NULL) holds,
         count(*) FILTER(WHERE h.entity_id IS NULL AND d.state='never') neverState,
-        count(*) FILTER(WHERE h.entity_id IS NULL AND d.state='due') dueState,count(*) FILTER(WHERE h.entity_id IS NULL AND d.state='enriched') enriched,
+        count(*) FILTER(WHERE h.entity_id IS NULL AND d.state='due') dueState,count(*) FILTER(WHERE h.entity_id IS NULL AND d.state='waiting') waitingState,count(*) FILTER(WHERE h.entity_id IS NULL AND d.state='enriched') enriched,
         ${priority.map((key, i) => `count(*) FILTER(WHERE h.entity_id IS NULL AND mask & ${1 << i}) AS "${key}"`).join(',')}
       FROM enrichment_due d LEFT JOIN enrichment_handed h ON ${activeHold}
       WHERE d.wiki_id=? AND d.type_key=?`,
@@ -98,12 +176,18 @@ export class Enrichment {
       connection: string;
       until: number;
     }[];
-    const states = { never: row.neverState, due: row.dueState, enriched: row.enriched };
+    const states = {
+      never: row.neverState,
+      due: row.dueState,
+      waiting: row.waitingState,
+      enriched: row.enriched,
+    };
     return {
       type,
       total: row.total,
       checks: row.checks,
-      due: states.never + states.due,
+      // TOOL-5: a waiting page is still due, counted apart.
+      due: states.never + states.due + states.waiting,
       states: { ...states, inProgress: inProgress.length },
       reasons: Object.fromEntries(priority.map((k) => [k, row[k]])),
       reserved: inProgress.length,
@@ -119,6 +203,7 @@ export class Enrichment {
       >(
         `SELECT d.type_key type,count(*) FILTER(WHERE h.entity_id IS NULL AND d.priority IS NOT NULL) due,
         count(*) FILTER(WHERE h.entity_id IS NULL AND d.state='never') never,
+        count(*) FILTER(WHERE h.entity_id IS NULL AND d.state='waiting') waiting,
         count(*) FILTER(WHERE h.entity_id IS NULL AND d.state='enriched') enriched,
         count(h.entity_id) inProgress,sum(check_count) checks,count(*) total,
         ${priority.map((key, i) => `count(*) FILTER(WHERE h.entity_id IS NULL AND d.mask & ${1 << i}) AS "r_${key}"`).join(',')},
@@ -143,7 +228,7 @@ export class Enrichment {
           name: string;
           type: string;
           last: number | null;
-          state: 'due' | 'never' | 'enriched';
+          state: 'due' | 'never' | 'enriched' | 'waiting';
           reasons: string;
           connection: string | null;
           until: number | null;
@@ -355,10 +440,70 @@ export class Enrichment {
     return Math.max(0, Math.min(remaining, 20, limit ?? 5));
   }
 
+  /** TOOL-5: when next has nothing to give, why: finished, pages waiting (use retry), or pages held, and until when. */
+  private nothingToGive(o: Scope & { retry?: boolean | undefined }, stream: number | null, now: number) {
+    const row = this.db
+      .prepare<
+        { now: number; wiki: number; scope: string | number; principal: string | null; author: string },
+        { waiting: number; others: number; mine: number; until: number | null }
+      >(
+        `SELECT count(*) FILTER(WHERE h.entity_id IS NULL AND d.state='waiting') waiting,
+          count(h.entity_id) FILTER(WHERE NOT ${this.mine}) others,
+          count(h.entity_id) FILTER(WHERE ${this.mine}) mine,
+          min(h.expires) FILTER(WHERE NOT ${this.mine}) until
+        FROM enrichment_due d LEFT JOIN enrichment_handed h ON h.entity_id=d.entity_id AND h.state='held' AND h.expires>@now
+        WHERE d.wiki_id=@wiki AND d.priority IS NOT NULL AND ${
+          o.type
+            ? 'd.type_key=@scope'
+            : `d.entity_id IN (SELECT t.person_id FROM revision_entities t JOIN revisions r ON r.id=t.revision_id
+             WHERE r.workstream_id=@scope AND r.application_seq IS NOT NULL)`
+        }`,
+      )
+      .get({
+        now,
+        wiki: this.wikiId,
+        scope: o.type || stream!,
+        principal: this.principal ?? null,
+        author: this.author,
+      })!;
+    const pages = (n: number) => (n === 1 ? '1 page' : `${n} pages`);
+    const why = [
+      row.waiting && !o.retry
+        ? `${pages(row.waiting)} waiting after a skipped or partly done attempt, with nothing changed since: call next with retry: true for them.`
+        : '',
+      row.others
+        ? `${pages(row.others)} held by other connections, the first until ${new Date(row.until!).toISOString()}.`
+        : '',
+      row.mine ? `${pages(row.mine)} already handed to you: record or release them.` : '',
+    ].filter(Boolean);
+    return {
+      nothing: why.length
+        ? why.join(' ')
+        : o.retry
+          ? 'No page is waiting.'
+          : 'Finished: no page is due here.',
+      waiting: row.waiting,
+      heldElsewhere: row.others,
+    };
+  }
+  private get mine() {
+    return this.principal ? 'h.principal_id IS @principal' : 'h.principal_id IS NULL AND h.author=@author';
+  }
+
+  /**
+   * Marks cited revisions as enrichment (`enrichment_fixes`) and queues each one's whole circle again, so the checks it
+   * raised as an ordinary edit go. Called inside the transaction that validated them.
+   */
+  private markCited(revisions: readonly string[]) {
+    markEnrichment(
+      this.svc,
+      revisions.map((uid) => this.svc.revisionOf(this.wiki, uid).id),
+    );
+  }
   private markRun(id: number | null) {
     if (id !== null) this.db.prepare('INSERT OR IGNORE INTO enrichment_runs VALUES(?)').run(id);
   }
-  next(o: Scope & { limit?: number | undefined }) {
+  next(o: Scope & { limit?: number | undefined; retry?: boolean | undefined }) {
     if (!o.type && !o.workstream) throw new WikiError('INVALID', 'Give a type or workstream.');
     const result = this.db
       .transaction(() => {
@@ -372,13 +517,14 @@ export class Enrichment {
           SELECT d.entity_id id FROM enrichment_due d
           LEFT JOIN enrichment_handed h ON ${activeHold}
           WHERE d.wiki_id=? AND d.priority IS NOT NULL AND h.entity_id IS NULL
+          AND d.state${o.retry ? "='waiting'" : "<>'waiting'"}
           AND ${
             o.type
               ? 'd.type_key=?'
               : `d.entity_id IN (SELECT t.person_id FROM revision_entities t JOIN revisions r ON r.id=t.revision_id
              WHERE r.workstream_id=? AND r.application_seq IS NOT NULL)`
           }
-          ORDER BY d.priority,d.last_attempt,d.name COLLATE NOCASE,d.uid LIMIT ?`,
+          ORDER BY ${o.retry ? '' : 'd.priority,'}d.last_attempt,d.name COLLATE NOCASE,d.uid LIMIT ?`,
           )
           .all(now, this.wikiId, o.type || stream!, this.batchSize(now, o.limit))
           .map((r) => r.id);
@@ -387,7 +533,9 @@ export class Enrichment {
         );
         const picked = ids.flatMap((id) => {
           const page = refreshed.get(id);
-          return page?.reasons.length && (!o.type || page.type === o.type) ? [page] : [];
+          return page?.reasons.length && (!o.type || page.type === o.type) && (o.retry || !page.waiting)
+            ? [page]
+            : [];
         });
         // One wiki watermark covers every neighbour, including ones added later.
         const seq = this.db
@@ -406,45 +554,43 @@ export class Enrichment {
         const insert = this.db
           .prepare(`INSERT INTO enrichment_handed(entity_id,token,author,principal_id,expires,workstream_id,application_seq,type_key,checklist_version,fields_version,flag_id)
        VALUES (?,?,?,?,?,?,?,?,?,?,(SELECT COALESCE(MAX(id),0) FROM enrichment_flags WHERE entity_id=?))`);
-        return {
-          expires,
-          entities: picked.map((p) => {
-            const handout = this.svc.store.uid('en');
-            replace.run(handout, p.id, now);
-            insert.run(
-              p.id,
-              handout,
-              this.author,
-              this.principal ?? null,
-              expires,
-              stream,
-              seq,
-              p.type,
-              p.checklist,
-              p.fields,
-              p.id,
-            );
-            const prior = p.attempt && p.outcome !== 'enriched' ? resume.get(p.attempt) : null;
-            return {
-              ...summary(p),
-              handout,
-              application_seq: seq,
-              checklistVersion: p.checklist,
-              fieldsVersion: p.fields,
-              ...(prior
-                ? {
-                    resume: {
-                      ...prior,
-                      revisions: JSON.parse(prior.revisions) as string[],
-                      note: p.note,
-                      outcome: p.outcome,
-                    },
-                  }
-                : {}),
-              ...whatsNew(this.svc, this.wikiId, p),
-            };
-          }),
-        };
+        const entities = picked.map((p) => {
+          const handout = this.svc.store.uid('en');
+          replace.run(handout, p.id, now);
+          insert.run(
+            p.id,
+            handout,
+            this.author,
+            this.principal ?? null,
+            expires,
+            stream,
+            seq,
+            p.type,
+            p.checklist,
+            p.fields,
+            p.id,
+          );
+          const prior = p.attempt && p.outcome !== 'enriched' ? resume.get(p.attempt) : null;
+          return {
+            ...summary(p),
+            handout,
+            application_seq: seq,
+            checklistVersion: p.checklist,
+            fieldsVersion: p.fields,
+            ...(prior
+              ? {
+                  resume: {
+                    ...prior,
+                    revisions: JSON.parse(prior.revisions) as string[],
+                    note: p.note,
+                    outcome: p.outcome,
+                  },
+                }
+              : {}),
+            ...whatsNew(this.svc, this.wikiId, p),
+          };
+        });
+        return { expires, entities, ...(entities.length ? {} : this.nothingToGive(o, stream, now)) };
       })
       .immediate();
     if (result.entities.length || o.workstream)
@@ -581,94 +727,34 @@ export class Enrichment {
     return result;
   }
 
-  // ADR 0157's shared subject index does not cover the map or point journals.
-  // Consult those journals only when validating a citation (ADR 0160).
-  private citationTouchesPage(page: number, revision: number, applied: number) {
-    if (
-      this.db
-        .prepare('SELECT 1 FROM revision_entities WHERE person_id=? AND revision_id=?')
-        .get(page, revision)
-    )
-      return true;
-    const uid = this.svc.store.uidOf('entity', page);
-    if (
-      this.db
-        .prepare(
-          `SELECT 1 FROM map_changes WHERE revision_id=? AND
-       ((kind='map' AND item_id=?) OR (kind='feature' AND ? IN (before ->> '$.map',after ->> '$.map'))) LIMIT 1`,
-        )
-        .get(revision, page, uid)
-    )
-      return true;
-
-    // Guards capture both sides, including a transfer and its inverse. A point
-    // belongs to one entity regardless of how many scope items the guard lists.
-    // For legacy creations, record_point itself names the original entity.
-    const owners = this.db
-      .prepare<[number, number], { owner: number }>(
-        `SELECT owner.value AS owner FROM side_effects s,
-         json_each(json_array(s.do_stmt ->> '$.guard.before[0].entity_id',
-                              s.do_stmt ->> '$.guard.after[0].entity_id')) owner
-       WHERE s.revision_id=? AND owner.type='integer'
-         AND s.do_stmt ->> '$.guard.query.sql' LIKE '%FROM points p LEFT JOIN point_items %'
-       UNION
-       SELECT e.id FROM revisions r, json_each(r.ops) op
-       JOIN entities e ON e.uid=op.value ->> '$.entity' AND e.wiki_id=r.wiki_id
-       WHERE r.id=? AND r.reverts IS NULL AND op.value ->> '$.op'='record_point'`,
-      )
-      .all(revision, revision);
-    // A life may since have moved. Read its last recorded entity image at
-    // application, or its first later before-image when early history is absent.
-    return owners.some(
-      ({ owner }) =>
-        owner === page ||
-        !!this.db
-          .prepare(
-            `SELECT 1 WHERE COALESCE(
-          (SELECT c.after FROM changes c JOIN revisions r ON r.id=c.revision_id
-           WHERE c.item_kind='entity' AND c.item_id=@owner AND r.application_seq<=@applied
-           ORDER BY r.application_seq DESC,c.id DESC LIMIT 1),
-          (SELECT c.before FROM changes c JOIN revisions r ON r.id=c.revision_id
-           WHERE c.item_kind='entity' AND c.item_id=@owner AND r.application_seq>@applied
-           ORDER BY r.application_seq,c.id LIMIT 1)
-        ) ->> '$.person' = @uid`,
-          )
-          .get({ owner, applied, uid }),
-    );
-  }
-
+  // TOOL-5: every refused revision is named at once, so the agent can leave them out and send the rest.
   private validateEdits(page: number, seq: number, revisions: string[]) {
     const streams = new Set<number>();
+    const refused: string[] = [];
     for (const uid of revisions) {
       const r = this.svc.revisionOf(this.wiki, uid);
-      if (!r.creator_principal || !this.principal)
-        throw new WikiError(
-          'INVALID',
-          `Revision ${uid} cannot be cited without verified connection provenance.`,
-        );
-      if (r.creator_principal !== this.principal)
-        throw new WikiError(
-          'INVALID',
-          `Revision ${uid} was created by another connection. Cite your own edits.`,
-        );
-      if (r.mixed_authorship)
-        throw new WikiError(
-          'INVALID',
-          `Revision ${uid} includes changes to its draft by another or unidentified writer.`,
-        );
-      if (r.application_seq === null) throw new WikiError('INVALID', `Revision ${uid} has not been applied.`);
-      if (r.application_seq <= seq)
-        throw new WikiError(
-          'INVALID',
-          `Revision ${uid} was applied before or at handout. Cite a later edit.`,
-        );
-      if (!this.citationTouchesPage(page, r.id, r.application_seq))
-        throw new WikiError(
-          'INVALID',
-          `Revision ${uid} did not touch this page or its lives in the recorded history.`,
-        );
-      if (r.workstream_id !== null) streams.add(r.workstream_id);
+      const why =
+        !r.creator_principal || !this.principal
+          ? 'cannot be cited without verified connection provenance'
+          : r.creator_principal !== this.principal
+            ? 'was created by another connection. Cite your own edits'
+            : r.mixed_authorship
+              ? 'includes changes to its draft by another or unidentified writer'
+              : r.application_seq === null
+                ? 'has not been applied'
+                : r.application_seq <= seq
+                  ? 'was applied before or at handout. Cite a later edit'
+                  : !citationTouchesPage(this.svc, page, r.id, r.application_seq)
+                    ? 'did not touch this page or its lives in the recorded history'
+                    : null;
+      if (why) refused.push(`Revision ${uid} ${why}.`);
+      else if (r.workstream_id !== null) streams.add(r.workstream_id);
     }
+    if (refused.length)
+      throw new WikiError(
+        'INVALID',
+        `${refused.join(' ')} Leave ${refused.length === 1 ? 'it' : 'them'} out and send the rest${revisions.length > refused.length ? ` (${revisions.length - refused.length} can be cited)` : ''}.`,
+      );
     return streams;
   }
 
@@ -797,11 +883,7 @@ export class Enrichment {
           );
         const h = held[0]!;
         this.validateEdits(h.id, h.seq, revisions);
-        for (const uid of revisions) {
-          const r = this.svc.revisionOf(this.wiki, uid);
-          this.db.prepare('INSERT OR IGNORE INTO enrichment_fixes VALUES(?)').run(r.id);
-          this.db.prepare('INSERT OR IGNORE INTO enrichment_pending VALUES(?)').run(r.id);
-        }
+        this.markCited(revisions);
         this.db
           .prepare('UPDATE enrichment_check_holds SET resolved_at=?,revisions=? WHERE token=?')
           .run(now, JSON.stringify(revisions), h.token);
@@ -841,6 +923,8 @@ export class Enrichment {
         if (stream === null && streams.size === 1) stream = [...streams][0]!;
         this.markRun(stream);
         for (const id of streams) this.markRun(id);
+        // TOOL-5: a cited revision is enrichment, whatever the outcome, as resolve's fixes are.
+        this.markCited(revisions);
         this.db
           .prepare(
             `INSERT INTO enrichments(entity_id,application_seq,type_key,checklist_version,fields_version,author,recorded_at,workstream_id,outcome,note,revisions,handout_token)

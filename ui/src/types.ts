@@ -269,7 +269,8 @@ export interface BudgetStreamPayload {
 }
 
 export interface Health {
-  checkedAt: number;
+  /** PERF-4: null when LegendKeeper has not been checked (the wiki is primary, and Refresh was not pressed). */
+  checkedAt: number | null;
   reachable: boolean | null;
   projectName: string | null;
   keyRole: 'ADMIN' | 'MEMBER' | 'unknown';

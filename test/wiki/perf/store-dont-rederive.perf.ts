@@ -3,7 +3,7 @@
  * re-derive it": the budgets guarding the paths this work changed, on the fixture world at three
  * times Arkona's estimated size.
  *
- * - A one-block prose apply with all the live checks: under 300 ms at p95 (the W3b budget). The
+ * - A one-block prose apply with all the live checks: under 60 ms at p95 (the W3b budget; PERF-4: 300 until December 2026). The
  *   prose check's identity vocabulary is now built once per wiki and cached behind the stamp of
  *   the facts and aliases it is built from (finding 1), so the applies after the first no longer
  *   pay a whole-wiki vocabulary build inside the apply transaction.
@@ -69,7 +69,7 @@ function paragraphOf(doc: string): { uid: string; markdown: string } | null {
 }
 
 describe('store it, don’t re-derive it', () => {
-  it('a one-block prose apply with all the live checks: under 300 ms', () => {
+  it('a one-block prose apply with all the live checks: under 60 ms', () => {
     const docs = S.documents.filter((d) => paragraphOf(d) !== null).slice(0, 60);
     expect(docs.length).toBeGreaterThan(10);
     const timed: number[] = [];
@@ -90,7 +90,7 @@ describe('store it, don’t re-derive it', () => {
       timed.push(performance.now() - t);
       expect(r.checked).toBe(true);
     }
-    budget('One-block prose apply with live checks (vocabulary cached)', timed, 300);
+    budget('One-block prose apply with live checks (vocabulary cached)', timed, 60);
   });
 
   it('wiki_sweep next (five entities) over the maintained ranking: under 100 ms', () => {

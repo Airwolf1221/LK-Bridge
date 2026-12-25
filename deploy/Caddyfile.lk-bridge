@@ -5,6 +5,28 @@
 # it obtains and renews a certificate for lk.ottomoons.co.uk by itself once the DNS A record points at this server.
 
 lk.ottomoons.co.uk {
+	# PERF-4 (issue #279): compress what the browser reads (the reader's code: 921 KB sent as 261; a long page, 187 as
+	# 51), and nothing else. Only a GET, and never a path of a live stream, MCP, OAuth discovery or sign-in, whatever its
+	# type: these are named one by one, so a new content type can never let one of them in.
+	@compressible {
+		method GET
+		not path /mcp /mcp/* /.well-known/* /api/admin/stream /api/admin/stream/*
+		not path /oauth/* /authorize /authorize/* /token /token/* /register /register/*
+		not path /api/admin/session /api/admin/security /api/admin/security/*
+	}
+	# ... and of those, only scripts, style sheets, SVG, HTML and JSON (by the bridge's Content-Type). Images are
+	# compressed already, and a server-sent event stream (text/event-stream) is never on this list.
+	encode @compressible zstd gzip {
+		match {
+			header Content-Type text/javascript*
+			header Content-Type application/javascript*
+			header Content-Type text/css*
+			header Content-Type image/svg+xml*
+			header Content-Type text/html*
+			header Content-Type application/json*
+		}
+	}
+
 	# Everything goes to the bridge, which listens on the loopback address only (HOST=127.0.0.1, PORT=8787), so nothing
 	# can reach it except through this block. Caddy sets X-Forwarded-For, -Proto and -Host on the way through; it replaces
 	# any X-Forwarded-For a client sent. The bridge (TRUST_PROXY=loopback) trusts that header only when the connection
@@ -23,9 +45,12 @@ lk.ottomoons.co.uk {
 	#   answer directly, and /.well-known/* must reach the bridge byte for byte (the OAuth discovery documents name the
 	#   exact URLs). A request for /mcp and for /mcp/ both go straight to the bridge, which treats them the same.
 	#
-	# - No `encode` (gzip/zstd). Compressing text/event-stream makes a compressor hold events back; a stream that is
-	#   delayed is as good as broken. If your Caddyfile imports a shared snippet that turns on `encode` for every site,
-	#   do not import it here. (The dashboard's files are small and already minified, so nothing is lost.)
+	# - No `encode` beyond the one above, and nothing that widens it. Compressing text/event-stream makes a compressor
+	#   hold events back, and a stream that is delayed is as good as broken; MCP's streamable-HTTP answers and the
+	#   sign-in, OAuth and discovery routes are kept out too (byte for byte, as the bridge sends them). So `encode` here
+	#   is for GET answers only, of the five types it lists, and never on the paths it names, whatever their type: a new
+	#   type cannot let one of those paths in. `flush_interval -1` above stays, for the streams. If your Caddyfile imports
+	#   a shared snippet that turns on `encode` for every site, do not import it here.
 	#
 	# - No `header` directives. The bridge sets its own security headers (CSP, X-Frame-Options, Referrer-Policy and so
 	#   on) on each page, and a second copy added here could conflict with them.

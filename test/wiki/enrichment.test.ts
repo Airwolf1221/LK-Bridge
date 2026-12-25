@@ -355,7 +355,7 @@ it('keeps independent owner flags, versions and unseen edits open across handout
   expect(q.status('place').reasons.owner).toBe(0);
 });
 
-it('orders flags, never, own, checklist, scopes by workstream, and validates outcomes through MCP', async () => {
+it('orders flags, never, own, checklist, scopes by workstream, validates outcomes through MCP, and brings a partly done page back with retry (TOOL-5)', async () => {
   const { svc, q, b, c } = world();
   const workstream = svc.workstream(WIKI, 'Coast', AGENT.author);
   await finish(q);
@@ -376,7 +376,9 @@ it('orders flags, never, own, checklist, scopes by workstream, and validates out
   expect(
     (await ask({ action: 'record', handout: token, outcome: 'partly', note: 'Check the chart.' })).isError,
   ).toBe(false);
-  expect((await ask({ action: 'next', workstream })).body).toMatchObject({
+  // TOOL-5: a partly done page waits until something changes, or retry.
+  expect((await ask({ action: 'next', workstream })).body).toMatchObject({ entities: [], waiting: 1 });
+  expect((await ask({ action: 'next', workstream, retry: true })).body).toMatchObject({
     entities: [
       {
         entity: d,

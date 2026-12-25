@@ -2,12 +2,15 @@
  * W4a (ADR 0119): the reading view's budgets, at the 95th percentile on the fixture world at three times Arkona's
  * estimated size, through the same functions the reader's endpoints call:
  *
- * - an entity page's data (header, identity facts as of the date, lives, portrait, tabs, sidebar): under 100 ms;
- * - a document's HTML from the cache (references filled in as they stand): under 20 ms;
- * - a cold render of the largest document (Arkona's is about 150,000 characters): under 500 ms;
- * - the reader's search (names with "formerly", passages, facts): still under 100 ms;
+ * - an entity page's data (header, identity facts as of the date, lives, portrait, tabs, sidebar): under 25 ms (PERF-4: 100 until December 2026);
+ * - a document's HTML from the cache (references filled in as they stand): under 5 ms (PERF-4: 20 until December 2026);
+ * - a cold render of the largest document (Arkona's is about 150,000 characters): under 60 ms (PERF-4: 500 until December 2026);
+ * - the reader's search (names with "formerly", passages, facts): under 30 ms (PERF-4: 100 until December 2026);
  * - R2.2 (ADR 0152): within the page's budget, the generated tabs' counts (under 10 ms alone), and a link's preview
- *   card (under 30 ms).
+ *   card (under 30 ms);
+ * - DASH-10: Browse (a page of a type, every filter's counts judged at the date, as each page judges its facts), at the
+ *   present and at an earlier date, with and without a filter: under 50 ms once the date has been read (the next page,
+ *   another filter), and under 200 ms the first time at a date after a change.
  *
  * The world's very largest document (the generated chronology, several times Arkona's largest) is rendered cold too,
  * and reported without a budget.
@@ -15,6 +18,8 @@
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import {
+  browse,
+  clearIdentityCache,
   entityPage,
   generatedTabs,
   linkPreview,
@@ -75,14 +80,14 @@ function sizes(): { uid: string; chars: number; blocks: number }[] {
 }
 
 describe('the reading view', () => {
-  it('an entity page’s data: under 100 ms', () => {
+  it('an entity page’s data: under 25 ms', () => {
     const people = [...S.characters, ...S.places];
     const xs = sample(300, () => {
       // As the reader's route asks (R1.1, ADR 0151): a life's address opens its person's page.
       const p = entityPage(w, WIKI, pick(people), date, { onPerson: true });
       expect(p.name.name.length).toBeGreaterThan(0);
     });
-    budget('Reader: an entity page’s data', xs, 100);
+    budget('Reader: an entity page’s data', xs, 25);
   });
 
   // R2.2 (ADR 0152, part 7): the page's data now works out which generated tabs hold something; those looks are
@@ -97,6 +102,33 @@ describe('the reading view', () => {
     budget('Reader: the generated tabs’ counts', xs, 10);
   });
 
+  // DASH-10: the counts now follow the date (each fact judged as its page judges it), so they are measured with the page.
+  it('Browse, its counts judged at the date: under 50 ms, and 200 ms the first time', () => {
+    const earlier = readDate(w, WIKI, '4A 400');
+    const species = browse(w, WIKI, date, { type: 'character', limit: 1 }).facets.species[0]?.value;
+    const asks = [
+      { d: date, f: {} },
+      { d: date, f: { type: 'character' } },
+      { d: earlier, f: { type: 'character' } },
+      { d: date, f: { type: 'character', ...(species ? { species } : {}) } },
+      { d: earlier, f: { type: 'place', text: 'a' } },
+    ];
+    const run = (i: number) => {
+      const a = asks[(i < 0 ? -i : i) % asks.length]!;
+      expect(browse(w, WIKI, a.d, a.f).total).toBeGreaterThanOrEqual(0);
+    };
+    budget('Reader: Browse with its counts, the date read before', sample(100, run), 50);
+    const cold = sample(
+      30,
+      (i) => {
+        clearIdentityCache(w);
+        run(i);
+      },
+      3,
+    );
+    budget('Reader: Browse with its counts, the first time at a date', cold, 200);
+  });
+
   it('a link’s preview card: under 30 ms', () => {
     const people = [...S.characters, ...S.places];
     const xs = sample(300, () => {
@@ -105,17 +137,17 @@ describe('the reading view', () => {
     budget('Reader: a link’s preview', xs, 30);
   });
 
-  it('a document’s HTML from the cache: under 20 ms', () => {
+  it('a document’s HTML from the cache: under 5 ms', () => {
     const docs = Array.from({ length: 200 }, () => pick(S.documents));
     for (const d of docs) renderDocument(w, WIKI, d);
     const xs = sample(500, (i) => {
       const r = renderDocument(w, WIKI, docs[(i < 0 ? -i : i) % docs.length]!);
       expect(r.cached).toBe(true);
     });
-    budget('Reader: a document’s HTML, cached', xs, 20);
+    budget('Reader: a document’s HTML, cached', xs, 5);
   });
 
-  it('a cold render of the largest document (about 150,000 characters): under 500 ms', () => {
+  it('a cold render of the largest document (about 150,000 characters): under 60 ms', () => {
     const all = sizes();
     const largest = all.find((d) => d.chars <= LARGEST * 1.1) ?? all[all.length - 1]!;
     console.log(
@@ -131,7 +163,7 @@ describe('the reading view', () => {
       },
       3,
     );
-    budget('Reader: the largest document, rendered cold', xs, 500);
+    budget('Reader: the largest document, rendered cold', xs, 60);
 
     // The world's very largest, several times Arkona's: reported, not budgeted.
     const huge = all[0]!;
@@ -152,10 +184,10 @@ describe('the reading view', () => {
     }
   });
 
-  it('the reader’s search: under 100 ms', () => {
+  it('the reader’s search: under 30 ms', () => {
     const xs = sample(300, () => {
       search(w, WIKI, pick(S.words));
     });
-    budget('Reader: search (names, passages, facts)', xs, 100);
+    budget('Reader: search (names, passages, facts)', xs, 30);
   });
 });

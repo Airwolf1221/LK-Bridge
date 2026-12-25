@@ -39,20 +39,86 @@ interface Candidate extends Version {
   credit: number | null;
   completed: number;
   start: number;
+  /** TOOL-5: the latest attempt's handout, for whether a skipped or partly done page waits. */
+  attemptSeq: number | null;
+  attemptType: string | null;
+  attemptChecklist: number | null;
+  attemptFields: number | null;
+  attemptRevisions: string | null;
+  attemptFlag: number | null;
+  /** An inferred record (unfinished work found in an old workstream) was never an attempt: it never waits. */
+  attemptHanded: number;
 }
 export const priority = ['owner', 'never', 'own', 'checklist'] as const;
 interface Page extends Candidate {
   reasons: Reason[];
   checks: Check[];
   previous: Version | null;
+  /** TOOL-5: still due, but its latest attempt was skipped or partly done and nothing has changed since. */
+  waiting: boolean;
 }
 export function summary(p: Page) {
-  const state: 'enriched' | 'never' | 'due' = !p.reasons.length
+  const state: 'enriched' | 'never' | 'due' | 'waiting' = !p.reasons.length
     ? 'enriched'
-    : p.reasons.some((r) => r.kind === 'never')
-      ? 'never'
-      : 'due';
+    : p.waiting
+      ? 'waiting'
+      : p.reasons.some((r) => r.kind === 'never')
+        ? 'never'
+        : 'due';
   return { entity: p.entity, name: p.name, type: p.type, state, last: p.last, reasons: p.reasons };
+}
+
+/**
+ * TOOL-5 (the owner's decision of 24 December 2026): a page whose latest attempt (from a handout; an inferred partial
+ * record is left out) was skipped or partly done waits until
+ * something about it changes, or an agent asks for it (`next` with `retry`). It wakes when, since that attempt: the page
+ * or one of its lives was changed by a revision the record doesn't cite (someone else's, or the agent's own uncited
+ * edit; never a housekeeping or start-up pass); its type changed in a way that makes finished pages due, or it was
+ * retyped; the owner flagged it or its type; or a question about it was answered. A waiting page stays due.
+ */
+function waits(
+  svc: WikiService,
+  wikiId: number,
+  p: Page,
+  typeRevisions: Map<string, ReturnType<typeof latestTypeEdit>>,
+) {
+  if ((p.outcome !== 'skipped' && p.outcome !== 'partly') || !p.attemptHanded) return false;
+  const seq = p.attemptSeq ?? 0;
+  const at = p.last ?? 0;
+  const changed = svc.db
+    .prepare(
+      `SELECT 1 FROM revision_entities t JOIN revisions r ON r.id=t.revision_id
+       WHERE t.person_id=@id AND r.application_seq>@seq AND r.housekeeping=0 AND r.author NOT GLOB 'bridge (*)'
+         AND r.uid NOT IN (SELECT value FROM json_each(@cited)) LIMIT 1`,
+    )
+    .get({ id: p.id, seq, cited: p.attemptRevisions ?? '[]' });
+  if (changed) return false;
+  if (p.attemptType !== null && p.attemptType !== p.type) return false;
+  if (!typeRevisions.has(p.type)) typeRevisions.set(p.type, latestTypeEdit(svc, wikiId, p.type));
+  const change = typeRevisions.get(p.type);
+  if (
+    change &&
+    (change.version === null || p.attemptChecklist === null
+      ? change.seq > seq
+      : change.version > Math.max(p.attemptChecklist, p.attemptFields ?? 0))
+  )
+    return false;
+  const flagged = svc.db
+    .prepare(
+      `SELECT 1 FROM enrichment_flags WHERE entity_id=@id
+         AND (CASE WHEN @flag IS NULL THEN flagged_at>@at ELSE id>@flag END) LIMIT 1`,
+    )
+    .get({ id: p.id, flag: p.attemptFlag, at });
+  if (flagged) return false;
+  const answered = svc.db
+    .prepare(
+      `SELECT 1 FROM question_entities qe JOIN questions q ON q.id=qe.question_id
+       WHERE qe.entity_id IN (SELECT id FROM entities WHERE id=@id OR person_id=@id) AND q.state='answered'
+         AND (CASE WHEN q.answered_rev IS NULL THEN q.answered_at>@at
+           ELSE (SELECT application_seq FROM revisions WHERE id=q.answered_rev)>@seq END) LIMIT 1`,
+    )
+    .get({ id: p.id, at, seq });
+  return !answered;
 }
 
 /**
@@ -71,7 +137,9 @@ export function computePages(
     .prepare<[string, number], Candidate>(
       `SELECT e.id,e.uid entity,e.display_name name,e.type_key type,v.checklist_version checklist,v.fields_version fields,
     c.id credit,c.outcome='enriched' completed,c.application_seq seq,c.type_key previousType,c.checklist_version oldChecklist,c.fields_version oldFields,
-    a.id attempt,a.recorded_at last,a.outcome,a.note,
+    a.id attempt,a.recorded_at last,a.outcome,a.note,a.application_seq attemptSeq,a.type_key attemptType,
+    a.checklist_version attemptChecklist,a.fields_version attemptFields,a.revisions attemptRevisions,
+    (SELECT flag_id FROM enrichment_handed WHERE token=a.handout_token) attemptFlag,a.handout_token IS NOT NULL attemptHanded,
     -- An imported history can already have credit when a page first enters
     -- the index. A record from a live handout never advances check coverage.
     max((SELECT seq FROM enrichment_check_start),
@@ -104,7 +172,7 @@ export function computePages(
         ? null
         : { type: row.previousType!, checklist: row.oldChecklist!, fields: row.oldFields! };
     if (pairs) {
-      pages.set(row.id, { ...row, previous, reasons, checks: [] });
+      pages.set(row.id, { ...row, previous, reasons, checks: [], waiting: false });
       continue;
     }
     if (!row.completed) reasons.push({ kind: 'never' });
@@ -129,7 +197,7 @@ export function computePages(
           reasons.push({ kind: 'checklist', revision: null });
       }
     }
-    pages.set(row.id, { ...row, previous, reasons, checks: [] });
+    pages.set(row.id, { ...row, previous, reasons, checks: [], waiting: false });
   }
   if (!pairs)
     for (const f of svc.db
@@ -183,8 +251,10 @@ export function computePages(
       p.checks.push(check);
     }
   }
-  for (const p of pages.values())
+  for (const p of pages.values()) {
     p.reasons.sort((a, b) => priority.indexOf(a.kind) - priority.indexOf(b.kind));
+    if (!pairs && p.reasons.length) p.waiting = waits(svc, wikiId, p, typeRevisions);
+  }
   return [...pages.values()];
 }
 
@@ -193,13 +263,19 @@ export function computePages(
 // PERF-2: `whole` is false only for a revision's first time through the queue;
 // see affectedNeighbours for what an enrichment run's revision then queues.
 function* invalidate(svc: WikiService, revision: number, whole: boolean) {
-  const subjects = svc.db.prepare<[number, number], { id: number }>(`
+  const subjects = svc.db.prepare<[number, number, number], { id: number }>(`
     SELECT person_id id FROM revision_entities WHERE revision_id=?
     UNION ALL
     SELECT e.id FROM type_changes t JOIN revisions r ON r.id=t.revision_id
     JOIN entities e ON e.wiki_id=r.wiki_id AND e.type_key=t.type_key AND e.deleted=0 AND e.person_id IS NULL
-    WHERE t.revision_id=? AND ${typeChangeMakesDue}`);
-  const rows = subjects.iterate(revision, revision);
+    WHERE t.revision_id=? AND ${typeChangeMakesDue}
+    UNION ALL
+    SELECT coalesce(e.person_id,e.id) FROM revisions r, json_each(r.ops) op
+    JOIN questions q ON q.uid=op.value ->> '$.question' AND q.answered_rev=r.id
+    JOIN question_entities qe ON qe.question_id=q.id JOIN entities e ON e.id=qe.entity_id
+    WHERE r.id=? AND op.value ->> '$.op'='answer_question'`);
+  // TOOL-5: an answered question wakes a waiting page it is about.
+  const rows = subjects.iterate(revision, revision, revision);
   for (const { id } of svc.db.readonly ? rows : [...rows]) yield id;
   yield* affectedNeighbours(svc, revision, whole);
 }
@@ -581,6 +657,10 @@ class DueIndex {
           pages: progress.count,
           ...(conversion ? { checksCreated: conversion.converted } : {}),
           noLongerDue: progress.settled.size,
+          // TOOL-5: beside the enrichment-citations-marked pass's openChecksBefore.
+          openChecks: db
+            .prepare<[], { n: number }>('SELECT coalesce(sum(check_count),0) n FROM enrichment_due')
+            .get()!.n,
           ms: Math.round(performance.now() - this.rebuildStart),
         },
         'wiki: enrichment due state rebuilt',

@@ -14,6 +14,8 @@
  */
 import { LifeSpans } from './checks/live.js';
 import { junctions, lifeHasRelationship, relationshipDates } from './life-relationships.js';
+import { hasLifeLines } from './life-tab.js';
+import { foldName, registerFold } from './fold.js';
 import type { NameKind } from './name-kind.js';
 import { OPEN_QUESTION } from './question-state.js';
 import { eventSequence } from './sequence.js';
@@ -93,7 +95,8 @@ export class Ambiguous extends Error {
   }
 }
 
-const norm = (s: string) => s.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+/** DASH-10: names compared by the one fold. */
+const norm = foldName;
 
 /** What an address means. Throws NOT_FOUND (with what became of it, for a deleted uid) or `Ambiguous`. */
 export function resolve(svc: WikiService, slug: string, ref: string): Arrival {
@@ -404,7 +407,16 @@ export interface EntityPage {
    */
   readonly descriptions: readonly PageDescription[];
   readonly generated: readonly {
-    key: 'relationships' | 'timeline' | 'questions' | 'mentions' | 'holders' | 'gallery' | 'dress' | 'image';
+    key:
+      | 'life'
+      | 'relationships'
+      | 'timeline'
+      | 'questions'
+      | 'mentions'
+      | 'holders'
+      | 'gallery'
+      | 'dress'
+      | 'image';
     label: string;
   }[];
   readonly sidebar: {
@@ -537,7 +549,7 @@ export function entityPage(
 
   // Lives: the one the date falls in first, then in order.
   const lifeRange = svc.db.prepare<[number], { property: string; lo: number | null; hi: number | null }>(
-    "SELECT property, value_lo AS lo, value_hi AS hi FROM facts WHERE subject_id = ? AND property IN ('born', 'died') AND deleted = 0 AND NOT (property = 'died' AND end_date IS NOT NULL)",
+    LIFE_RANGE,
   );
   const spans = new LifeSpans(svc.store, w.id);
   const lives: ReaderLife[] = at.incarnations
@@ -546,10 +558,7 @@ export function entityPage(
       const rs = lifeRange.all(row.id);
       const born = rs.find((x) => x.property === 'born');
       const died = rs.find((x) => x.property === 'died');
-      const current =
-        (born?.lo === undefined || born.lo === null || born.lo <= q.hi) &&
-        (died?.hi === undefined || died.hi === null || died.hi >= q.lo) &&
-        (born !== undefined || died !== undefined);
+      const current = lifeIsOpen(born, died, q);
       const facts = l.facts.filter((f) => f.truth !== 'false').map((f) => factWords(svc, w.id, f));
       return {
         uid: l.uid,
@@ -775,10 +784,16 @@ export function generatedTabs(
     ...ids,
   );
   const holders = hasHolders(svc, wikiId, ids);
+  // FB-147: a person's life told in chapters, when it has at least two dated lines to show.
+  const life =
+    (svc.store.typeDef(wikiId, e.type_key)?.incarnations === true || e.person_id !== null) &&
+    e.type_key !== 'image' &&
+    hasLifeLines(svc, e.person_id !== null ? selfAndLives(svc, e.person_id) : ids);
   return [
     // W5a.2 (ADR 0134): an image's own page first (its facts, notes and links).
     ...(e.type_key === 'image' ? [{ key: 'image' as const, label: 'Image' }] : []),
     ...(e.type_key === 'culture' ? [{ key: 'dress' as const, label: 'Dress and adornment' }] : []),
+    ...(life ? [{ key: 'life' as const, label: 'Life' }] : []),
     ...(gallery ? [{ key: 'gallery' as const, label: 'Gallery' }] : []),
     ...(e.type_key !== 'relationship' && hasRelationships
       ? [{ key: 'relationships' as const, label: 'Relationships' }]
@@ -1680,46 +1695,60 @@ function passage(text: string, words: string): string {
 
 // ------------------------------------------------------------------------------------------------ search
 
+/** DASH-10: the marks around the words a passage matched: control characters, which prose never holds. */
+export const MATCH_OPEN = '\u0002';
+export const MATCH_CLOSE = '\u0003';
+
+/** DASH-10: the kinds of search result, each counted and paged on its own (“Show more”). */
+export const SEARCH_KINDS = ['names', 'passages', 'facts', 'features'] as const;
+export type SearchKind = (typeof SEARCH_KINDS)[number];
+
 /**
  * Search (design 4E): every name an entity has had (exact names first, W3b.2's rule; earlier names labelled
  * "formerly"), passages with their documents and blocks, and facts; filtered by type on request.
+ *
+ * DASH-10: each kind says how many there are in all (`totals`), and `kind` with `offset` asks for more of one kind. A
+ * fact says its dates, and whether it had ended (or not yet begun) at the reader's date. The words a passage matched are
+ * marked with `MATCH_OPEN` and `MATCH_CLOSE`, so brackets in the prose stay as written.
  */
 export function search(
   svc: WikiService,
   slug: string,
   text: string,
-  o: { type?: string; limit?: number } = {},
+  o: { type?: string; limit?: number; offset?: number; kind?: SearchKind; date?: ReaderDate } = {},
 ) {
-  const limit = Math.min(50, Math.max(1, o.limit ?? 20));
+  // One kind at a time may ask for more at once (the reader's “Show more”, kept when it goes back).
+  const limit = Math.min(o.kind ? 200 : 50, Math.max(1, o.limit ?? 20));
+  const offset = Math.max(0, o.offset ?? 0);
+  const wants = (k: SearchKind) => !o.kind || o.kind === k;
+  const at = (k: SearchKind) => ({ offset: o.kind === k ? offset : 0, limit });
   const typeOk = (t: string | null | undefined) => !o.type || t === o.type;
-  const hit = svc.search(slug, text, { limit: o.type ? limit * 4 : limit });
-  const names = new Map<
-    string,
-    {
-      uid: string;
-      name: string;
-      type: string;
-      href: string;
-      matched: string;
-      formerly: boolean;
-      /** W4f (ADR 0135, FB-028): matched a name with neither a date nor a place in the order (“also known as”). */
-      alsoKnownAs?: true;
-      /** W5a (ADR 0133, FB-001): matched a name given later (“later known as”), in use from `since`. */
-      retrospective?: true;
-      since?: string;
-      how: string;
-      stub: boolean;
-    }
-  >();
+  const type = o.type ? { type: o.type } : {};
   const say = describer(svc.store, svc.wiki(slug).id);
-  const add = (uid: string, matched: string, formerly: boolean, how: string) => {
-    if (names.has(uid)) return;
+
+  // Names: the exact ones first (any name it has had, W3b.2), then every other whose words match, each entity once.
+  type NameHit = {
+    uid: string;
+    name: string;
+    type: string;
+    href: string;
+    matched: string;
+    formerly: boolean;
+    /** W4f (ADR 0135, FB-028): matched a name with neither a date nor a place in the order (“also known as”). */
+    alsoKnownAs?: true;
+    /** W5a (ADR 0133, FB-001): matched a name given later (“later known as”), in use from `since`. */
+    retrospective?: true;
+    since?: string;
+    how: string;
+    stub: boolean;
+  };
+  const hitOf = (uid: string, matched: string, formerly: boolean, how: string): NameHit | null => {
     const e = svc.store.follow(svc.store.entity(uid));
-    if (e.deleted || !typeOk(e.type_key)) return;
+    if (e.deleted || !typeOk(e.type_key)) return null;
     const standing = how === 'alias' ? null : nameStanding(svc.db, e.id, matched, e.display_name);
     const retro = standing?.standing === 'retrospective';
     const aka = standing?.standing === 'aka';
-    names.set(e.uid, {
+    return {
       uid: e.uid,
       name: e.display_name,
       type: e.type_key,
@@ -1735,41 +1764,91 @@ export function search(
         : {}),
       how,
       stub: svc.isStub(e.id),
-    });
+    };
   };
-  for (const m of svc.matches(slug, text)) add(m.uid, text, m.how === 'former', m.how);
-  for (const f of hit.facts)
-    if (f.property === 'name' || f.property === 'alias')
-      add(
-        f.subject,
-        typeof f.value === 'string' ? f.value : '',
-        f.formerly,
-        f.property === 'alias' ? 'alias' : 'name',
-      );
-  const passages = hit.blocks
-    .filter((b) => !o.type || (b.entity !== null && typeOk(svc.store.entity(b.entity).type_key)))
-    .slice(0, limit)
-    .map((b) => {
-      const owner = b.entity ? svc.store.entity(b.entity) : null;
-      // R2.2 (ADR 0152): a description's passage opens its entity's page, where the description stands at the top.
-      const described = owner !== null && svc.store.document(b.document).kind === DESCRIPTION_KIND;
-      return {
-        ...b,
+  const exact = new Map<string, NameHit>();
+  for (const m of svc.matches(slug, text)) {
+    const h = exact.has(m.uid) ? null : hitOf(m.uid, text, m.how === 'former', m.how);
+    if (h && !exact.has(h.uid)) exact.set(h.uid, h);
+  }
+  // The rest by rank, past the exact ones; an exact one found again is not counted twice.
+  const firsts = [...exact.values()];
+  const nameAt = at('names');
+  const fromExact = firsts.slice(nameAt.offset, nameAt.offset + nameAt.limit);
+  const more = (skip: number, take: number) => {
+    const out: NameHit[] = [];
+    let seen = 0;
+    let cursor = 0;
+    // Ranked hits, a page at a time, the exact ones skipped: few are exact, so this is one or two pages.
+    for (;;) {
+      const page = svc.searchPage(slug, text, 'names', { ...type, offset: cursor, limit: 100 });
+      for (const r of page.rows) {
+        if (r.kind !== 'fact') continue;
+        const words = typeof r.value === 'string' ? r.value : '';
+        const h = hitOf(r.subject, words, r.formerly, r.property === 'alias' ? 'alias' : 'name');
+        if (!h || exact.has(h.uid)) continue;
+        if (seen++ < skip) continue;
+        out.push(h);
+        if (out.length >= take) return out;
+      }
+      cursor += page.rows.length;
+      if (page.rows.length < 100 || cursor >= page.total) return out;
+    }
+  };
+  const namesFound = wants('names')
+    ? [
+        ...fromExact,
+        ...(fromExact.length < nameAt.limit
+          ? more(Math.max(0, nameAt.offset - firsts.length), nameAt.limit - fromExact.length)
+          : []),
+      ]
+    : [];
+  // The total: the exact ones, then every other entity of the type a matching name names (the exact ones not twice).
+  const allNames = svc.searchPage(slug, text, 'names', { ...type, limit: 1 }).total;
+  const exactAmongThem = firsts.length
+    ? svc.searchPage(slug, text, 'names', {
+        ...type,
+        limit: 1,
+        among: firsts.map((h) => svc.store.entity(h.uid).id),
+      }).total
+    : 0;
+  const nameTotal = firsts.length + allNames - exactAmongThem;
+
+  const passagesPage = wants('passages')
+    ? svc.searchPage(slug, text, 'passages', { ...type, ...at('passages'), marks: [MATCH_OPEN, MATCH_CLOSE] })
+    : null;
+  const passages = (passagesPage?.rows ?? []).flatMap((b) => {
+    if (b.kind !== 'passage') return [];
+    const owner = b.entity ? svc.store.entity(b.entity) : null;
+    // R2.2 (ADR 0152): a description's passage opens its entity's page, where the description stands at the top.
+    const described = owner !== null && svc.store.document(b.document).kind === DESCRIPTION_KIND;
+    const { kind: _k, ...rest } = b;
+    return [
+      {
+        ...rest,
         href: owner
           ? described
             ? `${readerHref(owner.slug)}#${b.block}`
             : `${readerHref(owner.slug)}/${b.document}#${b.block}`
           : `/ui/w/doc/${b.document}#${b.block}`,
-      };
-    });
-  const facts = hit.facts
-    .filter((f) => f.property !== 'name' && f.property !== 'alias')
-    .filter((f) => typeOk(svc.store.entity(f.subject).type_key))
-    .slice(0, limit)
-    .map((f) => {
-      const s = svc.store.entity(f.subject);
-      const v = f.value;
-      return {
+      },
+    ];
+  });
+  const q = o.date ? svc.asOfRange(slug, o.date.spec) : null;
+  const ctx = q ? svc.undatedContext(svc.wiki(slug).id) : null;
+  const factsPage = wants('facts') ? svc.searchPage(slug, text, 'facts', { ...type, ...at('facts') }) : null;
+  const facts = (factsPage?.rows ?? []).flatMap((f) => {
+    if (f.kind !== 'fact') return [];
+    const s = svc.store.entity(f.subject);
+    const v = f.value;
+    // As of the reader's date: ended before it, or not begun by it.
+    const truth = q && ctx ? judge(svc.store, f.row, q, say, ctx).truth : null;
+    const when =
+      truth === 'false' ? (f.row.start_lo >= q!.hi ? ('later' as const) : ('ended' as const)) : undefined;
+    const start = shownDate(f.start);
+    const end = shownDate(f.end);
+    return [
+      {
         fact: f.fact,
         entity: s.uid,
         entityName: s.display_name,
@@ -1777,27 +1856,39 @@ export function search(
         property: f.property,
         value: typeof v === 'string' || typeof v === 'number' ? String(v) : 'entity' in v ? v.name : v.text,
         status: factStatus(f) || undefined,
-      };
-    });
+        ...(start ? { start } : {}),
+        ...(end ? { end } : {}),
+        ...(when ? { when } : {}),
+      },
+    ];
+  });
   // W5c.1 (ADR 0142): map features by name, each opening its map at the feature.
-  const features = o.type
-    ? []
-    : (hit.mapFeatures ?? []).map((f) => ({
-        ...f,
-        href: `/ui/w/map/${f.map}?feature=${f.feature}`,
-      }));
+  const featuresPage =
+    wants('features') && !o.type ? svc.searchPage(slug, text, 'features', at('features')) : null;
+  const features = (featuresPage?.rows ?? []).flatMap((f) => {
+    if (f.kind !== 'feature') return [];
+    const { kind: _k, ...rest } = f;
+    return [{ ...rest, href: `/ui/w/map/${f.map}?feature=${f.feature}` }];
+  });
   // R2.2 (ADR 0152, part 6): each name's description, short, as a muted line.
-  const listed = [...names.values()].slice(0, limit);
-  const ids = new Map(listed.map((n) => [n.uid, svc.store.entity(n.uid).id]));
+  const ids = new Map(namesFound.map((n) => [n.uid, svc.store.entity(n.uid).id]));
   const short = svc.shortDescriptions([...ids.values()]);
   return {
-    names: listed.map((n) => {
+    names: namesFound.map((n) => {
       const d = short.get(ids.get(n.uid)!);
       return d ? { ...n, description: d } : n;
     }),
     passages,
     facts,
     ...(features.length ? { features } : {}),
+    totals: {
+      names: nameTotal,
+      passages: passagesPage?.total ?? svc.searchPage(slug, text, 'passages', { ...type, limit: 1 }).total,
+      facts: factsPage?.total ?? svc.searchPage(slug, text, 'facts', { ...type, limit: 1 }).total,
+      features: o.type
+        ? 0
+        : (featuresPage?.total ?? svc.searchPage(slug, text, 'features', { limit: 1 }).total),
+    },
   };
 }
 
@@ -1844,51 +1935,61 @@ export interface BrowseFilter {
   readonly limit?: number;
 }
 
-/** Entities by type, with filters on identity facts holding at the date, and the values there are to filter by. */
+/** The identity facts Browse filters by, by filter. */
+const FACETS = {
+  species: 'species',
+  culture: 'culture',
+  lifeState: 'life_state',
+  memberOf: 'member_of',
+} as const;
+type Facet = keyof typeof FACETS;
+
+/**
+ * R1.1 (ADR 0151): whether a life is open at the query interval, as its person's page decides it: its birth (or death)
+ * is known, it is born by the interval's end and not dead before its start. A page opens the first such life, else
+ * its first life.
+ */
+export function lifeIsOpen(
+  born: { lo: number | null } | undefined,
+  died: { hi: number | null } | undefined,
+  q: { lo: number; hi: number },
+): boolean {
+  return (
+    (born !== undefined || died !== undefined) &&
+    (born?.lo == null || born.lo <= q.hi) &&
+    (died?.hi == null || died.hi >= q.lo)
+  );
+}
+
+/** Each life's birth and death, as `lifeIsOpen` reads them. */
+const LIFE_RANGE = `SELECT property, value_lo AS lo, value_hi AS hi FROM facts WHERE subject_id = ? AND property IN ('born', 'died')
+  AND deleted = 0 AND NOT (property = 'died' AND end_date IS NOT NULL)`;
+
+/**
+ * Entities by type, with filters on identity facts holding at the date, and the values there are to filter by.
+ *
+ * DASH-10 (the owner's decisions of 24 December 2026):
+ * - A filter judges a fact as the entity's page does: the entity's own facts and those of the life open at the date
+ *   (`lifeIsOpen`), each judged by the wiki's as-of rule (`judge`), true or possibly. A former life's undated race no
+ *   longer counts at every date.
+ * - Each value offered counts what choosing it gives: the other filters kept, the same rule and the same date. A value
+ *   that would give nothing isn't offered, except the one already chosen. A type's count is what choosing it gives too
+ *   (a new type starts its filters afresh, keeping the words and “hide stubs”).
+ * - Case and accents don't matter in the words of a name, nor in the values (`foldName`).
+ */
 export function browse(svc: WikiService, slug: string, date: ReaderDate, f: BrowseFilter) {
   const w = svc.wiki(slug);
   const q = svc.asOfRange(slug, date.spec);
-  const types = svc.db
-    .prepare<[number], { type: string; n: number }>(
-      `SELECT type_key AS type, COUNT(*) AS n FROM entities WHERE wiki_id = ? AND deleted = 0 AND person_id IS NULL
-        GROUP BY type_key ORDER BY type_key`,
-    )
-    .all(w.id)
-    .map((t) => ({ ...t, label: svc.store.typeDef(w.id, t.type)?.label ?? t.type }));
-  // A fact of the entity or one of its lives that holds (or may) at the date.
-  const holds = (property: string, value: 'text' | 'entity') =>
-    `EXISTS (SELECT 1 FROM facts x WHERE x.subject_id IN (SELECT e.id UNION SELECT id FROM entities WHERE person_id = e.id)
-       AND x.property = '${property}' AND x.deleted = 0 AND x.start_lo < @hi AND x.end_hi > @lo
-       AND ${value === 'text' ? 'x.value_text = @' + property + ' COLLATE NOCASE' : 'x.value_entity = @' + property})`;
+  registerFold(svc.db);
+  // The filters that aren't about facts: the words of a name, the uids, stubs. Every count starts from these.
   const where = ['e.wiki_id = @wiki', 'e.deleted = 0', 'e.person_id IS NULL'];
-  const params: Record<string, string | number> = { wiki: w.id, lo: q.lo, hi: q.hi };
-  if (f.type) {
-    where.push('e.type_key = @type');
-    params.type = f.type;
-  }
-  if (f.species) {
-    where.push(holds('species', 'text'));
-    params.species = f.species;
-  }
-  if (f.culture) {
-    where.push(holds('culture', 'text'));
-    params.culture = f.culture;
-  }
-  if (f.lifeState) {
-    where.push(holds('life_state', 'text'));
-    params.life_state = f.lifeState;
-  }
-  if (f.memberOf) {
-    const m = svc.store.entity(f.memberOf);
-    where.push(holds('member_of', 'entity'));
-    params.member_of = m.id;
-  }
+  const params: Record<string, string | number> = { wiki: w.id };
   // W4c.3: every word of the text in one of its names (the display name, or a name or alias of it or a life, any date).
-  const words = (f.text ?? '').split(/\s+/).filter(Boolean).slice(0, 8);
+  const words = (f.text ?? '').split(/\s+/).map(foldName).filter(Boolean).slice(0, 8);
   words.forEach((word, i) => {
-    where.push(`(e.display_name LIKE @w${i} ESCAPE '\\' OR EXISTS (SELECT 1 FROM facts n
+    where.push(`(fold_name(e.display_name) LIKE @w${i} ESCAPE '\\' OR EXISTS (SELECT 1 FROM facts n
        WHERE n.subject_id IN (SELECT e.id UNION SELECT id FROM entities WHERE person_id = e.id)
-         AND n.property IN ('name', 'alias') AND n.deleted = 0 AND n.value_text LIKE @w${i} ESCAPE '\\'))`);
+         AND n.property IN ('name', 'alias') AND n.deleted = 0 AND fold_name(n.value_text) LIKE @w${i} ESCAPE '\\'))`);
     params[`w${i}`] = `%${word.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
   });
   if (f.uids) {
@@ -1900,60 +2001,216 @@ export function browse(svc: WikiService, slug: string, date: ReaderDate, f: Brow
                      WHERE d.entity_id = e.id AND d.deleted = 0 AND b.deleted = 0
                        AND (d.kind <> 'description' OR b.text <> ''))`;
   if (f.hideStubs) where.push(`NOT ${stubSql}`);
-  const sql = `FROM entities e WHERE ${where.join(' AND ')}`;
-  const total = svc.db.prepare(`SELECT COUNT(*) AS n ${sql}`).get(params) as { n: number };
+  const base = svc.db
+    .prepare(
+      `SELECT e.id, e.type_key AS type FROM entities e WHERE ${where.join(' AND ')}
+        ORDER BY e.display_name COLLATE NOCASE, e.id`,
+    )
+    .all(params) as { id: number; type: string }[];
+  const types = [...base.reduce((m, e) => m.set(e.type, (m.get(e.type) ?? 0) + 1), new Map<string, number>())]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([type, n]) => ({ type, n, label: svc.store.typeDef(w.id, type)?.label ?? type }));
+  const pool = f.type ? base.filter((e) => e.type === f.type) : base;
+
+  // Each one's identity values at the date: its own facts and its open life's, as its page judges them.
+  const values = identityAt(svc, w.id, q);
+  const chosen: Partial<Record<Facet, string>> = {};
+  if (f.species) chosen.species = foldName(f.species);
+  if (f.culture) chosen.culture = foldName(f.culture);
+  if (f.lifeState) chosen.lifeState = foldName(f.lifeState);
+  if (f.memberOf) chosen.memberOf = String(svc.store.entity(f.memberOf).id);
+  const facets = Object.keys(FACETS) as Facet[];
+  const has = (id: number, k: Facet, v: string) => values.get(id)?.[k]?.has(v) === true;
+  const passes = (id: number, except?: Facet) =>
+    facets.every((k) => k === except || chosen[k] === undefined || has(id, k, chosen[k]));
+  const matching = pool.filter((e) => passes(e.id));
+
   const offset = Math.max(0, f.offset ?? 0);
   const limit = Math.min(500, Math.max(1, f.limit ?? 100));
-  const rows = svc.db
-    .prepare(
-      `SELECT e.id, e.uid, e.display_name AS name, e.type_key AS type, e.slug, ${stubSql} AS stub ${sql}
-        ORDER BY e.display_name COLLATE NOCASE LIMIT ${limit} OFFSET ${offset}`,
-    )
-    .all(params) as { id: number; uid: string; name: string; type: string; slug: string; stub: number }[];
+  const page = matching.slice(offset, offset + limit).map((e) => e.id);
+  const rows = page.length
+    ? (svc.db
+        .prepare(
+          `SELECT e.id, e.uid, e.display_name AS name, e.type_key AS type, e.slug, ${stubSql} AS stub
+             FROM entities e WHERE e.id IN (SELECT value FROM json_each(?))`,
+        )
+        .all(JSON.stringify(page)) as {
+        id: number;
+        uid: string;
+        name: string;
+        type: string;
+        slug: string;
+        stub: number;
+      }[])
+    : [];
+  const byId = new Map(rows.map((r) => [r.id, r]));
   // R2.2 (ADR 0152, part 6): each one's description, short, as a muted line.
-  const short = svc.shortDescriptions(rows.map((r) => r.id));
-  // The values there are to filter by (for the type chosen, or every type).
-  const facet = (property: string) =>
-    svc.db
-      .prepare(
-        `SELECT x.value_text AS value, COUNT(DISTINCT COALESCE(s.person_id, s.id)) AS n
-           FROM facts x JOIN entities s ON s.id = x.subject_id
-           LEFT JOIN entities p ON p.id = s.person_id
-          WHERE x.wiki_id = @wiki AND x.property = '${property}' AND x.deleted = 0 AND s.deleted = 0
-            AND x.value_text IS NOT NULL AND (@type IS NULL OR COALESCE(p.type_key, s.type_key) = @type)
-          GROUP BY x.value_text COLLATE NOCASE ORDER BY n DESC, value LIMIT 60`,
-      )
-      .all({ wiki: w.id, type: f.type ?? null }) as { value: string; n: number }[];
-  const polities = svc.db
-    .prepare(
-      `SELECT m.uid, m.display_name AS name, COUNT(DISTINCT COALESCE(s.person_id, s.id)) AS n
-         FROM facts x JOIN entities s ON s.id = x.subject_id JOIN entities m ON m.id = x.value_entity
-         LEFT JOIN entities p ON p.id = s.person_id
-        WHERE x.wiki_id = @wiki AND x.property = 'member_of' AND x.deleted = 0 AND s.deleted = 0 AND m.deleted = 0
-          AND (@type IS NULL OR COALESCE(p.type_key, s.type_key) = @type)
-        GROUP BY m.id ORDER BY n DESC, m.display_name LIMIT 60`,
-    )
-    .all({ wiki: w.id, type: f.type ?? null }) as { uid: string; name: string; n: number }[];
+  const short = svc.shortDescriptions(page);
+
+  // The values there are to filter by: what choosing each gives, the other filters kept.
+  const counted = (k: Facet) => {
+    const n = new Map<string, { n: number; written: Map<string, number> }>();
+    for (const e of pool) {
+      if (!passes(e.id, k)) continue;
+      for (const [v, written] of values.get(e.id)?.[k] ?? []) {
+        const c = n.get(v) ?? { n: 0, written: new Map<string, number>() };
+        c.n++;
+        c.written.set(written, (c.written.get(written) ?? 0) + 1);
+        n.set(v, c);
+      }
+    }
+    const cur = chosen[k];
+    if (cur !== undefined && !n.has(cur))
+      n.set(cur, { n: 0, written: new Map([[k === 'memberOf' ? cur : (f[k] ?? cur), 1]]) });
+    return [...n].map(([key, c]) => ({
+      key,
+      // The way it is written most often (ties: the first in order).
+      value: [...c.written].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))[0]![0],
+      n: c.n,
+    }));
+  };
+  const top = <T extends { key: string; n: number }>(xs: T[], k: Facet, name: (x: T) => string) => {
+    const sorted = xs.sort((a, b) => b.n - a.n || name(a).localeCompare(name(b), 'en-GB'));
+    const out = sorted.slice(0, 60);
+    const cur = chosen[k];
+    if (cur !== undefined && !out.some((x) => x.key === cur)) {
+      const c = sorted.find((x) => x.key === cur);
+      if (c) out.push(c);
+    }
+    return out;
+  };
+  const facet = (k: Exclude<Facet, 'memberOf'>) =>
+    top(counted(k), k, (x) => x.value).map((x) => ({ value: x.value, n: x.n }));
+  const polities = top(
+    counted('memberOf').flatMap((x) => {
+      const m = svc.store.entity(Number(x.key));
+      return m.deleted ? [] : [{ key: x.key, uid: m.uid, name: m.display_name, n: x.n }];
+    }),
+    'memberOf',
+    (x) => x.name,
+  ).map((x) => ({ uid: x.uid, name: x.name, n: x.n }));
   return {
     date,
     types,
-    total: total.n,
+    total: matching.length,
     offset,
-    entities: rows.map((r) => ({
-      uid: r.uid,
-      name: r.name,
-      type: r.type,
-      href: readerHref(r.slug),
-      stub: r.stub === 1,
-      ...(short.has(r.id) ? { description: short.get(r.id)! } : {}),
-    })),
+    entities: page.map((id) => {
+      const r = byId.get(id)!;
+      return {
+        uid: r.uid,
+        name: r.name,
+        type: r.type,
+        href: readerHref(r.slug),
+        stub: r.stub === 1,
+        ...(short.has(r.id) ? { description: short.get(r.id)! } : {}),
+      };
+    }),
     facets: {
       species: facet('species'),
       culture: facet('culture'),
-      lifeState: facet('life_state'),
+      lifeState: facet('lifeState'),
       memberOf: polities,
     },
   };
+}
+
+type Identity = Map<number, Partial<Record<Facet, Map<string, string>>>>;
+
+/**
+ * DASH-10: every entity's identity values at a date, remembered until the wiki next changes (SQLite's count of changes
+ * on this connection, as the event sequence is: `sequence.ts`), for the last few dates read. Browse asks again for each
+ * page and each filter at the same date; a write, the present moved, or a calendar changed counts as a change.
+ */
+const identityCache = new WeakMap<object, { key: string; value: Identity }[]>();
+export function clearIdentityCache(svc: WikiService): void {
+  identityCache.delete(svc.store);
+}
+
+function identityAt(svc: WikiService, wikiId: number, q: { lo: number; hi: number }): Identity {
+  if (svc.db.inTransaction) return identityAtNow(svc, wikiId, q);
+  const { changes } = svc.db.prepare('SELECT total_changes() AS changes').get() as { changes: number };
+  const key = `${wikiId}|${q.lo}|${q.hi}|${changes}`;
+  const kept = (identityCache.get(svc.store) ?? []).filter((c) => c.key.endsWith(`|${changes}`));
+  const hit = kept.find((c) => c.key === key);
+  if (hit) return hit.value;
+  const value = identityAtNow(svc, wikiId, q);
+  identityCache.set(svc.store, [{ key, value }, ...kept].slice(0, 6));
+  return value;
+}
+
+/**
+ * DASH-10: for each entity (a person or any other, never a life), the values of the identity facts Browse filters by
+ * that hold (or may) at `q`, as its page judges them: its own facts and those of the life open then, each judged by
+ * `judge` (the as-of rule, undated facts bounded by their life). Each value by its fold, with the words it is written in.
+ */
+function identityAtNow(svc: WikiService, wikiId: number, q: { lo: number; hi: number }): Identity {
+  const out: Identity = new Map();
+  // The life open at the date, for each person: the first (by ordinal) open, else the first.
+  const lives = svc.db
+    .prepare<
+      [number],
+      { id: number; person: number; property: string | null; lo: number | null; hi: number | null }
+    >(
+      `SELECT l.id, l.person_id AS person, f.property, f.value_lo AS lo, f.value_hi AS hi
+         FROM entities l LEFT JOIN facts f ON f.subject_id = l.id AND f.property IN ('born', 'died') AND f.deleted = 0
+              AND NOT (f.property = 'died' AND f.end_date IS NOT NULL)
+        WHERE l.wiki_id = ? AND l.deleted = 0 AND l.person_id IS NOT NULL
+        ORDER BY l.person_id, l.ordinal, l.id`,
+    )
+    .all(wikiId);
+  const spans = new Map<
+    number,
+    { person: number; born?: { lo: number | null }; died?: { hi: number | null } }
+  >();
+  const order = new Map<number, number[]>();
+  for (const r of lives) {
+    let s = spans.get(r.id);
+    if (!s) {
+      s = { person: r.person };
+      spans.set(r.id, s);
+      order.set(r.person, [...(order.get(r.person) ?? []), r.id]);
+    }
+    // As the page reads them: the first birth and the first death found.
+    if (r.property === 'born' && !s.born) s.born = { lo: r.lo };
+    if (r.property === 'died' && !s.died) s.died = { hi: r.hi };
+  }
+  // A life's facts count for its person only when it is the open one; every other subject's for itself.
+  const subjectOf = new Map<number, number | null>();
+  for (const l of spans.keys()) subjectOf.set(l, null);
+  for (const [person, ls] of order) {
+    const open = ls.find((l) => lifeIsOpen(spans.get(l)!.born, spans.get(l)!.died, q)) ?? ls[0]!;
+    subjectOf.set(open, person);
+  }
+  // Every fact of those properties whose interval may hold at the date (the rest are false by the rule's first step).
+  const rows = svc.db
+    .prepare(
+      `SELECT * FROM facts WHERE wiki_id = ? AND deleted = 0 AND property IN (${Object.values(FACETS)
+        .map((p) => `'${p}'`)
+        .join(', ')}) AND start_lo < ? AND end_hi > ?`,
+    )
+    .all(wikiId, q.hi, q.lo) as FactRow[];
+  const say = describer(svc.store, wikiId);
+  const ctx = svc.undatedContext(wikiId);
+  const facetOf = Object.fromEntries(Object.entries(FACETS).map(([k, p]) => [p, k as Facet])) as Record<
+    string,
+    Facet
+  >;
+  for (const r of rows) {
+    const owner = subjectOf.has(r.subject_id) ? subjectOf.get(r.subject_id)! : r.subject_id;
+    if (owner === null) continue;
+    const k = facetOf[r.property]!;
+    const written =
+      k === 'memberOf' ? (r.value_entity === null ? null : String(r.value_entity)) : r.value_text;
+    if (written === null || written.trim() === '') continue;
+    if (judge(svc.store, r, q, say, ctx).truth === 'false') continue;
+    const key = k === 'memberOf' ? written : foldName(written);
+    const v = out.get(owner) ?? {};
+    const m = v[k] ?? new Map<string, string>();
+    if (!m.has(key)) m.set(key, written);
+    v[k] = m;
+    out.set(owner, v);
+  }
+  return out;
 }
 
 /**
@@ -1968,17 +2225,13 @@ export function headerAt(svc: WikiService, slug: string, uid: string, date: Read
   // W4f (ADR 0135, FB-028): never a name placed only by the order of names (it has no date).
   const name = names.find((n) => n.truth === 'true') ?? names.find((n) => !('orderOnly' in n));
   const lifeRange = svc.db.prepare<[number], { property: string; lo: number | null; hi: number | null }>(
-    "SELECT property, value_lo AS lo, value_hi AS hi FROM facts WHERE subject_id = ? AND property IN ('born', 'died') AND deleted = 0 AND NOT (property = 'died' AND end_date IS NOT NULL)",
+    LIFE_RANGE,
   );
   const inLife = (lifeUid: string) => {
     const rs = lifeRange.all(svc.store.entity(lifeUid).id);
     const born = rs.find((x) => x.property === 'born');
     const died = rs.find((x) => x.property === 'died');
-    return (
-      (born !== undefined || died !== undefined) &&
-      (born?.lo == null || born.lo <= at.date.hi) &&
-      (died?.hi == null || died.hi >= at.date.lo)
-    );
+    return lifeIsOpen(born, died, at.date);
   };
   const lives = [...at.incarnations].sort((a, b) => a.ordinal - b.ordinal);
   const life = lives.find((l) => inLife(l.uid)) ?? lives[0];
