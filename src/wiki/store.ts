@@ -1157,7 +1157,13 @@ export class WikiStore {
     if (before) this.scope?.fact(row.uid, before, subject.type_key === 'image');
     this.scope?.fact(row.uid, after, subject.type_key === 'image');
     this.record(rev, 'fact', rowId, before, after, prev?.version ?? null, row.version);
-    if (s.property === 'date' || before?.property === 'date') touched.events.add(subject.id);
+    if (s.property === 'date' || before?.property === 'date') {
+      touched.events.add(subject.id);
+      // WRITE-5: a date that moved from one event to another (a merge, or its revert) leaves the event it left to be
+      // recalculated as well: what counts from that event's date counts from what it holds now.
+      if (before && before.subject !== s.subject && before.property === 'date')
+        touched.events.add(this.entity(before.subject).id);
+    }
     if (s.property === 'name' || before?.property === 'name') touched.names.add(subject.id);
     if (before && before.subject !== s.subject) touched.names.add(this.entity(before.subject).id);
     touched.facts.add(rowId);
@@ -1505,8 +1511,13 @@ export class WikiStore {
     for (const id of touched.facts)
       for (const { from_id } of this.stmt.sourcesOf.all(id)) {
         if (touched.facts.has(from_id)) continue;
-        const changes = this.stmt.markStale.run(from_id).changes;
-        stale += changes;
+        // WRITE-5: a deduction whose every source is back to exactly what it rested on is no longer flagged (its
+        // finding closes when the checks look again); any other change to a source flags it.
+        const back = this.restsOnSources(from_id);
+        const changes = back
+          ? this.db.prepare('UPDATE facts SET stale = 0 WHERE id = ? AND stale = 1').run(from_id).changes
+          : this.stmt.markStale.run(from_id).changes;
+        if (!back) stale += changes;
         if (changes)
           this.scope?.tryRead(() => {
             const f = this.fact(from_id);
@@ -1515,6 +1526,32 @@ export class WikiStore {
       }
     for (const e of touched.names) this.refreshName(wikiId, rev, e);
     return { moved, stale };
+  }
+
+  /**
+   * WRITE-5: whether a deduction's sources are each exactly as they were when the deduction was last written (a revert,
+   * or an edit put back by hand). False for anything but a live deduction, or when the record of then is missing.
+   */
+  private restsOnSources(id: number): boolean {
+    const f = this.fact(id);
+    if (f.deleted || f.status !== 'deduction') return false;
+    const written = this.db
+      .prepare<[number], { id: number }>(
+        "SELECT max(id) AS id FROM changes WHERE item_kind = 'fact' AND item_id = ?",
+      )
+      .get(id)?.id;
+    if (written == null) return false;
+    const then = this.db.prepare<[number, number], { after: string | null }>(
+      "SELECT after FROM changes WHERE item_kind = 'fact' AND item_id = ? AND id < ? ORDER BY id DESC LIMIT 1",
+    );
+    const sources = JSON.parse(f.sources) as string[];
+    if (!sources.length) return false;
+    return sources.every((uid) => {
+      const src = this.db.prepare<[string], FactRow>('SELECT * FROM facts WHERE uid = ?').get(uid);
+      if (!src) return false;
+      const was = then.get(src.id, written)?.after;
+      return was != null && canonical(JSON.parse(was)) === canonical(this.factState(src));
+    });
   }
 
   /**

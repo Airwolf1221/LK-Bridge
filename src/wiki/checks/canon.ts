@@ -104,7 +104,7 @@ export function checkCanonDocuments(
   );
   // PERF-4: the block's type is all the check needs of its content.
   const blocksOf = store.db.prepare<[number], { uid: string; type: string | null; text: string }>(
-    "SELECT uid, json_extract(content, '$.type') AS type, text FROM blocks WHERE document_id = ? AND deleted = 0 ORDER BY position",
+    "SELECT uid, json_extract(content, '$.type') AS type, text FROM blocks WHERE document_id = ? AND deleted = 0 ORDER BY position, id",
   );
   const hasApprovals =
     hasWikiTable(store.db, 'source_boundary_approvals') &&
