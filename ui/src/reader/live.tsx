@@ -20,6 +20,15 @@ import type { WikiScope } from '../../../src/wiki/scope-types';
 import { useStream, useStreamEvent } from '../stream';
 import { useRemembered, type EntityPageData } from './common';
 
+/**
+ * #385: an owner dialog is open over an entity page (its own view already waits for it: `EntityAtAddress`). What the
+ * dialog did may have taken away what the page shows (an image deleted for good from its own page), so the page's
+ * other reads wait too, and the page is left (or read again) once the dialog closes.
+ */
+export function underOwnerDialog(): boolean {
+  return document.querySelector('.entity-layout .owner-dialog') !== null;
+}
+
 export function includes(ids: string[] | 'many' | undefined, uid: string) {
   return ids === 'many' || ids?.includes(uid) === true;
 }

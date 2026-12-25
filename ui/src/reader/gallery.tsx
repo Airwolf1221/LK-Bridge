@@ -31,7 +31,7 @@ import {
 import { ApiError, apiConfig, dashboardWrite } from '../api';
 import { Empty, ErrorNote, Loading, RefreshError, useToast } from '../components';
 import type { Resource } from '../hooks';
-import { includes, touches, useLiveApi } from './live';
+import { includes, touches, underOwnerDialog, useLiveApi } from './live';
 import { useListPlace } from './list-place';
 import { useProject, useProjectApi } from '../project';
 import { useRoute } from '../router';
@@ -220,7 +220,8 @@ function useGalleryRead<T extends ImageData | EntityGallery | ListData>(path: st
     },
     () =>
       !!path?.startsWith('image?') &&
-      !!document.querySelector('.image-editor .note-form,.image-drawing,.image-dragging'),
+      (underOwnerDialog() ||
+        !!document.querySelector('.image-editor .note-form,.image-drawing,.image-dragging')),
   );
 }
 

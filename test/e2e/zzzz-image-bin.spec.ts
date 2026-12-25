@@ -5,6 +5,9 @@
  * deleted now (asked twice), then the first deleted from its own page with "Delete now". The file runs last (its name),
  * so no other spec sees what it deletes. Screenshots, light and dark (`test-results/screenshots/fb140-*.png`), uploaded
  * by CI.
+ *
+ * #385: the image's own page, under the dialog, waits for the dialog to close before it reads again. It used to read
+ * the deleted image at once (a 404, twice: its gallery read and its enrichment), racing the Close that leaves the page.
  */
 import { mkdirSync } from 'node:fs';
 import sharp from 'sharp';
@@ -43,8 +46,25 @@ async function shoot(page: Page, name: string) {
   await page.emulateMedia({ colorScheme: 'light' });
 }
 
+/** #385: counts the live stream's `wiki` events, so the test knows when the bridge has told the page of a change. */
+async function countWikiEvents(page: Page) {
+  await page.addInitScript(() => {
+    const w = window as unknown as { __wikiEvents: number };
+    w.__wikiEvents = 0;
+    const Real = window.EventSource;
+    window.EventSource = class extends Real {
+      constructor(...a: ConstructorParameters<typeof Real>) {
+        super(...a);
+        this.addEventListener('wiki', () => void w.__wikiEvents++);
+      }
+    };
+  });
+  return () => page.evaluate(() => (window as unknown as { __wikiEvents: number }).__wikiEvents);
+}
+
 test('FB-140 the dialog, the bin and Delete now, at a phone’s width', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
+  const wikiEvents = await countWikiEvents(page);
   const problems = watch(page);
   await signIn(page, 'w/gallery');
   await expect(page.getByTestId('gallery-page')).toBeVisible();
@@ -127,10 +147,16 @@ test('FB-140 the dialog, the bin and Delete now, at a phone’s width', async ({
   await expect(own.getByRole('heading')).toHaveText('Delete Spare sketch north for good?');
   await own.getByRole('button', { name: 'Delete now' }).click();
   await expect(own.getByTestId('delete-now-confirm')).toContainText('This cannot be undone.');
+  const before = await wikiEvents();
   await own.getByRole('button', { name: 'Delete for good now' }).click();
   await expect(own.getByTestId('delete-images-done')).toContainText(
     'Spare sketch north was deleted for good.',
   );
+  // #385: told of the deletion, the page under the dialog does not read the image again while it is open (the
+  // reader's live queue runs a change at most 65 ms after it comes, and a view at most once a second).
+  await expect.poll(wikiEvents).toBeGreaterThan(before);
+  await page.waitForTimeout(1_200);
+  expect(problems).toEqual([]);
   await own.getByRole('button', { name: 'Close' }).click();
   // Closed, the page it was on is gone: the Gallery's Bin, where it is listed.
   await expect(page).toHaveURL(/\/w\/gallery\?view=bin$/);
