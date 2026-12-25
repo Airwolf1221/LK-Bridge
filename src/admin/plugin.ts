@@ -48,6 +48,7 @@ export async function adminPlugin(app: FastifyInstance, deps: AdminDeps): Promis
     now,
     principals: (ids) => Object.fromEntries(deps.runtime.policy.store.describePrincipals(ids)),
     health: (project, refresh) => health(project.id, refresh),
+    healthKnown: (project) => health.known(project.id),
     // v2 A1: the `project` query parameter of every project-scoped route; default: the default project.
     project: (ref) => {
       // P1 (ADR 0095): with no project named, the default; never a sandbox project by accident.

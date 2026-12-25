@@ -15,7 +15,7 @@ import {
 } from '../components';
 import { fmtAgo, fmtInt, fmtTime } from '../format';
 import { useNow } from '../hooks';
-import { useLiveBudget, useProject, useScopedApi } from '../project';
+import { useLiveBudget, useProject, useProjectApi, useScopedApi } from '../project';
 import { Link } from '../router';
 import { WaitReasons } from './budgets';
 import { frozenSince } from '../frozen';
@@ -368,6 +368,7 @@ function LiveOverview() {
 function OverviewContent({ primary, live }: { primary: boolean; live: ReturnType<typeof useLiveBudget> }) {
   const { selected } = useProject();
   const o = useScopedApi<Overview>('/overview');
+  const papi = useProjectApi();
   useOverviewUpdates(o);
 
   const now = useNow();
@@ -386,7 +387,17 @@ function OverviewContent({ primary, live }: { primary: boolean; live: ReturnType
     <>
       <RefreshError of={o} />
       <PageHeader title="Overview" project={selected}>
-        <button type="button" className="small" onClick={o.reload}>
+        <button
+          type="button"
+          className="small"
+          onClick={() => {
+            // PERF-4: only Refresh asks LegendKeeper while the wiki is primary; the page then reloads as usual.
+            void papi
+              .get('/overview?refresh=true')
+              .catch(() => undefined)
+              .finally(o.reload);
+          }}
+        >
           Refresh
         </button>
       </PageHeader>
@@ -425,7 +436,9 @@ function OverviewContent({ primary, live }: { primary: boolean; live: ReturnType
             </div>
             {h.projectName && <p className="muted small-text">Project: {h.projectName}</p>}
             {h.note && <p className="note note-warn small-text">{h.note}</p>}
-            <p className="muted small-text">Checked {fmtAgo(h.checkedAt, now)}.</p>
+            <p className="muted small-text">
+              {h.checkedAt === null ? 'Not checked yet.' : `Checked ${fmtAgo(h.checkedAt, now)}.`}
+            </p>
           </div>
         </section>
 

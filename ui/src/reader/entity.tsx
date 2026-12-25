@@ -93,6 +93,8 @@ import {
 
 /** W5a.2 (ADR 0134): the gallery is its own chunk, loaded when a Gallery or Image tab is opened. */
 const DressTab = lazy(() => import('./dress'));
+// FB-147: a person's life in chapters, its own chunk.
+const LifeTab = lazy(() => import('./life'));
 const GalleryTab = lazy(() => import('./gallery').then((m) => ({ default: m.GalleryTab })));
 /** W5b.1 (ADR 0140): the Timeline tab drawn, and “Add to timeline”, in the timelines' own chunk. */
 const EntityTimeline = lazy(() => import('./timeline').then((m) => ({ default: m.EntityTimeline })));
@@ -1231,7 +1233,7 @@ type Tab = {
 };
 
 /** The generated tabs that say when they are ready (the rest show at once, with their own loading line). */
-const WAITING_TABS = new Set(['relationships', 'questions', 'mentions', 'holders']);
+const WAITING_TABS = new Set(['life', 'relationships', 'questions', 'mentions', 'holders']);
 
 /** The address's query, but for the date (the reader carries that itself), to keep across a rewrite. */
 function queryBesidesDate(): Record<string, string> {
@@ -1638,7 +1640,9 @@ function EntityArticle({
       ? tabs.find((t) => t.key === 'image')
       : page.stub
         ? tabs.find((t) => t.key === 'mentions')
-        : tabs[0]) ??
+        : undefined) ??
+    // FB-147: the Life tab is never the one a page opens on (unless it is the page's only tab).
+    tabs.find((t) => t.key !== 'life') ??
     tabs[0];
   // R2.2 (ADR 0152, part 7): a page with one tab's worth shows it as a headed section; with none, only its header,
   // description and sidebar.
@@ -2083,7 +2087,11 @@ function EntityArticle({
                 waits={WAITING_TABS.has(current.key) || page.documents.some((d) => d.uid === current.key)}
                 onShown={onShown}
               >
-                {current.key === 'relationships' ? (
+                {current.key === 'life' ? (
+                  <Part fallback={<Loading />}>
+                    <LifeTab page={page} />
+                  </Part>
+                ) : current.key === 'relationships' ? (
                   <RelationshipsTab page={page} />
                 ) : current.key === 'timeline' ? (
                   <TimelineTab uid={page.uid} name={page.name.name} address={page.address} />

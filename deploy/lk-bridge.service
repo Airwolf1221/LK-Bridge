@@ -23,6 +23,10 @@ EnvironmentFile=/etc/lk-bridge/lk-bridge.env
 # the env file would replace this one (do not add one there). See docs/runbook-deploy.md, "Memory", for what the
 # bridge really uses and how to watch it.
 Environment=NODE_OPTIONS=--max-old-space-size=700
+# PERF-4 (issue #279): at most two glibc malloc arenas. The bridge rests near 1 GB not because of a leak but because
+# freed native memory is kept in many per-thread arenas for reuse; two arenas hand it back. Measured on the live
+# server: 883 to 803 MB at rest, and 648 to 559 MB with PERF-4's other fixes. See docs/runbook-deploy.md, "Memory".
+Environment=MALLOC_ARENA_MAX=2
 # The PRIVATE Node 24 (deploy/install-node.sh). The system Node is never used.
 ExecStart=/opt/lk-bridge/runtime/node/bin/node dist/server.js
 

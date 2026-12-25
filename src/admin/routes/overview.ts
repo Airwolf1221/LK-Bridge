@@ -101,8 +101,14 @@ export const registerOverview: Register = (api, ctx) => {
     })();
     if (q.parts) return { wiki };
     const served = view!.status === 'active' && project.id !== null;
-    const health: Health = served
-      ? await ctx.health({ id: project.id!, name: project.name }, q.refresh)
+    // PERF-4 (issue #279, part 3): LegendKeeper is frozen and the wiki is the primary, so loading the Overview never
+    // asks LegendKeeper or waits for it: the Health card shows the last known state, or "not checked", and only the
+    // page's Refresh button (`refresh`) asks. In shadow mode the check runs as before (cached a minute).
+    const askLk = deps.runtime.wiki?.mode !== 'primary' || q.refresh;
+    const health: OverviewHealth = served
+      ? askLk
+        ? await ctx.health({ id: project.id!, name: project.name }, q.refresh)
+        : (ctx.healthKnown({ id: project.id!, name: project.name }) ?? NOT_CHECKED)
       : {
           checkedAt: view!.checkedAt ?? now(),
           // A key LegendKeeper answered about (refused, unpaid, another project) means it was reachable.
@@ -197,6 +203,19 @@ export const registerOverview: Register = (api, ctx) => {
       nextBeforeId: rows.length > q.limit ? entries.at(-1)!.id : null,
     };
   });
+};
+
+/** The Overview's Health card: `checkedAt` is null when LegendKeeper has not been checked since the bridge started. */
+type OverviewHealth = Omit<Health, 'checkedAt'> & { readonly checkedAt: number | null };
+
+/** PERF-4: the Health card before the page's Refresh first asks LegendKeeper, while the wiki is primary. */
+const NOT_CHECKED: OverviewHealth = {
+  checkedAt: null,
+  reachable: null,
+  projectName: null,
+  keyRole: 'unknown',
+  plan: 'unknown',
+  note: 'LegendKeeper is frozen, so loading this page does not check it. Refresh checks it.',
 };
 
 /**

@@ -12,6 +12,7 @@ const type = (t: Partial<EnrichmentCounts> & { type: string; label: string }): E
   due: 0,
   enriched: 0,
   never: 0,
+  waiting: 0,
   checks: 0,
   inProgress: 0,
   total: 0,
@@ -139,4 +140,10 @@ it('UI-1 keeps the rows still under the pointer and re-sorts when it leaves', ()
   });
   expect(rowNames(view.getByRole('table'))).toEqual(['place', 'event', 'artefact']);
   view.unmount();
+});
+
+it('TOOL-5 shows waiting pages as part of due, in the row and the summary', () => {
+  const { getByTestId, getByText } = show([type({ ...place, due: 3, waiting: 2 }), book]);
+  expect(getByText('2 waiting')).toBeTruthy();
+  expect(getByTestId('enrichment-summary').textContent).toContain('Waiting2');
 });

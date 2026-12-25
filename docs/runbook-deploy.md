@@ -426,7 +426,10 @@ sudo journalctl -u caddy -n 30 --no-pager        # look for: certificate obtaine
 
 `reload` is graceful: the other sites keep serving. Before the reload, also look at the file once (`sudo less
 /etc/caddy/Caddyfile`) and check that no shared snippet that turns on `encode` is imported into the new block; the block
-as shipped imports nothing. If you ever need to undo this step, restore the backup and `reload` again.
+as shipped imports nothing. Its own `encode` (PERF-4, issue #279) compresses only GET answers that are scripts, style
+sheets, SVG, HTML or JSON, and never the live stream (`/api/admin/stream`), `/mcp`, `/.well-known/*` or the sign-in and
+OAuth routes, whatever their type: those paths are named in the block. If you ever need to undo this step, restore the
+backup and `reload` again.
 
 ## 11. Health check
 
@@ -1385,7 +1388,7 @@ appear with the default `LOG_LEVEL=info` (chunk 8). Auth events keep their level
 | Certificate error on the new name                            | DNS not pointing here yet, or ports 80/443 blocked: `journalctl -u caddy`                                                                           |
 | Claude cannot connect, "redirect" or "401 without header"    | `healthcheck.sh` (a failing line names the cause); then checklist section 1                                                                         |
 | Everyone locked out of sign-in at once                       | the log shows `127.0.0.1` as the client: `TRUST_PROXY` or Caddy's forwarding (checklist 1.7)                                                        |
-| Dashboard live data stalls                                   | something is buffering `/api/admin/stream`: the Caddy block must be exactly as shipped (no `encode`)                                                |
+| Dashboard live data stalls                                   | something is buffering `/api/admin/stream`: the Caddy block must be exactly as shipped (its one `encode` leaves the stream out)                     |
 | `deploy.sh` says the checkout has local changes              | something edited files under `/opt/lk-bridge/build`; `sudo -u lkbuild git -C /opt/lk-bridge/build status`, then restore or remove them as `lkbuild` |
 | `deploy.sh` says "Run this as root, from the installed copy" | since v1.0.1: `sudo /opt/lk-bridge/bin/deploy.sh` (not `sudo -u lkbridge …`, not the copy in the checkout)                                          |
 | a health-check permission line FAILs                         | it names the path and the fix; then run the health check again                                                                                      |
@@ -1697,6 +1700,16 @@ time) stays under 1400 MB. They were 900M and 1G before v2 D3; a normal deploy i
 compares it, backs up the old one and runs `daemon-reload`). The bridge needs far less (see the review report,
 docs/review/2026-11-hardening.md, item 15, for the soak measurement), so the ceilings are generous on purpose; leave them
 unless the measurements below say otherwise.
+
+The unit also sets `MALLOC_ARENA_MAX=2` (PERF-4, issue #279). Most of what the bridge holds at rest is not the V8 heap
+but native memory that glibc's allocator keeps for reuse after it is freed, spread over one arena per thread that ever
+allocated (SQLite, the image conversion's libvips, Node's own threads). That is why the bridge rested near 1 GB without
+leaking. Two arenas let freed memory go back to the system, at a cost too small to see: measured on the live server, the
+resting RSS fell from 883 to 803 MB, and from 648 to 559 MB with PERF-4's other fixes. A deploy installs the changed unit
+itself (see below). Like `NODE_OPTIONS`, a `MALLOC_ARENA_MAX` line in the env file would replace the unit's (do not add
+one there). To undo it, remove the line from `/etc/systemd/system/lk-bridge.service`, then
+`sudo systemctl daemon-reload` and `sudo systemctl restart lk-bridge`; the next deploy puts it back unless the repository's
+unit no longer has it.
 
 Watch the real use:
 
