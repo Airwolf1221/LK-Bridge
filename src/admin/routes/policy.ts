@@ -63,14 +63,6 @@ export const registerPolicy: Register = (api, ctx) => {
     return { profile: actions.setScope(id, b.scope, b.confirmRaise) };
   });
 
-  /** v2 B2: whether the profile's connections are shown the low-level tools (hiding is cosmetic; policy is unchanged). */
-  api.put('/clients/profiles/:id/low-level-tools', (req) => {
-    // ADR 0081: no fresh code (what the tool list shows, not what a connection may do).
-    const { id } = parseInput(z.object({ id: idSchema }), req.params);
-    const b = parseInput(z.object({ show: z.boolean() }), req.body);
-    return { profile: actions.setShowLowLevelTools(id, b.show) };
-  });
-
   api.put('/clients/default-scope', (req) => {
     // ADR 0081: the scope new connections start at: any change asks for a fresh code.
     requireReauth(ctx.deps.services, req);

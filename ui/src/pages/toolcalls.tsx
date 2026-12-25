@@ -13,12 +13,17 @@ const SINCE: [string, string][] = [
   ['10080', 'Last 7 days'],
 ];
 
+/**
+ * LEFT-2 (#349, D-23): a call's outcome is a success or an error. Proposal, Waiting and Queued came from the job engine
+ * and the proposals (gone in W7a.5): no filter offers them, and only an older row, until retention removes it, shows one.
+ */
+const OUTCOMES: readonly ToolCallOutcome[] = ['success', 'error'];
 const OUTCOME_LABEL: Record<ToolCallOutcome, string> = {
   success: 'Success',
   error: 'Error',
-  proposal: 'Proposal captured',
-  waiting: 'Waiting (budget)',
-  queued: 'Queued',
+  proposal: 'Proposal captured (before W7a)',
+  waiting: 'Waiting (budget, before W7a)',
+  queued: 'Queued (before W7a)',
 };
 const OUTCOME_TONE: Record<ToolCallOutcome, 'ok' | 'bad' | 'warn' | 'info' | 'neutral'> = {
   success: 'ok',
@@ -127,7 +132,7 @@ export function ToolCallsPage() {
           <select id="tc-outcome" value={f.outcome} onChange={set('outcome')}>
             <option value="">Any</option>
             <option value="not_success">Anything but success</option>
-            {(Object.keys(OUTCOME_LABEL) as ToolCallOutcome[]).map((o) => (
+            {OUTCOMES.map((o) => (
               <option key={o} value={o}>
                 {OUTCOME_LABEL[o]}
               </option>

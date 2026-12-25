@@ -18,11 +18,11 @@ export { StaticProjects, type StaticProject } from './static.js';
 export { InstanceGuard, InstanceLockError, type InstanceGuardOptions } from './instance.js';
 export {
   PROJECT_SETTING_KEYS,
+  REMOVED_PROJECT_SETTINGS,
   SettingValueError,
   assertSettingApplies,
   parseSettingValue,
   parseProjectSettings,
-  projectSetting,
   projectSettingsSchema,
   type ProjectSettings,
   type SettingKind,

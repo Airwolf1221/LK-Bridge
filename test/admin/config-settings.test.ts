@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadEffectiveConfiguration } from '../../src/config/effective.js';
+import { CONFIG_REGISTRY } from '../../src/config/registry.js';
 import { loadToolsConfig } from '../../src/config/tools.js';
 import { convertImage } from '../../src/images/convert.js';
 import { runMigrations } from '../../src/db/migrate.js';
@@ -48,7 +49,10 @@ describe('the Settings page’s model, on the real bridge', () => {
   it('lists every registry entry by group, with value, source, range, unit and how it applies', async () => {
     const v = await config(s);
     expect(v.groups.map((g: any) => g.label)).toContain('Images and uploads');
-    expect(v.entries.length).toBeGreaterThan(100);
+    // LEFT-2 (#349): 33 per-project settings that nothing read were removed (96 entries then); the view still lists
+    // every registry entry.
+    expect(v.entries.length).toBe(CONFIG_REGISTRY.length);
+    expect(v.entries.length).toBeGreaterThan(90);
     const upload = entry(v, 'UPLOAD_MAX_BYTES');
     expect(upload).toMatchObject({
       group: 'images',
@@ -63,11 +67,12 @@ describe('the Settings page’s model, on the real bridge', () => {
       pendingRestart: false,
     });
     expect(entry(v, 'DB_PATH')).toMatchObject({ applies: 'bootstrap', editable: false, editedOn: 'server' });
-    expect(entry(v, 'imageStagingMaxDays')).toMatchObject({
+    expect(entry(v, 'fileSourceEnabled')).toMatchObject({
       editedOn: 'projects',
       managedAt: { href: '/ui/projects' },
     });
-    // (IMAGE_STAGING_MAX_DAYS, which named this project setting, was retired in W7a.5, ADR 0145.)
+    // LEFT-2 (#349): the per-project settings nothing read (imageStagingMaxDays and 32 more) were removed.
+    expect(entry(v, 'imageStagingMaxDays')).toBeUndefined();
     expect(v.pendingRestart).toBe(0);
   });
 
@@ -220,7 +225,7 @@ describe('the Settings page’s model, on the real bridge', () => {
       ['PORT', 409, 'SETTING_BOOTSTRAP'],
       ['SESSION_SECRET', 409, 'SETTING_SECRET'],
       ['OWNER_PASSWORD_HASH', 409, 'SETTING_SECRET'],
-      ['imageStagingMaxDays', 409, 'SETTING_PER_PROJECT'],
+      ['fileSourceEnabled', 409, 'SETTING_PER_PROJECT'],
       ['LK_PROJECT_TEST_API_KEY', 404, 'SETTING_NOT_FOUND'],
       ['NO_SUCH_SETTING', 404, 'SETTING_NOT_FOUND'],
     ];

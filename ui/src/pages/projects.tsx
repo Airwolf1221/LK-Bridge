@@ -22,8 +22,8 @@ import type { KeyCheck, ProjectInfo, ProjectSettingKey, ProjectsResponse } from 
 /**
  * Projects (v2 A1): every LegendKeeper project the bridge knows, its flags and status, and whether its key is configured
  * and valid. A key is never shown, only the name of the env variable that holds it, or (OPS2) its last four
- * characters. The per-project read-only flag is editable here, and (v2 A2) each project's settings: the AI REPOSITORY
- * root and project access. Every change is audited.
+ * characters. The per-project read-only flag is editable here, and (v2 A2) each project's settings (since LEFT-2,
+ * #349, ChatGPT's file source; a sandbox's visibility to agents has its own control). Every change is audited.
  *
  * OPS2: projects are added here by pasting a key into a write-only field (checked with LegendKeeper, then confirmed,
  * then stored encrypted), keys are replaced (same LegendKeeper project only), and projects are paused and drained, then
@@ -418,7 +418,7 @@ function ProjectRow({
 
 /**
  * P1 (ADR 0095): the test world. A sandbox project is kept in the background: agents do not see it, and no scheduled
- * work (snapshots, audits, the index, sweeps, chronology automation, backups) runs for it. Here: its name, its sandbox
+ * work runs for it. Here: its name, its sandbox
  * status, when the sandbox tooling last used it, the owner's temporary "Visible to agents" switch (audited; shown on
  * every page while on, so it is not forgotten), and the same controls as any project (read-only, key, pause, remove).
  */
@@ -439,10 +439,8 @@ function SandboxSection({
       <p className="muted small-text">
         The test world is kept out of the way. Agents cannot see it (
         <span className="mono">list_projects</span> does not name it, and every tool treats it as unknown),
-        the dashboard does not offer it in the project switcher, and no scheduled work runs for it: no
-        snapshots, audits, full-text index, sweeps, chronology automation, backups or other jobs. The sandbox,
-        soak, spike and rehearsal scripts still use it, with their own key. Its earlier snapshots, findings
-        and backups are left to expire under the normal retention.
+        the dashboard does not offer it in the project switcher, and no scheduled work runs for it. The
+        sandbox, soak, spike and rehearsal scripts still use it, with their own key.
       </p>
       <table>
         <thead>
@@ -803,38 +801,6 @@ function SettingValue({ value }: { value: unknown }) {
   return <span className="mono">{prettyJson(value)}</span>;
 }
 
-// ADR 0145 W7a.5. The route still edits one key at a time and preserves these.
-const retired = new Set([
-  'factsPropertyName',
-  'agentDefaultStatus',
-  'useEtagVersions',
-  'treePropertiesName',
-  'treeReferenceTypeRow',
-  'treeScopeRow',
-  'treeIndexScopeRow',
-  'treeCanonicalNameRow',
-  'treeSweepEnabled',
-  'lifecycle',
-  'canonicalRules',
-  'assetRefreshEnabled',
-  'imageStagingFolder',
-  'imageStagingMaxDays',
-  'lmrWritePage',
-  'lmrBlockEdits',
-  'lmrChronologyTable',
-  'lmrRestore',
-  'lmrPackTools',
-  'lmrFacts',
-  'lmrHousekeepingKeys',
-  'lmrNamesTagsMoves',
-  'lmrLinkCollections',
-  'lmrTimelineMap',
-  'lmrAuditSplit',
-  'checkNationSubindexNames',
-  'checkTerritoryCategories',
-  'checkCategoryHomes',
-  'checkTemplatedNames',
-]);
 function SettingsList({
   project,
   keys,
@@ -844,13 +810,12 @@ function SettingsList({
   keys: ProjectSettingKey[];
   onChanged: () => void;
 }) {
-  const known = new Set(keys.map((k) => k.key));
-  const extra = Object.keys(project.settings ?? {}).filter((k) => !known.has(k) && !retired.has(k));
+  // LEFT-2 (#349): a value still stored for a removed setting is kept by the bridge but not shown: it does nothing.
   return (
     <dl className="settings-list">
       {keys
         // "Visible to agents" has its own control, in the Test world section.
-        .filter((k) => k.kind !== 'rules' && k.key !== 'visibleToAgents' && !retired.has(k.key))
+        .filter((k) => k.key !== 'visibleToAgents')
         .map((k) => (
           <div key={k.key} data-setting={k.key}>
             <dt>
@@ -862,19 +827,11 @@ function SettingsList({
             </dd>
           </div>
         ))}
-      {extra.map((k) => (
-        <div key={k}>
-          <dt className="mono">{k}</dt>
-          <dd>
-            <SettingValue value={project.settings[k]} />
-          </dd>
-        </div>
-      ))}
     </dl>
   );
 }
 
-/** One setting: its value (or its default), and for an editable one, Edit / Save / Clear. Audited by the bridge. */
+/** One setting (on or off): its value (or its default), and for an editable one, Switch and Use default. Audited. */
 function SettingEditor({
   project: p,
   setting: k,
@@ -885,113 +842,44 @@ function SettingEditor({
   onChanged: () => void;
 }) {
   const value = p.settings?.[k.key];
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState('');
   const { run, busy } = useAction();
-  const confirm = useConfirm();
+  const on = value === undefined ? k.default === true : value === true;
   const shown =
     value === undefined && k.default !== undefined ? (
       <span>
-        <SettingValue value={k.kind === 'on/off' ? (k.default ? 'on' : 'off') : k.default} />{' '}
-        <span className="muted small-text">(default)</span>
+        <SettingValue value={k.default ? 'on' : 'off'} /> <span className="muted small-text">(default)</span>
       </span>
     ) : (
-      <SettingValue
-        value={k.kind === 'on/off' && typeof value === 'boolean' ? (value ? 'on' : 'off') : value}
-      />
+      <SettingValue value={typeof value === 'boolean' ? (value ? 'on' : 'off') : value} />
     );
   if (!k.editable || p.id === null) return shown;
-  const save = (v: string | boolean | null) => {
-    const go = () =>
-      void run(
-        () => api.put(`/projects/${encodeURIComponent(p.name)}/settings`, { key: k.key, value: v }),
-        `${k.label} of ${p.name} saved.`,
-      ).then((r) => {
-        if (r) {
-          setEditing(false);
-          onChanged();
-        }
-      });
-    if (k.key === 'aiRepositoryRootId' && value !== undefined && v !== value) {
-      void confirm({
-        title: `Change the AI REPOSITORY root of ${p.name}?`,
-        message: (
-          <p>
-            The repository tree built for the current root is discarded. The new root needs a first build
-            (Repository Tree page).
-          </p>
-        ),
-        confirmLabel: 'Change the root',
-        danger: true,
-      }).then((ok) => ok && go());
-    } else go();
-  };
-  if (!editing) {
-    return (
-      <div className="setting-edit">
-        {shown}
-        {k.kind === 'on/off' ? (
-          <Button
-            className="small"
-            busy={busy}
-            aria-label={`Switch ${k.label} of ${p.name}`}
-            onClick={() => save(!(value === undefined ? k.default === true : value === true))}
-          >
-            {(value === undefined ? k.default === true : value === true) ? 'Switch off' : 'Switch on'}
-          </Button>
-        ) : (
-          <Button
-            className="small"
-            busy={busy}
-            aria-label={`Edit ${k.label} of ${p.name}`}
-            onClick={() => {
-              setDraft(typeof value === 'string' ? value : '');
-              setEditing(true);
-            }}
-          >
-            Edit
-          </Button>
-        )}
-        {value !== undefined && (
-          <Button
-            className="small"
-            busy={busy}
-            aria-label={`Clear ${k.label} of ${p.name}`}
-            onClick={() => save(null)}
-          >
-            {k.default !== undefined ? 'Use default' : 'Clear'}
-          </Button>
-        )}
-      </div>
-    );
-  }
+  const save = (v: boolean | null) =>
+    void run(
+      () => api.put(`/projects/${encodeURIComponent(p.name)}/settings`, { key: k.key, value: v }),
+      `${k.label} of ${p.name} saved.`,
+    ).then((r) => r && onChanged());
   return (
-    <form
-      className="setting-edit"
-      onSubmit={(e) => {
-        e.preventDefault();
-        save(draft.trim() === '' ? null : draft.trim());
-      }}
-    >
-      <label className="offscreen" htmlFor={`set-${p.name}-${k.key}`}>
-        {k.label} of {p.name}
-      </label>
-      <input
-        id={`set-${p.name}-${k.key}`}
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        placeholder={
-          typeof k.default === 'string' ? k.default : k.kind === 'resource id' ? 'for example h0gczxh7' : ''
-        }
-        autoFocus
-      />
-      <Button className="small" busy={busy} type="submit">
-        Save
+    <div className="setting-edit">
+      {shown}
+      <Button
+        className="small"
+        busy={busy}
+        aria-label={`Switch ${k.label} of ${p.name}`}
+        onClick={() => save(!on)}
+      >
+        {on ? 'Switch off' : 'Switch on'}
       </Button>
-      <button type="button" className="small" onClick={() => setEditing(false)}>
-        Cancel
-      </button>
-    </form>
+      {value !== undefined && (
+        <Button
+          className="small"
+          busy={busy}
+          aria-label={`Clear ${k.label} of ${p.name}`}
+          onClick={() => save(null)}
+        >
+          {k.default !== undefined ? 'Use default' : 'Clear'}
+        </Button>
+      )}
+    </div>
   );
 }
 

@@ -177,11 +177,11 @@ The policy layer has no settings of its own now: `POLICY_PROPOSAL_EXPIRY_DAYS`, 
 (`cacheMs`, 0 to 1000, in code). `LK_READ_PROFILES` and `LK_DRAFT_PROFILES` are on the Settings page
 ([tools.md](tools.md#settings)).
 
-## Hiding the low-level tools (v2 B2)
+## Hiding the low-level tools (v2 B2, removed)
 
-A profile's **show low-level and rarely used tools** switch is still on Clients & Access (audited
-`profile.set_low_level_tools`), but it no longer changes anything: the tools it hid (`lk_api_*`, `lk_op_*`,
-`lk_upload_image`, `create_bare_resource`) were withdrawn in W7a.2, and no current tool is marked low-level.
+A profile's **show low-level and rarely used tools** switch hid the raw LegendKeeper tools (`lk_api_*`, `lk_op_*`,
+`lk_upload_image`, `create_bare_resource`). They were withdrawn in W7a.2, and no current tool is marked low-level, so
+LEFT-2 (#349) took the switch and its route off Clients & Access. A profile's stored flag stays and does nothing.
 
 ## Withdrawn in W7a
 

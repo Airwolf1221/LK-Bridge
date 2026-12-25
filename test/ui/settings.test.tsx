@@ -62,7 +62,7 @@ describe('the Settings page (v3 F8)', () => {
     expect(within(secret).getByRole('link', { name: 'the env file, via env-sync' })).toBeInTheDocument();
     // Per project: a link to the Projects page.
     expect(
-      within(row('Images: days an unplaced staged image is kept')).getByRole('link', {
+      within(row('Images: ChatGPT’s file source')).getByRole('link', {
         name: 'the Projects page',
       }),
     ).toBeInTheDocument();

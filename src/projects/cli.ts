@@ -5,12 +5,11 @@
  *
  *   sudo -u lkbridge /opt/lk-bridge/app/deploy/lk-run.sh npm run projects -- list
  *   sudo -u lkbridge /opt/lk-bridge/app/deploy/lk-run.sh npm run projects -- sandbox test on
- *
- *   sudo -u lkbridge /opt/lk-bridge/app/deploy/lk-run.sh npm run projects -- set test aiRepositoryRootId <id>
+ *   sudo -u lkbridge /opt/lk-bridge/app/deploy/lk-run.sh npm run projects -- set test visibleToAgents on
  *
  * v2 A2: `settings <name>` shows a project's settings and `set <name> <key> <value>` changes one (`-` clears it, so the
- * default applies again). The running bridge reads tree settings from the database, so a change applies without a
- * restart.
+ * default applies again). The running bridge reads the settings from the database, so a change applies without a
+ * restart. LEFT-2 (#349): a removed setting is refused in words, and a value still stored for one is listed as removed.
  *
  * A project appears here once the bridge has verified its key (or the migration registered the single-project form's
  * project). Changes are audited (`project.set_sandbox`, `project.set_setting`, actor `owner`, via `projects-cli`).
@@ -22,10 +21,10 @@ import { openDatabase } from '../db/open.js';
 import { PolicyStore } from '../policy/store.js';
 import {
   PROJECT_SETTING_KEYS,
+  REMOVED_PROJECT_SETTINGS,
   SettingValueError,
   assertSettingApplies,
   parseSettingValue,
-  type ProjectSettings,
 } from './settings.js';
 import { ProjectStore } from './store.js';
 
@@ -137,11 +136,14 @@ export function runProjectsCommand(
           out(`${k.key}  ${shown}`);
         }
         for (const k of Object.keys(settings)) {
-          if (!PROJECT_SETTING_KEYS.some((d) => d.key === k)) out(`${k}  ${showValue(settings[k])}`);
+          if (!PROJECT_SETTING_KEYS.some((d) => d.key === k))
+            out(
+              `${k}  ${showValue(settings[k])}${REMOVED_PROJECT_SETTINGS.has(k) ? '  (removed: kept as stored, does nothing)' : ''}`,
+            );
         }
         return 0;
       }
-      let value: string | number | boolean | null;
+      let value: boolean | null;
       try {
         value = parseSettingValue(key!, valueParts.join(' '));
         assertSettingApplies(key!, value, p);
@@ -162,13 +164,7 @@ export function runProjectsCommand(
         { key, value: before ?? null },
         { key, value, via: 'projects-cli' },
       );
-      const note: Partial<Record<keyof ProjectSettings, string>> = {
-        aiRepositoryRootId:
-          ' The repository tree of this project is now "not built": start its first build on the dashboard (Repository Tree).',
-      };
-      out(
-        `${key} of "${p.name}" is now ${showValue(value ?? undefined)}.${note[key as keyof ProjectSettings] ?? ''}`,
-      );
+      out(`${key} of "${p.name}" is now ${showValue(value ?? undefined)}.`);
       return 0;
     }
     out(usage);

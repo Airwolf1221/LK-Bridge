@@ -105,7 +105,7 @@ function ProjectBudgets({ toggle }: { toggle: ReactNode }) {
     <>
       <PageHeader title="Request Budgets" project={selected}>
         <span className="muted small-text">
-          Live · {b.data.samples.count} samples in the last 24 hours (one every 10 seconds)
+          Live · {b.data.samples.count} samples in the last 24 hours (one every five minutes)
         </span>
       </PageHeader>
       {toggle}
@@ -126,7 +126,7 @@ function ProjectBudgets({ toggle }: { toggle: ReactNode }) {
                   />
                   <span className="muted small-text">
                     {series(t).length < 2
-                      ? 'Collecting history: a sample is stored every 10 seconds.'
+                      ? 'Collecting history: a sample is stored every five minutes.'
                       : 'Last 24 hours (busiest value per bucket)'}
                   </span>
                 </div>

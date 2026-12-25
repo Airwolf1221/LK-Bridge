@@ -111,24 +111,30 @@ describe('the step-up for every change to what a connection may do (R2-50, ADR 0
 });
 
 describe('a project’s settings through the generic settings route (ADR 0081: no step-up)', () => {
-  it('the Status of pages agents create (R2-51) and an ordinary setting save without one', async () => {
+  // LEFT-2 (#349): renamed. The two settings it saved (agentDefaultStatus, treeSweepEnabled) were removed because
+  // nothing read them; switching a sandbox's visibility off is the ordinary setting left, and a removed one is refused.
+  it('an ordinary setting saves without one; a removed setting is refused in words', async () => {
     await until(() => s.runtime.projects.activeIds().length === 1);
     const project = s.runtime.projects.defaultProject();
     expire();
-    const saved = await s.put(`/api/admin/projects/${project.name}/settings`, {
-      key: 'agentDefaultStatus',
-      value: 'Draft',
-    });
-    expect(saved.status, saved.text).toBe(200);
     const ordinary = await s.put(`/api/admin/projects/${project.name}/settings`, {
-      key: 'treeSweepEnabled',
+      key: 'visibleToAgents',
       value: false,
     });
     expect(ordinary.status, ordinary.text).toBe(200);
-    expect(s.runtime.projects.find(project.name)?.settings).toMatchObject({
-      agentDefaultStatus: 'Draft',
-      treeSweepEnabled: false,
+    expect(s.runtime.projects.find(project.name)?.settings).toMatchObject({ visibleToAgents: false });
+    const removed = await s.put(`/api/admin/projects/${project.name}/settings`, {
+      key: 'agentDefaultStatus',
+      value: 'Draft',
     });
+    expect(removed.status).toBe(400);
+    expect(removed.json).toMatchObject({
+      error: {
+        code: 'INVALID_SETTING',
+        message: expect.stringMatching(/^"agentDefaultStatus" was removed/) as string,
+      },
+    });
+    expect(s.runtime.projects.find(project.name)?.settings).not.toHaveProperty('agentDefaultStatus');
   });
 
   it('fileSourceEnabled: off, on and back to the default, each one click; audited', async () => {

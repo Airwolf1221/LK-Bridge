@@ -206,14 +206,17 @@ describe('Projects page', () => {
     expect(document.body.innerHTML).not.toContain('lk_live_SECRET_VALUE_1234');
   });
 
-  it('shows each project’s settings, with their labels and any problem reading them', async () => {
+  // LEFT-2 (#349): the settings shown are the ones left; values still stored for removed ones are not shown.
+  it('shows each project’s settings, with their labels and any problem reading them, and no removed one', async () => {
     installApi({ ...baseRoutes(), 'GET /projects': projects() });
     renderApp('/ui/projects');
     const main = await screen.findByRole('region', { name: 'Settings of baisheng' });
-    expect(within(main).getByText('AI REPOSITORY root')).toBeInTheDocument();
-    expect(main).toHaveTextContent('r_ai_root');
-    expect(main).toHaveTextContent('characterCore → t_char');
-    expect(within(main).getByText('Characters root').closest('div')).toHaveTextContent('not set');
+    expect(within(main).getByText('Images: ChatGPT’s file source').closest('div')).toHaveTextContent(
+      'on (default)',
+    );
+    expect(main).not.toHaveTextContent(/AI REPOSITORY|r_ai_root|characterCore|t_char|templateIds/);
+    // "Visible to agents" has its own control, in the Test world section.
+    expect(main).not.toHaveTextContent('Sandbox: visible to agents');
     expect(screen.getByRole('region', { name: 'Settings of test' })).toHaveTextContent(
       'the stored settings are not valid JSON',
     );

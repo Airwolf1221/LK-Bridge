@@ -114,7 +114,8 @@ describe('the Maintenance Jobs page', () => {
     expect(sampler.getByText(/in \d+ s/)).toBeInTheDocument();
     const prune = within(row('journal-prune'));
     expect(prune.getByText('Daily at 03:30 (London time)')).toBeInTheDocument();
-    expect(prune.getByRole('link', { name: 'job' })).toHaveAttribute('href', '/ui/jobs/jprune1');
+    // LEFT-2 (#349, D-23): no link to the job engine's /jobs pages, which went in W7a.5.
+    expect(prune.queryByRole('link', { name: /^job/ })).toBeNull();
     // A skipped run says why.
     expect(within(row('writer')).getByText('skipped')).toBeInTheDocument();
     expect(within(row('writer')).getByText('Skipped: read-only mode is on.')).toBeInTheDocument();
@@ -299,11 +300,11 @@ describe('the Maintenance Jobs page', () => {
     );
     const history = await screen.findByLabelText('History of Journal prune');
     expect(within(history).getByText('Skipped: writes are paused.')).toBeInTheDocument();
-    expect(within(history).getByRole('link', { name: 'job' })).toHaveAttribute('href', '/ui/jobs/jx1');
+    expect(within(history).queryByRole('link', { name: /^job/ })).toBeNull(); // LEFT-2: /jobs went
     expect(within(history).getByText(/catch-up/)).toBeInTheDocument();
   });
 
-  it('a per-project job (v2 E5.1): one line per project, which project is running, links in their own project', async () => {
+  it('a per-project job (v2 E5.1): one line per project, which project is running (LEFT-2: no job links)', async () => {
     const perProject = [
       {
         projectId: PROJECT_ID,
@@ -394,11 +395,8 @@ describe('the Maintenance Jobs page', () => {
     expect(within(baisheng).getByText(/running/i)).toBeInTheDocument();
     expect(within(test).getByText('succeeded')).toBeInTheDocument();
     expect(within(test).getByText('No differences.')).toBeInTheDocument();
-    // test's job link opens in test, whichever project is selected.
-    expect(within(test).getByRole('link', { name: 'job (test)' })).toHaveAttribute(
-      'href',
-      '/ui/jobs/jtest1?project=test',
-    );
+    // LEFT-2 (#349, D-23): no link to the job engine's /jobs pages, which went in W7a.5.
+    expect(within(test).queryByRole('link', { name: /^job/ })).toBeNull();
 
     // Run now acts on the selected project only (once the running pass has finished).
     await user.click(screen.getByRole('button', { name: 'Refresh' }));
@@ -421,18 +419,12 @@ describe('the Maintenance Jobs page', () => {
     );
     const history = await screen.findByLabelText('History of Repository tree consistency check');
     expect(projectOf(api.find('GET', '/maintenance/tree-check')[0]!)).toBe('baisheng');
-    expect(within(history).getByRole('link', { name: 'job (baisheng)' })).toHaveAttribute(
-      'href',
-      '/ui/jobs/jbai2?project=baisheng',
-    );
+    expect(within(history).queryByRole('link', { name: /^job/ })).toBeNull(); // LEFT-2: /jobs went
     await user.click(within(history).getByRole('checkbox', { name: /Every project/ }));
     await waitFor(() => expect(within(history).getByText('run 3')).toBeInTheDocument());
     expect(projectOf(api.find('GET', '/maintenance/tree-check').at(-1)!)).toBeNull();
     expect(within(history).getByText('test:')).toBeInTheDocument();
-    expect(within(history).getByRole('link', { name: 'job (test)' })).toHaveAttribute(
-      'href',
-      '/ui/jobs/jtest3?project=test',
-    );
+    expect(within(history).queryByRole('link', { name: /^job/ })).toBeNull();
   });
 
   it('says when the scheduler is switched off', async () => {

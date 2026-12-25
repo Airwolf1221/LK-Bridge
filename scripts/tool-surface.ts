@@ -47,32 +47,31 @@ export async function measureSurface(): Promise<SurfaceReport> {
     const all = new Map<string, ToolRow>();
     let instructionsChars = 0;
     for (const scope of ['read', 'write'] as const) {
-      for (const lowLevel of [false, true]) {
-        const label = `e3-${scope}-${lowLevel ? 'low' : 'default'}`;
-        const t = stack.newToken(label, scope);
-        stack.policy.commands.setShowLowLevelTools('owner', t.profileId, lowLevel);
-        const client = await stack.connect(t.token);
-        if (instructionsChars === 0) instructionsChars = (client.getInstructions() ?? '').length;
-        const { tools } = await client.listTools();
-        const rows: ToolRow[] = tools.map((tool) => {
-          const row: ToolRow = {
-            name: tool.name,
-            descriptionChars: (tool.description ?? '').length,
-            schemaChars: JSON.stringify(tool.inputSchema ?? {}).length,
-            entryChars: JSON.stringify(tool).length,
-            readOnly: tool.annotations?.readOnlyHint === true,
-          };
-          all.set(tool.name, row);
-          return row;
-        });
-        profiles.push({
-          profile: label,
-          scope,
-          lowLevel,
-          tools: rows,
-          totalChars: rows.reduce((s, r) => s + r.entryChars, 0),
-        });
-      }
+      // LEFT-2 (#349): the low-level tools switch went (no tool is low-level), so one list per scope.
+      const lowLevel = false;
+      const label = `e3-${scope}-default`;
+      const t = stack.newToken(label, scope);
+      const client = await stack.connect(t.token);
+      if (instructionsChars === 0) instructionsChars = (client.getInstructions() ?? '').length;
+      const { tools } = await client.listTools();
+      const rows: ToolRow[] = tools.map((tool) => {
+        const row: ToolRow = {
+          name: tool.name,
+          descriptionChars: (tool.description ?? '').length,
+          schemaChars: JSON.stringify(tool.inputSchema ?? {}).length,
+          entryChars: JSON.stringify(tool).length,
+          readOnly: tool.annotations?.readOnlyHint === true,
+        };
+        all.set(tool.name, row);
+        return row;
+      });
+      profiles.push({
+        profile: label,
+        scope,
+        lowLevel,
+        tools: rows,
+        totalChars: rows.reduce((s, r) => s + r.entryChars, 0),
+      });
     }
     return { instructionsChars, profiles, all: [...all.values()] };
   } finally {

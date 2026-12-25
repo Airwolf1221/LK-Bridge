@@ -37,7 +37,6 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/clients/profiles': { kind: 'asks' },
   'PUT /api/admin/clients/profiles/:id/scope': { kind: 'asks' },
   'DELETE /api/admin/clients/profiles/:id': { kind: 'asks' },
-  'PUT /api/admin/clients/profiles/:id/low-level-tools': { kind: 'was-asked', body: { show: true } },
   'PUT /api/admin/clients/default-scope': { kind: 'asks' },
   'PUT /api/admin/clients/connections/:id/profile': { kind: 'asks' },
   'POST /api/admin/clients/connections/:id/revoke': { kind: 'asks' },
@@ -295,8 +294,8 @@ describe('every mutating admin route, against ADR 0081', () => {
     out.backupJobOff = await code('POST', '/maintenance/snapshot-full/disable', {});
     out.ordinaryJobOff = await code('POST', '/maintenance/journal-prune/disable', {});
     out.projectSetting = await code('PUT', `/projects/${project}/settings`, {
-      key: 'charactersRootId',
-      value: 'r4root001',
+      key: 'visibleToAgents',
+      value: false,
     });
     out.fileSourceBackToDefault = await code('PUT', `/projects/${project}/settings`, {
       key: 'fileSourceEnabled',

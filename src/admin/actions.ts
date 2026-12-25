@@ -231,14 +231,14 @@ export function createAdminActions(d: AdminDeps) {
     },
 
     /**
-     * v2 A2: one project setting (the AI REPOSITORY root, the names the tree reads, the sweep switch, …). `null` clears
-     * it. Validated like `npm run projects -- set`; audited as `project.set_setting` with the old and new value.
+     * v2 A2: one project setting (since LEFT-2, #349: whether a sandbox is visible to agents, and ChatGPT's file source).
+     * `null` clears it. Validated like `npm run projects -- set`; audited as `project.set_setting` with the old and new value.
      */
     setProjectSetting(ref: string, key: string, value: unknown) {
       const before = projects.find(ref);
       if (!before?.id) throw new AdminHttpError(404, 'UNKNOWN_PROJECT', `No project ${ref} with stored data`);
       if (before.status === 'archived') throw archivedError(before.name);
-      let parsed: string | number | boolean | null;
+      let parsed: boolean | null;
       try {
         parsed = parseSettingValue(key, value);
         assertSettingApplies(key, parsed, before);
@@ -560,8 +560,6 @@ export function createAdminActions(d: AdminDeps) {
       }
       return cmd.setScope(OWNER, profileId, scope);
     },
-    setShowLowLevelTools: (profileId: string, show: boolean): Profile =>
-      cmd.setShowLowLevelTools(OWNER, profileId, show),
     setDefaultScope(scope: Scope, confirmRaise: boolean): Scope {
       const current = cmd.getDefaultScope(OWNER);
       if (SCOPE_RANK[scope] > SCOPE_RANK[current] && !confirmRaise) {

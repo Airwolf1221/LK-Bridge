@@ -11,11 +11,17 @@ import type { Db } from '../db/open.js';
 import type { McpToolResult } from '../mcp/server.js';
 import type { PolicyStore } from '../policy/store.js';
 import { isWriteWithoutBaseVersion } from './flag.js';
-import { outcomeOf, summariseArgs, type ArgSummary, type ToolOutcome } from './summary.js';
+import {
+  outcomeOf,
+  summariseArgs,
+  type ArgSummary,
+  type StoredToolOutcome,
+  type ToolOutcome,
+} from './summary.js';
 
 export { summariseArgs, outcomeOf } from './summary.js';
 export { isWriteWithoutBaseVersion, BASE_VERSION_ARGUMENT } from './flag.js';
-export type { ArgSummary, ToolOutcome, OutcomeSummary } from './summary.js';
+export type { ArgSummary, ToolOutcome, StoredToolOutcome, OutcomeSummary } from './summary.js';
 
 export const RETENTION_DAYS_KEY = 'toolcalls.retention_days';
 export const DEFAULT_RETENTION_DAYS = 7;
@@ -32,7 +38,7 @@ export interface ToolCallRow {
   readonly tool: string;
   readonly project: string | null;
   readonly args: ArgSummary[];
-  readonly outcome: ToolOutcome;
+  readonly outcome: StoredToolOutcome;
   readonly code: string | null;
   readonly jobId: string | null;
   readonly proposalId: string | null;
@@ -48,7 +54,7 @@ export interface ToolCallFilter {
   readonly principalId?: string;
   readonly profile?: string;
   readonly tool?: string;
-  /** `success`, `error`, `proposal`, `waiting`, `queued`, or `not_success` (everything but a success). */
+  /** `success`, `error`, or `not_success` (everything but a success, older outcomes included). */
   readonly outcome?: ToolOutcome | 'not_success';
   readonly code?: string;
   readonly project?: string;
@@ -108,7 +114,7 @@ interface DbRow {
   tool: string;
   project: string | null;
   args: string;
-  outcome: ToolOutcome;
+  outcome: StoredToolOutcome;
   code: string | null;
   job_id: string | null;
   proposal_id: string | null;

@@ -102,7 +102,8 @@ describe('the Tool calls page', () => {
     expect(row).toHaveTextContent('propose');
     expect(row).toHaveTextContent('write_page');
     expect(row).toHaveTextContent('page=“Asagiri Miyabi”, markdown (1204 chars), dryRun=false');
-    expect(row).toHaveTextContent('Proposal captured');
+    // LEFT-2 (#349, D-23): an older row keeps its outcome, marked as from before W7a.
+    expect(row).toHaveTextContent('Proposal captured (before W7a)');
     expect(row).toHaveTextContent('840 ms');
     expect(row).toHaveTextContent('3 req');
     const bad = screen.getByRole('table').querySelector('[data-call="1"]') as HTMLElement;
@@ -116,6 +117,10 @@ describe('the Tool calls page', () => {
     renderApp('/ui/tool-calls');
     await screen.findByRole('table');
     await user.selectOptions(screen.getByLabelText('Tool'), 'search');
+    // LEFT-2 (#349, D-23): the outcomes that can no longer happen are not offered.
+    expect(
+      [...screen.getByLabelText<HTMLSelectElement>('Outcome').options].map((o) => o.textContent),
+    ).toEqual(['Any', 'Anything but success', 'Success', 'Error']);
     await user.selectOptions(screen.getByLabelText('Outcome'), 'error');
     await waitFor(() => {
       const last = api.find('GET', /^\/tool-calls/).at(-1)!;

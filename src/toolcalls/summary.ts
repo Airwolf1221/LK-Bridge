@@ -80,11 +80,19 @@ export function summariseArgs(args: unknown): ArgSummary[] {
   return out;
 }
 
-export type ToolOutcome = 'success' | 'error' | 'proposal' | 'waiting' | 'queued';
+/** A call's outcome as recorded now. */
+export type ToolOutcome = 'success' | 'error';
+
+/**
+ * An outcome as stored. LEFT-2 (#349, D-23): `proposal`, `waiting` and `queued` came from the job engine and the
+ * proposals, which went in W7a.5 (ADR 0145); no call is recorded so now, but older rows keep them until retention
+ * removes them.
+ */
+export type StoredToolOutcome = ToolOutcome | 'proposal' | 'waiting' | 'queued';
 
 export interface OutcomeSummary {
   readonly outcome: ToolOutcome;
-  /** The error code, or the status the result carried (`proposal_captured`, `waiting_budget`, `queued`, `succeeded`…). */
+  /** The error code, or the status the result carried (`succeeded`, …). */
   readonly code: string | null;
   readonly project: string | null;
   readonly jobId: string | null;
@@ -129,9 +137,6 @@ export function outcomeOf(result: McpToolResult): OutcomeSummary {
   const base = { project, jobId, proposalId, resultChars: text.length, workstream };
   if (result.isError === true || err)
     return { ...base, outcome: 'error', code: str(err?.code) ?? plainErrorCode(text) };
-  if (status === 'proposal_captured') return { ...base, outcome: 'proposal', code: status };
-  if (status === 'waiting_budget') return { ...base, outcome: 'waiting', code: status };
-  if (status === 'queued') return { ...base, outcome: 'queued', code: status };
   return { ...base, outcome: 'success', code: status };
 }
 

@@ -18,7 +18,8 @@ const query = z.object({
   principalId: idSchema.optional(),
   profile: idSchema.optional(),
   tool: idSchema.optional(),
-  outcome: z.enum(['success', 'error', 'proposal', 'waiting', 'queued', 'not_success']).optional(),
+  // LEFT-2 (#349, D-23): proposal, waiting and queued can no longer happen (W7a.5), so they are no filter.
+  outcome: z.enum(['success', 'error', 'not_success']).optional(),
   code: idSchema.optional(),
   project: idSchema.optional(),
   noBaseVersion: z.enum(['true', 'false']).optional(),

@@ -1243,20 +1243,13 @@ function projectEntries(): SettingEntry[] {
       group: 'projects' as const,
       label: p.label,
       description: p.help ?? `${p.label} (${p.kind}).`,
-      type:
-        p.kind === 'on/off'
-          ? 'boolean'
-          : p.kind === 'days'
-            ? 'integer'
-            : p.kind === 'rules'
-              ? 'json'
-              : 'string',
-      unit: p.kind === 'days' ? UNITS.days : null,
+      type: 'boolean' as const,
+      unit: null,
       default: def,
       min: d?.min ?? null,
       max: d?.max ?? null,
       enum: null,
-      integer: p.kind === 'days',
+      integer: false,
       applies: 'now' as const,
       secret: false,
       editedOn: 'projects' as const,

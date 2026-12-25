@@ -343,7 +343,6 @@ describe('the step-up (ADR 0062 decision 5, narrowed by ADR 0081)', () => {
     await oneClick('PUT', '/maintenance/sqlite-optimise/schedule', { schedule: null });
     await oneClick('PUT', '/tool-calls/retention', { days: 30, confirm: true });
     await oneClick('PUT', '/clients/settings/stale-after-days', { days: 30 });
-    await oneClick('PUT', `/clients/profiles/${profile.id}/low-level-tools`, { show: true });
     // A token, and a connection's scope changed either way, ask.
     await asks('POST', '/clients/pats', { name: 'r3 key', profileId: profile.id });
     await asks('PUT', `/clients/profiles/${profile.id}/scope`, { scope: 'write', confirmRaise: true });

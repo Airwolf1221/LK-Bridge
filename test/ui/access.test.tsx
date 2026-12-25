@@ -48,16 +48,13 @@ describe('scopes', () => {
     });
   });
 
-  it('shows or hides the low-level tools per profile, without a confirmation', async () => {
-    const api = installApi({
-      ...baseRoutes(),
-      'PUT /clients/profiles/prof_cc/low-level-tools': { profile: {} },
-    });
-    const user = userEvent.setup();
+  // LEFT-2 (#349, D-23): the "Low-level and rarely used tools" switch went: no tool is low-level any more.
+  it('offers no low-level tools switch on a profile', async () => {
+    installApi(baseRoutes());
     renderApp('/ui/clients');
-    await user.click(await screen.findByLabelText('Show low-level and rarely used tools to claude-code'));
-    await waitFor(() => expect(api.find('PUT', '/clients/profiles/prof_cc/low-level-tools')).toHaveLength(1));
-    expect(api.find('PUT', '/clients/profiles/prof_cc/low-level-tools')[0]!.body).toEqual({ show: true });
+    await screen.findByLabelText('Scope for claude-code');
+    expect(screen.queryByLabelText(/low-level/i)).toBeNull();
+    expect(document.body).not.toHaveTextContent(/Low-level and rarely used tools/);
   });
 
   it('confirms raising the default scope for new connections', async () => {
@@ -383,11 +380,14 @@ describe('old connections (ADR 0033)', () => {
     });
   });
 
-  it('says that claude.ai caches the tool list, beside the low-level tools checkbox', async () => {
+  // LEFT-2 (#349): renamed; the low-level tools checkbox it sat beside went. The hint stays on the Profiles card.
+  it('says that claude.ai caches the tool list, on the Profiles card', async () => {
     installApi(baseRoutes());
     renderApp('/ui/clients');
-    const box = await screen.findByLabelText('Show low-level and rarely used tools to claude-code');
-    const hint = document.getElementById(box.getAttribute('aria-describedby')!)!;
+    const profiles = await screen.findByRole('region', { name: 'Profiles' });
+    const hint = within(profiles)
+      .getByText(/Tool lists are cached by the client/)
+      .closest('p')!;
     expect(hint).toHaveTextContent(/claude\.ai keeps its own copy of a connector’s tool list/);
     expect(hint).toHaveTextContent(/disconnected and reconnected in claude\.ai’s settings/);
     expect(hint).toHaveTextContent(
