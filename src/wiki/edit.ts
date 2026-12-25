@@ -85,7 +85,7 @@ export interface EditConflict {
 }
 
 export type PlannedOp =
-  | { op: 'edit_block'; block: string; content: BlockContent }
+  | { op: 'edit_block'; block: string; content: BlockContent; allowTypeChange?: boolean }
   | { op: 'delete_block'; block: string }
   | { op: 'move_block'; block: string; after?: string | null; before?: string | null }
   | {
