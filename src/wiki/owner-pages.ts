@@ -16,7 +16,7 @@ import { mapRuns, type BlockContent } from './content.js';
 import { applyOwner } from './owner-facts.js';
 import type { ApplyResult } from './revisions.js';
 import type { WikiService } from './service.js';
-import { DESCRIPTION_KIND, DESCRIPTION_NAME, WikiError } from './store.js';
+import { DESCRIPTION_KIND, DESCRIPTION_NAME, rulingStands, WikiError } from './store.js';
 
 const DOC = /^d_[0-9a-z]{16}$/;
 const ENTITY = /^e_[0-9a-z]{16}$/;
@@ -440,7 +440,8 @@ export function entityDeletePreview(
     questions: svc.store.openQuestionsNaming(family).length,
     rulings: db
       .prepare<number[], { n: number }>(
-        `SELECT COUNT(*) AS n FROM ruling_scope WHERE item_kind = 'entity' AND item_id IN (${marks})`,
+        `SELECT COUNT(*) AS n FROM ruling_scope s JOIN rulings r ON r.id = s.ruling_id
+          WHERE s.item_kind = 'entity' AND s.item_id IN (${marks}) AND ${rulingStands(db)}`,
       )
       .get(...family)!.n,
   };

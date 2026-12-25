@@ -7,7 +7,8 @@
  * - `GET /wiki/revisions?project=&offset=&limit=`: the wiki's revisions, newest first, in words, with the overlap
  *   questions reverts left open (both versions).
  * - `POST /wiki/revisions/:revision/revert?project=`: reverts an applied revision (a revert too), as the owner.
- * - `POST /wiki/questions/:question/settle?project=` `{choice: keep|put_back}`: settles an overlap question.
+ * - `POST /wiki/questions/:question/settle?project=` `{choice: keep|put_back, seen?}`: settles an overlap question
+ *   (WRITE-4: `seen` is the `nowVersion` shown; a passage changed since is refused, 409, with its words now).
  * - W3b (ADR 0114; W3 part 9): `GET /wiki/questions?project=&state=open|answered|all&offset=&limit=`: the wiki's
  *   questions for the owner, every kind, with answers and the rulings they became; `POST
  *   /wiki/questions/:question/answer?project=` `{answer, ruling?: {summary}}`: the owner answers in their own words,
@@ -493,11 +494,14 @@ export const registerWikiReview: Register = (api, ctx) => {
     const t = target(req.query as { project?: string });
     writable();
     const uid = (req.params as { question: string }).question;
-    const choice = (req.body as { choice?: string } | undefined)?.choice;
+    const body = req.body as { choice?: string; seen?: unknown } | undefined;
+    const choice = body?.choice;
     if (choice !== 'keep' && choice !== 'put_back')
       throw new AdminHttpError(400, 'INVALID', 'choice is keep or put_back.');
+    // WRITE-4 (ADR 0169): the version of the passage the page showed; a passage changed since is not overwritten.
+    const seen = typeof body?.seen === 'string' ? body.seen : undefined;
     try {
-      const r = t.svc.settleOverlap(t.slug, uid, choice);
+      const r = t.svc.settleOverlap(t.slug, uid, choice, 'owner', seen);
       return {
         revision: r.revision,
         message:
