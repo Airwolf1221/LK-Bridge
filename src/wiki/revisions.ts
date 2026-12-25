@@ -2139,7 +2139,7 @@ export class Revisions {
       if (names.length && !preview && rev.author !== OWNER_AUTHOR)
         throw new WikiError(
           'NAMES_UNRESOLVED',
-          `Every named thing is its own entity: resolve ${names.length === 1 ? 'this name' : `these ${names.length} names`} in the revision's prose before it applies (nothing was applied). For each, add a resolve_name operation: entity (an existing one, or a stub created in this revision) to link it, or notEntity with the reason. ${names
+          `Every named thing is its own entity: resolve ${names.length === 1 ? 'this name' : `these ${names.length} names`} in the revision's prose before it applies (nothing was applied). For each, give it in names on the same call (wiki_edit, wiki_create, wiki_revision add: {name, entity} to link it, {name, stub: a type} to make a stub and link it, or {name, notEntity: why}); in raw operations, a resolve_name operation does the same. ${names
             .slice(0, 15)
             .map(
               (n) =>

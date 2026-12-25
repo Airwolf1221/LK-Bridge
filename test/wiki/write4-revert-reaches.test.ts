@@ -281,7 +281,7 @@ describe('WRITE-4 2. an old value that no longer fits leaves that fact and resto
     ]);
     const q = w.store.question(rep.notRestored![0]!.question);
     expect(q.text).toContain('“Dragonkin”');
-    expect(q.text).toMatch(/no longer fits: .*holds a entity value, not a text/);
+    expect(q.text).toMatch(/no longer fits: .*holds an entity value, not a text/);
     expect(w.revertInWords(back)).toMatch(/^Reverting r_\w+ \(partly: not everything could go back\): /);
     expect(w.revertInWords(back)).toContain(
       `could not put back fact ${r.$f}, whose old value no longer fits`,

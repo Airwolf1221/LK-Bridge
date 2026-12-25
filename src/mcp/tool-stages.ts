@@ -86,6 +86,7 @@ export const STAGES = [
   'TOOL-5',
   'WRITE-6',
   'TOOL-9',
+  'TOOL-10',
 ] as const;
 
 export type Stage = (typeof STAGES)[number];
@@ -313,6 +314,12 @@ export const LATER_OPTIONS: readonly {
     tool: 'wiki_revision',
     words: 'wiki_revision takeOver (another connection’s stale draft carried on)',
     stage: 'TOOL-9',
+  },
+  // TOOL-10 (brief #343): an image's authority set citing the owner's ruling, as the refusal says.
+  {
+    tool: 'wiki_set_facts',
+    words: 'rulings on a fact of wiki_set_facts (the owner’s ruling it rests on)',
+    stage: 'TOOL-10',
   },
 ];
 

@@ -48,6 +48,43 @@ import type { CanonSettings } from './checks/canon.js';
 
 // ----------------------------------------------------------------------------------------------------- errors
 
+/** TOOL-10 (brief #343): words for a beginning or an end that a type without lifecycle stages may still be sent. */
+const STAGE_WORDS = new Set([
+  'founded',
+  'founding',
+  'established',
+  'built',
+  'created',
+  'formed',
+  'dissolved',
+  'disbanded',
+  'abolished',
+  'destroyed',
+  'fell',
+  'ended',
+]);
+
+/** A value kind with its article: “an enum”, “a text”. */
+const kindWords = (kind: string): string => `${/^[aeiou]/.test(kind) ? 'an' : 'a'} ${kind}`;
+
+/** TOOL-10: the form a value of a kind is sent in. */
+function valueForm(kind: string, values?: readonly string[]): string {
+  switch (kind) {
+    case 'enum':
+      return `{enum: "${values?.[0] ?? '…'}"}`;
+    case 'entity':
+      return '{entity: "e_…" or its name}';
+    case 'date':
+      return '{date: "…"} in the world’s calendar';
+    case 'recurring':
+      return '{recurring: "…"}';
+    case 'number':
+      return 'a number';
+    default:
+      return 'the words as a string';
+  }
+}
+
 export type WikiErrorCode =
   | 'NOT_FOUND'
   | 'INVALID'
@@ -1212,6 +1249,11 @@ export class WikiStore {
       .map((r) => r.key);
   }
 
+  /** TOOL-10: whether any of the wiki's types has this as a lifecycle stage. */
+  private isStageAnywhere(wikiId: number, property: string): boolean {
+    return this.typeKeys(wikiId).some((k) => this.typeDef(wikiId, k)?.lifecycle?.includes(property));
+  }
+
   /** A fact's property must be a field of its subject's type, with the field's value kind and level. */
   private checkField(wikiId: number, subject: EntityRow, s: FactState) {
     const def = this.typeDef(wikiId, subject.type_key);
@@ -1223,13 +1265,20 @@ export class WikiStore {
           'NOT_A_FIELD',
           `“${s.property}” is a lifecycle stage of the type “${subject.type_key}”, not a field: record it as an event (wiki_create type event, with its date) whose participant fact names ${subject.display_name} with role “${s.property}”. Its names are untouched: a ${subject.type_key} that is dissolved keeps the names it had.`,
         );
+      // TOOL-10 (brief #343): a beginning or an end (founded, built, destroyed…) on a type without lifecycle stages is
+      // still an event: say how it is recorded, not only that it is not a field.
+      const event = STAGE_WORDS.has(s.property.toLowerCase()) || this.isStageAnywhere(wikiId, s.property);
       throw new WikiError(
         'NOT_A_FIELD',
-        `“${s.property}” is not a field of the type “${subject.type_key}”${def ? ` (its fields: name, ${def.fields.map((f) => f.key).join(', ')}; wiki_guide topic types says what each holds)` : ''}.`,
+        `“${s.property}” is not a field of the type “${subject.type_key}”${event ? `: when something began or ended is recorded as a dated event (wiki_create type event, with its date), whose participant fact names ${subject.display_name} with a role saying what happened` : ''}${def ? ` (its fields: name, ${def.fields.map((f) => f.key).join(', ')}; wiki_guide topic types says what each holds)` : ''}.`,
       );
     }
     if (field.value !== s.value.kind)
-      throw new WikiError('INVALID', `“${s.property}” holds a ${field.value} value, not a ${s.value.kind}.`);
+      // TOOL-10 (brief #343): “an”, and the form to send (with an enum's values).
+      throw new WikiError(
+        'INVALID',
+        `“${s.property}” holds ${kindWords(field.value)} value, not ${kindWords(s.value.kind)}: send ${valueForm(field.value, field.values)}${field.value === 'enum' && field.values ? ` (one of ${field.values.join(', ')})` : ''}.`,
+      );
     if (
       field.value === 'enum' &&
       s.value.kind === 'enum' &&

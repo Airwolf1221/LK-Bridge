@@ -54,8 +54,9 @@ export const shownStatus = (s: string): FeedbackStatus =>
   s === "won't fix" ? 'won’t fix' : (s as FeedbackStatus);
 /** What an agent may set, each with the statuses it may follow. */
 export const AGENT_STATUSES: Readonly<Partial<Record<FeedbackStatus, readonly FeedbackStatus[]>>> = {
-  // Reproduced from a smaller case; or a fix that did not hold.
-  reproduced: ['observed', 'fixed'],
+  // Reproduced from a smaller case; or a fix that did not hold (TOOL-10, brief #343: also one that broke again after a
+  // retest, with a note saying what was seen).
+  reproduced: ['observed', 'fixed', 'retested'],
   // A fix confirmed by retesting.
   retested: ['fixed'],
 };

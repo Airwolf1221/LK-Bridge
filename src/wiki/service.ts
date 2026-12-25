@@ -38,7 +38,7 @@ import {
   type UndatedContext,
   undatedContext,
 } from './asof.js';
-import { LifeSpans } from './checks/live.js';
+import { changedBy, LifeSpans } from './checks/live.js';
 import { pronounsAt } from './pronouns.js';
 import { NameDictionary } from './checks/names.js';
 import { foldName, foldTypography, ftsSpellings } from './fold.js';
@@ -60,7 +60,7 @@ import { entityImpact, impactOf, unlinkedText, type EntityImpact, type Impact } 
 import { EMPTY as EMPTY_LOOSE_ENDS, looseEndsOfRevision, type LooseEnds } from './loose-ends.js';
 import { viewHref, type WikiView } from './views.js';
 import { RevisionScope } from './scope.js';
-import { wikiChanged } from './events.js';
+import { quietly, wikiChanged } from './events.js';
 import { localRefs, Revisions, type ApplyResult, type Authorship, type Op } from './revisions.js';
 import { operationWords, rulingWords, type OpNamer } from './op-words.js';
 import { Findings, type FindingKind, type FindingRow } from './checks/findings.js';
@@ -4157,6 +4157,49 @@ export class WikiService {
   }
 
   /**
+   * TOOL-10 (brief #343): whether these operations, applied now, would change nothing (nothing created, no change kept,
+   * no side write, every kept state the same). They are applied and read back as Review reads them, then rolled back, quietly: nothing is kept
+   * and nothing announced.
+   */
+  changesNothing(wiki: string, o: Authorship, ops: readonly unknown[]): boolean {
+    const rollback = new Error('changes nothing?');
+    let nothing = false;
+    const n = this.store.typeWrites;
+    try {
+      quietly(() =>
+        this.db.transaction(() => {
+          const rev = this.revisions.open(this.wiki(wiki).id, o);
+          this.addOperations(rev, ops, { validate: false, principalId: o.principalId });
+          const r = this.revisions.apply(rev, o.principalId);
+          const id = this.revisions.revision(rev).id;
+          // Each kept state before and after, compared as stored (a version number aside): a write of the same state
+          // still counts a version and keeps a change, so neither those nor Review's words can say "nothing".
+          const unchanged = (table: string) =>
+            this.db
+              .prepare<[number], { before: string | null; after: string | null }>(
+                `SELECT before, after FROM ${table} WHERE revision_id = ?`,
+              )
+              .all(id)
+              .every((c) => c.before !== null && c.after !== null && sameState(c.before, c.after));
+          nothing =
+            !Object.keys(r.refs).length &&
+            changedBy(this.store, id).length === 0 &&
+            // A side write (a name remembered as not an entity, or forgotten) is a change too; an unchanged statement
+            // is never recorded (SideEffects.apply), so an empty link still counts as nothing.
+            !this.db.prepare('SELECT 1 FROM side_effects WHERE revision_id = ?').get(id) &&
+            ['collection_changes', 'timeline_changes', 'map_changes', 'type_changes'].every(unchanged);
+          throw rollback;
+        })(),
+      );
+    } catch (e) {
+      if (e !== rollback) throw e;
+    } finally {
+      if (this.store.typeWrites !== n) this.store.forgetTypes();
+    }
+    return nothing;
+  }
+
+  /**
    * TOOL-1 (brief #334): what these operations would change if they were applied now, in words, keeping nothing: the
    * draft they are previewed in is rolled back with everything else, so not even an abandoned revision is left.
    */
@@ -4478,4 +4521,14 @@ function occasionOf(f: FindingRow): FindingView['occasion'] {
     pairs: d.pairs?.length ?? 0,
     similar: d.similar ?? [],
   };
+}
+
+/** TOOL-10: two kept states the same, a version number aside. */
+function sameState(a: string, b: string): boolean {
+  const strip = (s: string) => {
+    const v = JSON.parse(s) as unknown;
+    if (v && typeof v === 'object' && !Array.isArray(v)) delete (v as { version?: unknown }).version;
+    return canonical(v);
+  };
+  return strip(a) === strip(b);
 }

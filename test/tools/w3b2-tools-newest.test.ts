@@ -36,8 +36,9 @@ const tool = (name: string) =>
 /** TOOL-1 (brief #334): the later options before it, for the stages the tests below look back to. */
 /** FB-147: the options before FB-147's (wiki_entity life). */
 /** TOOL-5 (brief #338) came after FB-147; looking back past FB-147 leaves out both. */
-/** WRITE-6 (issue #304) came after TOOL-5; TOOL-9 (brief #342) after WRITE-6. */
-const BEFORE_TOOL_9 = LATER_OPTIONS.filter((o) => o.stage !== 'TOOL-9');
+/** WRITE-6 (issue #304) came after TOOL-5; TOOL-9 (brief #342) after WRITE-6; TOOL-10 (brief #343) after TOOL-9. */
+const BEFORE_TOOL_10 = LATER_OPTIONS.filter((o) => o.stage !== 'TOOL-10');
+const BEFORE_TOOL_9 = BEFORE_TOOL_10.filter((o) => o.stage !== 'TOOL-9');
 const BEFORE_WRITE_6 = BEFORE_TOOL_9.filter((o) => o.stage !== 'WRITE-6');
 const BEFORE_TOOL_5 = BEFORE_WRITE_6.filter((o) => o.stage !== 'TOOL-5');
 const BEFORE_FB_147 = BEFORE_TOOL_5.filter((o) => o.stage !== 'FB-147');
@@ -86,14 +87,21 @@ describe('the stage each tool arrived in', () => {
     }
   });
 
-  // TOOL-9 (brief #342) came after WRITE-6: wiki_collection version and wiki_revision takeOver are the newest options.
-  it('TOOL-9: wiki_collection version and wiki_revision takeOver are the newest options, for every connection', () => {
+  // TOOL-10 (brief #343) came after TOOL-9: rulings on a fact of wiki_set_facts is the newest option.
+  it('TOOL-10: rulings on wiki_set_facts is the newest option, for every connection', () => {
+    const words = ['rulings on a fact of wiki_set_facts (the owner’s ruling it rests on)'];
+    expect(newestOfAll(everyTool())).toEqual({ stage: 'TOOL-10', words });
+    expect(newestOfAll(beforeW6())).toEqual({ stage: 'TOOL-10', words });
+  });
+
+  // TOOL-9 (brief #342) came after WRITE-6: before TOOL-10, wiki_collection version and wiki_revision takeOver.
+  it('TOOL-9: before TOOL-10, wiki_collection version and wiki_revision takeOver are the newest options', () => {
     const words = [
       'wiki_collection version (a whole list, a query or a delete names the version read)',
       'wiki_revision takeOver (another connection’s stale draft carried on)',
     ];
-    expect(newestOfAll(everyTool())).toEqual({ stage: 'TOOL-9', words });
-    expect(newestOfAll(beforeW6())).toEqual({ stage: 'TOOL-9', words });
+    expect(newestOfAll(everyTool(), BEFORE_TOOL_10)).toEqual({ stage: 'TOOL-9', words });
+    expect(newestOfAll(beforeW6(), BEFORE_TOOL_10)).toEqual({ stage: 'TOOL-9', words });
   });
 
   // WRITE-6 (issue #304) came after TOOL-5: before TOOL-9, allowTypeChange on wiki_edit is the newest option.
