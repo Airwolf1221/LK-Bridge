@@ -598,6 +598,20 @@ export class WikiStore {
     return def;
   }
 
+  /**
+   * DASH-8 (#330): the version of the definition `typeDef` gives (the newest approved, else the newest draft); null when
+   * there is no such type. A type change names it to be refused once the type has changed since.
+   */
+  typeVersion(wikiId: number, key: string): number | null {
+    return (
+      this.db
+        .prepare<[number, string], { version: number }>(
+          'SELECT version FROM types WHERE wiki_id = ? AND key = ? ORDER BY approved DESC, version DESC LIMIT 1',
+        )
+        .get(wikiId, key)?.version ?? null
+    );
+  }
+
   /** A new version of a type (adding a type or a field is an edit, not a release). */
   defineType(wikiId: number, key: string, definition: unknown, approved: boolean): number {
     const def = typeDefinitionSchema.parse(definition);

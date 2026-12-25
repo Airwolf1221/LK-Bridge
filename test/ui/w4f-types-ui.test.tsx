@@ -99,6 +99,8 @@ describe('the Types page', () => {
       operation: {
         op: 'add_field',
         type: 'character',
+        // DASH-8 (#330): every change names the type's version the form was opened on.
+        version: expect.any(Number) as number,
         field: {
           key: 'motto',
           label: 'Motto',
@@ -207,7 +209,12 @@ describe('the Types page', () => {
       ),
     ).toBeTruthy();
     expect(api.find('POST', '/wiki/types/change')[0]!.body).toEqual({
-      operation: { op: 'change_type', type: 'character', checklist: '- Names, dated.' },
+      operation: {
+        op: 'change_type',
+        type: 'character',
+        checklist: '- Names, dated.',
+        version: expect.any(Number) as number,
+      },
     });
     expect(await within(characterSection()).findByText('- Names, dated.')).toBeTruthy();
     expect(svc.store.typeDef(svc.wiki(W).id, 'character')!.checklist).toBe('- Names, dated.');
@@ -254,7 +261,12 @@ describe('the Types page', () => {
     await userEvent.click(within(form).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(api.find('POST', '/wiki/types/change')).toHaveLength(1));
     expect(api.find('POST', '/wiki/types/change')[0]!.body).toEqual({
-      operation: { op: 'change_field', type: 'character', field: 'office' },
+      operation: {
+        op: 'change_field',
+        type: 'character',
+        field: 'office',
+        version: expect.any(Number) as number,
+      },
     });
 
     // Changed: sent as `inverse`, one owner revision, and the life-level copy on incarnation goes with it.
@@ -273,7 +285,13 @@ describe('the Types page', () => {
     await userEvent.click(within(form).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(api.find('POST', '/wiki/types/change')).toHaveLength(2));
     expect(api.find('POST', '/wiki/types/change')[1]!.body).toEqual({
-      operation: { op: 'change_field', type: 'character', field: 'office', inverse: 'Office holders' },
+      operation: {
+        op: 'change_field',
+        type: 'character',
+        field: 'office',
+        inverse: 'Office holders',
+        version: expect.any(Number) as number,
+      },
     });
     await waitFor(() =>
       expect(row('Office held').textContent).toContain('Listed on the page it names as: Office holders'),
@@ -298,7 +316,13 @@ describe('the Types page', () => {
     await userEvent.click(within(form).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(api.find('POST', '/wiki/types/change')).toHaveLength(3));
     expect(api.find('POST', '/wiki/types/change')[2]!.body).toEqual({
-      operation: { op: 'change_field', type: 'character', field: 'office', inverse: '' },
+      operation: {
+        op: 'change_field',
+        type: 'character',
+        field: 'office',
+        inverse: '',
+        version: expect.any(Number) as number,
+      },
     });
     await waitFor(() => expect(row('Office held').textContent).toContain('Not listed on the page it names'));
     expect(inverse('character')).toBeUndefined();
@@ -328,6 +352,8 @@ describe('the Types page', () => {
       operation: {
         op: 'add_field',
         type: 'character',
+        // DASH-8 (#330): every change names the type's version the form was opened on.
+        version: expect.any(Number) as number,
         field: {
           key: 'mentor',
           label: 'Mentor',

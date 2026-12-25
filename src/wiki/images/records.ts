@@ -4,8 +4,9 @@
  * (`add_image_note`, `edit_image_note`, `delete_image_note`, `link_images`, `unlink_images`), which records the whole
  * state before and after in `image_changes` (migration 0020), so a revert puts back exactly what was there.
  */
+import { createHash } from 'node:crypto';
 import * as z from 'zod';
-import { WikiError, type WikiStore } from '../store.js';
+import { canonical, WikiError, type WikiStore } from '../store.js';
 
 /** A region of an image, in fractions of it (0 to 1) from its top-left corner. */
 const fraction = z.number().min(0).max(1);
@@ -43,6 +44,16 @@ export interface ImageNoteState {
   /** The rulings it cites (uids). */
   readonly rulings: readonly string[];
   readonly deleted: boolean;
+}
+
+/**
+ * DASH-8 (#330): a note's version, as the dashboard's note form sends it back: a fingerprint of what the owner or an
+ * agent can change (its region, words, canon mark and rulings). Notes keep no version column; any change to one of
+ * these gives another fingerprint, so a form opened before it is refused (`saveImageNote`).
+ */
+export function noteVersion(s: Pick<ImageNoteState, 'region' | 'text' | 'canon' | 'rulings'>): string {
+  const { region, text, canon, rulings } = s;
+  return createHash('sha256').update(canonical({ region, text, canon, rulings })).digest('hex').slice(0, 16);
 }
 
 /** A link's state (null: no such link). */
