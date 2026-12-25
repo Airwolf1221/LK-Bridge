@@ -610,8 +610,8 @@ export function checkLifeSpans(
       } catch {
         // its subject is gone: nothing of it to examine
       }
-    if (f.deleted) continue;
-    facts.add(f.id);
+    // TOOL-8 (brief #341): a founding or dissolution moves its subject's bound, retracted as much as set: the early
+    // `continue` for a deleted fact must not skip the subject it bounded.
     if (
       f.property === 'participant' &&
       f.role &&
@@ -619,6 +619,8 @@ export function checkLifeSpans(
       f.value_entity
     )
       subjects.add(f.value_entity);
+    if (f.deleted) continue;
+    facts.add(f.id);
   }
   // A bound moved: every dated fact of that subject, and every event it takes part in, is examined again.
   for (const s of subjects) {

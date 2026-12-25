@@ -138,17 +138,23 @@ export class Findings {
         const details = JSON.stringify(f.details ?? {});
         // An indirect recheck can revisit many unchanged documents. Keep their
         // keys seen for reconciliation, without crediting this revision (FB-084).
-        if (f.kind === 'prose' && open.text === f.text && open.details === details) continue;
+        if (f.kind === 'prose' && open.text === f.text && open.details === details && open.entity_id === f.entity)
+          continue;
         if (rev !== null) link.run(open.id, rev);
         if (open.text !== f.text || open.details !== details) refresh.run(f.text, details, open.id);
-        if (f.kind === 'same_event' && f.entity !== null && open.entity_id !== f.entity)
-          move.run(f.entity, open.id);
+        // TOOL-8 (brief #341): a finding about a document or a passage moves with it (a document rehomed, or its page
+        // merged), so the page that now holds it examines it, and resolves it once it is put right.
+        const moves =
+          f.entity !== null &&
+          open.entity_id !== f.entity &&
+          (f.kind === 'same_event' || f.details?.document !== undefined || open.item_kind === 'block');
+        if (moves) move.run(f.entity, open.id);
         // The reply must use the refreshed wording and surviving occasion (FB-074).
         again.push({
           ...open,
           text: f.text,
           details,
-          entity_id: f.kind === 'same_event' ? (f.entity ?? open.entity_id) : open.entity_id,
+          entity_id: moves ? f.entity : open.entity_id,
         });
         continue;
       }
