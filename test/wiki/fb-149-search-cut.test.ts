@@ -166,7 +166,9 @@ describe('FB-149: wiki_search says when a list was cut at its limit, and pages',
   it('the description says what search covers and that a list not in more is complete', () => {
     const { w, tools } = world(0);
     const d = tools.get('wiki_search')!.description;
-    expect(d).toMatch(/not fact notes, roles or unresolved points/);
+    // Part 2 (#286, ADR 0168) widened what search covers: notes, roles and open points are now in it.
+    expect(d).toMatch(/facts \(value, note or role/);
+    expect(d).toMatch(/open unresolved points/);
     expect(d).toMatch(/a list it does not name is complete/);
     w.close();
   });

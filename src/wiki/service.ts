@@ -263,16 +263,42 @@ export type SearchPageRow =
       readonly mapName: string;
       readonly entity: string | null;
     }
-  | (FactView & {
-      readonly kind: 'fact';
-      /** The fact as stored, for judging it at a date. */
-      readonly row: FactRow;
+  | {
+      /** FB-149 (ADR 0168): an open unresolved point whose words match. */
+      readonly kind: 'point';
+      readonly point: string;
+      readonly entity: string;
       readonly entityName: string;
-      readonly formerly: boolean;
-      readonly alsoKnownAs?: true;
-      readonly retrospective?: true;
-      readonly stub?: boolean;
-    });
+      readonly snippet: string;
+    }
+  | (FactView &
+      FactMatch & {
+        readonly kind: 'fact';
+        /** The fact as stored, for judging it at a date. */
+        readonly row: FactRow;
+        readonly entityName: string;
+        readonly formerly: boolean;
+        readonly alsoKnownAs?: true;
+        readonly retrospective?: true;
+        readonly stub?: boolean;
+      });
+
+/**
+ * FB-149 (ADR 0168): where a fact hit's words were found (its value, its note, its role; several when more than one),
+ * and, for a note or role hit, a snippet of that note or role with the words in brackets.
+ */
+export interface FactMatch {
+  readonly matchedIn: readonly ('value' | 'note' | 'role')[];
+  readonly snippet?: string;
+}
+
+/** FB-149 (ADR 0168): the extra columns the fact-hit query adds to a fact row. */
+interface FactHitRow extends FactRow {
+  hit_rank: number;
+  hit_art: number;
+  hit_in: string;
+  hit_snips: string;
+}
 
 export interface SearchHit {
   readonly blocks: readonly {
@@ -284,15 +310,16 @@ export interface SearchHit {
     entityName: string | null;
     snippet: string;
   }[];
-  readonly facts: readonly (FactView & {
-    entityName: string;
-    formerly: boolean;
-    /** W4f (ADR 0135, FB-028): among names in an order, one with neither a date nor a place in it. */
-    alsoKnownAs?: true;
-    /** W5a (ADR 0133, FB-001): a name given later (in use from its start), never “formerly”. */
-    retrospective?: true;
-    stub?: boolean;
-  })[];
+  readonly facts: readonly (FactView &
+    FactMatch & {
+      entityName: string;
+      formerly: boolean;
+      /** W4f (ADR 0135, FB-028): among names in an order, one with neither a date nor a place in it. */
+      alsoKnownAs?: true;
+      /** W5a (ADR 0133, FB-001): a name given later (in use from its start), never “formerly”. */
+      retrospective?: true;
+      stub?: boolean;
+    })[];
   /** FB-035: documents whose scope (the lines saying what each covers) holds every word searched for. */
   readonly scopes?: readonly {
     document: string;
@@ -314,7 +341,9 @@ export interface SearchHit {
    * FB-149: the lists cut at the limit (more of that kind matched after these), present only when one was. The next
    * page of each is at `offset + limit`.
    */
-  readonly more?: Partial<Record<'blocks' | 'facts' | 'scopes' | 'mapFeatures', true>>;
+  /** FB-149 (ADR 0168): open unresolved points whose words match, each with its entity and a snippet. */
+  readonly points?: readonly { point: string; entity: string; entityName: string; snippet: string }[];
+  readonly more?: Partial<Record<'blocks' | 'facts' | 'points' | 'scopes' | 'mapFeatures', true>>;
 }
 
 /** A typed link (W2a.2): to an entity, a document of it, or a wiki-level document alone. */
@@ -1845,7 +1874,7 @@ export class WikiService {
   searchPage(
     wiki: string,
     text: string,
-    kind: 'passages' | 'facts' | 'names' | 'features',
+    kind: 'passages' | 'facts' | 'names' | 'features' | 'points',
     o: {
       type?: string;
       offset?: number;
@@ -1936,35 +1965,73 @@ export class WikiService {
         })),
       };
     }
-    const names = kind === 'names';
+    if (kind === 'points') {
+      // FB-149 (ADR 0168): open unresolved points whose words match; `type` keeps an entity's only.
+      const from = `FROM points_fts JOIN points p ON p.id = points_fts.rowid JOIN entities e ON e.id = p.entity_id
+          WHERE points_fts MATCH @q AND p.wiki_id = @wiki AND p.state = 'open' AND e.deleted = 0
+            AND (@type IS NULL OR e.type_key = @type)`;
+      const rows = this.db
+        .prepare(
+          `SELECT p.uid AS puid, e.uid AS euid, e.display_name AS ename,
+                  snippet(points_fts, 0, @open, @close, '…', 12) AS snip ${from} ORDER BY rank, p.id ${page}`,
+        )
+        .all(params) as { puid: string; euid: string; ename: string; snip: string }[];
+      return {
+        total: count(`SELECT 1 ${from}`),
+        rows: rows.map((r) => ({
+          kind: 'point' as const,
+          point: r.puid,
+          entity: r.euid,
+          entityName: r.ename,
+          snippet: r.snip,
+        })),
+      };
+    }
+    const say = describer(this.store, w.id);
+    const row = (f: FactRow, match: FactMatch): SearchPageRow => {
+      const current = this.store.entity(f.subject_id).display_name;
+      return {
+        kind: 'fact' as const,
+        row: f,
+        ...this.factView(f, say),
+        ...match,
+        entityName: current,
+        ...nameReading(this.db, f, current),
+        ...(f.property === 'name' && f.role === 'retrospective' ? { retrospective: true as const } : {}),
+        ...(this.isStub(f.subject_id) ? { stub: true } : {}),
+      };
+    };
+    if (kind === 'facts') {
+      // FB-149 (ADR 0168): a fact's value, note or role, artwork's last. A name's own words are the names list's; a
+      // name whose note or role matched is a fact hit here.
+      const ranked = factHitSql(
+        `AND (@type IS NULL OR e.type_key = @type)
+         AND (@among IS NULL OR f.subject_id IN (SELECT value FROM json_each(@among)))`,
+        `HAVING f.property NOT IN ('name', 'alias') OR MAX(h.m <> 'value')`,
+      );
+      const factParams = { ...params, ...factQueries(q) };
+      const hits = this.db.prepare(`${ranked} ${page}`).all(factParams) as FactHitRow[];
+      return {
+        total: (this.db.prepare(`SELECT COUNT(*) AS n FROM (${ranked})`).get(factParams) as { n: number }).n,
+        rows: hits.map((r) => {
+          const { row: f, match } = factMatch(r);
+          return row(f, match);
+        }),
+      };
+    }
     // Names: each entity once, by its best-ranked name.
     const from = `FROM facts_fts JOIN facts f ON f.id = facts_fts.rowid JOIN entities e ON e.id = f.subject_id
           WHERE facts_fts MATCH @q AND f.wiki_id = @wiki AND f.deleted = 0 AND e.deleted = 0
             AND (@type IS NULL OR e.type_key = @type)
-            AND f.property ${names ? '' : 'NOT '}IN ('name', 'alias')
+            AND f.property IN ('name', 'alias')
             AND (@among IS NULL OR f.subject_id IN (SELECT value FROM json_each(@among)))`;
-    const ranked = names
-      ? `SELECT f.id, f.subject_id, MIN(rank) AS r ${from} GROUP BY f.subject_id`
-      : `SELECT f.id, rank AS r ${from}`;
+    const ranked = `SELECT f.id, f.subject_id, MIN(rank) AS r ${from} GROUP BY f.subject_id`;
     const ids = this.db.prepare(`SELECT id FROM (${ranked}) ORDER BY r, id ${page}`).all(params) as {
       id: number;
     }[];
-    const say = describer(this.store, w.id);
     return {
       total: count(ranked),
-      rows: ids.map(({ id }) => {
-        const f = this.store.fact(id);
-        const current = this.store.entity(f.subject_id).display_name;
-        return {
-          kind: 'fact' as const,
-          row: f,
-          ...this.factView(f, say),
-          entityName: current,
-          ...nameReading(this.db, f, current),
-          ...(f.property === 'name' && f.role === 'retrospective' ? { retrospective: true as const } : {}),
-          ...(this.isStub(f.subject_id) ? { stub: true } : {}),
-        };
-      }),
+      rows: ids.map(({ id }) => row(this.store.fact(id), { matchedIn: ['value'] })),
     };
   }
 
@@ -1980,7 +2047,7 @@ export class WikiService {
     const offset = o.offset ?? 0;
     // FB-149: each kind fetches one row past the page, so a list cut at the limit says so (`more`), and skips `offset`
     // rows in the same order (ties broken by id, so pages never overlap).
-    const more: Partial<Record<'blocks' | 'facts' | 'scopes' | 'mapFeatures', true>> = {};
+    const more: Partial<Record<'blocks' | 'facts' | 'points' | 'scopes' | 'mapFeatures', true>> = {};
     const cut = <T>(kind: keyof typeof more, rows: T[]): T[] => {
       if (rows.length <= limit) return rows;
       more[kind] = true;
@@ -2018,36 +2085,61 @@ export class WikiService {
     }));
     const say = describer(this.store, w.id);
     // W4h (ADR 0147, FB-065): a deleted or merged entity's facts are not live (merged is deleted, redirected).
-    const factSql = `SELECT f.* FROM facts_fts JOIN facts f ON f.id = facts_fts.rowid JOIN entities e ON e.id = f.subject_id
-          WHERE facts_fts MATCH ? AND f.wiki_id = ? AND f.deleted = 0 AND e.deleted = 0 ORDER BY rank, f.id`;
-    let kept: { f: FactRow; stub: boolean }[];
+    // FB-149 (ADR 0168): a fact's value, note or role; artwork's facts after all others.
+    const factSql = factHitSql();
+    const factParams = { ...factQueries(q), wiki: w.id, open: '[', close: ']' };
+    let kept: { f: FactRow; match: FactMatch; stub: boolean }[];
     if (o.stubs !== false)
       kept = this.db
-        .prepare<[string, number, number, number], FactRow>(`${factSql} LIMIT ? OFFSET ?`)
-        .all(q, w.id, limit + 1, offset)
-        .map((f) => ({ f, stub: this.isStub(f.subject_id) }));
+        .prepare<[typeof factParams & { limit: number; offset: number }], FactHitRow>(
+          `${factSql} LIMIT @limit OFFSET @offset`,
+        )
+        .all({ ...factParams, limit: limit + 1, offset })
+        .map((r) => {
+          const { row: f, match } = factMatch(r);
+          return { f, match, stub: this.isStub(f.subject_id) };
+        });
     else {
       // W3b: stubs left out of browsing on request. FB-149: read in rank order until the page and one more are found,
       // so the offset and the cut count the facts kept, however many stubs come between.
       kept = [];
       let skipped = 0;
-      for (const f of this.db.prepare<[string, number], FactRow>(factSql).iterate(q, w.id)) {
-        if (this.isStub(f.subject_id)) continue;
+      for (const r of this.db.prepare<[typeof factParams], FactHitRow>(factSql).iterate(factParams)) {
+        if (this.isStub(r.subject_id)) continue;
         if (skipped < offset) {
           skipped++;
           continue;
         }
-        kept.push({ f, stub: false });
+        const { row: f, match } = factMatch(r);
+        kept.push({ f, match, stub: false });
         if (kept.length > limit) break;
       }
     }
-    const facts = cut('facts', kept).map(({ f, stub }) => ({
+    const facts = cut('facts', kept).map(({ f, match, stub }) => ({
       ...this.factView(f, say),
+      ...match,
       entityName: this.store.entity(f.subject_id).display_name,
       ...nameReading(this.db, f, this.store.entity(f.subject_id).display_name),
       ...(f.property === 'name' && f.role === 'retrospective' ? { retrospective: true as const } : {}),
       ...(stub ? { stub: true } : {}),
     }));
+    // FB-149 (ADR 0168): open unresolved points whose words match (never settled or withdrawn ones: the index holds
+    // open points only), on live entities.
+    const points = cut(
+      'points',
+      this.db
+        .prepare<
+          [string, number, number, number],
+          { puid: string; euid: string; ename: string; snip: string }
+        >(
+          `SELECT p.uid AS puid, e.uid AS euid, e.display_name AS ename,
+                snippet(points_fts, 0, '[', ']', '…', 12) AS snip
+           FROM points_fts JOIN points p ON p.id = points_fts.rowid JOIN entities e ON e.id = p.entity_id
+          WHERE points_fts MATCH ? AND p.wiki_id = ? AND p.state = 'open' AND e.deleted = 0
+          ORDER BY rank, p.id LIMIT ? OFFSET ?`,
+        )
+        .all(q, w.id, limit + 1, offset),
+    ).map((r) => ({ point: r.puid, entity: r.euid, entityName: r.ename, snippet: r.snip }));
     // FB-035: a scope is a few lines per document, not indexed: every word searched for, in any of its lines.
     // DASH-10: case and accents ignored, by the one fold.
     const words = foldName(text)
@@ -2108,6 +2200,7 @@ export class WikiService {
     return {
       blocks,
       facts,
+      ...(points.length ? { points } : {}),
       ...(scopes.length ? { scopes } : {}),
       ...(mapFeatures.length ? { mapFeatures } : {}),
       ...(Object.keys(more).length ? { more } : {}),
@@ -4194,6 +4287,44 @@ export function ftsQuery(text: string): string | null {
       // FTS5 reads a bare group beside a phrase as a syntax error: the words are joined by AND, as they were implicitly.
       .join(' AND ')
   );
+}
+
+/** FB-149 (ADR 0168): a search's query against the value index, and against a note or a role alone. */
+function factQueries(q: string): { q: string; qn: string; qr: string } {
+  return { q, qn: `note : (${q})`, qr: `role : (${q})` };
+}
+
+/**
+ * FB-149 (ADR 0168): fact hits from the value index (`facts_fts`) and the note-and-role index (`facts_extra_fts`, each
+ * column searched on its own, so a hit says where its words were), each fact once at its best rank, facts about
+ * artwork (image entities) after all others, ties by id. Parameters: those of `factQueries`, `@wiki`, and `@open` and
+ * `@close` (the marks around the words in a note's or role's snippet). `where` narrows the facts (f) and their
+ * entities (e); `having` the grouped hits.
+ */
+function factHitSql(where = '', having = ''): string {
+  return `WITH hits (id, r, m, snip) AS (
+      SELECT rowid, rank, 'value', NULL FROM facts_fts WHERE facts_fts MATCH @q
+      UNION ALL SELECT rowid, rank, 'note', snippet(facts_extra_fts, 0, @open, @close, '…', 12)
+        FROM facts_extra_fts WHERE facts_extra_fts MATCH @qn
+      UNION ALL SELECT rowid, rank, 'role', snippet(facts_extra_fts, 1, @open, @close, '…', 12)
+        FROM facts_extra_fts WHERE facts_extra_fts MATCH @qr)
+    SELECT f.*, MIN(h.r) AS hit_rank, json_group_array(h.m) AS hit_in, json_group_array(h.snip) AS hit_snips,
+           e.type_key = 'image' AS hit_art
+      FROM hits h JOIN facts f ON f.id = h.id JOIN entities e ON e.id = f.subject_id
+     WHERE f.wiki_id = @wiki AND f.deleted = 0 AND e.deleted = 0 ${where}
+     GROUP BY f.id ${having} ORDER BY hit_art, hit_rank, f.id`;
+}
+
+const MATCH_PLACES = ['value', 'note', 'role'] as const;
+
+/** FB-149 (ADR 0168): a fact-hit row as the fact it is, and where its words were found. */
+function factMatch(r: FactHitRow): { row: FactRow; match: FactMatch } {
+  const { hit_rank: _r, hit_art: _a, hit_in, hit_snips, ...row } = r;
+  const found = JSON.parse(hit_in) as (typeof MATCH_PLACES)[number][];
+  const snips = JSON.parse(hit_snips) as (string | null)[];
+  const matchedIn = MATCH_PLACES.filter((m) => found.includes(m));
+  const snippet = matchedIn.map((m) => snips[found.indexOf(m)]).find((x) => x);
+  return { row: row, match: { matchedIn, ...(snippet ? { snippet } : {}) } };
 }
 
 /** A name as an FTS5 phrase (exact words in order), in each of its spellings (DASH-10, `ftsSpellings`). */
