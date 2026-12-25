@@ -142,12 +142,13 @@ export function similarNames(a: ReadonlySet<string>, b: ReadonlySet<string>, pa 
   if (pa !== '' && pa === pb) return true;
   // TOOL-7 (rule 9): names that number their events differently (“First Siege”, “Second Siege”; “I”, “II”) are not
   // similar for that reason; the same ordinal, or none, is judged as before.
-  const oa = ordinalsOf(a);
-  const ob = ordinalsOf(b);
-  if (oa.size && ob.size && ![...oa].some((x) => ob.has(x))) return false;
+  // PERF-5: the words in common first, so most names (with too few) are never read for ordinals.
   let shared = 0;
   for (const w of a) if (b.has(w)) shared++;
-  return shared >= 2 && (2 * shared) / (a.size + b.size) >= 0.6;
+  if (shared < 2 || (2 * shared) / (a.size + b.size) < 0.6) return false;
+  const oa = ordinalsOf(a);
+  const ob = ordinalsOf(b);
+  return !(oa.size && ob.size && ![...oa].some((x) => ob.has(x)));
 }
 
 interface Pair {
@@ -233,6 +234,24 @@ const uniquePairs = (xs: readonly [number, number][]): [number, number][] => {
   return [...m.values()];
 };
 
+/** PERF-5: how many events one check asks the date index for, each, before it reads the wiki's event dates once. */
+export const DATES_ASKED = 4;
+
+/**
+ * PERF-5: the words of event names, by name, kept between checks (a name's words depend on the name alone). Reading the
+ * wiki's event dates once works out the words of every event's name; kept, a later revision's check does not again.
+ * Emptied when it holds {@link NAME_WORDS_KEPT} names.
+ */
+const NAME_WORDS = new Map<string, { readonly words: Set<string>; readonly plain: string }>();
+const NAME_WORDS_KEPT = 50_000;
+
+interface DateRow {
+  readonly id: number;
+  readonly name: string;
+  readonly lo: number;
+  readonly hi: number;
+}
+
 export class SameEvents {
   private readonly cache = new Map<number, Ev | null>();
   private raw: { a: Ev; b: Ev; p: Pair }[] | null = null;
@@ -306,26 +325,113 @@ export class SameEvents {
    * similar or whose date is the same as one of its own (the only ways a pair is made), so only those are read whole.
    */
   private candidates(a: Ev): number[] {
-    const rows = this.db
-      .prepare<[number, number, number, number], { id: number; name: string; lo: number; hi: number }>(
-        `SELECT f.subject_id AS id, e.display_name AS name, f.value_lo AS lo, f.value_hi AS hi
-           FROM facts f JOIN entities e ON e.id = f.subject_id
-          WHERE f.wiki_id = ? AND f.property = 'date' AND f.deleted = 0 AND f.value_lo IS NOT NULL
-            AND f.value_lo < ? AND f.value_hi > ? AND e.type_key = 'event' AND e.deleted = 0 AND e.id <> ?`,
-      )
-      .all(this.wikiId, a.hi, a.lo, a.id);
+    const rows = this.overlapping(a);
     const out = new Set<number>();
     const names = new Map<string, boolean>();
     for (const r of rows) {
       if (out.has(r.id)) continue;
       let similar = names.get(r.name);
       if (similar === undefined) {
-        similar = similarNames(a.words, nameWords(r.name), a.plain, plainOf(r.name));
+        const w = this.wordsOf(r.name);
+        similar = similarNames(a.words, w.words, a.plain, w.plain);
         names.set(r.name, similar);
       }
       if (similar || a.dates.some((d) => d.lo === r.lo && d.hi === r.hi)) out.add(r.id);
     }
     return [...out];
+  }
+
+  /** Each name's words (PERF-5: worked out once, and kept between checks; see {@link NAME_WORDS}). */
+  private wordsOf(name: string) {
+    let w = NAME_WORDS.get(name);
+    if (!w) {
+      if (NAME_WORDS.size >= NAME_WORDS_KEPT) NAME_WORDS.clear();
+      NAME_WORDS.set(name, (w = { words: nameWords(name), plain: plainOf(name) }));
+    }
+    return w;
+  }
+
+  /**
+   * PERF-5 (issue #398): the live event dates (other events') overlapping an event's own that could make a pair with it.
+   * The first few events a check reads ask the date index each, and get every overlapping date. Past
+   * {@link DATES_ASKED} (a revision retitling or re-dating many events), the wiki's event dates are read once, and
+   * indexed by each word of their event's name, by the plain name and by the exact date: a pair needs similar names
+   * (the same plain name, or two words in common) or the same date, so only those dates are looked at, in the order the
+   * date index gives them. Asking the index each time read thousands of rows per event on a wiki of 9,000 dated events,
+   * since a wide date overlaps most of them. The check writes nothing, so the list stays true while it runs.
+   */
+  private asked = 0;
+  private dates: {
+    readonly list: readonly DateRow[];
+    readonly byWord: Map<string, number[]>;
+    readonly byPlain: Map<string, number[]>;
+    readonly byDate: Map<string, number[]>;
+  } | null = null;
+  private overlapping(a: Ev): DateRow[] {
+    if (!this.dates && ++this.asked <= DATES_ASKED)
+      return this.db
+        .prepare<[number, number, number, number], DateRow>(
+          `SELECT f.subject_id AS id, e.display_name AS name, f.value_lo AS lo, f.value_hi AS hi
+             FROM facts f JOIN entities e ON e.id = f.subject_id
+            WHERE f.wiki_id = ? AND f.property = 'date' AND f.deleted = 0 AND f.value_lo IS NOT NULL
+              AND f.value_lo < ? AND f.value_hi > ? AND e.type_key = 'event' AND e.deleted = 0 AND e.id <> ?`,
+        )
+        .all(this.wikiId, a.hi, a.lo, a.id);
+    const d = (this.dates ??= this.indexDates());
+    // Similar names share two words at least: a date sharing only one is never similar (nor the same name).
+    // A date in two of the name's word lists is in one besides the longest: the longest is only asked of the others.
+    const lists = [...a.words].map((w) => d.byWord.get(w) ?? []).sort((x, y) => x.length - y.length);
+    const longest = lists.pop();
+    const shared = new Map<number, number>();
+    for (const xs of lists) for (const i of xs) shared.set(i, (shared.get(i) ?? 0) + 1);
+    const inLongest = longest?.length ? this.asSet(longest) : null;
+    const at = new Set<number>();
+    for (const [i, n] of shared) if (n + (inLongest?.has(i) ? 1 : 0) >= 2) at.add(i);
+    const add = (xs: readonly number[] | undefined) => {
+      for (const i of xs ?? []) at.add(i);
+    };
+    if (a.plain !== '') add(d.byPlain.get(a.plain));
+    for (const x of a.dates) add(d.byDate.get(`${x.lo}:${x.hi}`));
+    const out: DateRow[] = [];
+    for (const i of [...at].sort((x, y) => x - y)) {
+      const r = d.list[i]!;
+      if (r.lo < a.hi && r.hi > a.lo && r.id !== a.id) out.push(r);
+    }
+    return out;
+  }
+
+  private readonly sets = new WeakMap<readonly number[], Set<number>>();
+  private asSet(xs: readonly number[]): Set<number> {
+    let set = this.sets.get(xs);
+    if (!set) this.sets.set(xs, (set = new Set(xs)));
+    return set;
+  }
+
+  private indexDates() {
+    const list = this.db
+      .prepare<[number], DateRow>(
+        `SELECT f.subject_id AS id, e.display_name AS name, f.value_lo AS lo, f.value_hi AS hi
+           FROM facts f JOIN entities e ON e.id = f.subject_id
+          WHERE f.wiki_id = ? AND f.property = 'date' AND f.deleted = 0 AND f.value_lo IS NOT NULL
+            AND f.value_hi IS NOT NULL AND e.type_key = 'event' AND e.deleted = 0
+          ORDER BY f.value_lo, f.value_hi, f.id`,
+      )
+      .all(this.wikiId);
+    const byWord = new Map<string, number[]>();
+    const byPlain = new Map<string, number[]>();
+    const byDate = new Map<string, number[]>();
+    const put = (m: Map<string, number[]>, k: string, i: number) => {
+      const xs = m.get(k);
+      if (xs) xs.push(i);
+      else m.set(k, [i]);
+    };
+    list.forEach((r, i) => {
+      const w = this.wordsOf(r.name);
+      for (const x of w.words) put(byWord, x, i);
+      if (w.plain !== '') put(byPlain, w.plain, i);
+      put(byDate, `${r.lo}:${r.hi}`, i);
+    });
+    return { list, byWord, byPlain, byDate };
   }
 
   /** A span's first and last dates as positions (null: an end the calendar cannot place). */

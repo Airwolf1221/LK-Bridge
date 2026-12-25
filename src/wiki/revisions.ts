@@ -6425,8 +6425,12 @@ class Applier {
     // 2. Facts naming it (other entities'): their value, their side, their dates or a reference in them. Its own facts.
     for (const { id } of this.db
       .prepare<[number, number, number, number], { id: number }>(
-        `SELECT id FROM facts WHERE deleted = 0 AND (subject_id = ? OR value_entity = ? OR side_entity = ?)
-         UNION SELECT from_id FROM refs WHERE from_kind = 'fact' AND to_kind = 'entity' AND to_id = ?`,
+        // PERF-5 (issue #398): one indexed lookup each (an OR of the three walked every live fact, about 60 ms a delete).
+        `SELECT DISTINCT id FROM (SELECT id FROM facts WHERE deleted = 0 AND subject_id = ?
+           UNION ALL SELECT id FROM facts WHERE deleted = 0 AND value_entity = ?
+           UNION ALL SELECT id FROM facts WHERE deleted = 0 AND side_entity = ?
+           UNION ALL SELECT from_id AS id FROM refs WHERE from_kind = 'fact' AND to_kind = 'entity' AND to_id = ?)
+         ORDER BY id`,
       )
       .all(e.id, e.id, e.id, e.id))
       retract(id);
