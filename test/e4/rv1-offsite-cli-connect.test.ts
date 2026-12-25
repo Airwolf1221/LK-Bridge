@@ -7,7 +7,8 @@
  *
  * In process, against the mock Google; stdin is a PassThrough fed with the address Google "sent the browser to".
  */
-import { writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -17,9 +18,12 @@ import { makeWorld, PUBLIC_URL, type World } from '../offsite/world.js';
 
 let w: World | undefined;
 const stdin = Object.getOwnPropertyDescriptor(process, 'stdin')!;
+const tmpdirBefore = process.env.TMPDIR;
 afterEach(async () => {
   Object.defineProperty(process, 'stdin', stdin);
   delete process.env.LKB_TEST_GOOGLE_BASE;
+  if (tmpdirBefore === undefined) delete process.env.TMPDIR;
+  else process.env.TMPDIR = tmpdirBefore;
   await w?.close();
   w = undefined;
 });
@@ -32,6 +36,9 @@ async function connect(world: World, scope?: string): Promise<{ code: number; ou
     `SECRETS_MASTER_KEY=${world.masterKey}\nDB_PATH=${world.dbPath}\nBRIDGE_PUBLIC_URL=${PUBLIC_URL}\n`,
   );
   process.env.LKB_TEST_GOOGLE_BASE = world.google.base;
+  // #382: the CLI's start-up sweeps leftover lkb-offsite-* folders from tmpdir(); point it at this world's own root, so
+  // it cannot delete another worker's folder in the real one. (Node reads TMPDIR on every tmpdir() call.)
+  process.env.TMPDIR = world.tmpRoot;
   const input = new PassThrough();
   Object.defineProperty(process, 'stdin', { value: input, configurable: true });
   const out: string[] = [];
@@ -46,6 +53,21 @@ async function connect(world: World, scope?: string): Promise<{ code: number; ou
   });
   return { code, out };
 }
+
+describe('#382: the CLI in-process leaves other test workers alone', () => {
+  it("#382 connect does not sweep the real temporary root (another worker's off-site folder survives)", async () => {
+    // What another worker's run looks like to the runner: an lkb-offsite-* folder with no pid file.
+    const other = mkdtempSync(join(tmpdir(), 'lkb-offsite-'));
+    try {
+      w = await makeWorld();
+      const r = await connect(w);
+      expect(r.code, r.out.join('\n')).toBe(0);
+      expect(existsSync(other)).toBe(true);
+    } finally {
+      rmSync(other, { recursive: true, force: true });
+    }
+  });
+});
 
 describe('RV1-5: the CLI sign-in', () => {
   it('refuses (and revokes) a grant without drive.file, keeping the saved connection', async () => {

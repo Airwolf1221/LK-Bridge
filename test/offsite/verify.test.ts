@@ -138,7 +138,7 @@ interface Scripted {
 }
 
 function scripted(world: World): Scripted {
-  const dir = mkdtempSync(join(tmpdir(), 'lkb-offsite-sh-'));
+  const dir = mkdtempSync(join(tmpdir(), 'lkb-test-offsite-sh-')); // #382: not the runner's lkb-offsite-* prefix
   const nodeDir = join(dir, 'node');
   mkdirSync(join(nodeDir, 'bin'), { recursive: true });
   // The "private Node": answers --version as Node 24, and runs the TypeScript CLI through tsx.
