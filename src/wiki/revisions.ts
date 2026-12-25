@@ -6795,14 +6795,21 @@ class Applier {
         const isNew = (f: FactRow) => f.created_rev === this.rev;
         const name = (x: number) => this.store.entity(x).display_name;
         const roles = combinedRole(r.keep.role, r.other.role);
-        const keepRef = isNew(r.keep) ? 'the new entry' : `fact ${r.keep.uid}`;
+        const bothNew = isNew(r.keep) && isNew(r.other);
+        const keepRef = bothNew
+          ? r.how === 'life'
+            ? 'the life’s entry'
+            : 'one entry'
+          : isNew(r.keep)
+            ? 'the new entry'
+            : `fact ${r.keep.uid}`;
         throw new WikiError(
           'PARTICIPANT_TWICE',
           `${e.display_name} (${e.uid}) would have ${name(r.person)} in it twice: ${repeatParts(r, this.store)}. A person is in an event once, as the life it happened in where that is known. ${
             roles
               ? `Put ${r.keep.role && r.other.role ? 'both roles' : 'the role'} on ${keepRef} (role “${roles}”)`
               : `Keep ${keepRef}`
-          }, and ${isNew(r.other) ? 'leave out the new entry for the other' : `retract fact ${r.other.uid}`}${
+          }, and ${bothNew ? 'leave out the other' : isNew(r.other) ? 'leave out the new entry' : `retract fact ${r.other.uid}`}${
             r.unresolved ? `. ${unresolvedWords(r)}` : ''
           }. Nothing was changed.`,
           {
