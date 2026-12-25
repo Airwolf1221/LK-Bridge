@@ -89,9 +89,16 @@ export function operationWords(op: Op, say: OpNamer): string {
       return `puts the image ${say.entity(op.image)} in the bin (taken off everything that uses it; deleted for good when its wait ends unless reverted)`;
     case 'set_fact': {
       const kind = op.nameKind === undefined ? '' : ` (name kind: ${op.nameKind ?? 'unset'})`;
+      // TOOL-4 (brief #337): a preview says the role and side it gives a fact, or takes away.
+      const side =
+        op.side === undefined
+          ? ''
+          : op.side === null
+            ? ', no longer on a side'
+            : `, on the side of ${'entity' in op.side ? say.entity(op.side.entity) : `“${clip(op.side.text)}”`}`;
       return op.fact
-        ? `changes ${say.fact(op.fact)}${kind}${op.value ? ` to ${valueWords(op.value, say)}` : ''}${op.property ? ` (now ${op.property})` : ''}`
-        : `sets ${op.subject ? say.entity(op.subject) : '?'}’s ${op.property ?? '?'}${kind}${op.role ? ` (${op.role})` : ''}: ${valueWords(op.value, say)}${op.ref ? ` as ${op.ref}` : ''}`;
+        ? `changes ${say.fact(op.fact)}${kind}${op.value ? ` to ${valueWords(op.value, say)}` : ''}${op.property ? ` (now ${op.property})` : ''}${op.role !== undefined ? (op.role === null ? ', no longer in a role' : `, as ${op.role}`) : ''}${side}`
+        : `sets ${op.subject ? say.entity(op.subject) : '?'}’s ${op.property ?? '?'}${kind}${op.role ? ` (${op.role})` : ''}: ${valueWords(op.value, say)}${side}${op.ref ? ` as ${op.ref}` : ''}`;
     }
     case 'retract_fact':
       return `retracts ${say.fact(op.fact)}`;

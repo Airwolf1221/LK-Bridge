@@ -11,6 +11,7 @@ import { wikiChanged } from './events.js';
 import { createHash } from 'node:crypto';
 import { markdownPage } from './markdown-page.js';
 import { marked } from './read-marks.js';
+import { factDetails, HANDOUT_NOTE_CHARS } from './fact-details.js';
 import { Findings, type FindingRow } from './checks/findings.js';
 import type { WikiService } from './service.js';
 import { hasWikiTable, WikiError, type FactRow } from './store.js';
@@ -342,14 +343,21 @@ export class Sweeps {
         documents: docs,
         facts: facts.map((f) => {
           const v = this.svc.factView(f);
+          // TOOL-4 (brief #337): role, side, note, kind of name and point, as wiki_entity gives them (one function),
+          // so that an attacker and a defender, or an alias and a name, never look alike. The note is cut here only.
+          const { nameKind, role, point, ...details } = factDetails(v, { noteChars: HANDOUT_NOTE_CHARS });
           return {
             fact: marked(v.fact, mark),
             ...(f.subject_id !== p.id ? { life: this.svc.store.uidOf('entity', f.subject_id) } : {}),
             property: v.property,
+            ...(nameKind ? { nameKind } : {}),
+            ...(role ? { role } : {}),
             value: v.value,
             ...(v.start ? { start: v.start } : {}),
             ...(v.end ? { end: v.end } : {}),
             ...(v.canon !== 'established' ? { status: v.canon } : {}),
+            ...details,
+            ...(point ? { point: marked(point, mark) } : {}),
           };
         }),
         ...(moreFacts ? { moreFacts } : {}),

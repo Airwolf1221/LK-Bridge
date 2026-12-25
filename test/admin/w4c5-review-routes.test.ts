@@ -18,6 +18,7 @@ import {
   keepCalendar,
   reviewInverseLabels,
   reviewNamingCulture,
+  reviewEventTitles,
   reviewSeededChecklists,
 } from '../wiki/helpers.js';
 import { inMode, startAdminStack, type AdminStack } from './helpers.js';
@@ -46,6 +47,8 @@ beforeAll(async () => {
   expect(reviewNamingCulture(live)).toBe(1);
   // FB-135: the reverse labels' start-up pass is the bridge's, on Review likewise.
   expect(reviewInverseLabels(live)).toBe(1);
+  // FB-144: so are the event titles undated, after the start.
+  expect(await reviewEventTitles(live)).toBe(1);
   w = live;
   slug = name;
   // R1.2 (ADR 0151): the start seeds the event categories as a revision of the bridge's, on Review; marked reviewed
