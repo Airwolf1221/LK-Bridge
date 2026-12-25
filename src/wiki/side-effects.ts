@@ -2,7 +2,9 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { WikiStore } from './store.js';
+import Database from 'better-sqlite3';
 import { Findings } from './checks/findings.js';
+import { LegacyJournal, type LegacyWords } from './side-effects-legacy.js';
 
 type Value = string | number | null;
 interface Query {
@@ -39,7 +41,12 @@ export const guardHasRows = (g: StoredGuard): g is Guard => Array.isArray((g as 
 export const guardHash = (before: readonly Row[], after: readonly Row[]): string =>
   createHash('sha256').update(JSON.stringify({ before, after })).digest('hex');
 type Recorded = Stmt & { guard?: StoredGuard };
-type Overlap = (kind: 'point' | 'question' | 'record', uid: string, why: string) => void;
+interface Entry {
+  readonly guard: StoredGuard | undefined;
+  readonly change: Stmt;
+  readonly inverse: Stmt;
+}
+type Overlap = (kind: 'point' | 'question' | 'record', uid: string, why: string, words?: LegacyWords) => void;
 
 /**
  * WRITE-3 (ADR 0157 amendment): today's rows cut down to the columns a journal entry recorded. A column added to a table
@@ -184,56 +191,108 @@ export class SideEffects {
     if (!prior) this.kept.set(key, { seq: this.seq, stored: recorded });
   }
 
-  /** Only recognise old formats whose complete written fields and identity
-   * can be checked. Never reconstruct a missing post-image from today's data. */
-  private legacy(target: number, change: Stmt, inverse: Stmt): boolean {
+  /**
+   * An answer written before #216, read as before: only the original answering revision (uniquely attributed by
+   * migration 0041) is reversed, preserving that identity in both directions of the new journal. `null` for any other
+   * statement.
+   */
+  private legacyAnswer(
+    target: number,
+    change: Stmt,
+    inverse: Stmt,
+  ): 'applied' | 'restored' | 'refused' | null {
     if (
-      change.sql ===
-        "UPDATE questions SET state = 'answered', answer = ?, answered_at = ?, ruling_id = ? WHERE id = ?" &&
-      inverse.sql ===
-        "UPDATE questions SET state = 'open', answer = NULL, answered_at = NULL, ruling_id = NULL WHERE id = ?" &&
-      change.params[3] === inverse.params[0]
-    ) {
-      const row = this.read(selection(change, inverse))[0];
-      if (!row || row.withdrawal !== null) return false;
-      const fields = [row.answer, row.answered_at, row.ruling_id, row.answered_rev];
-      if (row.state === 'open' && fields.every((v) => v === null)) return true;
-      // Only the original answering revision, uniquely attributed by 0041.
-      // Preserve that identity in both directions of the new journal.
-      if (row.state !== 'answered' || !isDeepStrictEqual(fields, [...change.params.slice(0, 3), target]))
-        return false;
-      this.apply(
-        { sql: inverse.sql.replace(' WHERE', ', answered_rev = NULL WHERE'), params: inverse.params },
-        {
-          sql: change.sql.replace(' WHERE', ', answered_rev = ? WHERE'),
-          params: [...change.params.slice(0, 3), target, inverse.params[0]!],
-        },
-      );
-      return true;
+      change.sql !==
+        "UPDATE questions SET state = 'answered', answer = ?, answered_at = ?, ruling_id = ? WHERE id = ?" ||
+      inverse.sql !==
+        "UPDATE questions SET state = 'open', answer = NULL, answered_at = NULL, ruling_id = NULL WHERE id = ?" ||
+      change.params[3] !== inverse.params[0]
+    )
+      return null;
+    const row = this.read(selection(change, inverse))[0];
+    if (!row || row.withdrawal !== null) return 'refused';
+    const fields = [row.answer, row.answered_at, row.ruling_id, row.answered_rev];
+    if (row.state === 'open' && fields.every((v) => v === null)) return 'restored';
+    if (row.state !== 'answered' || !isDeepStrictEqual(fields, [...change.params.slice(0, 3), target]))
+      return 'refused';
+    this.apply(
+      { sql: inverse.sql.replace(' WHERE', ', answered_rev = NULL WHERE'), params: inverse.params },
+      {
+        sql: change.sql.replace(' WHERE', ', answered_rev = ? WHERE'),
+        params: [...change.params.slice(0, 3), target, inverse.params[0]!],
+      },
+    );
+    return 'applied';
+  }
+
+  /**
+   * WRITE-3 (ADR 0157 amendment): every old entry of one record in the target revision (latest first), reversed together
+   * or not at all. Each is reversed only where what it recorded establishes the record's state now (see
+   * side-effects-legacy.ts); a record already as the reverse would leave it is skipped. Otherwise nothing of the record
+   * changes and the owner is asked, in words.
+   */
+  private revertLegacy(
+    target: number,
+    legacy: LegacyJournal,
+    group: readonly Entry[],
+    overlap: Overlap,
+  ): void {
+    const db = this.store.db;
+    const seq = this.seq;
+    const kept = new Map([...this.kept].map(([k, v]) => [k, (v.stored.guard as Guard).after]));
+    db.exec('SAVEPOINT write3_legacy');
+    let refused: { entry: Entry; why: string } | null = null;
+    let restored = false;
+    const later = 'a later edit changed it';
+    const taken = 'another record now stands where it would go back to';
+    for (const entry of group) {
+      const { change, inverse } = entry;
+      const answer = this.legacyAnswer(target, change, inverse);
+      if (answer === 'restored') restored = true;
+      if (answer === 'refused' || (answer === 'applied' && restored)) refused = { entry, why: later };
+      if (answer) {
+        if (refused) break;
+        continue;
+      }
+      const v = legacy.verdict(change, inverse);
+      if (!v) refused = { entry, why: 'the old journal does not establish the state after this edit' };
+      else if (v.verdict === 'overlap') refused = { entry, why: v.why };
+      else if (v.verdict === 'restored') restored = true;
+      // An earlier statement that would still change the record after a later one found it already put back: a later
+      // edit has matched a value between the two, so neither is trusted.
+      else if (restored) refused = { entry, why: later };
+      else {
+        try {
+          this.apply(inverse, change);
+          if (!v.verify()) refused = { entry, why: taken };
+        } catch (e) {
+          if (!(e instanceof Database.SqliteError)) throw e;
+          refused = { entry, why: taken };
+        }
+      }
+      if (refused) break;
     }
-    // Migration 0017's converted settlement includes every field cleared
-    // by the inverse and the id of the original settling revision.
-    if (
-      change.sql ===
-        "UPDATE points SET state = 'settled', settlement = ?, ruling_id = ?, settled_rev = ?, settled_at = ? WHERE id = ?" &&
-      inverse.sql ===
-        "UPDATE points SET state = 'open', settlement = NULL, ruling_id = NULL, settled_rev = NULL, settled_at = NULL WHERE id = ?" &&
-      change.params[4] === inverse.params[0] &&
-      change.params[2] === target
-    ) {
-      const row = this.read(selection(change, inverse))[0];
-      const fields = [row?.settlement, row?.ruling_id, row?.settled_rev, row?.settled_at];
-      if (row?.state === 'open' && fields.every((v) => v === null)) return true;
-      if (row?.state === 'settled' && isDeepStrictEqual(fields, change.params.slice(0, 4))) {
-        this.apply(inverse, change);
-        return true;
+    if (refused) {
+      db.exec('ROLLBACK TO write3_legacy');
+      this.seq = seq;
+      for (const [k, v] of [...this.kept]) {
+        const after = kept.get(k);
+        if (after === undefined) this.kept.delete(k);
+        else (v.stored.guard as Guard).after = after;
       }
     }
-    return false;
+    db.exec('RELEASE write3_legacy');
+    if (refused) {
+      const uid = db
+        .prepare<[number], { uid: string }>('SELECT uid FROM revisions WHERE id = ?')
+        .get(target)?.uid;
+      const words = legacy.words(refused.entry.change, refused.entry.inverse, uid ?? String(target));
+      overlap(words.kind, words.uid, refused.why, words);
+    }
   }
 
   revert(target: number, overlap: Overlap): void {
-    const entries = this.store.db
+    const entries: Entry[] = this.store.db
       .prepare<[number], { do_stmt: string; undo_stmt: string }>(
         'SELECT do_stmt,undo_stmt FROM side_effects WHERE revision_id=? ORDER BY seq DESC',
       )
@@ -257,22 +316,30 @@ export class SideEffects {
         const key = JSON.stringify(guard.query);
         if (!kept.has(key)) kept.set(key, guard);
       }
+    // WRITE-3: entries written before #216 (no guard), and a hashed guard whose record's rows are nowhere in this
+    // journal, are read from their statements alone, every entry of one record together (at its latest).
+    const legacy = new LegacyJournal(this.store);
+    const records = new Map<Entry, string>();
+    const groups = new Map<string, Entry[]>();
+    for (const e of entries)
+      if (!e.guard || !kept.has(JSON.stringify(e.guard.query))) {
+        const k = legacy.recordKey(e.change, e.inverse);
+        records.set(e, k);
+        if (groups.has(k)) groups.get(k)!.push(e);
+        else groups.set(k, [e]);
+      }
     const allowed = new Map<string, boolean>();
-    for (const { guard, change, inverse } of entries) {
-      if (!guard) {
-        if (this.legacy(target, change, inverse)) continue;
-        overlap('record', String(target), 'the old journal does not establish the state after this edit');
+    for (const entry of entries) {
+      const record = records.get(entry);
+      if (record !== undefined) {
+        const group = groups.get(record);
+        if (group?.[0] === entry) this.revertLegacy(target, legacy, group, overlap);
         continue;
       }
+      const { change, inverse } = entry;
+      const guard = entry.guard!;
       const key = JSON.stringify(guard.query);
-      const rows = kept.get(key);
-      if (!rows) {
-        // A hashed guard whose record's rows are nowhere in this journal: nothing establishes the
-        // state after this edit, as with a guard-less old entry.
-        if (this.legacy(target, change, inverse)) continue;
-        overlap('record', String(target), 'the old journal does not establish the state after this edit');
-        continue;
-      }
+      const rows = kept.get(key)!;
       if (!allowed.has(key)) {
         const current = recordedColumns(this.read(guard.query), [rows.before, rows.after]);
         const restored = isDeepStrictEqual(current, goals.get(key));
