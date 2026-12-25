@@ -274,6 +274,48 @@ describe('TOOL-10 changes that change nothing', () => {
     expect(n).toBeGreaterThan(before);
   });
 
+  function weir() {
+    const w = importTypedWiki(1, { liveChecks: false });
+    const { refs } = w.edit(WIKI, OWNER, [
+      { op: 'create_entity', type: 'place', name: 'Thornbury', ref: '$thorn' },
+      { op: 'create_document', entity: '$thorn', name: 'Notes', ref: '$d' },
+      { op: 'insert_block', document: '$d', content: paragraph('The Grey Weir rose in spring.') },
+    ]);
+    const decisions = () =>
+      (
+        w.db.prepare("SELECT COUNT(*) AS n FROM name_decisions WHERE name = 'Grey Weir'").get() as {
+          n: number;
+        }
+      ).n;
+    return { w, refs, tools: toolsOf(w), document: w.store.document(refs.$d!).uid, decisions };
+  }
+  const NOT_ENTITY = [{ name: 'Grey Weir', notEntity: 'A weather word here, not a place.' }];
+
+  it('a names-only “not an entity” on a name no entity holds applies, makes a revision and is remembered', async () => {
+    const { w, tools, document, decisions } = weir();
+    const before = revisions(w);
+    const marked = await call(tools, 'wiki_edit', { document, names: NOT_ENTITY });
+    expect(marked.isError, marked.text).toBe(false);
+    expect(marked.body.applied).toBe(true);
+    expect(revisions(w)).toBe(before + 1);
+    expect(decisions()).toBe(1);
+  });
+
+  it('linking, without blocks, a name remembered as not an entity applies and forgets it', async () => {
+    const { w, refs, tools, document, decisions } = weir();
+    await call(tools, 'wiki_edit', { document, names: NOT_ENTITY });
+    expect(decisions()).toBe(1);
+    const before = revisions(w);
+    const linked = await call(tools, 'wiki_edit', {
+      document,
+      names: [{ name: 'Grey Weir', entity: refs.$thorn }],
+    });
+    expect(linked.isError, linked.text).toBe(false);
+    expect(linked.body.applied).toBe(true);
+    expect(revisions(w)).toBe(before + 1);
+    expect(decisions()).toBe(0);
+  });
+
   it('a ruling is still made, though nothing else changes', async () => {
     const w = importTypedWiki();
     const tools = toolsOf(w);

@@ -4157,8 +4157,8 @@ export class WikiService {
   }
 
   /**
-   * TOOL-10 (brief #343): whether these operations, applied now, would change nothing Review shows (no change in words,
-   * nothing created). They are applied and read back as Review reads them, then rolled back, quietly: nothing is kept
+   * TOOL-10 (brief #343): whether these operations, applied now, would change nothing (nothing created, no change kept,
+   * no side write, every kept state the same). They are applied and read back as Review reads them, then rolled back, quietly: nothing is kept
    * and nothing announced.
    */
   changesNothing(wiki: string, o: Authorship, ops: readonly unknown[]): boolean {
@@ -4184,6 +4184,9 @@ export class WikiService {
           nothing =
             !Object.keys(r.refs).length &&
             changedBy(this.store, id).length === 0 &&
+            // A side write (a name remembered as not an entity, or forgotten) is a change too; an unchanged statement
+            // is never recorded (SideEffects.apply), so an empty link still counts as nothing.
+            !this.db.prepare('SELECT 1 FROM side_effects WHERE revision_id = ?').get(id) &&
             ['collection_changes', 'timeline_changes', 'map_changes', 'type_changes'].every(unchanged);
           throw rollback;
         })(),
