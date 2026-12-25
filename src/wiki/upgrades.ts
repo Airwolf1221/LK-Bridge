@@ -16,7 +16,7 @@ import {
 import { SIDE_EFFECTS_SLIMMED } from './side-effects-slim.js';
 import { checkNameParts } from './checks/name-parts.js';
 import { eventFolds } from './event-facts.js';
-import type { FactRow } from './store.js';
+import { hasWikiTable, rulingStands, type FactRow } from './store.js';
 import { DateProblem, rangeOf, type DateSpec } from './dates.js';
 import { recalculateContests } from './contests.js';
 import { missingMaps } from './maps/findings.js';
@@ -47,6 +47,7 @@ import { CATEGORY_ABOUT, CATEGORY_FIELD, SEED_CATEGORIES } from './categories.js
 import { rmSync, statSync } from 'node:fs';
 import { IMAGE_ARTISTS_FROM_TITLES } from './images/artists-pass.js';
 import { KUMIKAN_768_DAY_YEAR } from './kumikan-year.js';
+import { restingOnRuling } from './revisions.js';
 
 /** What an upgrade may count or list (a list: what it could not do, line by line). */
 export type UpgradeCounts = Record<string, number | readonly string[]>;
@@ -1011,27 +1012,35 @@ export const MENTION_MARKS_REPAIRED: Upgrade = {
  * opens it again, as for a revert made after W4h. A revision counts as reverted while a revert of it stands (one not
  * itself reverted). Answered questions are left alone.
  */
+/**
+ * The revert of a revision that stands (applied, and not itself reverted by a revert that stands), or null; shared by
+ * the passes that carry a revert's later effects back to reverts made before them.
+ */
+function standingReverts(svc: WikiService): (id: number) => { id: number; applied_at: number | null } | null {
+  const revertsOf = svc.db.prepare<[number, number], { id: number; applied_at: number | null }>(
+    `SELECT r.id, r.applied_at FROM revisions r
+      WHERE r.state IN ('applied', 'verified')
+        AND (r.reverts = ? OR r.id IN (SELECT revision_id FROM revert_targets WHERE target_id = ?))
+      ORDER BY r.id`,
+  );
+  const standing = new Map<number, { id: number; applied_at: number | null } | null>();
+  const standingRevert = (id: number, depth = 0): { id: number; applied_at: number | null } | null => {
+    if (standing.has(id)) return standing.get(id)!;
+    let out: { id: number; applied_at: number | null } | null = null;
+    if (depth < 50) for (const r of revertsOf.all(id, id)) if (!standingRevert(r.id, depth + 1)) out = r;
+    standing.set(id, out);
+    return out;
+  };
+  return (id) => standingRevert(id);
+}
+
 export const QUESTIONS_WITHDRAWN: Upgrade = {
   name: 'w4h-questions-withdrawn',
   words: 'open questions whose asking revision had been reverted withdrawn by that revert',
   run(svc) {
     const t0 = performance.now();
     const db = svc.db;
-    const revertsOf = db.prepare<[number, number], { id: number; applied_at: number | null }>(
-      `SELECT r.id, r.applied_at FROM revisions r
-        WHERE r.state IN ('applied', 'verified')
-          AND (r.reverts = ? OR r.id IN (SELECT revision_id FROM revert_targets WHERE target_id = ?))
-        ORDER BY r.id`,
-    );
-    const standing = new Map<number, { id: number; applied_at: number | null } | null>();
-    /** The revert of a revision that stands (not itself reverted), or null. */
-    const standingRevert = (id: number, depth = 0): { id: number; applied_at: number | null } | null => {
-      if (standing.has(id)) return standing.get(id)!;
-      let out: { id: number; applied_at: number | null } | null = null;
-      if (depth < 50) for (const r of revertsOf.all(id, id)) if (!standingRevert(r.id, depth + 1)) out = r;
-      standing.set(id, out);
-      return out;
-    };
+    const standingRevert = standingReverts(svc);
     const asked = db
       .prepare<[], { id: number; uid: string; created_rev: number }>(
         `SELECT q.id, q.uid, q.created_rev FROM questions q
@@ -1880,6 +1889,73 @@ export const ANCHORED_DATES_RECALCULATED: Upgrade = {
   },
 };
 
+/**
+ * WRITE-4b (issue #423; ADR 0169, amended on the owner's decision of 25 December 2026): since migration 0056, reverting
+ * the revision that made a ruling withdraws it. A ruling made by an answer (`answer_question`, from an agent or the
+ * owner's Questions page) whose revision was reverted before then is still standing, though its question reopened. Each
+ * such ruling is withdrawn now, in one revision per wiki by the bridge, on Review and revertible as a whole: a
+ * withdrawal row per ruling, naming this revision, written as a side effect (reverting it puts every ruling back). A
+ * revision counts as reverted while a revert of it stands. Nothing else changes: questions, answers, facts, prose and
+ * scopes stay; what rests on a ruling stays, and the revision's words list it. A ruling recorded with `wiki_ruling`
+ * whose revision was reverted before 0056 is left standing (the owner's decision covers answers only) and counted, for
+ * the owner to decide. Runs before the server listens; the rulings are few, so it is one revision.
+ */
+export const REVERTED_ANSWERS_RULINGS: Upgrade = {
+  name: 'write4b-reverted-answers-rulings-withdrawn',
+  words: 'rulings whose answers were reverted before WRITE-4 withdrawn (one revision, revertible)',
+  run(svc) {
+    const t0 = performance.now();
+    const db = svc.db;
+    const none = { checked: 0, withdrawn: 0, rulings: [], revisions: [], rulingsLeft: 0, left: [] };
+    if (!hasWikiTable(db, 'ruling_withdrawals')) return { ...none, ms: 0 };
+    const standingRevert = standingReverts(svc);
+    const candidates = db.prepare<
+      [number],
+      { id: number; uid: string; summary: string; created_rev: number; answer: number }
+    >(
+      `SELECT r.id, r.uid, r.summary, r.created_rev,
+              EXISTS (SELECT 1 FROM json_each(v.ops) j WHERE json_extract(j.value, '$.op') = 'answer_question') AS answer
+         FROM rulings r JOIN revisions v ON v.id = r.created_rev
+        WHERE r.wiki_id = ? AND v.state IN ('applied', 'verified') AND ${rulingStands(db)}
+        ORDER BY r.id`,
+    );
+    let checked = 0;
+    const withdrawn: string[] = [];
+    const left: string[] = [];
+    const revisions: string[] = [];
+    for (const w of db.prepare<[], { id: number }>('SELECT id FROM wikis ORDER BY id').all()) {
+      const rows = candidates.all(w.id);
+      checked += rows.length;
+      const these = rows.filter((r) => standingRevert(r.created_rev));
+      for (const r of these) if (!r.answer) left.push(r.uid);
+      const toWithdraw = these.filter((r) => r.answer);
+      if (!toWithdraw.length) continue;
+      const words = toWithdraw.map((r) => {
+        const resting = restingOnRuling(db, r.id, r.uid);
+        return `${r.uid} (“${r.summary}”)${resting.length ? `, on which ${resting.join(', ')} still ${resting.length === 1 ? 'rests' : 'rest'}` : ''}`;
+      });
+      revisions.push(
+        svc.revisions.repair(
+          w.id,
+          this.name,
+          `Withdrew ${toWithdraw.length === 1 ? 'the ruling' : `${toWithdraw.length} rulings`} whose answer${toWithdraw.length === 1 ? ' was' : 's were'} reverted before reverting an answer withdrew its ruling (ADR 0169): ${words.join('; ')}. ${toWithdraw.length === 1 ? 'It is' : 'They are'} kept, and can't be cited again; what rests on ${toWithdraw.length === 1 ? 'it stays' : 'them stays'}. Revert this to put ${toWithdraw.length === 1 ? 'it' : 'them'} back.`,
+          { rulings: toWithdraw.map((r) => r.id) },
+        ),
+      );
+      withdrawn.push(...toWithdraw.map((r) => r.uid));
+    }
+    return {
+      checked,
+      withdrawn: withdrawn.length,
+      rulings: withdrawn,
+      revisions,
+      rulingsLeft: left.length,
+      left,
+      ms: Math.round(performance.now() - t0),
+    };
+  },
+};
+
 export const UPGRADES: Upgrade[] = [
   SPANS_FROM_TIMELINE_RANGES,
   CONTESTS_RECALCULATED,
@@ -1943,6 +2019,8 @@ export const UPGRADES: Upgrade[] = [
   PARTICIPANT_REPEATS,
   // WRITE-5: dates anchored to an event recalculated, after the fix to a merged event's dates.
   ANCHORED_DATES_RECALCULATED,
+  // WRITE-4b: rulings of answers reverted before WRITE-4 withdrawn.
+  REVERTED_ANSWERS_RULINGS,
 ];
 
 /** Runs each upgrade the file has not had yet, in order, each in its own transaction; returns those run now. */

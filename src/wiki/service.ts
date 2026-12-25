@@ -4327,6 +4327,9 @@ export class WikiService {
       parts.push(
         `withdrew the ruling ${x.ruling} (“${x.summary}”), which it recorded: it can't be cited again${x.restingOnIt.length ? `; ${x.restingOnIt.join(', ')} still ${x.restingOnIt.length === 1 ? 'cites' : 'cite'} it, and ${x.restingOnIt.length === 1 ? 'stays' : 'stay'} for you to look at` : ''}`,
       );
+    // WRITE-4b (issue #423): rulings the reverted revision had withdrawn, standing again.
+    for (const x of r.standAgain ?? [])
+      parts.push(`put back the ruling ${x.ruling} (“${x.summary}”), which it had withdrawn: it stands again`);
     for (const c of r.contests ?? [])
       parts.push(
         c.state === 'open'
