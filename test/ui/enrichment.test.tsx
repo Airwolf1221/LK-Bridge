@@ -33,6 +33,7 @@ it('shows Enriched with a separate link to outstanding checks', () => {
           label: 'Polity',
           enriched: 3,
           never: 0,
+          waiting: 0,
           due: 0,
           inProgress: 0,
           checks: 2,

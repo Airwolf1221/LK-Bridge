@@ -56,6 +56,8 @@ function Row({ t }: { t: EnrichmentCounts }) {
       <td className="num enrich-due">
         <strong>{fmtInt(t.due)}</strong>
         {t.inProgress > 0 && <div className="muted small-text">+{fmtInt(t.inProgress)} in progress</div>}
+        {/* TOOL-5: part of due, skipped or partly done and waiting for a change. */}
+        {t.waiting > 0 && <div className="muted small-text">{fmtInt(t.waiting)} waiting</div>}
       </td>
       <td className="num enrich-checks">
         <Link to={checksLink(t.type)} aria-label={`${plural(t.checks, 'check', 'checks')} for ${t.label}`}>
@@ -87,13 +89,15 @@ export function EnrichmentSection({ types }: { types: EnrichmentCounts[] }) {
   const due = types.filter(working);
   const done = types.filter((t) => !working(t)).sort((a, b) => a.label.localeCompare(b.label, 'en-GB'));
   const { rows, hold } = useSteadyOrder(due);
-  const sum = (k: 'due' | 'enriched' | 'checks' | 'inProgress') => types.reduce((n, t) => n + t[k], 0);
+  const sum = (k: 'due' | 'enriched' | 'checks' | 'inProgress' | 'waiting') =>
+    types.reduce((n, t) => n + t[k], 0);
   const inProgress = sum('inProgress');
   const figures: [string, number][] = [
     ['Due', sum('due')],
     ['Enriched', sum('enriched')],
     ['Checks open', sum('checks')],
     ...(inProgress ? ([['In progress', inProgress]] as [string, number][]) : []),
+    ...(sum('waiting') ? ([['Waiting', sum('waiting')]] as [string, number][]) : []),
   ];
   return (
     <section className="sweep-report enrichment-overview" aria-labelledby="enrichment-h">

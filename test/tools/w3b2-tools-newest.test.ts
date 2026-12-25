@@ -35,7 +35,9 @@ const tool = (name: string) =>
 /** Earlier stages exclude tools added since. W6.0b (ADR 0167): lk_draft is the newest tool; W6.0 (ADR 0166): lk_read. */
 /** TOOL-1 (brief #334): the later options before it, for the stages the tests below look back to. */
 /** FB-147: the options before FB-147's (wiki_entity life). */
-const BEFORE_FB_147 = LATER_OPTIONS.filter((o) => o.stage !== 'FB-147');
+/** TOOL-5 (brief #338) came after FB-147; looking back past FB-147 leaves out both. */
+const BEFORE_TOOL_5 = LATER_OPTIONS.filter((o) => o.stage !== 'TOOL-5');
+const BEFORE_FB_147 = BEFORE_TOOL_5.filter((o) => o.stage !== 'FB-147');
 const BEFORE_TOOL_1 = BEFORE_FB_147.filter((o) => o.stage !== 'TOOL-1');
 const beforeW6b = () => everyTool().filter((t) => t.name !== 'lk_draft');
 const beforeW6 = () => beforeW6b().filter((t) => t.name !== 'lk_read');
@@ -81,11 +83,21 @@ describe('the stage each tool arrived in', () => {
     }
   });
 
-  // FB-147 came after TOOL-1: its option of wiki_entity is the newest to every connection.
-  it('FB-147: wiki_entity life is the newest option, for every connection', () => {
+  // TOOL-5 (brief #338) came after FB-147: its options of wiki_enrichment and the write tools are now the newest.
+  it('TOOL-5: wiki_enrichment retry and the write tools’ workstream are the newest options, for every connection', () => {
+    const words = [
+      'wiki_enrichment next retry (skipped and partly done pages)',
+      'workstream on wiki_edit, wiki_set_facts, wiki_create, wiki_rename, wiki_merge and wiki_rehome (a change applied at once)',
+    ];
+    expect(newestOfAll(everyTool())).toEqual({ stage: 'TOOL-5', words });
+    expect(newestOfAll(beforeW6())).toEqual({ stage: 'TOOL-5', words });
+  });
+
+  // FB-147 came after TOOL-1: before TOOL-5, its option of wiki_entity is the newest to every connection.
+  it('FB-147: before TOOL-5, wiki_entity life is the newest option, for every connection', () => {
     const words = ['wiki_entity life and lifeFrom (a person’s life in chapters)'];
-    expect(newestOfAll(everyTool())).toEqual({ stage: 'FB-147', words });
-    expect(newestOfAll(beforeW6())).toEqual({ stage: 'FB-147', words });
+    expect(newestOfAll(everyTool(), BEFORE_TOOL_5)).toEqual({ stage: 'FB-147', words });
+    expect(newestOfAll(beforeW6(), BEFORE_TOOL_5)).toEqual({ stage: 'FB-147', words });
   });
 
   // TOOL-1 (brief #334) came after W6.0b: before FB-147, its options of wiki_merge and wiki_open_questions are the newest.
@@ -203,10 +215,10 @@ describe('the stage each tool arrived in', () => {
         "wiki_chapter_plan act continuity gate markdown number plannedDate pov project questions status story summary title ",
         "wiki_chapter_save act chapter charactersPresent continuity inWorldDate locations markdown number overrideGate place pov project status story summary title ",
         "wiki_collection action add asOf collection delete description entity list offset project query remove summary title {"type":"string","enum":["list","read","make","change"]}",
-        "wiki_create description distinct documents facts image name nameFrom names person place places project revision summary type ",
+        "wiki_create description distinct documents facts image name nameFrom names person place places project revision summary type workstream ",
         "wiki_delete document documentName entity factsTo images ownerWords plainText preview project redirect revision summary ",
-        "wiki_edit after before block description document documentOrder entity markdown names project revision section summary tags ",
-        "wiki_enrichment action entity handout limit neighbour note outcome project reason revisions type workstream {"type":"string","enum":["next","record","release","status","checks","resolve","recover"]}",
+        "wiki_edit after before block description document documentOrder entity markdown names project revision section summary tags workstream ",
+        "wiki_enrichment action entity handout limit neighbour note outcome project reason retry revisions type workstream {"type":"string","enum":["next","record","release","status","checks","resolve","recover"]}",
         "wiki_entity asOf entity life lifeFrom project questions ",
         "wiki_feedback action canon confidence did differentFrom entry expected fixedIn happened item items kind limit of offset open ownerWords project severity status text title tool workaround workstream {"type":"string","enum":["report","note","status","edit","list","read"]}",
         "wiki_findings action entity finding group kind limit offset project reason revision revisions state {"description":"list (the default) or resolve (a sweep, same_event or loose_end finding).","type":"string","enum":["list","resolve"]}",
@@ -214,17 +226,17 @@ describe('the stage each tool arrived in', () => {
         "wiki_image asOf batch cursor entity file import limit prepare project queue retired unreviewed ",
         "wiki_impact depth item limit project ",
         "wiki_map action asOf at certainty end entity feature from group image map meaning name offset path place places project start summary to type version {"type":"string","enum":["start","places","read","where","at","held","distance","link","date","rename"]}",
-        "wiki_merge allowTypeChange as from into preview project revision summary ",
+        "wiki_merge allowTypeChange as from into preview project revision summary workstream ",
         "wiki_open_questions action answerVersion answeredBefore answeredFrom carryOut connection direction entity includeLives limit offset outcome project question reason revisions sort state text workstream {"description":"list (the default), or mark an answer.","type":"string","enum":["list","mark"]}",
         "wiki_promote_from_chapter chapter continuity items names number ownerAsked project story ",
         "wiki_read block document documentName from fromChar fromRow maxChars project section ",
-        "wiki_rehome document facts project revision summary to ",
-        "wiki_rename correction document entity from name nameKind project retrospective revision summary ",
+        "wiki_rehome document facts project revision summary to workstream ",
+        "wiki_rename correction document entity from name nameKind project retrospective revision summary workstream ",
         "wiki_revert project revision summary together ",
         "wiki_revision action index markdown names operations project revision summary workstream {"type":"string","enum":["open","add","remove","replace","preview","apply","abandon","show"]}",
         "wiki_ruling decidedOn project revision scope summary supersedes words ",
         "wiki_search after continuation limit missing offset project showGaps stubs tag tags text type ",
-        "wiki_set_facts entity facts project revision summary ",
+        "wiki_set_facts entity facts project revision summary workstream ",
         "wiki_story continuity project story ",
         "wiki_story_create acts continuity newContinuity principal project span summary title ",
         "wiki_sweep action entity left limit note outcome project questions revisions run {"type":"string","enum":["next","handed","record","summary"]}",

@@ -61,6 +61,8 @@ const date = (what: string, max = 100) => z.string().min(1).max(max).describe(wh
 const revisionArg = ref(
   'A draft revision (r_…) from wiki_revision open: the change is added to it instead of applied at once.',
 ).optional();
+/** TOOL-5: files a change applied at once under a workstream (an enrichment run's, so it raises no checks). */
+const workstreamArg = ref('A workstream (w_…) to file it under.').optional();
 const summaryArg = z
   .string()
   .min(1)
@@ -245,8 +247,13 @@ export function wikiWriteTools(
     c: Ctx,
     ctx: McpToolContext | undefined,
     ops: readonly unknown[],
-    o: { revision?: string | undefined; summary?: string | undefined },
+    o: { revision?: string | undefined; summary?: string | undefined; workstream?: string | undefined },
   ) => {
+    if (o.revision && o.workstream)
+      throw new WikiError(
+        'INVALID',
+        'A draft keeps the workstream it was opened with: leave workstream out.',
+      );
     if (o.revision) {
       c.svc.revisionOf(c.slug, o.revision);
       const had = new Set(c.svc.draftRefs(o.revision).map((r) => r.ref));
@@ -264,7 +271,15 @@ export function wikiWriteTools(
         next: 'name what it created by its ref (or its name) in later calls with this revision; then wiki_revision preview, then apply',
       };
     }
-    const r = c.svc.edit(c.slug, { ...authorshipOf(ctx), ...(o.summary ? { summary: o.summary } : {}) }, ops);
+    const r = c.svc.edit(
+      c.slug,
+      {
+        ...authorshipOf(ctx),
+        ...(o.summary ? { summary: o.summary } : {}),
+        ...(o.workstream ? { workstream: o.workstream } : {}),
+      },
+      ops,
+    );
     return { ...applied(c, r), ...longPeriodOf(c, ops) };
   };
 
@@ -886,6 +901,7 @@ export function wikiWriteTools(
       names: namesArg,
       summary: summaryArg,
       revision: revisionArg,
+      workstream: workstreamArg,
       project: projectArg,
     }),
     annotations: WRITE_ANNOTATIONS,
@@ -1031,6 +1047,7 @@ export function wikiWriteTools(
       facts: z.array(factArg).min(1).max(100),
       summary: summaryArg,
       revision: revisionArg,
+      workstream: workstreamArg,
       project: projectArg,
     }),
     annotations: WRITE_ANNOTATIONS,
@@ -1079,6 +1096,7 @@ export function wikiWriteTools(
       names: namesArg,
       summary: summaryArg,
       revision: revisionArg,
+      workstream: workstreamArg,
       project: projectArg,
     }),
     annotations: WRITE_ANNOTATIONS,
@@ -1180,6 +1198,7 @@ export function wikiWriteTools(
         ),
       summary: summaryArg,
       revision: revisionArg,
+      workstream: workstreamArg,
       project: projectArg,
     }),
     annotations: WRITE_ANNOTATIONS,
@@ -1268,6 +1287,7 @@ export function wikiWriteTools(
       facts: z.enum(['move', 'keep']).optional(),
       summary: summaryArg,
       revision: revisionArg,
+      workstream: workstreamArg,
       project: projectArg,
     }),
     annotations: WRITE_ANNOTATIONS,
@@ -1332,6 +1352,7 @@ export function wikiWriteTools(
         .describe('Say what the merge or fold would change and what depends on it. Changes nothing.'),
       summary: summaryArg,
       revision: revisionArg,
+      workstream: workstreamArg,
       project: projectArg,
     }),
     annotations: { ...WRITE_ANNOTATIONS, destructiveHint: true },
@@ -1966,7 +1987,7 @@ export const WIKI_GUIDE: Record<string, string> = {
     'A workstream is the hand-off between conversations: open one for a piece of work (wiki_workstream open, title), record each creative decision agreed in conversation (decide), and name it when you open a revision (wiki_revision open, workstream). show gives current decisions (decisionRecords with ids), retiredDecisions separately and ten revisions. Pass next.revisionAfter for older revisions. When the owner tells you to retire a decision, use retire with its decisionId. When its work is done, close it (close, with a hand-off summary: what was done, what is left, the last verified revision); reopen it on purpose to do more.',
   // E1 (ADR 0146): with a type, this topic is that type's own page (its checklist and fields: enrichmentTopic).
   enrichment:
-    'The order of work: for each entity its description first (topic descriptions). Work wiki_enrichment next by type or workstream until empty. For separate checks compare diffs with passages, then resolve by handout or entity with consistent or fixing revisions. Check new fields and checklist items. Resume from notes. On the same connection and project within six hours, use wiki_enrichment record once per handout, citing your revisions. Keep the original workstream. Give a note for partly or skipped. Pages and checks share one cap. Use recover for both. Use wiki_enrichment release with handout and reason even after a merge. For a subject’s own checklist, call this topic with its type. Read Mehrana and Yue Bailu fully, making stubs of figures their prose names (names: {name, stub: character}), then the owner’s backlog. Check wiki_impact and link what toLink lists after a split. Never infer a surname. Settle an unresolved point (settle_point) only from canon or the owner’s ruling. Ask (wiki_ask with point) only when needed. Check dates with calendar_date (Kumikas opens the year). Set after with wiki_set_facts only where prose or the owner gives the order. Preview retirement of an entity’s LegendKeeper index (wiki_delete document), link what notReached names and retire once empty or what remains is left on purpose. Retire a document a clean-up emptied too. Plain fixes include pronouns (on the life, dated) where the prose consistently uses them, never guessed, and each event’s category from what it is (a battle: Military). The nightly review uses wiki_sweep (topic nightly).',
+    'The order of work: for each entity its description first (topic descriptions). Work wiki_enrichment next by type or workstream until it gives nothing (it says why; skipped and partly done pages wait for a change, or retry). Compare a check’s diff with its passages; resolve as consistent or with fixes. Check new fields and checklist items. Resume from notes. Within six hours on one connection and project, record each handout once, citing every revision made for it (or name its workstream). Note why for partly or skipped. Pages and checks share one cap and recover. Use wiki_enrichment release with handout and reason even after a merge. For a subject’s own checklist, call this topic with its type. Read Mehrana and Yue Bailu fully, making stubs of figures their prose names (names: {name, stub: character}), then the owner’s backlog. Check wiki_impact and link what toLink lists after a split. Never infer a surname. Settle an unresolved point (settle_point) only from canon or the owner’s ruling. Ask (wiki_ask with point) only when needed. Check dates with calendar_date (Kumikas opens the year). Set after with wiki_set_facts only where prose or the owner gives the order. Preview retirement of an entity’s LegendKeeper index (wiki_delete document), link what notReached names and retire once empty or what remains is left on purpose. Retire a document a clean-up emptied too. Plain fixes include pronouns (on the life, dated) where the prose consistently uses them, never guessed, and each event’s category from what it is (a battle: Military). Nightly review: wiki_sweep (topic nightly).',
   nightly:
     'Nightly sweep. Answers first: work wiki_open_questions state to_carry_out, with answeredBefore the time your run began (answers given while you work wait for the next run). Carry out exactly what each answer says and no further (it may settle a point, retype, rename or merge: the owner decided it). Cite the question (q_…) in each revision’s summary, then mark it (action mark with answerVersion, carried_out with revisions or nothing_to_change with why). Then wiki_sweep next: entities to review, changed ones first, then the least recently reviewed, up to the nightly cap; keep the run uid. Read each against canon; one without a description gets one if canon says enough (topic descriptions). A plain fix (a typo, an unlinked name, a fact the prose states and the facts lack, pronouns the prose consistently uses, a broken link) you apply as a revision. A conflict of canon you raise with wiki_ask, never picking a side; look first for an answer already given. What is merely not established is an unresolved point (record_point), not a question; ask about one only when the night’s work needs it settled. Order dates with calendar_date. Images: topic gallery. Likely duplicate events: topic same-event. What you cannot fix after a retry you leave. Then wiki_sweep record: clean, fixed (the revisions), asked (the questions) or left (it becomes a sweep finding). Ask for next until done, then wiki_sweep summary, the night’s report. If you lose a handout, handed lists it again. Fiction is not canon evidence. A tool that fails or misleads you: report it with wiki_feedback (topic feedback).',
   feedback:
