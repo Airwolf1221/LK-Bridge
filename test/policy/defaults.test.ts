@@ -86,10 +86,8 @@ describe('migration 0300', () => {
     expect(policy.store.listProfiles()).toEqual([]);
     expect(policy.commands.getDefaultScope('owner')).toBe('read');
     expect(policy.commands.createProfile('owner', { label: 'claude', kind: 'claude' }).scope).toBe('read');
-    policy.commands.setDefaultScope('owner', 'propose');
-    expect(policy.commands.createProfile('owner', { label: 'other one', kind: 'other' }).scope).toBe(
-      'propose',
-    );
+    policy.commands.setDefaultScope('owner', 'write');
+    expect(policy.commands.createProfile('owner', { label: 'other one', kind: 'other' }).scope).toBe('write');
     expect(policy.commands.listAudit('owner').map((a) => a.action)).toEqual([
       'profile.create',
       'policy.set_default_scope',
@@ -133,13 +131,15 @@ describe('npm run pat -- create --profile', () => {
     const run = (...argv: string[]) => runPatCommand(argv, path, (s) => out.push(s), silent());
     expect(run('create', '--name', 'laptop')).toBe(0);
     expect(out.at(-1)).toContain('on profile "claude-code" (scope read)');
-    expect(run('create', '--name', 'ci', '--profile', 'automation', '--scope', 'propose')).toBe(0);
-    expect(out.at(-1)).toContain('on profile "automation" (scope propose)');
+    expect(run('create', '--name', 'ci', '--profile', 'automation', '--scope', 'write')).toBe(0);
+    expect(out.at(-1)).toContain('on profile "automation" (scope write)');
+    // DASH-4 (brief #326): propose is no longer a scope.
+    expect(run('create', '--name', 'old', '--scope', 'propose')).toBe(2);
     expect(run('create', '--name', 'bad', '--scope', 'root')).toBe(2);
     out.length = 0;
     expect(run('list')).toBe(0);
     expect(out.join('\n')).toMatch(/profile claude-code \(read\).*laptop/);
-    expect(out.join('\n')).toMatch(/profile automation \(propose\).*ci/);
+    expect(out.join('\n')).toMatch(/profile automation \(write\).*ci/);
     const db = openDatabase(path);
     dbs.push(db);
     const kinds = db.prepare('SELECT label, kind FROM agent_profiles ORDER BY label').all();

@@ -3,7 +3,7 @@
  * configured and valid, and its settings. Keys are never shown: only the name of the variable that holds one, or
  * (OPS2) the last four characters of the key in use.
  *
- * OPS2: projects are added, re-keyed, paused and drained, and removed here, at runtime. A key goes in once, through a
+ * OPS2: projects are added, re-keyed and removed here, at runtime. A key goes in once, through a
  * write-only field: the bridge checks it with LegendKeeper and shows what it found (project, id, the key's role); only
  * after the owner confirms is it stored, encrypted. Adding, replacing and removing need a fresh re-authentication.
  */
@@ -61,9 +61,10 @@ export const registerProjects: Register = (api, ctx) => {
         keySource: p.keySource,
         keyHint: p.keyHint,
         keyConflict: p.keyConflict,
-        draining: p.draining,
         archived: p.status === 'archived',
         archivedAt: p.archivedAt,
+        // DASH-4 (brief #326): the project that holds the wiki can't be removed.
+        holdsWiki: ctx.actions.projectHoldsWiki(p.name),
       })),
       canManageKeys: projects.canManageKeys,
       notes: projects.notes,
@@ -98,13 +99,6 @@ export const registerProjects: Register = (api, ctx) => {
       req.body,
     );
     return ctx.actions.confirmKeyCheck(ctx.deps.services.sessionHash(token), b.checkId);
-  });
-
-  /** Pause and drain before removal (`value: false` resumes). */
-  api.put('/projects/:name/draining', (req) => {
-    const { name } = parseInput(nameParam, req.params);
-    const b = parseInput(z.object({ value: z.boolean() }), req.body);
-    return ctx.actions.setProjectDraining(name, b.value);
   });
 
   /** Removes (archives) a project and deletes its stored key. */

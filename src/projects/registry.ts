@@ -14,7 +14,7 @@
  * OPS2 (ADR 0028): keys live in the encrypted secret store. The projects served are those listed in the env file plus
  * those stored (and not archived) with a key in the store. An env key is imported into the store once (by name in the
  * log); when the env file and the store disagree, the stored key wins and the project shows the conflict. Projects are
- * added, given a new key, drained and removed (archived) at runtime from the dashboard, without a restart: each added
+ * added, given a new key and removed (archived) at runtime from the dashboard, without a restart: each added
  * project gets its own governor at once; a replaced key keeps the project's governor, so its counts (the project tier
  * above all, which every key of the project shares) carry on.
  */
@@ -74,11 +74,6 @@ export interface ProjectsRuntime {
   background(projectId: string): boolean;
   /** Calls `cb` whenever a project's status or flags change. Returns an unsubscribe function. */
   onChange(cb: (view: ProjectView) => void): () => void;
-  /**
-   * OPS2: why the project takes no NEW work now although it is served (paused and draining before its removal), or
-   * null. Work already queued or running carries on.
-   */
-  admissionRefusal?(projectId: string): string | null;
 }
 
 /** OPS2: what a candidate key proved (the bridge asks LegendKeeper before anything is stored). */
@@ -97,6 +92,7 @@ export type ProjectChangeCode =
   | 'RESTORE_UNDER_NAME'
   | 'NOT_FOUND'
   | 'NOT_REGISTERED'
+  | 'HOLDS_WIKI'
   | 'KEY_WRONG_PROJECT'
   | 'STORE_UNAVAILABLE'
   | 'KEY_REFUSED'
@@ -154,7 +150,6 @@ interface Entry {
   keyConflict: string | null;
   /** Why this project cannot be served at all (its stored key cannot be read); the check stops it with this. */
   blocked: string | null;
-  draining: boolean;
   id: string | null;
   client: LkClient | null;
   status: ProjectStatus;
@@ -429,13 +424,6 @@ export class ProjectRegistry implements ProjectsRuntime, SelectableProjects {
     return r !== undefined && runsBackgroundWork(r);
   }
 
-  admissionRefusal(projectId: string): string | null {
-    const e = this.entryById(projectId);
-    return e?.draining
-      ? `project "${e.config.name}" is paused and draining before its removal, so it takes no new work (the owner can resume it on the dashboard's Projects page)`
-      : null;
-  }
-
   /** Every configured project that has a governor, with its client (budget views, the budget sampler). */
   clients(): { readonly id: string; readonly name: string; readonly client: LkClient }[] {
     return [...this.entries.values()]
@@ -683,16 +671,6 @@ export class ProjectRegistry implements ProjectsRuntime, SelectableProjects {
     return { view: v, oldHint };
   }
 
-  /** OPS2: pauses a project for removal: it takes no new work; queued and running work carries on. */
-  setDraining(name: string, value: boolean): ProjectView {
-    const e = this.entries.get(name.trim().toLowerCase());
-    if (!e) throw new ProjectChangeError('NOT_FOUND', `There is no served project "${name}".`);
-    e.draining = value;
-    const v = this.view(e);
-    this.emit(v);
-    return v;
-  }
-
   /**
    * Removes a project: archives its row (its history stays, read-only), deletes its stored key, stops its retries and
    * closes its governor (saving its counts). Throws
@@ -905,7 +883,6 @@ export class ProjectRegistry implements ProjectsRuntime, SelectableProjects {
       keyHint: config.apiKey ? keyHint(config.apiKey) : null,
       keyConflict: null,
       blocked: null,
-      draining: false,
       id,
       client: null,
       status: 'verifying',
@@ -1057,7 +1034,6 @@ export class ProjectRegistry implements ProjectsRuntime, SelectableProjects {
       keySource: e.blocked !== null ? null : e.source,
       keyHint: e.blocked !== null ? null : e.keyHint,
       keyConflict: e.keyConflict,
-      draining: e.draining,
       archivedAt: null,
       agentVisible: r ? visibleToAgents(r) : true,
       agentVisibleSince: r?.agentVisibleSince ?? null,
@@ -1091,7 +1067,6 @@ export class ProjectRegistry implements ProjectsRuntime, SelectableProjects {
       keySource: null,
       keyHint: null,
       keyConflict: null,
-      draining: false,
       archivedAt: r.archivedAt,
       agentVisible: visibleToAgents(r),
       agentVisibleSince: r.agentVisibleSince,
@@ -1168,7 +1143,6 @@ const NO_PROJECT: ProjectView = Object.freeze({
   keySource: null,
   keyHint: null,
   keyConflict: null,
-  draining: false,
   archivedAt: null,
   agentVisible: true,
   agentVisibleSince: null,

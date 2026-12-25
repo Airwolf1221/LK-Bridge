@@ -108,6 +108,8 @@ export interface BuildServerOptions {
   readonly secrets?: SecretStore;
   /** v2 D3 (ADR 0041): the image pipeline; with it, the binary endpoint `POST /uploads/<upload_id>` exists. */
   readonly images?: ImageService;
+  /** DASH-4 (brief #326): whether the owner has made a project read-only (its uploads are refused while it is). */
+  readonly readOnlyProject?: (projectId: string) => boolean;
   /**
    * CR-2026-11-R3 (fix A): true while the bridge stops for a restart. Every new request is then answered 503
    * `BRIDGE_RESTARTING` (MCP calls as a JSON-RPC error), with `Retry-After`; requests already under way finish.
@@ -126,7 +128,7 @@ export interface BuildServerOptions {
 /** CR-2026-11-R3 (fix A): what every request is told while the bridge stops for a restart. */
 export const RESTARTING_MESSAGE =
   'The bridge is restarting (a deploy or a stop) and takes no new requests until it is back, in about a minute. ' +
-  'Nothing was done with this request: make it again then. Work already accepted (jobs, proposals) is kept and ' +
+  'Nothing was done with this request: make it again then. Work already accepted is kept and ' +
   'continues by itself.';
 const RESTART_RETRY_AFTER_S = 30;
 
@@ -377,6 +379,7 @@ export async function buildServer(
       images: o.images,
       scopeOf: (principalId) => policy.gate.scopeOf(principalId),
       audit: (actor, action, target, after) => policy.store.audit(actor, action, target, undefined, after),
+      ...(o.readOnlyProject ? { readOnly: o.readOnlyProject } : {}),
     });
   }
 
@@ -473,6 +476,7 @@ export async function createBridge(
     toolsChanged: runtime.toolList,
     secrets: runtime.secrets,
     images: runtime.images,
+    readOnlyProject: (projectId) => runtime.projects.readOnly(projectId),
     restarting: () => runtime.restarting,
     admin: {
       runtime,

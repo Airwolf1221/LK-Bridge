@@ -154,7 +154,9 @@ describe('consent screen: profile and scope', () => {
     // ADR 0033: the preselected scope radio is always "keep"; for a new profile it resolves to the default (read).
     expect(consentDefaults(html)).toMatchObject({ new_label: 'claude', new_kind: 'claude', scope: 'keep' });
     expect(html).toContain('name="scope" value="keep" checked');
-    expect(html).not.toMatch(/value="(read|propose|write)" checked/);
+    expect(html).not.toMatch(/value="(read|write)" checked/);
+    // DASH-4 (brief #326): no propose scope is offered.
+    expect(html).not.toMatch(/value="propose"|[Pp]ropos/);
   });
 
   it('suggests chatgpt for chatgpt.com and claude-code for loopback', async () => {
@@ -208,31 +210,31 @@ describe('consent screen: profile and scope', () => {
     expect((await post({ profile: claude.id, scope: 'write', csrf_token: 'forged' })).status).toBe(403);
     expect(bridge.policy.store.getProfile(claude.id)!.scope).toBe('read');
     // A change to an existing profile's scope is confirmed on a second page first (v1.0.1, F-15).
-    const ask = await post({ profile: claude.id, scope: 'propose' });
+    const ask = await post({ profile: claude.id, scope: 'write' });
     expect(ask.status).toBe(200);
     expect(bridge.policy.store.getProfile(claude.id)!.scope).toBe('read');
     // CR-2026-11-R4 (ADR 0062 decision 5): the confirmed raise then asks for the step-up, on the page; nothing changes yet.
     const stepUp = await post({
       profile: claude.id,
-      scope: 'propose',
-      confirm_scope_change: `${claude.id}:read:propose`,
+      scope: 'write',
+      confirm_scope_change: `${claude.id}:read:write`,
     });
     expect(stepUp.status).toBe(200);
     expect(await stepUp.text()).toContain('name="stepup_password"');
     expect(bridge.policy.store.getProfile(claude.id)!.scope).toBe('read');
     const t = await finish(c, {
       profile: claude.id,
-      scope: 'propose',
-      confirm_scope_change: `${claude.id}:read:propose`,
+      scope: 'write',
+      confirm_scope_change: `${claude.id}:read:write`,
       stepup_password: bridge.password,
     });
-    expect(bridge.policy.store.getProfile(claude.id)!.scope).toBe('propose');
+    expect(bridge.policy.store.getProfile(claude.id)!.scope).toBe('write');
     expect(await toolNames(t.access)).toContain('stub_write');
     const audit = bridge.policy.commands.listAudit('owner', { action: 'profile.set_scope' });
     expect(audit[0]).toMatchObject({
       actor: 'owner',
       target: claude.id,
-      after: { scope: 'propose', via: 'consent' },
+      after: { scope: 'write', via: 'consent' },
     });
     bridge.policy.commands.setScope('owner', claude.id, 'read');
   });
@@ -263,7 +265,7 @@ describe('consent screen: profile and scope', () => {
 });
 
 describe("consent keeps an existing profile's scope unless the owner confirms a change (v1.0.1, F-15)", () => {
-  const profile = (label: string, scope: 'read' | 'propose' | 'write') => {
+  const profile = (label: string, scope: 'read' | 'write') => {
     const p =
       bridge.policy.store.getProfileByLabel(label) ??
       bridge.policy.commands.createProfile('owner', { label, kind: 'chatgpt', scope });
@@ -287,7 +289,7 @@ describe("consent keeps an existing profile's scope unless the owner confirms a 
     const c = await consentPage(CHATGPT, 'ChatGPT');
     expect(consentDefaults(c.page.html)).toMatchObject({ profile: chatgpt.id, scope: 'keep' });
     expect(c.page.html).toContain('name="scope" value="keep" checked');
-    expect(c.page.html).not.toMatch(/value="(read|propose|write)" checked/);
+    expect(c.page.html).not.toMatch(/value="(read|write)" checked/);
     expect(c.page.html).toContain('Keep the chosen profile’s current scope');
     // CR-2026-11-R4 (ADR 0062 decision 5): a connection on a profile at scope write asks for the step-up first, on the
     // page; nothing is issued without it.
@@ -340,27 +342,23 @@ describe("consent keeps an existing profile's scope unless the owner confirms a 
   });
 
   it('a confirmation for another change, or a profile changed meanwhile, asks again; "Keep" changes nothing', async () => {
-    const chatgpt = profile('chatgpt', 'propose');
+    const chatgpt = profile('chatgpt', 'read');
     const c = await consentPage(CHATGPT, 'ChatGPT');
     // A token for a different change (wrong current scope, wrong target, wrong profile) is not a confirmation.
-    for (const token of [
-      `${chatgpt.id}:read:write`,
-      `${chatgpt.id}:propose:read`,
-      `prof_other:propose:write`,
-    ]) {
+    for (const token of [`${chatgpt.id}:write:write`, `${chatgpt.id}:read:read`, `prof_other:read:write`]) {
       const r = await post(c, { profile: chatgpt.id, scope: 'write', confirm_scope_change: token });
       expect(r.status).toBe(200);
       expect(await r.text()).toContain('Confirm scope change');
     }
-    expect(bridge.policy.store.getProfile(chatgpt.id)!.scope).toBe('propose');
+    expect(bridge.policy.store.getProfile(chatgpt.id)!.scope).toBe('read');
     // The "Keep" button on the confirmation page posts the current scope: approved, unchanged.
     const before = scopeAudits(chatgpt.id).length;
     await finish(c, {
       profile: chatgpt.id,
-      scope: 'propose',
-      confirm_scope_change: `${chatgpt.id}:propose:write`,
+      scope: 'read',
+      confirm_scope_change: `${chatgpt.id}:read:write`,
     });
-    expect(bridge.policy.store.getProfile(chatgpt.id)!.scope).toBe('propose');
+    expect(bridge.policy.store.getProfile(chatgpt.id)!.scope).toBe('read');
     expect(scopeAudits(chatgpt.id).length).toBe(before);
   });
 
@@ -384,21 +382,25 @@ describe("consent keeps an existing profile's scope unless the owner confirms a 
   });
 
   it("keep resolves to the chosen profile's scope without any confirmation, and to the default for a new profile", async () => {
-    const chatgpt = profile('chatgpt', 'propose');
+    const chatgpt = profile('chatgpt', 'read');
     const before = scopeAudits(chatgpt.id).length;
     const c = await consentPage(CHATGPT, 'ChatGPT');
     const ok = await post(c, { profile: chatgpt.id, scope: 'keep' });
     expect(ok.status).toBe(303); // no "Confirm scope change" page
-    expect(bridge.policy.store.getProfile(chatgpt.id)!.scope).toBe('propose');
+    expect(bridge.policy.store.getProfile(chatgpt.id)!.scope).toBe('read');
     expect(scopeAudits(chatgpt.id).length).toBe(before);
-    // A new profile: keep is the default scope (here propose), not read.
-    bridge.policy.commands.setDefaultScope('owner', 'propose');
+    // A new profile: keep is the default scope (here write), not read, so it asks for the step-up as write does.
+    bridge.policy.commands.setDefaultScope('owner', 'write');
     try {
       const d = await consentPage(CHATGPT, 'ChatGPT');
-      expect(
-        (await post(d, { profile: 'new', new_label: 'kept-new', new_kind: 'chatgpt', scope: 'keep' })).status,
-      ).toBe(303);
-      expect(bridge.policy.store.getProfileByLabel('kept-new')).toMatchObject({ scope: 'propose' });
+      const kept = await post(d, {
+        profile: 'new',
+        new_label: 'kept-new',
+        new_kind: 'chatgpt',
+        scope: 'keep',
+      });
+      expect(kept.status).toBe(200);
+      expect(await kept.text()).toContain('name="stepup_password"');
     } finally {
       bridge.policy.commands.setDefaultScope('owner', 'read');
     }
@@ -433,11 +435,11 @@ describe("consent keeps an existing profile's scope unless the owner confirms a 
       scope: 'keep', // ADR 0033: "keep" resolves to the default scope for a new profile
     });
     expect(c.page.html).toContain('A new profile starts at read');
-    bridge.policy.commands.setDefaultScope('owner', 'propose');
+    bridge.policy.commands.setDefaultScope('owner', 'write');
     try {
       const d = await consentPage(LOOPBACK, 'Claude Code');
       expect(consentDefaults(d.page.html)).toMatchObject({ profile: 'new', scope: 'keep' });
-      expect(d.page.html).toContain('A new profile starts at propose');
+      expect(d.page.html).toContain('A new profile starts at write');
     } finally {
       bridge.policy.commands.setDefaultScope('owner', 'read');
     }
@@ -458,19 +460,14 @@ describe('tool lists and calls per scope', () => {
     bridge.policy.store.getProfileByLabel(label) ??
     bridge.policy.commands.createProfile('owner', { label, kind: 'other', scope: 'read' });
 
-  it('read hides write tools; propose and write show them; the change is live for an existing token', async () => {
+  it('read hides write tools; write shows them; the change is live for an existing token', async () => {
     const { token, pat: p } = pat('lists');
     const profileId = p.profileId!;
     expect(await toolNames(token)).not.toContain('stub_write');
-    bridge.policy.commands.setScope('owner', profileId, 'propose');
+    bridge.policy.commands.setScope('owner', profileId, 'write');
     expect(await toolNames(token)).toContain('stub_write');
     const c = await connect(token);
     try {
-      expect(json(await c.callTool({ name: 'stub_write', arguments: {} }))).toEqual({
-        decision: 'allow',
-        scope: 'propose',
-      });
-      bridge.policy.commands.setScope('owner', profileId, 'write');
       expect(json(await c.callTool({ name: 'stub_write', arguments: {} }))).toEqual({
         decision: 'allow',
         scope: 'write',

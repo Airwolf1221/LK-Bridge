@@ -29,8 +29,6 @@ describe('live evaluation', () => {
     const policy = rig();
     const { principal, profileId } = makePat(db, policy, 'claude-code', 'read', clock);
     expect(policy.gate.scopeOf(principal.principalId)).toBe('read');
-    policy.commands.setScope('owner', profileId, 'propose');
-    expect(policy.gate.scopeOf(principal.principalId)).toBe('propose');
     policy.commands.setScope('owner', profileId, 'write');
     expect(policy.gate.scopeOf(principal.principalId)).toBe('write');
     policy.commands.setScope('owner', profileId, 'read');

@@ -40,7 +40,7 @@ Agents connect over MCP behind OAuth or a personal access token ([auth.md](auth.
 wiki's 38 (`wiki_guide` first, then `wiki_search`, `wiki_entity`, `wiki_read`, `wiki_edit`, `wiki_set_facts`,
 `wiki_create`, `wiki_revision` and the rest) and five of the bridge's own. A profile named in `LK_READ_PROFILES` is
 also shown `lk_read` (44), and a write connection on a profile named in `LK_DRAFT_PROFILES` `lk_draft` too (45). The
-reference is [tools.md](tools.md). A connection's scope (`read`, `propose` or `write`) decides whether it may write;
+reference is [tools.md](tools.md). A connection's scope (`read` or `write`) decides whether it may write;
 there are no proposals any more.
 
 ## Where the code lives

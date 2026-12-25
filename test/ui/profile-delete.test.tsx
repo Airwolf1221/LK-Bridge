@@ -29,7 +29,7 @@ const clients = (over: Record<string, unknown> = {}) => ({
   connections: connections.filter((c) => c.profileId !== 'prof_cc'),
   settings: { autoRemoveDays: 30, staleAfterDays: 14 },
   kinds: ['claude', 'chatgpt', 'gemini', 'claude-code', 'other'],
-  scopes: ['read', 'propose', 'write'],
+  scopes: ['read', 'write'],
   defaultPatProfile: 'claude-code',
   ...over,
 });

@@ -46,7 +46,7 @@ export async function measureSurface(): Promise<SurfaceReport> {
     const profiles: ProfileList[] = [];
     const all = new Map<string, ToolRow>();
     let instructionsChars = 0;
-    for (const scope of ['read', 'propose', 'write'] as const) {
+    for (const scope of ['read', 'write'] as const) {
       for (const lowLevel of [false, true]) {
         const label = `e3-${scope}-${lowLevel ? 'low' : 'default'}`;
         const t = stack.newToken(label, scope);
@@ -390,7 +390,6 @@ export function inventory(report: SurfaceReport, baseline?: Baseline): string {
     new Map(list.find((p) => p.scope === scope && p.lowLevel === low)?.tools.map((t) => [t.name, t]) ?? []);
   const seen = {
     read: by(report.profiles, 'read', false),
-    propose: by(report.profiles, 'propose', false),
     write: by(report.profiles, 'write', false),
     low: by(report.profiles, 'write', true),
   };
@@ -423,9 +422,9 @@ export function inventory(report: SurfaceReport, baseline?: Baseline): string {
   for (const n of names) {
     const t = seen.low.get(n)!;
     const who = seen.read.has(n)
-      ? 'read, propose, write'
-      : seen.propose.has(n)
-        ? 'propose, write'
+      ? 'read, write'
+      : seen.write.has(n)
+        ? 'write'
         : 'any profile with “show low-level and rarely used tools”';
     const note = NOTES[n];
     const b = before?.get(n);

@@ -5,7 +5,7 @@
  * succeeds. The step-up is the authenticator code (or a recovery code), or the password without one; it is counted
  * against the sign-in limits, logged and audited as the dashboard's is, and holds on the session for the window (ADR 0081:
  * `AUTH_STEP_UP_WINDOW_SECONDS`, 12 hours). An
- * ordinary connection at `read` or `propose`, a lowering, and a session that stepped up within the window are not asked.
+ * ordinary connection at `read`, a lowering, and a session that stepped up within the window are not asked.
  * The refusals themselves are the review's (test/review/r4-sessions/consent-stepup.test.ts). Mocks only.
  */
 import { afterEach, describe, expect, it } from 'vitest';
@@ -185,7 +185,7 @@ describe('the step-up on the consent page', () => {
     );
   });
 
-  it('an ordinary connection at read or propose, a new profile at the default, and a lowering are not asked', async () => {
+  it('an ordinary connection at read, a new profile at the default, and a lowering are not asked (DASH-4: no propose)', async () => {
     const b = (bridge = await startBridge());
     const browser = new Browser(b);
     expect((await browser.login()).status).toBe(200);
@@ -194,11 +194,6 @@ describe('the step-up on the consent page', () => {
       kind: 'claude',
       scope: 'read',
     });
-    const proposer = b.policy.commands.createProfile('owner', {
-      label: 'r4 proposer',
-      kind: 'claude',
-      scope: 'propose',
-    });
     const writer = b.policy.commands.createProfile('owner', {
       label: 'r4 lowered',
       kind: 'claude',
@@ -206,28 +201,13 @@ describe('the step-up on the consent page', () => {
     });
     for (const fields of [
       { profile: reader.id, scope: 'keep' },
-      { profile: proposer.id, scope: 'keep' },
-      { profile: proposer.id, scope: 'propose' },
+      { profile: reader.id, scope: 'read' },
       { profile: 'new', new_label: 'r4 kept', new_kind: 'claude', scope: 'keep' },
       { profile: 'new', new_label: 'r4 read', new_kind: 'claude', scope: 'read' },
     ]) {
       const c = await consent(b, browser, CLAUDE);
       expect(codeOf(await post(browser, c, fields)), JSON.stringify(fields)).toBeTruthy();
     }
-    // A new profile at the configured default (here propose) is not asked either; above it would be.
-    b.policy.commands.setDefaultScope('owner', 'propose');
-    const atDefault = await consent(b, browser, CLAUDE);
-    expect(
-      codeOf(
-        await post(browser, atDefault, {
-          profile: 'new',
-          new_label: 'r4 at default',
-          new_kind: 'claude',
-          scope: 'propose',
-        }),
-      ),
-    ).toBeTruthy();
-    b.policy.commands.setDefaultScope('owner', 'read');
     // A lowering, once confirmed, is one click (the owner's rule: tightening is one click).
     const down = await consent(b, browser, CLAUDE);
     expect((await post(browser, down, { profile: writer.id, scope: 'read' })).status).toBe(200);

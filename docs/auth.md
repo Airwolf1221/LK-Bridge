@@ -186,7 +186,7 @@ The dashboard's **Account** page ([ADR 0028](adr/0028-secrets-on-the-dashboard.m
 
   Nothing else asks: approving proposals (whatever they hold), the bridge's and the projects' settings, packs,
   automation, budgets, maintenance, snapshots and restores, rehearsals, jobs (resuming, a forced retry), Review and
-  Revert, audits, staging, the chronology, read-only, pausing and draining (both ways) and the off-site copy's settings
+  Revert, audits, staging, the chronology, read-only (both ways) and the off-site copy's settings
   and folders need only the signed-in session. The routes that ask are listed one by one in
   `test/auth/stepup-routes.ts`; `test/auth/stepup-inventory.test.ts` fails if any other route asks, or a listed one does
   not. Otherwise the answer is `403 REAUTH_REQUIRED`, and the dashboard asks in a dialog (once for changes refused
@@ -236,7 +236,7 @@ DB_PATH=/var/lib/lk-bridge/bridge.db npm run pat -- revoke pat_XXXXXXXXXXXX
 ```
 
 The token is printed once; only its SHA-256 is stored. Every PAT acts under a policy profile (default `claude-code`,
-created at the default scope `read` if absent; `--scope read|propose|write` sets it). `list` shows each token's
+created at the default scope `read` if absent; `--scope read|write` sets it). `list` shows each token's
 profile and scope. See [policy.md](policy.md).
 
 ## Consent and profiles (chunk 2b)
@@ -263,7 +263,7 @@ applied and no code is issued: a page "Confirm it’s you" asks, on the consent 
 it succeeds (the choice and the ticked connections carried through; Deny needs no step-up).
 The step-up is counted against the sign-in limits, logged (`reauth.*`, `consent.step_up_asked`) and audited
 (`owner.reauth`, `via: consent`), and holds for the window on the session, the dashboard included. A wrong code stays on
-the page (401), too many attempts answer 429 with `Retry-After`. An ordinary connection at `read` or `propose` (an
+the page (401), too many attempts answer 429 with `Retry-After`. An ordinary connection at `read` (an
 existing profile at its own scope, a new one at the default or below) and every lowering are not asked: whether every
 new connection should ask is the owner's decision.
 

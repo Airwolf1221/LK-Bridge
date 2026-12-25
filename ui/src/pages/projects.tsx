@@ -144,11 +144,6 @@ function ProjectRow({
   const [replacing, setReplacing] = useState(false);
   const name = encodeURIComponent(p.name);
   const archived = p.archived === true || p.status === 'archived';
-  const drain = (value: boolean) =>
-    void run(
-      () => api.put(`/projects/${name}/draining`, { value }),
-      value ? `${p.name} is paused and draining: it takes no new work.` : `${p.name} takes new work again.`,
-    ).then(onChanged);
   const remove = () => {
     void confirm({
       title: `Remove ${p.name}?`,
@@ -206,9 +201,11 @@ function ProjectRow({
             message: (
               <>
                 <p>
-                  Every write to <strong>{p.name}</strong> is refused until you turn this off, and its queued
-                  writes are held. Reads carry on, and the other projects are not affected.
+                  Every write an agent sends to <strong>{p.name}</strong> is refused from its very next call,
+                  uploads included, until you turn this off. Reading carries on, and a draft revision already
+                  open is kept, to be applied once writes are allowed again.
                 </p>
+                <p>Your own changes here on the dashboard, Revert among them, still work.</p>
                 <p className="muted small-text">The change is audited.</p>
               </>
             ),
@@ -219,9 +216,8 @@ function ProjectRow({
             message: (
               <>
                 <p>
-                  The project’s own read-only flag is turned off, so agents may write to{' '}
-                  <strong>{p.name}</strong> again, within every other guard. If read-only mode is on for the
-                  whole bridge (Settings), writes are still refused.
+                  Agents may write to <strong>{p.name}</strong> again from their next call, within every other
+                  guard (each connection’s scope above all).
                 </p>
                 <p className="muted small-text">The change is audited.</p>
               </>
@@ -270,9 +266,9 @@ function ProjectRow({
       <tr data-project={p.name}>
         <td>
           <strong>{p.name}</strong>
-          {p.draining && (
+          {p.holdsWiki && (
             <div>
-              <Badge tone="warn">paused, draining</Badge>
+              <Badge tone="info">holds the wiki</Badge>
             </div>
           )}
         </td>
@@ -298,6 +294,13 @@ function ProjectRow({
               {p.readOnly ? 'Allow writes…' : 'Make read-only…'}
             </Button>
             {p.id === null && <span className="muted small-text">Possible once its key is verified.</span>}
+            {p.id !== null && (
+              <span className="muted small-text">
+                {p.readOnly
+                  ? 'Agents’ writes are refused. Your own changes on the dashboard, Revert among them, still work.'
+                  : 'Refuses every write by an agent at once; your own changes on the dashboard still work.'}
+              </span>
+            )}
           </div>
         </td>
         <td>
@@ -347,16 +350,6 @@ function ProjectRow({
                 Replace key…
               </Button>
             )}
-            {p.configured && (
-              <Button
-                className="small"
-                busy={busy}
-                aria-label={p.draining ? `Resume ${p.name}` : `Pause and drain ${p.name}`}
-                onClick={() => drain(!p.draining)}
-              >
-                {p.draining ? 'Resume' : 'Pause and drain'}
-              </Button>
-            )}
             {p.configured && !archived && storedDefault !== p.name && (
               <Button
                 className="small"
@@ -367,10 +360,15 @@ function ProjectRow({
                 Make default
               </Button>
             )}
-            {p.id !== null && (
+            {p.id !== null && !p.holdsWiki && (
               <Button className="small danger" busy={busy} aria-label={`Remove ${p.name}`} onClick={remove}>
                 Remove…
               </Button>
+            )}
+            {p.id !== null && p.holdsWiki && (
+              <span className="muted small-text">
+                Can’t be removed: it holds the wiki, which every agent’s call goes to.
+              </span>
             )}
           </div>
           {p.configured && (

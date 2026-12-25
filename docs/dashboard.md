@@ -265,9 +265,12 @@ one is a `400 UNKNOWN_PROJECT`.
 The **Projects** page lists every project with its flags, LegendKeeper id and name, whether its key is configured (the
 variable's name or its last four characters, never the key) and valid, its status and reason, and its settings. It
 adds a project by checking a pasted key with LegendKeeper and then confirming it (stored encrypted), replaces a key
-(same LegendKeeper project only), removes a project (its history is kept, read-only), **Check again** checks a key,
-**Make default** chooses the default project (audited `project.make_default`; the env file's `LK_DEFAULT_PROJECT`
-overrides it, and the page says so), and the **Read-only** flag is switched with a confirmation, audited.
+(same LegendKeeper project only), removes a project (its history is kept, read-only; never the project that holds the
+wiki, which the page marks and the server refuses), **Check again** checks a key, **Make default** chooses the default
+project (audited `project.make_default`; the env file's `LK_DEFAULT_PROJECT` overrides it, and the page says so), and
+**Make read-only** is switched with a confirmation, audited: while it is on, every write an agent sends to the project
+is refused at once, uploads included, and the owner's own changes, Revert among them, still work
+([policy.md](policy.md#a-read-only-project); DASH-4, issue #326).
 
 **One world (P1, [ADR 0095](adr/0095-p1-test-world-background-sandbox.md)).** The test world is a sandbox kept in the
 background, so the dashboard shows one world: the project switcher, the Overview, the budgets and the live events

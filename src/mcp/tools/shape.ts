@@ -116,7 +116,30 @@ export function withProject(
 ): McpToolResult | Promise<McpToolResult> {
   const sel = deps.selector.select(project, access);
   if (!sel.ok) return selectionError(deps, sel.error);
-  return fn({ ...deps, project: sel.project });
+  const pd = { ...deps, project: sel.project };
+  // DASH-4 (brief #326): "Make read-only" refuses every write by an agent, read live on each call, before anything is
+  // done. The owner's own changes on the dashboard don't come through here.
+  if (access === 'write' && projectReadOnly(deps, sel.project.id)) return readOnlyRefusal(pd);
+  return fn(pd);
+}
+
+/** DASH-4: whether the owner has made the project read-only (live; a narrow test double without the flag: no). */
+export function projectReadOnly(deps: Pick<ToolDeps, 'projects'>, projectId: string): boolean {
+  const flag = (deps.projects as Partial<Pick<ToolProjects, 'readOnly'>>).readOnly;
+  return flag !== undefined && flag.call(deps.projects, projectId);
+}
+
+/** DASH-4 (brief #326): the words an agent's write is refused with while its project is read-only. */
+export function readOnlyMessage(name: string): string {
+  return (
+    `The owner has made project "${name}" read-only, so it takes no writes from agents now. Nothing was changed. ` +
+    'Reading works as usual; a draft revision already open is kept, and can be applied once the owner allows writes again.'
+  );
+}
+
+/** DASH-4: the refusal of a write to a read-only project (`PROJECT_READ_ONLY`). */
+export function readOnlyRefusal(pd: Pick<ProjectDeps, 'projects' | 'project'>): McpToolResult {
+  return errorResult({ code: 'PROJECT_READ_ONLY', message: readOnlyMessage(pd.project.name) }, pd);
 }
 
 /**

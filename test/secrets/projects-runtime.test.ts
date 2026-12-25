@@ -202,14 +202,10 @@ describe('replacing a key', () => {
 });
 
 describe('removing a project', () => {
-  it('pause and drain stops new work; then it is archived, key deleted', async () => {
+  it('it is archived, key deleted; the other projects carry on (DASH-4: no pause and drain first)', async () => {
     // W7a.5 (ADR 0145): nothing is pending now (jobs and proposals went with the engine), so removal is never refused
-    // for it; pause and drain still comes first on the page. Pause and drain: no new work for gamma (reads and writes), the other projects carry on.
-    const drain = await m.admin.put('/projects/gamma/draining', { value: true });
-    expect(drain.status, drain.text).toBe(200);
-    expect(drain.json.project.draining).toBe(true);
-    expect(m.stack.runtime.projects.find('alpha')!.status).toBe('active');
-
+    // for it. DASH-4 (brief #326): "Pause and drain" has gone, its route with it.
+    expect((await m.admin.put('/projects/gamma/draining', { value: true })).status).toBe(404);
     expect((await m.reauth()).status).toBe(200);
     const governor = m.stack.runtime.projects.client('lkp_gamma')!.governor;
     const removed = await m.admin.post('/projects/gamma/remove', { confirm: true });
@@ -228,6 +224,30 @@ describe('removing a project', () => {
     expect(ro.status).toBe(409);
     expect(ro.json.error.code).toBe('PROJECT_ARCHIVED');
     expect(m.stack.audit('project.remove')[0]).toMatchObject({ target: 'gamma' });
+    expect(m.stack.runtime.projects.find('alpha')!.status).toBe('active');
+  });
+
+  it('DASH-4 the project that holds the wiki can’t be removed', async () => {
+    // bridge.db records which project's wiki this installation has (migration 5910); here, alpha's.
+    m.stack.db
+      .prepare(
+        'INSERT OR REPLACE INTO wiki_installation (id, slug, primary_since, recorded_at) VALUES (1, ?, ?, ?)',
+      )
+      .run('alpha', 1, 1);
+    try {
+      const listed = (await m.admin.get('/projects')).json.projects as { name: string; holdsWiki: boolean }[];
+      expect(listed.find((p) => p.name === 'alpha')?.holdsWiki).toBe(true);
+      expect(listed.filter((p) => p.name !== 'alpha').every((p) => !p.holdsWiki)).toBe(true);
+      expect((await m.reauth()).status).toBe(200);
+      const r = await m.admin.post('/projects/alpha/remove', { confirm: true });
+      expect(r.status, r.text).toBe(409);
+      expect(r.json.error.code).toBe('HOLDS_WIKI');
+      expect(r.json.error.message).toContain('holds the wiki');
+      expect(m.stack.runtime.projects.find('alpha')!.status).toBe('active');
+      expect(m.stack.audit('project.remove').filter((a) => a.target === 'alpha')).toEqual([]);
+    } finally {
+      m.stack.db.prepare('DELETE FROM wiki_installation').run();
+    }
   });
 
   it('removal needs a fresh re-authentication', async () => {

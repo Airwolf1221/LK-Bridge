@@ -13,13 +13,13 @@ import { AuthStore } from '../store.js';
  * `npm run pat -- <command>`: manage personal access tokens on the server until the dashboard
  * (chunk 5) offers the same. Uses DB_PATH (default ./data/bridge.db).
  *
- *   create --name "Claude Code on my laptop" [--profile claude-code] [--scope read|propose|write] [--expires-days 90]
+ *   create --name "Claude Code on my laptop" [--profile claude-code] [--scope read|write] [--expires-days 90]
  *   list
  *   revoke <pat_id>
  */
 
 const usage = `Usage:
-  npm run pat -- create --name "<name>" [--profile <label>] [--scope read|propose|write] [--expires-days <n>]
+  npm run pat -- create --name "<name>" [--profile <label>] [--scope read|write] [--expires-days <n>]
       --profile  the policy profile the token acts under (default: claude-code); created if absent,
                  at the default scope for new connections (read) unless --scope is given
       --scope    with a new profile: its scope; with an existing one: changes that profile's scope

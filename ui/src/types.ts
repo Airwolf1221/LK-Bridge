@@ -2,7 +2,7 @@ import type { EnrichmentCounts } from '../../src/wiki/enrichment-types';
 import type { PrincipalNames } from './format';
 /** Shapes of the admin API (docs/dashboard.md). Only the fields the pages use are described. */
 
-export type Scope = 'read' | 'propose' | 'write';
+export type Scope = 'read' | 'write';
 export type TierId =
   | 'write-min'
   | 'write-hour'
@@ -84,7 +84,7 @@ export interface ProjectInfo {
   agentVisible?: boolean;
   agentVisibleSince?: number | null;
   sandboxLastUsedAt?: number | null;
-  /** The project's own read-only flag (the bridge-wide flag on the Settings page applies as well). */
+  /** DASH-4 (brief #326): "Make read-only": every write by an agent is refused while it is on. */
   readOnly: boolean;
   /** Listed in the env file with a key. */
   configured: boolean;
@@ -108,8 +108,8 @@ export interface ProjectInfo {
   keyHint?: string | null;
   /** OPS2: the env file holds another key than the store; the stored one is used. */
   keyConflict?: string | null;
-  /** OPS2: paused and draining before removal. */
-  draining?: boolean;
+  /** DASH-4 (brief #326): this project holds the wiki, so it can't be removed. */
+  holdsWiki?: boolean;
   /** OPS2: removed on the dashboard; its history is kept, read-only. */
   archived?: boolean;
   archivedAt?: number | null;

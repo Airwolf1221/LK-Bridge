@@ -176,10 +176,9 @@ export function preselectedScope(_p: ConsentProfileView): string {
 }
 
 const SCOPE_CHOICES: Readonly<Record<string, string>> = {
-  read: 'Read only: it can read the LegendKeeper project; every write is refused.',
-  propose:
-    'Propose: its writes become proposals that you approve or reject in the dashboard. Nothing is written until you approve.',
-  write: 'Write: its writes run at once (the bridge’s safety guards still apply).',
+  read: 'Read only: it can read the wiki; every write is refused.',
+  write:
+    'Write: its writes run at once, each a revision you can see and revert on the Review page (the bridge’s safety guards still apply).',
 };
 
 function renderProfileChoice(p: ConsentProfileView): string {
@@ -205,7 +204,7 @@ function renderProfileChoice(p: ConsentProfileView): string {
     .join('');
   const keep = `<label class="choice"><input type="radio" name="scope" value="${KEEP_SCOPE}"${checked === KEEP_SCOPE ? ' checked' : ''}><span><strong>Keep the chosen profile’s current scope</strong>: changes nothing for an existing profile; a new profile starts at ${escapeHtml(p.defaultScope)}, the default for new connections.</span></label>`;
   const preselectNote = existing
-    ? `<p class="muted">Preselected: keep the current scope of whichever profile is chosen (profile “${escapeHtml(existing.label)}” is currently ${escapeHtml(existing.scope)}), so approving without changing anything leaves its scope as it is. Choosing read, propose or write below sets that scope on the chosen profile, after you confirm.</p>`
+    ? `<p class="muted">Preselected: keep the current scope of whichever profile is chosen (profile “${escapeHtml(existing.label)}” is currently ${escapeHtml(existing.scope)}), so approving without changing anything leaves its scope as it is. Choosing read or write below sets that scope on the chosen profile, after you confirm.</p>`
     : `<p class="muted">Preselected: keep the current scope of the chosen profile. A new profile starts at ${escapeHtml(p.defaultScope)}, the default for new connections.</p>`;
   return `<fieldset><legend>Profile</legend>
 <p class="muted">The connection acts under a profile. Permissions belong to the profile and apply at once to every connection that uses it.</p>
@@ -265,7 +264,7 @@ export function renderScopeConfirm(v: ScopeConfirmView): string {
     v.connections === 0
       ? 'No other connection uses it yet.'
       : `${v.connections} existing connection${v.connections === 1 ? '' : 's'} on this profile will change too, at once.`;
-  const raise = ['read', 'propose', 'write'].indexOf(v.to) > ['read', 'propose', 'write'].indexOf(v.from);
+  const raise = v.to === 'write' && v.from !== 'write';
   return layout(
     'Confirm scope change',
     `<h1>Change the scope of profile “${escapeHtml(v.label)}”?</h1>

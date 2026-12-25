@@ -152,7 +152,7 @@ describe('clients and access view', () => {
     const c = (await stack.get('/api/admin/clients')).json;
     expect(c.defaultScope).toBe('read');
     expect(c.kinds).toEqual(['claude', 'chatgpt', 'gemini', 'claude-code', 'other']);
-    expect(c.scopes).toEqual(['read', 'propose', 'write']);
+    expect(c.scopes).toEqual(['read', 'write']);
     const bot = c.profiles.find((p: any) => p.label === 'Writer bot');
     expect(bot).toMatchObject({ kind: 'claude', scope: 'write', connections: 1 });
     const conn = c.connections.find((x: any) => x.label === 'bot');

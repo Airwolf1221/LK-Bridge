@@ -86,9 +86,11 @@ describe('the live stream', () => {
 
     const projects = (await stack.get('/api/admin/projects')).json.projects as any[];
     const name = projects[0].name as string;
-    expect((await stack.put(`/api/admin/projects/${name}/draining`, { value: true })).status).toBe(200);
+    expect(
+      (await stack.put(`/api/admin/projects/${name}/read-only`, { value: true, confirm: true })).status,
+    ).toBe(200);
     await c.waitFor((f) => f.event === 'project');
-    await stack.put(`/api/admin/projects/${name}/draining`, { value: false });
+    await stack.put(`/api/admin/projects/${name}/read-only`, { value: false, confirm: true });
 
     // Budget snapshots keep coming without anyone asking.
     const n = c.frames.filter((f) => f.event === 'budget').length;

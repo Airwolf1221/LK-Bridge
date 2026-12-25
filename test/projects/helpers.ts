@@ -40,7 +40,7 @@ export interface TwoProjects {
     put(path: string, body?: unknown): Promise<Reply>;
   };
   /** A PAT for a new connection with its own profile (`scope`), and an MCP client using it. */
-  connect(label: string, scope: 'read' | 'propose' | 'write'): Promise<{ client: Client; patId: string }>;
+  connect(label: string, scope: 'read' | 'write'): Promise<{ client: Client; patId: string }>;
   /** Calls a tool and returns the parsed JSON, the footer line and the isError flag. */
   call(client: Client, name: string, args?: Record<string, unknown>): Promise<ToolCall>;
   /** Requests each mock project received (by method), for "nothing reached the other project". */

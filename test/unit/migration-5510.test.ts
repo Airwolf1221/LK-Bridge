@@ -46,6 +46,7 @@ it.each(['undated_events', 'narrative_kind'])('upgrades a database that used 550
       '5890_feedback_drive_export.sql', // OPS5 (ADR 0148): the feedback log's export on Google Drive
       '5900_offsite_image_deletions.sql', // FB-140 part 2 (ADR 0162): images deleted for good, removed from Drive
       '5910_wiki_installation.sql', // BACKUP-1 (issue #321): the record that this installation has a wiki
+      '5920_propose_becomes_read.sql', // DASH-4 (issue #326): a stored propose becomes read
     ]);
     if (undated) {
       expect(db.prepare('SELECT * FROM undated_decisions').get()).toMatchObject({

@@ -11,6 +11,7 @@ import { PolicyError } from './errors.js';
 import {
   isProfileKind,
   isScope,
+  storedScope,
   type Profile,
   type ProfileKind,
   type ResolvedPrincipal,
@@ -49,7 +50,7 @@ function toProfile(r: Row): Profile {
     id: String(r.id),
     label: String(r.label),
     kind: r.kind as ProfileKind,
-    scope: r.scope as Scope,
+    scope: storedScope(r.scope),
     showLowLevelTools: Number(r.show_low_level_tools ?? 0) === 1,
     createdAt: Number(r.created_at),
     updatedAt: Number(r.updated_at),
@@ -316,7 +317,7 @@ export class PolicyStore {
     const r = this.db.prepare('SELECT value FROM policy_settings WHERE key = ?').get(DEFAULT_SCOPE_KEY) as
       { value: string } | undefined;
     const v = r ? (JSON.parse(r.value) as unknown) : undefined;
-    return isScope(v) ? v : 'read';
+    return storedScope(v);
   }
 
   writeDefaultScope(scope: Scope, by: string): void {
@@ -391,7 +392,7 @@ export class PolicyStore {
           label: `${name.slice(0, 80)} (OAuth)`,
         },
         profileId: r.profile_id as string,
-        scope: r.profile_scope as Scope,
+        scope: storedScope(r.profile_scope),
         showLowLevelTools: Number(r.profile_low ?? 0) === 1,
         active: r.revoked_at === null && Number(r.expires_at) > nowSec,
       };
@@ -412,7 +413,7 @@ export class PolicyStore {
           label: `${String(r.name).slice(0, 80)} (PAT)`,
         },
         profileId: r.profile_id as string,
-        scope: r.profile_scope as Scope,
+        scope: storedScope(r.profile_scope),
         showLowLevelTools: Number(r.profile_low ?? 0) === 1,
         active: r.revoked_at === null && (r.expires_at === null || Number(r.expires_at) > nowSec),
       };
@@ -475,7 +476,8 @@ export class PolicyStore {
         clientId: String(r.client_id),
         profileId: (r.profile_id as string | null) ?? null,
         profile: (r.profile_label as string | null) ?? null,
-        scope: (r.profile_scope as Scope | null) ?? null,
+        scope:
+          r.profile_scope === null || r.profile_scope === undefined ? null : storedScope(r.profile_scope),
         createdAt,
         lastUsedAt,
         expiresAt: ms(r.expires_at),
@@ -505,7 +507,8 @@ export class PolicyStore {
         clientId: null,
         profileId: (r.profile_id as string | null) ?? null,
         profile: (r.profile_label as string | null) ?? null,
-        scope: (r.profile_scope as Scope | null) ?? null,
+        scope:
+          r.profile_scope === null || r.profile_scope === undefined ? null : storedScope(r.profile_scope),
         createdAt,
         lastUsedAt,
         expiresAt: ms(r.expires_at),

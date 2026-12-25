@@ -658,15 +658,7 @@ export function lkDraftTool(deps: ToolDeps) {
             pd,
             { budget: true },
           );
-        if (deps.projects.readOnly(pd.project.id))
-          return errorResult(
-            {
-              code: 'READ_ONLY',
-              message: `The project "${pd.project.name}" is read-only (the dashboard’s Projects page).`,
-            },
-            pd,
-            { budget: true },
-          );
+        // DASH-4 (brief #326): a read-only project was refused before this (withProject, PROJECT_READ_ONLY).
         const lk = deps.projects.client(pd.project.id);
         if (!lk)
           return errorResult(

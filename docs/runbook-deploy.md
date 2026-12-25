@@ -547,7 +547,7 @@ accepts sign-ins on your own computer: that is expected. Treat a PAT like a pass
 the checklist. If registration is refused with "invalid redirect URI", the journal line `client.registration_rejected`
 holds the exact URI: add it to `OAUTH_EXTRA_REDIRECT_URIS` in the env file, restart, and create the connector again.
 
-Raise a profile's scope (to `propose` or `write`) on the dashboard under _Clients & Access_ when you are ready; section 10
+Raise a profile's scope (to `write`) on the dashboard under _Clients & Access_ when you are ready; section 10
 of the checklist walks through it against the sandbox project.
 
 ## 14. Going live ✋
@@ -2334,11 +2334,12 @@ Projects page notes it until you retire it with `env-sync.sh --retire-imported-k
 
 ### Removing a project
 
-**Projects → Remove…**. A project with unfinished jobs or open proposals cannot be removed: the dialog offers **Pause and
-drain** instead. A draining project takes no new work (agents get `PROJECT_UNAVAILABLE`, saying why); its running jobs
-finish; decide its proposals on the Proposals page; then remove it. Removal deletes its stored key and stops serving it;
-its history (jobs, journal, errors, proposals) stays, read-only, under its name in the project switcher. **Resume** undoes
-a pause. Revoke the key in LegendKeeper too if nothing else uses it.
+**Projects → Remove…**. The project that holds the wiki can't be removed: the page shows no Remove for it and says why,
+and the server refuses it (`HOLDS_WIKI`) whatever asks. Removing another project deletes its stored key and stops
+serving it; its history (tool calls, the audit log) stays, read-only, under its name in the project switcher. Revoke the
+key in LegendKeeper too if nothing else uses it. (DASH-4, issue #326: "Pause and drain", which came before removal while
+the job engine ran, has gone.) To stop agents writing for a while instead, use **Make read-only**: every write by an
+agent is refused at once, uploads included, while your own changes on the dashboard, Revert among them, still work.
 
 ### The password and the authenticator
 

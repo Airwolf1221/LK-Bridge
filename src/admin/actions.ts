@@ -13,6 +13,7 @@ import { verifyTotp } from '../auth/totp.js';
 import { plausibleApiKey } from '../config/check.js';
 import { ProjectChangeError, type KeyProbe } from '../projects/registry.js';
 import { keyHint } from '../secrets/crypto.js';
+import { readWikiRecord } from '../wiki/installation.js';
 import type { Profile, Scope } from '../policy/index.js';
 import { SettingValueError, assertSettingApplies, parseSettingValue } from '../projects/index.js';
 import { bulkOrderMessage } from '../config/floors.js';
@@ -34,7 +35,7 @@ import {
 import type { AdminDeps } from './types.js';
 
 const OWNER = 'owner' as const;
-const SCOPE_RANK: Readonly<Record<Scope, number>> = { read: 0, propose: 1, write: 2 };
+const SCOPE_RANK: Readonly<Record<Scope, number>> = { read: 0, write: 1 };
 
 export type AdminActions = ReturnType<typeof createAdminActions>;
 
@@ -79,6 +80,18 @@ export function createAdminActions(d: AdminDeps) {
     store.audit(OWNER, action, target, before, after);
   // ------------------------------------------------------------------------------- OPS2: keys and the owner
   const { owner, credentials } = d.services;
+  /** DASH-4 (brief #326): whether the project holds the wiki (the open one, or the one bridge.db records). */
+  const holdsWiki = (name: string): boolean => {
+    if (readWikiRecord(projects.store.db)?.slug === name) return true;
+    const svc = d.runtime.wiki?.wiki();
+    if (!svc) return false;
+    try {
+      svc.wiki(name);
+      return true;
+    } catch {
+      return false;
+    }
+  };
   const nowMs = d.now ?? Date.now;
   const pendingChecks = new Map<string, PendingKeyCheck>();
   const sweepChecks = () => {
@@ -163,6 +176,8 @@ export function createAdminActions(d: AdminDeps) {
 
   return {
     // ------------------------------------------------------------------------------------------- projects
+    /** DASH-4 (brief #326): whether the project holds the wiki, so it can't be removed (the Projects page says so). */
+    projectHoldsWiki: holdsWiki,
     /** v2 A1: a project's own read-only flag (true overrides the bridge-wide flag for that project). Audited. */
     setProjectReadOnly(projectId: string, value: boolean) {
       const before = projects.find(projectId);
@@ -288,21 +303,6 @@ export function createAdminActions(d: AdminDeps) {
         reminder: `Now revoke the old key${oldHint ? ` (ending ${oldHint})` : ''} in LegendKeeper: Project Settings, Developers, API Keys. The bridge no longer uses it, but it still works until it is revoked.`,
       };
     },
-    /** Pauses a project for removal (no new work) or resumes it. Audited. */
-    setProjectDraining(name: string, value: boolean) {
-      const before = projects.find(name);
-      if (!before || before.status === 'archived' || !before.configured) {
-        throw new ProjectChangeError('NOT_FOUND', `There is no served project "${name.slice(0, 64)}".`);
-      }
-      const after = projects.setDraining(before.name, value);
-      audit(
-        value ? 'project.drain' : 'project.undrain',
-        before.name,
-        { draining: before.draining },
-        { draining: after.draining },
-      );
-      return { project: after };
-    },
     /**
      * Removes (archives) a project and deletes its stored key. (W7a.5, ADR 0145: no jobs or proposals can keep it now.)
      */
@@ -310,6 +310,13 @@ export function createAdminActions(d: AdminDeps) {
       const before = projects.find(name);
       if (!before || before.status === 'archived') {
         throw new ProjectChangeError('NOT_FOUND', `There is no project "${name.slice(0, 64)}" to remove.`);
+      }
+      // DASH-4 (brief #326): the project that holds the wiki stays (removed, every agent call would fail).
+      if (holdsWiki(before.name)) {
+        throw new ProjectChangeError(
+          'HOLDS_WIKI',
+          `Project "${before.name}" holds the wiki, so it can’t be removed: the wiki is the canon, and every agent’s call goes to it. Nothing was changed.`,
+        );
       }
       const after = projects.removeProject(before.name);
       audit(

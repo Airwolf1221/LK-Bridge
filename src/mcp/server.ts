@@ -71,9 +71,12 @@ export function toolAccess(tool: Pick<McpToolProvider, 'access' | 'annotations'>
   return tool.access ?? (tool.annotations?.readOnlyHint === true ? 'read' : 'write');
 }
 
-/** `read` scope sees read tools only; `propose` and `write` see every tool (for `propose`, writes become proposals). */
+/**
+ * `read` scope sees read tools only; `write` sees every tool. DASH-4 (brief #326): only `write` may write; any other
+ * value (an old `propose` included) is treated as `read`.
+ */
 export function toolVisible(access: ToolAccess, scope: string | undefined): boolean {
-  return access === 'read' || scope === 'propose' || scope === 'write';
+  return access === 'read' || scope === 'write';
 }
 
 /** The policy layer's view of a request (src/policy/mcp.ts implements it). */
