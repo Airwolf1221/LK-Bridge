@@ -29,6 +29,7 @@ import { errorResult, projectArg, render, withProject, type ProjectDeps, type To
 import { markUids, stripMarks } from '../../wiki/read-marks.js';
 import { lifeTab, lifeText, LIFE_TEXT_MAX } from '../../wiki/life-tab.js';
 import { readDate } from '../../wiki/reader.js';
+import { factDetails } from '../../wiki/fact-details.js';
 
 /** The most characters one `wiki_read` call returns (design 5B: never a whole 150,000-character page at once). */
 export const WIKI_READ_MAX_CHARS = 40_000;
@@ -150,19 +151,20 @@ function valueText(v: FactView['value']): string {
 /** A fact, compactly: what an agent reads. */
 function factLine(f: FactView & { truth?: string; reason?: string; reasons?: readonly string[] }) {
   const v = f.value;
+  // TOOL-4 (brief #337): role, side, note and point as the sweep's handout gives them (src/wiki/fact-details.ts).
+  const { nameKind, role, ...details } = factDetails(f);
   return {
     fact: f.fact,
     property: f.property,
-    ...(f.nameKind ? { nameKind: f.nameKind } : {}),
-    ...(f.role ? { role: f.role } : {}),
+    ...(nameKind ? { nameKind } : {}),
+    ...(role ? { role } : {}),
     value: typeof v === 'object' && 'entity' in v ? { entity: v.entity, name: v.name } : valueText(v),
     ...(f.start ? { start: f.start } : {}),
     ...(f.end ? { end: f.end } : {}),
     ...(f.canon !== 'established' ? { canon: f.canon } : {}),
     ...(f.truth ? { truth: f.truth } : {}),
     ...(f.reason ? { reason: f.reason } : {}),
-    ...(f.note ? { note: f.note } : {}),
-    ...(f.point ? { point: f.point } : {}),
+    ...details,
   };
 }
 

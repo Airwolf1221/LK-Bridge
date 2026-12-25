@@ -1428,15 +1428,17 @@ export function RenameForm({
   entity,
   name,
   possessive = 'its',
-  undated = false,
+  undated,
   onDone,
 }: {
   entity: string;
   name: string;
   /** W4f (ADR 0135): the entity's possessive pronoun (her, his, their, its). */
   possessive?: string;
-  /** W4g.2 (FB-055): an image's catalogue title: no date, and the old title kept as an alias. */
-  undated?: boolean;
+  /**
+   * W4g.2 (FB-055), FB-144: an image's or an event's catalogue title: no date, and the old title kept as an alias.
+   */
+  undated?: 'image' | 'event' | undefined;
   onDone: (s: Saved | null) => void;
 }) {
   const api = useEditApi();
@@ -1495,7 +1497,7 @@ export function RenameForm({
       </p>
       <p className="muted small-text">
         {undated
-          ? `An image’s name is a catalogue title: the new one has no date, and “${name}” is kept as another name it is found by.`
+          ? `An ${undated === 'event' ? 'event’s title' : 'image’s name'} is a catalogue title: the new one has no date, and “${name}” is kept as another name it is found by.`
           : `“${name}” stays ${possessive} name until then; passages written earlier keep their words.`}
       </p>
       <label htmlFor="rename-name">{undated ? 'New title' : 'New name'}</label>

@@ -8,6 +8,19 @@
 import type { WikiStore } from './store.js';
 import { normName } from './checks/names.js';
 import { runsOf, type BlockContent } from './content.js';
+import type { SideLine } from './fact-details.js';
+
+/** TOOL-4 (brief #337): a fact row's role and side, as agents read them; nothing when neither is set. */
+function factRoleSide(
+  store: WikiStore,
+  f: { role: string | null; side_text: string | null; side_entity: number | null },
+): { role?: string; side?: SideLine } {
+  const side: SideLine | null =
+    f.side_entity !== null
+      ? { entity: store.uidOf('entity', f.side_entity), name: store.entity(f.side_entity).display_name }
+      : f.side_text;
+  return { ...(f.role ? { role: f.role } : {}), ...(side ? { side } : {}) };
+}
 
 export interface ImpactEntry {
   readonly kind: 'fact' | 'block' | 'entity';
@@ -25,6 +38,9 @@ export interface ImpactEntry {
   readonly entityName: string;
   /** A block's document (uid). */
   readonly document?: string;
+  /** TOOL-4 (brief #337): a fact's role and whose side it was on, when it has them (a battle's participant). */
+  readonly role?: string;
+  readonly side?: SideLine;
 }
 
 export interface Impact {
@@ -49,8 +65,16 @@ export function impactOf(store: WikiStore, uid: string, o: { depth?: number; lim
   );
   const factOwner = db.prepare<
     [number],
-    { uid: string; subject_id: number; property: string; deleted: number }
-  >('SELECT uid, subject_id, property, deleted FROM facts WHERE id = ?');
+    {
+      uid: string;
+      subject_id: number;
+      property: string;
+      deleted: number;
+      role: string | null;
+      side_text: string | null;
+      side_entity: number | null;
+    }
+  >('SELECT uid, subject_id, property, deleted, role, side_text, side_entity FROM facts WHERE id = ?');
   const lives = db.prepare<[number], { id: number; uid: string }>(
     'SELECT id, uid FROM entities WHERE person_id = ? AND deleted = 0',
   );
@@ -150,6 +174,7 @@ export function impactOf(store: WikiStore, uid: string, o: { depth?: number; lim
               depth: d,
               entity: store.uidOf('entity', f.subject_id),
               entityId: f.subject_id,
+              ...factRoleSide(store, f),
             },
             { kind: 'fact', id: r.from_id, uid: f.uid, depth: d },
           );
@@ -186,7 +211,14 @@ export interface EntityImpact extends Impact {
     toName: string;
   }[];
   /** Events the entity (or one of its incarnations) took part in. */
-  readonly events: readonly { event: string; name: string; role: string | null; via: string }[];
+  readonly events: readonly {
+    event: string;
+    name: string;
+    role: string | null;
+    /** TOOL-4 (brief #337): whose side it took part on, when recorded. */
+    side?: SideLine;
+    via: string;
+  }[];
   /**
    * Unlinked text: blocks whose words contain one of the entity's names without mentioning it (full-text search).
    * Labelled apart: a name in text is not a reference, and may be another entity's.
@@ -359,18 +391,32 @@ export function entityImpact(
     });
   }
   const events = db
-    .prepare<number[], { uid: string; display_name: string; role: string | null; value_entity: number }>(
-      `SELECT ev.uid, ev.display_name, f.role, f.value_entity FROM facts f JOIN entities ev ON ev.id = f.subject_id
+    .prepare<
+      number[],
+      {
+        uid: string;
+        display_name: string;
+        role: string | null;
+        side_text: string | null;
+        side_entity: number | null;
+        value_entity: number;
+      }
+    >(
+      `SELECT ev.uid, ev.display_name, f.role, f.side_text, f.side_entity, f.value_entity FROM facts f JOIN entities ev ON ev.id = f.subject_id
         WHERE f.property = 'participant' AND f.deleted = 0 AND f.value_entity IN (${marks})
           AND ev.type_key = 'event' AND ev.deleted = 0 ORDER BY ev.display_name`,
     )
     .all(...ids)
-    .map((r) => ({
-      event: r.uid,
-      name: r.display_name,
-      role: r.role,
-      via: store.uidOf('entity', r.value_entity),
-    }));
+    .map((r) => {
+      const { side } = factRoleSide(store, r);
+      return {
+        event: r.uid,
+        name: r.display_name,
+        role: r.role,
+        ...(side !== undefined ? { side } : {}),
+        via: store.uidOf('entity', r.value_entity),
+      };
+    });
   // Unlinked text: each name the entity or a life has had, and its aliases, as a phrase.
   const names = [
     ...new Set(

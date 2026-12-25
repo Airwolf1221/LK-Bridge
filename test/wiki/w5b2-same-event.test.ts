@@ -223,14 +223,11 @@ describe('same_event: likely duplicate events', () => {
         op: 'rename_entity',
         entity: b,
         name: 'Second Battle of the Glass Fields',
-        start: dateOf(svc, '1A 200'),
       },
     ]);
     expect(open(svc)).toEqual([]);
     // Renamed again, no longer alike; reopening checks again at once, and it resolves.
-    svc.edit(WIKI, AGENT, [
-      { op: 'rename_entity', entity: b, name: 'The Siege of Ashar', start: dateOf(svc, '1A 200') },
-    ]);
+    svc.edit(WIKI, AGENT, [{ op: 'rename_entity', entity: b, name: 'The Siege of Ashar' }]);
     const back = svc.reopenFinding(WIKI, f.finding);
     expect(back.state).toBe('resolved');
     expect(back.different).toBeUndefined();
@@ -269,9 +266,7 @@ describe('same_event: likely duplicate events', () => {
     expect(pairs(svc)).toEqual([
       'Kawasaki Kumiko ascends as the First Goddess | Kawasaki Kumiko ascends as the First Goddess of the Isles',
     ]);
-    svc.edit(WIKI, AGENT, [
-      { op: 'rename_entity', entity: c, name: 'The drowning of the Isles', start: dateOf(svc, '1A 200') },
-    ]);
+    svc.edit(WIKI, AGENT, [{ op: 'rename_entity', entity: c, name: 'The drowning of the Isles' }]);
     expect(open(svc)).toEqual([]);
   });
 
