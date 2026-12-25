@@ -310,6 +310,11 @@ export interface SearchHit {
     mapName: string;
     entity: string | null;
   }[];
+  /**
+   * FB-149: the lists cut at the limit (more of that kind matched after these), present only when one was. The next
+   * page of each is at `offset + limit`.
+   */
+  readonly more?: Partial<Record<'blocks' | 'facts' | 'scopes' | 'mapFeatures', true>>;
 }
 
 /** A typed link (W2a.2): to an entity, a document of it, or a wiki-level document alone. */
@@ -1963,106 +1968,147 @@ export class WikiService {
     };
   }
 
-  search(wiki: string, text: string, o: { limit?: number; stubs?: boolean } = {}): SearchHit {
+  search(
+    wiki: string,
+    text: string,
+    o: { limit?: number; offset?: number; stubs?: boolean } = {},
+  ): SearchHit {
     const w = this.wiki(wiki);
     const q = ftsQuery(text);
     if (!q) return { blocks: [], facts: [] };
     const limit = o.limit ?? 20;
-    const blocks = this.db
-      .prepare<
-        [string, number, number],
-        { buid: string; duid: string; dname: string; euid: string | null; ename: string | null; snip: string }
-      >(
-        `SELECT b.uid AS buid, d.uid AS duid, d.name AS dname, e.uid AS euid, e.display_name AS ename,
+    const offset = o.offset ?? 0;
+    // FB-149: each kind fetches one row past the page, so a list cut at the limit says so (`more`), and skips `offset`
+    // rows in the same order (ties broken by id, so pages never overlap).
+    const more: Partial<Record<'blocks' | 'facts' | 'scopes' | 'mapFeatures', true>> = {};
+    const cut = <T>(kind: keyof typeof more, rows: T[]): T[] => {
+      if (rows.length <= limit) return rows;
+      more[kind] = true;
+      return rows.slice(0, limit);
+    };
+    const blocks = cut(
+      'blocks',
+      this.db
+        .prepare<
+          [string, number, number, number],
+          {
+            buid: string;
+            duid: string;
+            dname: string;
+            euid: string | null;
+            ename: string | null;
+            snip: string;
+          }
+        >(
+          `SELECT b.uid AS buid, d.uid AS duid, d.name AS dname, e.uid AS euid, e.display_name AS ename,
                 snippet(blocks_fts, 0, '[', ']', '…', 12) AS snip
            FROM blocks_fts JOIN blocks b ON b.id = blocks_fts.rowid
            JOIN documents d ON d.id = b.document_id LEFT JOIN entities e ON e.id = d.entity_id
-          WHERE blocks_fts MATCH ? AND d.wiki_id = ? AND b.deleted = 0 AND d.deleted = 0 ORDER BY rank LIMIT ?`,
-      )
-      .all(q, w.id, limit)
-      .map((r) => ({
-        block: r.buid,
-        document: r.duid,
-        documentName: r.dname,
-        entity: r.euid,
-        entityName: r.ename,
-        snippet: r.snip,
-      }));
+          WHERE blocks_fts MATCH ? AND d.wiki_id = ? AND b.deleted = 0 AND d.deleted = 0
+          ORDER BY rank, b.id LIMIT ? OFFSET ?`,
+        )
+        .all(q, w.id, limit + 1, offset),
+    ).map((r) => ({
+      block: r.buid,
+      document: r.duid,
+      documentName: r.dname,
+      entity: r.euid,
+      entityName: r.ename,
+      snippet: r.snip,
+    }));
     const say = describer(this.store, w.id);
-    const facts = this.db
-      .prepare<[string, number, number], FactRow>(
-        // W4h (ADR 0147, FB-065): a deleted or merged entity's facts are not live (merged is deleted, redirected).
-        `SELECT f.* FROM facts_fts JOIN facts f ON f.id = facts_fts.rowid JOIN entities e ON e.id = f.subject_id
-          WHERE facts_fts MATCH ? AND f.wiki_id = ? AND f.deleted = 0 AND e.deleted = 0 ORDER BY rank LIMIT ?`,
-      )
-      .all(q, w.id, o.stubs === false ? limit * 5 : limit)
-      .map((f) => ({ f, stub: this.isStub(f.subject_id) }))
-      // W3b: stubs filtered out of browsing on request (`stubs: false`); otherwise marked.
-      .filter((x) => o.stubs !== false || !x.stub)
-      .slice(0, limit)
-      .map(({ f, stub }) => ({
-        ...this.factView(f, say),
-        entityName: this.store.entity(f.subject_id).display_name,
-        ...nameReading(this.db, f, this.store.entity(f.subject_id).display_name),
-        ...(f.property === 'name' && f.role === 'retrospective' ? { retrospective: true as const } : {}),
-        ...(stub ? { stub: true } : {}),
-      }));
+    // W4h (ADR 0147, FB-065): a deleted or merged entity's facts are not live (merged is deleted, redirected).
+    const factSql = `SELECT f.* FROM facts_fts JOIN facts f ON f.id = facts_fts.rowid JOIN entities e ON e.id = f.subject_id
+          WHERE facts_fts MATCH ? AND f.wiki_id = ? AND f.deleted = 0 AND e.deleted = 0 ORDER BY rank, f.id`;
+    let kept: { f: FactRow; stub: boolean }[];
+    if (o.stubs !== false)
+      kept = this.db
+        .prepare<[string, number, number, number], FactRow>(`${factSql} LIMIT ? OFFSET ?`)
+        .all(q, w.id, limit + 1, offset)
+        .map((f) => ({ f, stub: this.isStub(f.subject_id) }));
+    else {
+      // W3b: stubs left out of browsing on request. FB-149: read in rank order until the page and one more are found,
+      // so the offset and the cut count the facts kept, however many stubs come between.
+      kept = [];
+      let skipped = 0;
+      for (const f of this.db.prepare<[string, number], FactRow>(factSql).iterate(q, w.id)) {
+        if (this.isStub(f.subject_id)) continue;
+        if (skipped < offset) {
+          skipped++;
+          continue;
+        }
+        kept.push({ f, stub: false });
+        if (kept.length > limit) break;
+      }
+    }
+    const facts = cut('facts', kept).map(({ f, stub }) => ({
+      ...this.factView(f, say),
+      entityName: this.store.entity(f.subject_id).display_name,
+      ...nameReading(this.db, f, this.store.entity(f.subject_id).display_name),
+      ...(f.property === 'name' && f.role === 'retrospective' ? { retrospective: true as const } : {}),
+      ...(stub ? { stub: true } : {}),
+    }));
     // FB-035: a scope is a few lines per document, not indexed: every word searched for, in any of its lines.
     // DASH-10: case and accents ignored, by the one fold.
     const words = foldName(text)
       .split(/[^\p{L}\p{N}]+/u)
       .filter((x) => x.length > 1);
     const scopes = words.length
-      ? this.db
-          .prepare<
-            [number],
-            { duid: string; dname: string; scope: string; euid: string | null; ename: string | null }
-          >(
-            `SELECT d.uid AS duid, d.name AS dname, d.scope, e.uid AS euid, e.display_name AS ename
+      ? cut(
+          'scopes',
+          this.db
+            .prepare<
+              [number],
+              { duid: string; dname: string; scope: string; euid: string | null; ename: string | null }
+            >(
+              `SELECT d.uid AS duid, d.name AS dname, d.scope, e.uid AS euid, e.display_name AS ename
                FROM documents d LEFT JOIN entities e ON e.id = d.entity_id
               WHERE d.wiki_id = ? AND d.deleted = 0 AND d.scope <> '[]' ORDER BY d.id`,
-          )
-          .all(w.id)
-          .filter((d) => {
-            const lower = foldName((JSON.parse(d.scope) as string[]).join(' '));
-            return words.every((x) => lower.includes(x));
-          })
-          .slice(0, limit)
-          .map((d) => ({
-            document: d.duid,
-            documentName: d.dname,
-            entity: d.euid,
-            entityName: d.ename,
-            scope: JSON.parse(d.scope) as string[],
-          }))
+            )
+            .all(w.id)
+            .filter((d) => {
+              const lower = foldName((JSON.parse(d.scope) as string[]).join(' '));
+              return words.every((x) => lower.includes(x));
+            })
+            .slice(offset, offset + limit + 1),
+        ).map((d) => ({
+          document: d.duid,
+          documentName: d.dname,
+          entity: d.euid,
+          entityName: d.ename,
+          scope: JSON.parse(d.scope) as string[],
+        }))
       : [];
     // W5c.1 (ADR 0142): map features by name (hidden ones too: the owner sees them; never a deleted map's).
-    const mapFeatures = this.db
-      .prepare<
-        [string, number, number],
-        { uid: string; name: string; type: string; muid: string; mname: string; euid: string | null }
-      >(
-        `SELECT f.uid, f.name, f.type, me.uid AS muid, me.display_name AS mname, e.uid AS euid
+    const mapFeatures = cut(
+      'mapFeatures',
+      this.db
+        .prepare<
+          [string, number, number, number],
+          { uid: string; name: string; type: string; muid: string; mname: string; euid: string | null }
+        >(
+          `SELECT f.uid, f.name, f.type, me.uid AS muid, me.display_name AS mname, e.uid AS euid
            FROM map_features_fts JOIN map_features f ON f.id = map_features_fts.rowid
            JOIN maps m ON m.entity_id = f.map_id JOIN entities me ON me.id = m.entity_id
            LEFT JOIN entities e ON e.id = f.entity_id
           WHERE map_features_fts MATCH ? AND f.wiki_id = ? AND f.deleted = 0 AND m.deleted = 0 AND me.deleted = 0
-          ORDER BY rank LIMIT ?`,
-      )
-      .all(q, w.id, limit)
-      .map((r) => ({
-        feature: r.uid,
-        name: r.name,
-        type: r.type,
-        map: r.muid,
-        mapName: r.mname,
-        entity: r.euid,
-      }));
+          ORDER BY rank, f.id LIMIT ? OFFSET ?`,
+        )
+        .all(q, w.id, limit + 1, offset),
+    ).map((r) => ({
+      feature: r.uid,
+      name: r.name,
+      type: r.type,
+      map: r.muid,
+      mapName: r.mname,
+      entity: r.euid,
+    }));
     return {
       blocks,
       facts,
       ...(scopes.length ? { scopes } : {}),
       ...(mapFeatures.length ? { mapFeatures } : {}),
+      ...(Object.keys(more).length ? { more } : {}),
     };
   }
 

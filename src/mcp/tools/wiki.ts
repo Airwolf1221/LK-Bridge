@@ -628,7 +628,7 @@ export function wikiTools(
     name: 'wiki_search',
     title: 'Search the wiki (read-only)',
     access: 'read',
-    description: `Full-text search of the wiki: passages (each with its block and document), facts, and documents whose scope holds the words, every name an entity has ever had included (earlier ones marked formerly, retrospective ones marked so). With \`type\` and no text: every entity of that type, by name, paged (\`after\` the last uid), optionally restricted to entities missing a field. Each result carries its entity's description, short, when it has one.${SHADOW} Cost: none.`,
+    description: `Full-text search of the wiki: passages (each with its block and document), facts, documents whose scope holds the words, and map features by name, every name an entity has ever had included (earlier ones marked formerly, retrospective ones marked so). Search covers passages, fact values, scopes and map features only, not fact notes, roles or unresolved points. Each list stops at limit: \`more\` names the lists cut there and the \`offset\` of their next page, and a list it does not name is complete for what search covers. Never report that nothing is left from a list named in \`more\`. With \`type\` and no text: every entity of that type, by name, paged (\`after\` the last uid), optionally restricted to entities missing a field. Each result carries its entity's description, short, when it has one.${SHADOW} Cost: none.`,
     inputSchema: z.object({
       text: z
         .string()
@@ -647,7 +647,12 @@ export function wikiTools(
         ),
       tag: z.string().trim().min(1).optional().describe('List entities with this tag.'),
       tags: z.literal(true).optional().describe('List the wiki’s tags and entity counts.'),
-      offset: z.number().int().nonnegative().optional().describe('Tag searches only.'),
+      offset: z
+        .number()
+        .int()
+        .nonnegative()
+        .optional()
+        .describe('Tag and text searches: skip this many of each list (more.offset gives the next page).'),
       showGaps: z
         .boolean()
         .optional()
@@ -710,6 +715,8 @@ export function wikiTools(
               .sort((a, b) => a.tag.localeCompare(b.tag, 'en')),
           );
         }
+        if (a.type !== undefined && a.text === undefined && a.offset !== undefined)
+          throw new WikiError('INVALID', 'A type list pages with after or continuation, not offset.');
         if (a.type !== undefined && a.text === undefined)
           return svc.listOfType(slug, a.type, {
             limit: a.limit ?? 50,
@@ -726,8 +733,11 @@ export function wikiTools(
             'INVALID',
             'Give text to search, or type alone to list the entities of a type.',
           );
+        const limit = a.limit ?? 20,
+          offset = a.offset ?? 0;
         const r = svc.search(slug, a.text, {
-          limit: a.limit ?? 20,
+          limit,
+          ...(offset ? { offset } : {}),
           ...(a.stubs === false ? { stubs: false } : {}),
         });
         // R2.2 (ADR 0152, part 8): each result carries its entity's description, short.
@@ -755,6 +765,19 @@ export function wikiTools(
             ...(f.stub ? { stub: true } : {}),
           })),
           ...(r.scopes ? { scopes: r.scopes } : {}),
+          ...(r.mapFeatures ? { mapFeatures: r.mapFeatures } : {}),
+          // FB-149: the lists cut at the limit, and where their next page starts; absent when every list is complete.
+          ...(r.more
+            ? {
+                more: {
+                  ...(r.more.blocks ? { passages: true } : {}),
+                  ...(r.more.facts ? { facts: true } : {}),
+                  ...(r.more.scopes ? { scopes: true } : {}),
+                  ...(r.more.mapFeatures ? { mapFeatures: true } : {}),
+                  offset: offset + limit,
+                },
+              }
+            : {}),
         };
       }),
   });
