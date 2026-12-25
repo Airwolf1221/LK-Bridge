@@ -34,7 +34,7 @@ export interface SessionInfo {
   primarySince?: number | null;
   /**
    * OPS4 (ADR 0137), in primary: the stopped nightly snapshot (the last full one kept) and the LegendKeeper-era archive
-   * (`npm run db:archive-lk`), each with the sentence the pages show.
+   * (made once in December 2026), each with the sentence the pages show.
    */
   lkHistory?: LkHistory | null;
 }

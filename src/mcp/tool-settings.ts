@@ -7,7 +7,7 @@
  * server registers each tool's schema with the MCP SDK through {@link checkedInputSchema}, which parses as the tool's own
  * schema does and then compares what was sent with what came out: any name the parse dropped, at any depth, was not
  * known, and the call is refused before the tool runs, naming it, with the nearest valid name and the valid names.
- * Deliberately open maps (`z.record`, a `.loose()` object such as `renamedTool`'s) keep every name, so they are left
+ * Deliberately open maps (`z.record`, a `.loose()` object) keep every name, so they are left
  * alone; a raw operation's own arguments are checked by the operation's schema (strict, src/wiki/revisions.ts).
  *
  * The listed JSON Schema is the tool's own, unchanged. `project` is always allowed: it is harmless and commonly sent.

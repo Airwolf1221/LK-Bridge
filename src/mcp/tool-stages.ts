@@ -340,20 +340,19 @@ export const stageIndex = (s: Stage): number => STAGES.indexOf(s);
 
 /**
  * The newest tools and options among the tools given: those of the latest stage any of them (or an option of theirs)
- * arrived in, tools by name first, then options. Retired names are never listed, so they never count.
+ * arrived in, tools by name first, then options.
  */
 export function newestOf(
-  tools: readonly { readonly name: string; readonly since?: Stage; readonly retired?: boolean }[],
+  tools: readonly { readonly name: string; readonly since?: Stage }[],
   /** The later options to consider (all of them; a test looks back past a stage by leaving its options out). */
   options: typeof LATER_OPTIONS = LATER_OPTIONS,
 ): {
   stage: Stage;
   words: string[];
 } | null {
-  const shown = tools.filter((t) => !t.retired);
-  const names = new Set(shown.map((t) => t.name));
+  const names = new Set(tools.map((t) => t.name));
   const items = [
-    ...shown
+    ...tools
       .map((t) => ({ words: t.name, stage: stageOf(t) }))
       .filter((x): x is { words: string; stage: Stage } => x.stage !== undefined)
       .sort((a, b) => a.words.localeCompare(b.words)),

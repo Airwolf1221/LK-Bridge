@@ -151,33 +151,6 @@ export const CLEANUP_DEFAULTS_GENERATIONS: Readonly<
   ],
 };
 
-/**
- * C1.1 (ADR 0099): words that are design history only outside an in-world context: "rewrite" and "pre-rewrite" (the
- * Spark's rewriting of history is in-world). Matched in headings and sentences, after the patterns above; a match is
- * never flagged where the passage or its section names `CLEANUP_IN_WORLD_CONTEXT`, and elsewhere is **ambiguous**
- * (a proposal for the owner, never a small edit).
- */
-export const CLEANUP_AMBIGUOUS_PATTERNS: readonly string[] = [
-  String.raw`\bpre-rewrite\b`,
-  String.raw`\brewrit(?:e|es|ten|ing)\b`,
-];
-
-/** C1.1: the names that make "rewrite" in-world (the Spark's rewriting of history). */
-/**
- * I1.4 (ADR 0103, part 10): "Bailu" alone counts as well as "Yue Bailu"; and the rule counts the page as well as the
- * passage: every page of her set (`pageInWorldContext`) is in-world throughout.
- */
-export const CLEANUP_IN_WORLD_CONTEXT: readonly string[] = [String.raw`\b(?:Yue\s+)?Bailu\b`];
-
-/** C1.1: a heading that opens a retained account (the sections after it follow it), and one where current canon resumes. */
-export const CLEANUP_RETAINED_HEADING = String.raw`\bretained (?:source|account|history|material|version)s?\b|\bnon-current\b|\b(?:legacy|superseded|archived|former) (?:account|version)s?\b`;
-/**
- * I1.4 (ADR 0103, part 7): a same-level section after a retained account runs on with it only while its heading is
- * another retained heading or of the "Late … State" form ("Late Second-Age State"); the first other heading ends it.
- */
-export const CLEANUP_RETAINED_RUN_ON = String.raw`^\s*late\b[\p{L}\p{N}\s'’-]*\bstate\b`;
-export const CLEANUP_RESUMES_HEADING = String.raw`\b(?:current|present(?:-day)?|today|as it stands|now)\b`;
-
 /** One entry of the era map: an archive era and the age it maps to (backward: counted back from that age's start). */
 export interface EraMapEntry {
   readonly era: string;
@@ -235,47 +208,3 @@ export const listOf = (raw: string): string[] =>
     .split(',')
     .map((x) => x.trim().toLowerCase())
     .filter((x) => x !== '');
-
-/**
- * C1.1 (ADR 0099, addendum 9): offices and titles several people hold at once or in turn. Such a name never resolves to
- * one person (even when only one sidebar lists it as an alias, as Leyla al-Azraq's lists "Hanimsultan"): it is always
- * shared, never identity evidence, never a ground for SAME_PERSON, and a titled alias ("Valide Sultan Nurbanu") still
- * names the person inside it.
- */
-export const SHARED_OFFICES: readonly string[] = [
-  'Hanimsultan',
-  'Sultan',
-  'Sultana',
-  'Valide Sultan',
-  'Haseki Sultan',
-  'Caliph',
-  'Shah',
-  'Shahbanu',
-  'Shahanshah',
-  'Kaiser',
-  'Kaiserin',
-  'Emperor',
-  'Empress',
-  'King',
-  'Queen',
-  'Queen Mother',
-  'Khan',
-  'Khatun',
-  'Emir',
-  'Vizier',
-  'Grand Vizier',
-];
-
-const OFFICE_KEYS = new Set(SHARED_OFFICES.map((o) => o.toLowerCase()));
-/** Whether a name (any case, "the" before it or not) is one of the shared offices. */
-export function isSharedOffice(name: string): boolean {
-  const k = name
-    .normalize('NFKD')
-    .replace(/\p{M}/gu, '')
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s'’-]/gu, ' ')
-    .replace(/\s+/gu, ' ')
-    .trim()
-    .replace(/^(?:the|a|an)\s+/u, '');
-  return OFFICE_KEYS.has(k);
-}

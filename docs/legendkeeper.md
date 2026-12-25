@@ -58,8 +58,8 @@ start-up (`INSTANCE_LOCKED`). Never put one project's key in two bridges' env fi
 
 The nightly full LegendKeeper snapshot stopped in OPS4 ([ADR 0137](adr/0137-ops4-faster-deploys-shorter-downtime.md)).
 The last full one of each project is kept, whatever the old retention said, and the older history went into
-`lk-archive-<date>.db.gz` beside the backups (`npm run db:archive-lk`, `src/db/lk-archive.ts`). `bridge_info`'s
-`legendKeeper` note names both.
+`lk-archive-<date>.db.gz` beside the backups and in `archives/` on Drive (made once in December 2026; the command that
+made it went in LEFT-1). `bridge_info`'s `legendKeeper` note names both.
 
 **How it is read.** The snapshot store is plain files under `SNAPSHOT_DIR` (default `snapshots/` next to the database,
 so `/var/lib/lk-bridge/snapshots`), in the layout fixed by [ADR 0042](adr/0042-snapshots-restore-rehearsal.md)

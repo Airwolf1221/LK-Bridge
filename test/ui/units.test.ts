@@ -1,76 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { blocksToLines, diffBlocks, lineDiff, looksLikeBlocks } from '../../ui/src/diff';
 import { PatService } from '../../src/auth/pats.js';
 import { AuthStore } from '../../src/auth/store.js';
 import { runMigrations } from '../../src/db/migrate.js';
 import { openDatabase } from '../../src/db/open.js';
 import { fmtAgo, fmtBytes, fmtDuration, fmtInt, fmtTime, pct, principalText } from '../../ui/src/format';
-
-describe('block text', () => {
-  it('flattens a tree to one indented line per block, with inline text and scalar properties', () => {
-    const tree = [
-      { id: 'a', kind: 'heading', level: 2, content: [{ text: 'The ' }, { text: 'Kingdom' }] },
-      {
-        kind: 'list',
-        children: [
-          { kind: 'item', content: [{ text: 'First' }] },
-          { kind: 'item', children: [{ kind: 'paragraph', content: [{ text: 'Nested' }] }] },
-        ],
-      },
-      { kind: 'unsupported', id: 'u1' },
-    ];
-    expect(blocksToLines(tree)).toEqual([
-      '[heading level=2] The Kingdom',
-      '[list]',
-      '  [item] First',
-      '  [item]',
-      '    [paragraph] Nested',
-      '[unsupported block: kept as it is]',
-    ]);
-  });
-
-  it('recognises block content, and nothing else', () => {
-    expect(looksLikeBlocks([{ kind: 'paragraph', content: [] }])).toBe(true);
-    expect(looksLikeBlocks({ kind: 'paragraph', content: [] })).toBe(true);
-    expect(looksLikeBlocks([])).toBe(false);
-    expect(looksLikeBlocks('text')).toBe(false);
-    expect(looksLikeBlocks({ name: 'x' })).toBe(false);
-    expect(looksLikeBlocks(null)).toBe(false);
-  });
-});
-
-describe('line diff', () => {
-  it('marks additions and removals and keeps common lines in order', () => {
-    expect(lineDiff(['a', 'b', 'c'], ['a', 'c', 'd'])).toEqual([
-      { kind: 'same', text: 'a' },
-      { kind: 'del', text: 'b' },
-      { kind: 'same', text: 'c' },
-      { kind: 'add', text: 'd' },
-    ]);
-    expect(lineDiff([], ['x'])).toEqual([{ kind: 'add', text: 'x' }]);
-    expect(lineDiff(['x'], [])).toEqual([{ kind: 'del', text: 'x' }]);
-    expect(lineDiff(['x'], ['x'])).toEqual([{ kind: 'same', text: 'x' }]);
-  });
-
-  it('shows a creation as all additions and a deletion as all removals', () => {
-    expect(diffBlocks(null, [{ kind: 'paragraph', content: [{ text: 'New' }] }]).map((l) => l.kind)).toEqual([
-      'add',
-    ]);
-    expect(diffBlocks([{ kind: 'paragraph', content: [{ text: 'Gone' }] }], []).map((l) => l.kind)).toEqual([
-      'del',
-    ]);
-  });
-
-  it('falls back to remove-all, add-all for enormous inputs instead of freezing the page', () => {
-    const big = Array.from({ length: 2500 }, (_, i) => `line ${i}`);
-    const out = lineDiff(
-      big,
-      big.map((l) => `${l}!`),
-    );
-    expect(out).toHaveLength(5000);
-    expect(out.filter((l) => l.kind === 'del')).toHaveLength(2500);
-  });
-});
 
 describe('formatting', () => {
   it('formats numbers, sizes and percentages', () => {

@@ -128,16 +128,11 @@ interface FormDef {
   readonly segments: readonly Segment[];
   strict?: RegExp;
   loose?: RegExp;
-  /** v2 E6 (ADR 0048): a single date (day, month, year) at the start, and at the end, of a longer text. */
+  /** v2 E6 (ADR 0048): a single date (day, month, year) at the start of a longer text. */
   lead?: RegExp;
-  tail?: RegExp;
-  /** v3 F14 (ADR 0084): any form at the start of a text, with its groups' indices (the structural reader's). */
-  prefix?: RegExp;
-  /** v3 F14.1: the same with each comma before a space optional (`Camue 20th 4A 90`); `omitN` marks where one was left out. */
-  prefixLax?: RegExp;
 }
 
-/** The single-date forms: what a qualified cell's anchor, or one end of its range, is read as (ADR 0048). */
+/** The single-date forms: what `leadingDate` reads (ADR 0048). */
 const SINGLE_FORMS: ReadonlySet<DateForm> = new Set(['day', 'month', 'year']);
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -222,58 +217,29 @@ export class DateParser {
       const src = this.source(f.segments, false);
       f.strict = new RegExp(`^${src}$`, 'iu');
       f.loose = new RegExp(`^${this.source(f.segments, true)}$`, 'iu');
-      // v3 F14.2: the structural reader also takes a range joined by a word (`Azah 23rd to Malakh 28th, 4A 182`).
-      const words = this.source(f.segments, false, true);
-      f.prefix = new RegExp(`^(?:${words})`, 'iud');
-      let omitted = 0;
-      const lax = words.replace(/\\s\*,\\s\+/g, () => `\\s*(?:,|(?<omit${omitted++}>))\\s+`);
-      if (omitted > 0) f.prefixLax = new RegExp(`^(?:${lax})`, 'iud');
-      if (SINGLE_FORMS.has(f.form)) {
-        f.lead = new RegExp(`^(?:${src})`, 'iu');
-        f.tail = new RegExp(`(?:${src})$`, 'iu');
-      }
+      if (SINGLE_FORMS.has(f.form)) f.lead = new RegExp(`^(?:${src})`, 'iu');
     }
   }
 
   /**
    * v2 E6 (ADR 0048): the longest single date (a day, a month or a year) that a text begins with, read strictly, and
    * the text after it; null when the text does not begin with one. The date must end at a word boundary, so `4A 56`
-   * is never read out of `4A 563`. Used only by the qualified reader (qualified.ts): a strict cell is read by `parse`.
+   * is never read out of `4A 563`. Used by the loose-ends check (src/wiki/loose-ends.ts).
    */
   leadingDate(
     text: string,
     style: DateTextStyle = DEFAULT_DATE_STYLE,
   ): { readonly date: ParsedDate; readonly match: string; readonly rest: string } | null {
-    return this.edgeDate(text, style, 'lead');
-  }
-
-  /** v2 E6 (ADR 0048): the longest single date a text ends with, read strictly, and the text before it; or null. */
-  trailingDate(
-    text: string,
-    style: DateTextStyle = DEFAULT_DATE_STYLE,
-  ): { readonly date: ParsedDate; readonly match: string; readonly rest: string } | null {
-    return this.edgeDate(text, style, 'tail');
-  }
-
-  private edgeDate(
-    text: string,
-    style: DateTextStyle,
-    edge: 'lead' | 'tail',
-  ): { date: ParsedDate; match: string; rest: string } | null {
     const t = text.normalize('NFKC').replace(/\s+/g, ' ').trim();
     let best: { date: ParsedDate; match: string; rest: string } | null = null;
     for (const f of this.forms) {
-      const re = f[edge];
-      if (!re) continue;
-      const m = re.exec(t);
+      if (!f.lead) continue;
+      const m = f.lead.exec(t);
       if (!m) continue;
       // A year written with grouping commas may swallow a comma that ends the date (`4A 624, departure`).
-      const raw = edge === 'lead' ? m[0].replace(/[\s,]+$/, '') : m[0].replace(/^[\s,]+/, '');
-      const at = edge === 'lead' ? 0 : t.length - raw.length;
-      const before = t.slice(0, at);
-      const after = t.slice(at + raw.length);
-      if (edge === 'lead' && /^[\p{L}\p{N}]/u.test(after)) continue;
-      if (edge === 'tail' && /[\p{L}\p{N}]$/u.test(before)) continue;
+      const raw = m[0].replace(/[\s,]+$/, '');
+      const after = t.slice(raw.length);
+      if (/^[\p{L}\p{N}]/u.test(after)) continue;
       let date: ParsedDate;
       try {
         date = this.parse(raw, style);
@@ -281,76 +247,7 @@ export class DateParser {
         continue;
       }
       if (date.end !== null) continue;
-      if (!best || raw.length > best.match.length)
-        best = { date, match: raw, rest: edge === 'lead' ? after : before };
-    }
-    return best;
-  }
-
-  /**
-   * v3 F14 (ADR 0084): the longest date of ANY form a text begins with, matched by the calendar's own grammar (its month
-   * names, era abbreviations, ordinals, thousands separators and range forms) and never validated against the eras: the
-   * structural reader (`readDateShape`, src/calendar/shape.ts) reads dates the current calendar no longer holds
-   * (`Kumikas 1st, AA 1,988,119` after the Archon Age was compressed). The match must end at a word boundary. Null when
-   * no form matches. `groups` are the named groups (`month1`, `year2`…), `indices` their [start, end) in the text.
-   */
-  matchPrefix(
-    text: string,
-    opts: { readonly lax?: boolean } = {},
-  ): {
-    readonly form: DateForm;
-    readonly match: string;
-    readonly groups: Readonly<Record<string, string | undefined>>;
-    readonly indices: Readonly<Record<string, readonly [number, number] | undefined>>;
-    /** v3 F14.1 (`lax`): where a comma of the form was left out (`Camue 20th 4A 90`: after `20th`), ascending. */
-    readonly omitted: readonly number[];
-    /** v3 F14.2: where a range's ends are joined by a word (`to`, `until`, `through`, with its spaces), or null. */
-    readonly rangeWord: readonly [number, number] | null;
-  } | null {
-    let best: {
-      form: DateForm;
-      match: string;
-      groups: Record<string, string | undefined>;
-      indices: Record<string, readonly [number, number] | undefined>;
-      omitted: number[];
-      rangeWord: readonly [number, number] | null;
-    } | null = null;
-    for (const f of this.forms) {
-      const re = opts.lax ? f.prefixLax : f.prefix;
-      if (!re) continue;
-      const m = re.exec(text);
-      if (!m) continue;
-      // A year written with grouping commas may swallow a comma that ends the date (`4A 624, departure`).
-      let raw = m[0];
-      while (/[\s,]$/.test(raw)) raw = raw.slice(0, -1);
-      if (/^[\p{L}\p{N}]/u.test(text.slice(raw.length))) continue;
-      if (best && raw.length <= best.match.length) continue;
-      const indices: Record<string, readonly [number, number] | undefined> = {};
-      for (const [k, v] of Object.entries(m.indices?.groups ?? {})) if (v) indices[k] = [v[0], v[1]];
-      const groups: Record<string, string | undefined> = { ...(m.groups ?? {}) };
-      // A group the trimmed comma ran into keeps only what is left of it.
-      for (const [k, v] of Object.entries(indices)) {
-        if (!v || v[1] <= raw.length) continue;
-        if (v[0] >= raw.length) {
-          delete indices[k];
-          delete groups[k];
-        } else {
-          indices[k] = [v[0], raw.length];
-          groups[k] = text.slice(v[0], raw.length);
-        }
-      }
-      const rangeWord = groups.rword !== undefined && indices.rword ? indices.rword : null;
-      delete groups.rword;
-      delete indices.rword;
-      const omitted: number[] = [];
-      for (const k of Object.keys(groups)) {
-        if (!k.startsWith('omit')) continue;
-        const at = indices[k];
-        if (groups[k] !== undefined && at && at[0] < raw.length) omitted.push(at[0]);
-        delete groups[k];
-        delete indices[k];
-      }
-      best = { form: f.form, match: raw, groups, indices, omitted: omitted.sort((a, b) => a - b), rangeWord };
+      if (!best || raw.length > best.match.length) best = { date, match: raw, rest: after };
     }
     return best;
   }
@@ -413,11 +310,10 @@ export class DateParser {
     }
   }
 
-  private source(segments: readonly Segment[], loose: boolean, rangeWords = false): string {
+  private source(segments: readonly Segment[], loose: boolean): string {
     let s = '';
     for (const seg of segments) {
-      if ('range' in seg)
-        s += rangeWords ? `(?:\\s*[-–—−]\\s*|(?<rword>\\s+(?:to|until|through)\\s+))` : `\\s*[-–—−]\\s*`;
+      if ('range' in seg) s += `\\s*[-–—−]\\s*`;
       else if ('lit' in seg) s += seg.re;
       else for (const t of seg.tokens) s += this.tokenPattern(t, seg.end, loose);
     }

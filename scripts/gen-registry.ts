@@ -1,8 +1,13 @@
 /**
  * Generates the operation registry from the vendored LegendKeeper OpenAPI spec.
  *
- *   npm run gen:registry            write src/lk/registry.generated.ts + registry.defs.generated.ts
- *   npm run gen:registry -- --check exit 1 if the committed files are stale
+ *   npm run gen:registry            write src/lk/registry.generated.ts
+ *   npm run gen:registry -- --check exit 1 if the committed file is stale
+ *
+ * LEFT-1 (ADR 0145, the owner's agreement of 24 December 2026): the registry is the operation list only (id, method,
+ * path template, kind, costs, lock, `versioned`, `paged`, risk), which the governor, `lk_read` and `lk_draft` use. The
+ * operations' input schemas (and `registry.defs.generated.ts`) described the withdrawn LegendKeeper tools' inputs and
+ * went; they can be made again from spec/legendkeeper-openapi.json, which stays vendored and checked for drift.
  */
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -21,7 +26,6 @@ import type {
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const SPEC_PATH = resolve(root, 'spec/legendkeeper-openapi.json');
 export const REGISTRY_PATH = resolve(root, 'src/lk/registry.generated.ts');
-export const DEFS_PATH = resolve(root, 'src/lk/registry.defs.generated.ts');
 
 const METHODS = ['get', 'put', 'post', 'patch', 'delete'] as const;
 const API_PREFIX = '/api/v3';
@@ -52,17 +56,10 @@ interface OpenApiOperation {
   tags: string[];
   summary?: string;
   parameters?: OpenApiParameter[];
-  requestBody?: { required?: boolean; content?: Record<string, { schema?: JsonSchema }> };
 }
 interface OpenApiSpec {
   paths: Record<string, Partial<Record<(typeof METHODS)[number], OpenApiOperation>>>;
-  components: { schemas: Record<string, JsonSchema> };
   info: { version: string };
-}
-
-/** Rewrites OpenAPI component refs to the `$defs` location used by the generated registry. */
-function rewriteRefs<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value).replaceAll('#/components/schemas/', '#/$defs/')) as T;
 }
 
 function classify(
@@ -95,62 +92,15 @@ function costsFor(kind: OperationKind, itemsFrom: string | undefined): TierId[] 
   return tiers;
 }
 
-function objectSchema(properties: Record<string, JsonSchema>, required: string[]): JsonSchema {
-  return {
-    type: 'object',
-    properties,
-    ...(required.length > 0 ? { required } : {}),
-    additionalProperties: false,
-  };
-}
-
-function inputSchemaFor(op: OpenApiOperation): { schema: JsonSchema; paged: boolean; versioned: boolean } {
-  const pathProps: Record<string, JsonSchema> = {};
-  const pathRequired: string[] = [];
-  const queryProps: Record<string, JsonSchema> = {};
-  const queryRequired: string[] = [];
+/** Whether an operation takes `cursor` (paged) and `If-Match` (versioned); `projectId` and `Idempotency-Key` are the bridge's. */
+function flagsFor(op: OpenApiOperation): { paged: boolean; versioned: boolean } {
   let versioned = false;
   let paged = false;
-
   for (const p of op.parameters ?? []) {
-    const schema = rewriteRefs({ ...p.schema, ...(p.description ? { description: p.description } : {}) });
-    if (p.in === 'path') {
-      if (p.name === 'projectId') continue; // injected from config
-      pathProps[p.name] = schema;
-      pathRequired.push(p.name);
-    } else if (p.in === 'query') {
-      queryProps[p.name] = schema;
-      if (p.required) queryRequired.push(p.name);
-      if (p.name === 'cursor') paged = true;
-    } else if (p.in === 'header' && p.name.toLowerCase() === 'if-match') {
-      versioned = true;
-    }
-    // Idempotency-Key is supplied by the bridge (deterministic per job step).
+    if (p.in === 'query' && p.name === 'cursor') paged = true;
+    else if (p.in === 'header' && p.name.toLowerCase() === 'if-match') versioned = true;
   }
-
-  const properties: Record<string, JsonSchema> = {};
-  const required: string[] = [];
-  if (Object.keys(pathProps).length > 0) {
-    properties.path = objectSchema(pathProps, pathRequired);
-    required.push('path');
-  }
-  if (Object.keys(queryProps).length > 0) {
-    properties.query = objectSchema(queryProps, queryRequired);
-    if (queryRequired.length > 0) required.push('query');
-  }
-  if (versioned) {
-    properties.ifMatch = {
-      type: 'string',
-      description:
-        'Document/board/calendar version to send as If-Match. Omit to let the bridge read the current version first.',
-    };
-  }
-  const bodySchema = op.requestBody?.content?.['application/json']?.schema;
-  if (bodySchema) {
-    properties.body = rewriteRefs(bodySchema);
-    if (op.requestBody?.required) required.push('body');
-  }
-  return { schema: objectSchema(properties, required), paged, versioned };
+  return { paged, versioned };
 }
 
 export function buildOperations(spec: OpenApiSpec): OperationDef[] {
@@ -164,7 +114,7 @@ export function buildOperations(spec: OpenApiSpec): OperationDef[] {
       const method = m.toUpperCase() as HttpMethod;
       const { kind, concurrency, risk } = classify(op.operationId, method, pathTemplate);
       const itemsFrom = ITEMS_FROM[op.operationId];
-      const { schema, paged, versioned } = inputSchemaFor(op);
+      const { paged, versioned } = flagsFor(op);
       ops.push({
         operationId: op.operationId,
         method,
@@ -178,7 +128,6 @@ export function buildOperations(spec: OpenApiSpec): OperationDef[] {
         versioned,
         paged,
         risk,
-        inputJsonSchema: schema,
       });
     }
   }
@@ -187,7 +136,7 @@ export function buildOperations(spec: OpenApiSpec): OperationDef[] {
   return ops;
 }
 
-export function generate(specText: string): { registry: string; defs: string } {
+export function generate(specText: string): { registry: string } {
   const spec = JSON.parse(specText) as OpenApiSpec;
   const sha = createHash('sha256').update(specText).digest('hex');
   const ops = buildOperations(spec);
@@ -199,20 +148,14 @@ export function generate(specText: string): { registry: string; defs: string } {
     `export const SPEC_API_VERSION = ${JSON.stringify(spec.info.version)};\n` +
     `export const SPEC_SHA256 = ${JSON.stringify(sha)};\n\n` +
     `export const operations: readonly OperationDef[] = ${JSON.stringify(ops, null, 2)};\n`;
-  const defs =
-    header +
-    `import type { JsonSchema } from './registry-types.js';\n\n` +
-    `export const defs: Record<string, JsonSchema> = ${JSON.stringify(rewriteRefs(spec.components.schemas), null, 2)};\n`;
-  return { registry, defs };
+  return { registry };
 }
 
 function main(): void {
   const check = process.argv.includes('--check');
-  const { registry, defs } = generate(readFileSync(SPEC_PATH, 'utf8'));
+  const { registry } = generate(readFileSync(SPEC_PATH, 'utf8'));
   if (check) {
-    const stale =
-      readFileSync(REGISTRY_PATH, 'utf8') !== registry || readFileSync(DEFS_PATH, 'utf8') !== defs;
-    if (stale) {
+    if (readFileSync(REGISTRY_PATH, 'utf8') !== registry) {
       console.error('Generated registry is stale. Run: npm run gen:registry');
       process.exit(1);
     }
@@ -220,8 +163,7 @@ function main(): void {
     return;
   }
   writeFileSync(REGISTRY_PATH, registry);
-  writeFileSync(DEFS_PATH, defs);
-  console.log(`Wrote ${REGISTRY_PATH} and ${DEFS_PATH}`);
+  console.log(`Wrote ${REGISTRY_PATH}`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();

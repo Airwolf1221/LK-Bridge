@@ -1,7 +1,7 @@
 /**
- * OPS4 (ADR 0137, part 5) in the running bridge, in primary: once LegendKeeper's history is archived
- * (`npm run db:archive-lk`), the dashboard's session names the archive and the stopped nightly snapshot, and every reader
- * of an archived job, stored result, journal entry or proposal answers cleanly that it is archived, naming the file:
+ * OPS4 (ADR 0137, part 5) in the running bridge, in primary: once LegendKeeper's history is archived (made once in
+ * December 2026), the dashboard's session names the archive and the stopped nightly snapshot, and every reader of an
+ * archived job, stored result, journal entry or proposal answers cleanly that it is archived, naming the file:
  * never a crash, and to an agent only of its own.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
