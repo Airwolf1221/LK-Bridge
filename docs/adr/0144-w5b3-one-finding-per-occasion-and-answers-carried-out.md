@@ -296,3 +296,74 @@ revision that created an unrelated place could take an answer about a person out
   a revision alike): the same words, ignoring case, spacing and punctuation, about the same pages as an open question
   are refused, naming it; as an answered one, refused with the answer unless the new question's `context` (one not the
   earlier question's) says what has changed since.
+
+## Amendment of 25 December 2026 — A large revision, and passes after the bridge is listening (PERF-5)
+
+Brief #398. On the deploy of 25 December the once-only pass `event-titles-undated` read in 497 ms, then wrote one
+revision of 1,577 `rename_entity` operations in 62,052 ms (about 40 ms an operation) in one synchronous transaction.
+The pass runs after `app.listen`, so `/healthz` went unanswered, `healthcheck.sh` got HTTP 000 and the deploy reported
+failure although the release was running. The enrichment due-state rebuild that followed took 82,941 ms.
+
+### What scaled with the wiki
+
+Profiled on the perf world (three times Arkona's estimate: 9,000 events, 95,000 facts, 50,000 revisions), with each
+event's title given a start as the live ones had, 1,500 renames took 159 s (106 ms an operation). Each rename undates
+the title, which is a correction of a one-at-a-time field's start, so its loose ends (FB-146) are looked for.
+
+| Step                                                                                                      | Before  | After     |
+| --------------------------------------------------------------------------------------------------------- | ------- | --------- |
+| Loose ends: the subject's facts or facts naming it (`places`), one `subject_id IN … OR value_entity IN …` | 75 s    | indexed   |
+| Loose ends: phases and offices begun or ended on the old date (`find`), the same `OR`                     | 73 s    | indexed   |
+| The same-event check: the dates overlapping each changed event (`candidates`)                             | 9 s     | 0.2 s     |
+| The whole revision (1,500 renames)                                                                        | 159 s   | 0.8–1.1 s |
+| One rename alone                                                                                          | ~100 ms | ~7 ms     |
+| A revision of 20 renames                                                                                  | ~1.9 s  | ~0.1 s    |
+
+1. **An `OR` across two indexed columns walked every live fact.** SQLite chose `facts_when` and scanned it, about 45 ms
+   a correction. Both lookups in `src/wiki/loose-ends.ts` are now two indexed lookups (`facts_subject`,
+   `facts_value_entity`) joined (`ofOrNaming`), with the same rows. The same fault in a plain delete
+   (`subject_id = ? OR value_entity = ? OR side_entity = ?`, about 60 ms a delete) is fixed the same way.
+   `test/wiki/perf5-revision-scans.test.ts` puts every statement a correction, a name correction and a delete prepare
+   through `EXPLAIN QUERY PLAN`, and none may walk `facts`.
+2. **The same-event check asked the date index for thousands of rows per event**, since a wide date overlaps most of
+   them. The first four events a check reads still ask the index; past that (`DATES_ASKED`), the wiki's event dates are
+   read once and looked up by each word of the name, the plain name and the exact date, since a pair needs two words in
+   common, the same name or the same date. The words in common are counted before the ordinals are read, and a name's
+   words are kept between checks. The pairs are the same either way
+   (`test/wiki/perf5-sliced-write.test.ts`).
+
+What remains follows the records a revision changes: the loose ends' passages for each correction (about 0.25 ms on
+this world), the writes themselves (0.12 ms), and the same-event check's reading of the event dates, once a revision
+(40–60 ms on this world, a quarter of that at Arkona's size). That last is why a revision of 20 renames takes about
+100 ms here. On a world of Arkona's estimated size (3,000 events), 1,500 renames take 0.53–0.60 ms an operation, against
+19.3 ms before.
+
+### Passes after the bridge is listening
+
+A pass in `UPGRADES` runs in `attach`, before the server listens, and stays bounded by the budgets above. A pass that
+runs after `app.listen` reads in steps (`runSliced`) and **writes in slices** with `writeInSlices`
+(`src/wiki/sliced-write.ts`): several revisions, each signed and summarised as the pass's ("part n"), each on Review
+with Revert, sized from the last one's pace to take about 80 ms (starting at 10 operations, at most twice the last),
+with a turn of the loop between them. It stops between revisions when the wiki is detached, keeping the whole revisions
+already applied; the pass is recorded only when every slice is written, so the next start finds only what is left. No
+revision may hold the loop for 200 ms. `event-titles-undated` and `names-links-repaired` have run on Arkona and are
+left as they are; a new pass of their kind uses `writeInSlices`.
+
+### The enrichment rebuild
+
+It already yields: its reading is in the worker, and each turn of its loop is bounded by `SLICE_MS`. On the perf world,
+with every page enriched some way back and 1,500 renames since (14,130 pages, about 44,000 open checks), it took 21 s,
+1.5 ms a page, and the longest turn of the loop was 26 to 53 ms. Nothing is sliced further. Live, 82.9 s for 6,670
+pages is 12 ms a page: the server's reads are slower than the runner's, but the loop stays free.
+
+### Budgets (`test/wiki/perf/perf5.perf.ts`, the `perf` job)
+
+- a revision of 20 event renames (after one unmeasured revision): under 200 ms (measured 95–101);
+- a revision of 1,500 event renames: under 1,500 ms (942–1,051);
+- a pass writing 1,500 renames in slices while `/healthz` is asked every 20 ms: every answer within 1 s (slowest
+  233–282 ms), and no revision over 200 ms (longest 172–179);
+- the enrichment rebuild: no turn of the loop over 200 ms (longest 44–53).
+
+The brief asked for well under 0.5 ms an operation. On the three-times world it is 0.6–0.7 ms, so the budget is set at
+1 ms; on a world of Arkona's size it is just over 0.5. The rest is per-record work, listed above, and the timing budget
+is what keeps it from growing with the wiki again.
