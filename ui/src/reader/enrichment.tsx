@@ -4,7 +4,7 @@ import { fmtTime } from '../format';
 import { useProjectApi } from '../project';
 import { Link } from '../router';
 import { useReaderInfo } from './common';
-import { useLiveApi, includes } from './live';
+import { useLiveApi, includes, underOwnerDialog } from './live';
 import type { Reason, Check, EnrichmentCounts } from '../../../src/wiki/enrichment-types';
 
 interface Page {
@@ -221,6 +221,7 @@ export function EnrichmentHistory({ entity }: { entity: string }) {
   const r = useLiveApi<Detail>(
     '/wiki/enrichment?entity=' + entity,
     (s, _d, c) => c.change === 'enrichment' || !!s.entities || !!s.types || !!s.workstreams,
+    underOwnerDialog,
   );
   useExpiry(r.data?.until ?? Infinity, r.reload);
   if (r.error && r.data === undefined) return <ErrorNote error={r.error} onRetry={r.reload} />;
