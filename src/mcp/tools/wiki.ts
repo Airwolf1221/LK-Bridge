@@ -90,7 +90,7 @@ export function wikiCall(
         return errorResult(
           {
             code: e.code,
-            message: e.message,
+            message: byNameWords(svc, slug, e) ?? e.message,
             ...(e.code === 'CONFLICT' &&
             e.details &&
             typeof e.details === 'object' &&
@@ -111,6 +111,24 @@ export function wikiCall(
       throw e;
     }
   });
+}
+
+/**
+ * TOOL-10 (brief #343): raw operations name an entity by its id. “No entity Kael Dorn”, when Kael Dorn exists, says so
+ * and gives his id (or, when the name means several, lists them).
+ */
+function byNameWords(svc: WikiService, slug: string, e: WikiError): string | null {
+  const m = e.code === 'NOT_FOUND' ? /^No entity (.+)\.$/.exec(e.message) : null;
+  const name = m?.[1]?.trim();
+  if (!name || name.startsWith('$') || /^e_[0-9a-z]{16}$/.test(name)) return null;
+  try {
+    const uid = svc.resolveMention(slug, name);
+    return `Operations name an entity by its id (e_…), not by its name: “${name}” is ${svc.store.entity(uid).display_name} (${uid}). Send ${uid}.`;
+  } catch (x) {
+    if (x instanceof WikiError && x.code === 'INVALID')
+      return `Operations name an entity by its id (e_…), not by its name: ${x.message} Send the id of the one you mean.`;
+    return `${e.message} Operations name an entity by its id (e_…): wiki_search finds it.`;
+  }
 }
 
 export class DateArgError extends Error {}

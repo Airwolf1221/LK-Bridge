@@ -176,6 +176,11 @@ const factArg = z
     end: date('When it stopped holding.').nullable().optional(),
     status: z.enum(['established', 'deduction', 'unresolved']).optional(),
     sources: z.array(ref('A fact a deduction follows from.')).max(20).optional(),
+    rulings: z
+      .array(ref('A ruling (ru_…) recorded with wiki_ruling.'))
+      .max(20)
+      .optional()
+      .describe('The owner’s rulings the change rests on (an image’s authority needs one).'),
     point: ref(
       'The unresolved point (u_…) an unresolved fact cites: what is not established (wiki_entity lists its points).',
     )
@@ -220,6 +225,21 @@ export function authorshipOf(ctx: McpToolContext | undefined) {
     ...(ctx?.tool ? { tool: ctx.tool } : {}),
   };
 }
+
+/** W3b.2, TOOL-10 (brief #343): names still unlinked; a one-step link with wiki_edit needs the blocks. */
+export const ALSO_UNLINKED_NOTE =
+  'Information only, not refused: these names were in the block’s words before and are still not linked. Where entities lists the entity a name already finds, link it in one step: wiki_edit with names: [{name, entity}] and blocks: [the block]; without blocks it links nothing.';
+
+/** TOOL-10 (brief #343): the operations that can, on their own, change nothing (and then make no revision). */
+const MAY_CHANGE_NOTHING: ReadonlySet<string> = new Set([
+  'resolve_name',
+  'change_collection',
+  'change_map',
+  'change_feature',
+  'change_timeline',
+  'change_field',
+  'change_type',
+]);
 
 const CHANGES_SHOWN = 12;
 /** WRITE-1 (ADR 0164): the new marks a write's answer gives, at most. */
@@ -293,13 +313,27 @@ export function wikiWriteTools(
         next: 'name what it created by its ref (or its name) in later calls with this revision; then wiki_revision preview, then apply',
       };
     }
+    const who = {
+      ...authorshipOf(ctx),
+      ...(o.summary ? { summary: o.summary } : {}),
+      ...(o.workstream ? { workstream: o.workstream } : {}),
+    };
+    // TOOL-10 (brief #343): a link that links nothing, or a collection, map, timeline or type change that changes
+    // nothing, makes no revision: tried first, keeping nothing, and answered applied: false. Other operations (a
+    // ruling, a contest settled, a point) change something even where Review has no words for it, so always apply.
+    if (ops.length && ops.every((x) => MAY_CHANGE_NOTHING.has((x as { op?: string }).op ?? ''))) {
+      if (c.svc.changesNothing(c.slug, who, ops))
+        return {
+          applied: false,
+          changes: [],
+          why: ops.every((x) => (x as { op?: string }).op === 'resolve_name')
+            ? 'Nothing was linked: the names are not in the words of the blocks given (give blocks: the passages that hold them), or are linked already. No revision was made.'
+            : 'It changes nothing: what was sent is what is there already. No revision was made.',
+        };
+    }
     const r = c.svc.edit(
       c.slug,
-      {
-        ...authorshipOf(ctx),
-        ...(o.summary ? { summary: o.summary } : {}),
-        ...(o.workstream ? { workstream: o.workstream } : {}),
-      },
+      who,
       ops,
       // WRITE-6 (issue #304): an agent's edit swapping a heading for a passage, or back, by mistake is refused.
       true,
@@ -552,6 +586,8 @@ export function wikiWriteTools(
           ...(end !== undefined ? { end } : {}),
           ...(f.status ? { status: f.status } : {}),
           ...(f.sources ? { sources: f.sources } : {}),
+          // TOOL-10 (brief #343): the ruling an image's authority must cite, as the refusal says.
+          ...(f.rulings ? { rulings: f.rulings } : {}),
           ...(point ? { point } : f.point !== undefined ? { point: f.point } : {}),
           ...(f.question !== undefined && !point && f.point === undefined ? { question: f.question } : {}),
           ...(f.note !== undefined ? { note: f.note } : {}),
@@ -731,8 +767,7 @@ export function wikiWriteTools(
             names: a.names,
             ...(a.entities?.length ? { entities: a.entities } : {}),
           })),
-          alsoUnlinkedNote:
-            'Information only, not refused: these names were in the block’s words before and are still not linked. Where entities lists the entity a name already finds, link it in one step (names: {name, entity}).',
+          alsoUnlinkedNote: ALSO_UNLINKED_NOTE,
         }
       : {};
 
@@ -1038,9 +1073,12 @@ export function wikiWriteTools(
               'INVALID',
               'Give markdown (the document’s blocks as wiki_read gave them), or names with blocks to link names in place.',
             );
+          const done = run(c, ctx, [...order, ...names], a);
           return {
-            ...run(c, ctx, [...order, ...names], a),
-            ...(order.length ? {} : { note: 'No Markdown: only the names were applied.' }),
+            ...done,
+            ...(order.length || done.applied === false
+              ? {}
+              : { note: 'No Markdown: only the names were applied.' }),
           };
         }
         // R2.2 (ADR 0152, part 8): a description, written whole; made (its own kind of document) when it has none.
