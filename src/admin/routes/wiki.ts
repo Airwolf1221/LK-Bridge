@@ -37,6 +37,7 @@ import {
 } from '../../wiki/checks/source-approvals.js';
 import { wikiChanged } from '../../wiki/events.js';
 import { WikiError } from '../../wiki/store.js';
+import { allFine, fineAsItIs, reviewLooseEnds } from '../../wiki/loose-ends-review.js';
 import { workstreamTitleVersion } from '../../wiki/workstreams.js';
 import {
   markAllReviewed,
@@ -183,6 +184,7 @@ export const registerWikiReview: Register = (api, ctx) => {
     const q = req.query as {
       project?: string;
       kind?: string;
+      notKind?: string;
       state?: string;
       different?: string;
       offset?: string;
@@ -191,11 +193,15 @@ export const registerWikiReview: Register = (api, ctx) => {
     const t = target(q);
     if (q.kind !== undefined && !(FINDING_KINDS as readonly string[]).includes(q.kind))
       throw new AdminHttpError(400, 'INVALID', `kind is one of ${FINDING_KINDS.join(', ')}.`);
+    if (q.notKind !== undefined && !(FINDING_KINDS as readonly string[]).includes(q.notKind))
+      throw new AdminHttpError(400, 'INVALID', `notKind is one of ${FINDING_KINDS.join(', ')}.`);
     if (q.state !== undefined && !['open', 'resolved', 'dismissed', 'all'].includes(q.state))
       throw new AdminHttpError(400, 'INVALID', 'state is open, resolved, dismissed or all.');
     try {
       const r = t.svc.findings(t.slug, {
         ...(q.kind ? { kind: q.kind as FindingKind } : {}),
+        // FB-146 (#272): Review's “All kinds” leaves loose ends out; they have a filter of their own.
+        ...(q.notKind ? { notKind: q.notKind as FindingKind } : {}),
         ...(q.state ? { state: q.state as 'open' | 'resolved' | 'dismissed' | 'all' } : {}),
         // W5b.2 (ADR 0141): the pairs agents resolved as different events, still remembered (Review's list, with Reopen).
         ...(q.different === '1' || q.different === 'true' ? { different: true } : {}),
@@ -294,6 +300,21 @@ export const registerWikiReview: Register = (api, ctx) => {
         finding: f,
         message: `Dismissed ${uid}${f.reason ? ` (“${f.reason}”)` : ''}: it will not be raised again.`,
       };
+    } catch (e) {
+      return wikiFail(e);
+    }
+  });
+
+  /** FB-146 (#272) `POST /wiki/findings/:finding/fine?project=` `{reason?}`: “Fine as it is” for one loose end, for good. */
+  api.post('/wiki/findings/:finding/fine', (req) => {
+    const t = target(req.query as { project?: string });
+    const uid = (req.params as { finding: string }).finding;
+    const reason = (req.body as { reason?: unknown } | undefined)?.reason;
+    if (reason !== undefined && (typeof reason !== 'string' || reason.length > 500))
+      throw new AdminHttpError(400, 'INVALID', 'reason is text of at most 500 characters.');
+    try {
+      const f = fineAsItIs(t.svc, t.slug, uid, reason);
+      return { finding: f, message: `Fine as it is: ${uid} will not be raised again.` };
     } catch (e) {
       return wikiFail(e);
     }
@@ -545,7 +566,8 @@ export const registerWikiReview: Register = (api, ctx) => {
         mode: rt.wiki?.mode ?? 'shadow',
         ...list,
         openQuestions: t.svc.questions(t.slug, { state: 'open', limit: 1 }).total,
-        openFindings: t.svc.findings(t.slug, { state: 'open', limit: 1 }).total,
+        // FB-146 (#272): loose ends are listed on their revision and never count in what needs the owner.
+        openFindings: t.svc.findings(t.slug, { state: 'open', notKind: 'loose_end', limit: 1 }).total,
       };
     } catch (e) {
       return wikiFail(e);
@@ -562,7 +584,46 @@ export const registerWikiReview: Register = (api, ctx) => {
     try {
       return {
         ...reviewDetail(t.svc, t.slug, uid, offset),
-        findings: t.svc.findings(t.slug, { revision: uid, state: 'all', limit: 50 }).findings,
+        findings: t.svc.findings(t.slug, { revision: uid, state: 'all', notKind: 'loose_end', limit: 50 })
+          .findings,
+      };
+    } catch (e) {
+      return wikiFail(e);
+    }
+  });
+
+  /**
+   * FB-146 (#272) `GET /wiki/review/:revision/loose-ends?project=`: what still says the value a revision corrected (its
+   * open loose ends), then what is worth reading, worked out now.
+   */
+  api.get('/wiki/review/:revision/loose-ends', (req) => {
+    const t = reviewTarget(req.query as { project?: string });
+    const uid = (req.params as { revision: string }).revision;
+    try {
+      return reviewLooseEnds(t.svc, t.slug, uid);
+    } catch (e) {
+      return wikiFail(e);
+    }
+  });
+
+  /** FB-146 (#272) `POST /wiki/review/:revision/loose-ends/fine?project=` `{count, confirm}`: “All fine”, confirmed once. */
+  api.post('/wiki/review/:revision/loose-ends/fine', (req) => {
+    const t = reviewTarget(req.query as { project?: string });
+    const uid = (req.params as { revision: string }).revision;
+    const b = (req.body ?? {}) as { count?: unknown; confirm?: unknown };
+    if (typeof b.count !== 'number' || !Number.isSafeInteger(b.count) || b.count < 1)
+      throw new AdminHttpError(400, 'INVALID', 'count is how many loose ends the list showed.');
+    if (b.confirm !== true)
+      throw new AdminHttpError(
+        400,
+        'CONFIRM',
+        `Confirm that all ${b.count} loose ends are fine as they are.`,
+      );
+    try {
+      const n = allFine(t.svc, t.slug, uid, b.count);
+      return {
+        closed: n,
+        message: `${n} loose end${n === 1 ? '' : 's'} closed as fine: none will be raised again.`,
       };
     } catch (e) {
       return wikiFail(e);

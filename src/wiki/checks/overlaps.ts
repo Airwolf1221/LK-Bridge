@@ -9,6 +9,8 @@ import { describeDate, POS_MAX, POS_MIN, type DateSpec, type WikiCalendar } from
 import { recurringWords, type RecurringSpec } from '../recurring.js';
 import type { FactRow, WikiStore } from '../store.js';
 import type { Found } from './findings.js';
+import { combinedRole } from '../event-facts.js';
+import { participantRepeats, personOfIn, repeatFindingText } from '../participant-repeats.js';
 
 export interface Overlap {
   readonly subject: string;
@@ -226,6 +228,66 @@ export function overlapFindings(
         ...(o.duplicate ? { duplicate: true } : {}),
       },
     });
+  }
+  const repeats = participantRepeatFindings(store, ids);
+  for (const x of repeats.examined) examined.add(x);
+  found.push(...repeats.found);
+  return { found, examined };
+}
+
+/**
+ * FB-152 (issue #310): a person in an event twice (the same record, or the person and one of the person's lives, on the
+ * same side and with the same dates of their own), as a finding of kind `overlap` on the older entry, keyed by the
+ * pair. Every participant entry of each event one of the facts given is (or was) a participant of is examined, so a
+ * revision that retracts or changes either entry resolves it.
+ */
+export function participantRepeatFindings(
+  store: WikiStore,
+  factIds: Iterable<number>,
+): { found: Found[]; examined: Set<string> } {
+  const db = store.db;
+  const examined = new Set<string>();
+  const found: Found[] = [];
+  const factQ = db.prepare<[number], { subject_id: number; property: string }>(
+    'SELECT subject_id, property FROM facts WHERE id = ?',
+  );
+  const events = new Set<number>();
+  for (const id of factIds) {
+    const f = factQ.get(id);
+    if (f?.property === 'participant') events.add(f.subject_id);
+  }
+  if (!events.size) return { found, examined };
+  const rowsOf = db.prepare<[number], FactRow>(
+    "SELECT * FROM facts WHERE subject_id = ? AND property = 'participant' AND deleted = 0 ORDER BY id",
+  );
+  const personOf = personOfIn(db);
+  for (const id of events) {
+    const e = store.entity(id);
+    if (e.deleted || e.type_key !== 'event') continue;
+    const rows = rowsOf.all(id);
+    for (const r of rows) examined.add(`fact:${r.id}`);
+    for (const r of participantRepeats(rows, personOf)) {
+      const [a, b] = [r.keep, r.other].sort((x, y) => x.id - y.id) as [FactRow, FactRow];
+      const roles = combinedRole(r.keep.role, r.other.role);
+      found.push({
+        kind: 'overlap',
+        key: `overlap:${a.uid}:${b.uid}`,
+        entity: id,
+        item: { kind: 'fact', id: a.id },
+        text: repeatFindingText(r, store, roles),
+        details: {
+          subject: e.uid,
+          property: 'participant',
+          facts: [a.uid, b.uid],
+          person: store.uidOf('entity', r.person),
+          repeat: r.how,
+          keep: r.keep.uid,
+          retract: r.other.uid,
+          ...(roles ? { role: roles } : {}),
+          ...(r.unresolved ? { unresolved: true } : {}),
+        },
+      });
+    }
   }
   return { found, examined };
 }

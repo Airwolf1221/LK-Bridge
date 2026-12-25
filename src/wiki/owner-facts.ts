@@ -29,6 +29,7 @@ import { ongoingDate, singleDate } from './written-dates.js';
 import { IDENTITY, LABELS } from './reader.js';
 import { readerHref } from './render.js';
 import { EVENT_TITLE_UNDATED, nearDuplicates, OWNER_AUTHOR, type ApplyResult } from './revisions.js';
+import { looseEndsNote } from './loose-ends-review.js';
 import type { WikiService } from './service.js';
 import { WikiError, type EntityRow, type FactRow } from './store.js';
 import { fieldOf, NAME_FIELD, type FieldDef, type TypeDefinition } from './types.js';
@@ -571,7 +572,7 @@ export const factChangeSchema = z
     property: z.string().min(1).max(60).optional(),
     value: valueInputSchema.optional(),
     nameKind: z.enum(NAME_KINDS).nullable().optional(),
-    role: z.string().min(1).max(60).nullable().optional(),
+    role: z.string().min(1).max(200).nullable().optional(),
     start: dateInputSchema.nullable().optional(),
     end: dateInputSchema.nullable().optional(),
     status: z.enum(['established', 'deduction', 'unresolved']).optional(),
@@ -611,6 +612,14 @@ export interface SaveFactsResult {
   readonly made: readonly string[];
   readonly findings: readonly { uid: string; kind: string; text: string }[];
   readonly message: string;
+  /** FB-146 (#272): the quiet note when the save left places still saying the old value; never blocks the save. */
+  readonly looseEnds?: { readonly note: string; readonly href: string | null };
+}
+
+/** FB-146 (#272): the loose ends a save left, as a note beside “Saved” (none when it left none). */
+function looseNote(svc: WikiService, r: ApplyResult): { looseEnds?: { note: string; href: string | null } } {
+  const n = looseEndsNote(svc, r);
+  return n ? { looseEnds: n } : {};
 }
 
 /** A value from the form, for the field it is for; a vocabulary's new value is taken as it is. */
@@ -836,10 +845,12 @@ export function applyOwner(
 }
 
 const findingsOf = (r: ApplyResult) =>
-  (r.findings ?? []).map((f) => ({ uid: f.uid, kind: f.kind, text: f.text }));
+  (r.findings ?? [])
+    .filter((f) => f.kind !== 'loose_end')
+    .map((f) => ({ uid: f.uid, kind: f.kind, text: f.text }));
 
 function saidSaved(r: ApplyResult): string {
-  const n = r.findings?.length ?? 0;
+  const n = r.findings?.filter((f) => f.kind !== 'loose_end').length ?? 0;
   // TOOL-3: a rename's other half (the life the name was borne in, or the life's person), or why it was left alone.
   const lives = (r.lifeNames ?? []).map((l) => ` ${l.words}`).join('');
   return `Saved as ${r.revision}${n ? `; the checks found ${n} thing${n === 1 ? '' : 's'} to look at` : ''}.${lives}`;
@@ -868,6 +879,7 @@ export function saveFacts(svc: WikiService, slug: string, input: SaveFactsInput)
     made: made.map((t) => r.refs[t] ?? t),
     findings: findingsOf(r),
     message: saidSaved(r),
+    ...looseNote(svc, r),
   };
 }
 
@@ -920,7 +932,13 @@ export function renameEntity(
         ? `Retitled ${e.display_name} “${name}”, its artist ${input.artist} moved to its credits`
         : `Retitled ${e.display_name} “${name}” (an image’s title is undated)`,
     );
-    return { revision: r.revision, made: [], findings: findingsOf(r), message: saidSaved(r) };
+    return {
+      revision: r.revision,
+      made: [],
+      findings: findingsOf(r),
+      message: saidSaved(r),
+      ...looseNote(svc, r),
+    };
   }
   // FB-144: an event's title is a catalogue title too: retitled in place, undated, the old title kept as an alias.
   if (e.type_key === 'event') {
@@ -932,7 +950,13 @@ export function renameEntity(
       {},
       `Retitled ${e.display_name} “${name}” (an event’s title is undated)`,
     );
-    return { revision: r.revision, made: [], findings: findingsOf(r), message: saidSaved(r) };
+    return {
+      revision: r.revision,
+      made: [],
+      findings: findingsOf(r),
+      message: saidSaved(r),
+      ...looseNote(svc, r),
+    };
   }
   if (!input.from) throw new WikiError('INVALID', 'Give the date the new name begins.');
   const from = readDateInput(svc, slug, input.from);
@@ -943,7 +967,13 @@ export function renameEntity(
     {},
     `Renamed ${e.display_name} “${name}” from ${from.words}`,
   );
-  return { revision: r.revision, made: [], findings: findingsOf(r), message: saidSaved(r) };
+  return {
+    revision: r.revision,
+    made: [],
+    findings: findingsOf(r),
+    message: saidSaved(r),
+    ...looseNote(svc, r),
+  };
 }
 
 // ---------------------------------------------------------------------------------------- sidebar links
@@ -984,7 +1014,13 @@ export function changeLink(
     {},
     `${input.remove ? 'Removed' : 'Added'} ${e.display_name}’s link to ${words}`,
   );
-  return { revision: r.revision, made: [], findings: findingsOf(r), message: saidSaved(r) };
+  return {
+    revision: r.revision,
+    made: [],
+    findings: findingsOf(r),
+    message: saidSaved(r),
+    ...looseNote(svc, r),
+  };
 }
 
 // ------------------------------------------------------------------------------------------- new entities
@@ -1084,6 +1120,7 @@ export function newEntity(svc: WikiService, slug: string, input: NewEntityInput)
     revision: r.revision,
     findings: findingsOf(r),
     message: saidSaved(r),
+    ...looseNote(svc, r),
   };
 }
 
@@ -1124,7 +1161,7 @@ export function newDocument(
     {},
     `Made the document “${name}” of ${e.display_name} in the reader`,
   );
-  return { document: r.refs.$d!, name, revision: r.revision, message: saidSaved(r) };
+  return { document: r.refs.$d!, name, revision: r.revision, message: saidSaved(r), ...looseNote(svc, r) };
 }
 
 // ---------------------------------------------------------------------------------------------- retiring a document

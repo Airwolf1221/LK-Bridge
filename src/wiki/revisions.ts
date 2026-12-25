@@ -20,6 +20,15 @@ import { OPEN_QUESTION, SET_WITHDRAWAL_REASON } from './question-state.js';
 import { insertedBy, listEntriesAddedBy, pageHoldings } from './holdings.js';
 import { checkNameParts } from './checks/name-parts.js';
 import { eventFolds, combinedRole, datesDisagree, spanEndFolds, type Fold } from './event-facts.js';
+import {
+  pairKey,
+  participantRepeats,
+  personIntoLifeFolds,
+  personOfIn,
+  repeatParts,
+  unresolvedWords,
+  type Repeat,
+} from './participant-repeats.js';
 import { checkRecurring, readRecurring, recurringSpecSchema } from './recurring.js';
 import { describer } from './asof.js';
 import {
@@ -1686,6 +1695,8 @@ export class Revisions {
     run.checkTitles();
     // TOOL-2: an event has one date, judged at the end of the revision.
     run.checkEventDates();
+    // FB-152: a person is in an event once, judged at the end of the revision.
+    run.checkParticipants();
     if (repair) {
       if ('dashes' in repair) run.repairDashes(repair);
       else if ('titles' in repair) for (const fact of repair.titles) run.op({ op: 'retract_fact', fact });
@@ -1899,7 +1910,6 @@ export class Revisions {
    * value; a revert closes those its targets raised. Not for the import, a repair or a revert's own changes.
    */
   private looseEnds(rev: RevisionRow, preview: boolean, repair?: Repair): { ends?: LooseEnds; kept: number } {
-    void preview;
     if (rev.author === UNCHECKED_AUTHOR || repair) return { kept: 0 };
     const findings = new Findings(this.store);
     const changed = changedBy(this.store, rev.id);
@@ -1914,13 +1924,14 @@ export class Revisions {
         for (const f of onItem.all(c.kind, c.id)) if (!finder.stillSays(f)) gone.push(f.id);
     if (gone.length) findings.resolveFor(gone, rev.id, LOOSE_END_WORDS_CHANGED);
     if (rev.reverts !== null) {
-      const targets = new Set(this.targetsOf(rev).map((id) => this.byId(id).uid));
+      // The loose ends the targets raised (findings_revision index), never every open loose end in the wiki.
+      const targets = this.targetsOf(rev);
       const raised = this.db
-        .prepare<[number], { id: number; details: string }>(
-          "SELECT id, details FROM findings WHERE wiki_id = ? AND kind = 'loose_end' AND state = 'open'",
+        .prepare<[string], { id: number }>(
+          `SELECT id FROM findings WHERE revision_id IN (SELECT value FROM json_each(?))
+              AND kind = 'loose_end' AND state = 'open'`,
         )
-        .all(rev.wiki_id)
-        .filter((f) => targets.has((JSON.parse(f.details) as { revision?: string }).revision ?? ''))
+        .all(JSON.stringify(targets))
         .map((f) => f.id);
       if (raised.length) findings.resolveFor(raised, rev.id, LOOSE_END_REVERTED);
       return { kept: 0 };
@@ -1941,7 +1952,8 @@ export class Revisions {
       ends = {
         ...ends,
         saysOld: ends.saysOld.map((e) => {
-          const uid = byKey.get(`${e.item.kind}:${e.item.uid}`);
+          // A preview rolls back: its findings never exist, so it names none.
+          const uid = preview ? undefined : byKey.get(`${e.item.kind}:${e.item.uid}`);
           return uid ? { ...e, finding: uid } : e;
         }),
       };
@@ -2565,6 +2577,12 @@ class Applier {
   /** TOOL-2: date facts this revision made on events, and each event's live dates before this revision touched them. */
   private readonly newEventDates = new Set<number>();
   private readonly eventDatesBefore = new Map<number, number>();
+  /**
+   * FB-152: each event's repeated participants (pairs of fact ids) before this revision first touched its participants,
+   * and the participant entries this revision wrote ({@link checkParticipants}).
+   */
+  private readonly repeatsBefore = new Map<number, Set<string>>();
+  private readonly participantsWritten = new Set<number>();
   /** WRITE-2: documents and questions that followed a merge to the page that survives. */
   readonly followed: Followed[] = [];
   /** MERGE-1: a span's own first or last date folded into it by a merge of events, in words. */
@@ -4557,6 +4575,8 @@ class Applier {
 
     if (mode === 'merge' && into.type_key === 'event') {
       this.foldEvents(eventFolds(factsOf(into.id)));
+      // FB-152: a person's entry joins the one life's entry it repeats (both roles, its notes, sources and rulings).
+      this.foldEvents(personIntoLifeFolds(factsOf(into.id), personOfIn(this.db)));
       // MERGE-1: a span's own first or last date (“X begins”) folds into the span and is said, never contested.
       const cal = this.store.calendar(this.wiki);
       for (const fold of spanEndFolds(cal, factsOf(into.id))) {
@@ -6520,6 +6540,11 @@ class Applier {
       if (f.property === 'date') this.noteEventDates(f.subject_id);
       if (o.of !== undefined) this.factOf(f, o.of, 'change');
       if (o.subject !== undefined) this.factOf(f, o.subject, 'move');
+      if (f.property === 'participant' || o.property === 'participant') {
+        this.noteParticipants(f.subject_id);
+        if (o.subject !== undefined) this.noteParticipants(this.store.entity(this.u(o.subject)).id);
+        this.participantsWritten.add(f.id);
+      }
       const cur = this.store.factState(f);
       const { note: curNote, side: curSide, nameKind: curKind, ...rest } = cur;
       const nameKind =
@@ -6588,6 +6613,7 @@ class Applier {
     const subject = this.store.entity(s.subject);
     const eventDate = o.property === 'date' && subject.type_key === EVENT_TYPE;
     if (eventDate) this.noteEventDates(subject.id);
+    if (o.property === 'participant') this.noteParticipants(subject.id);
     const f = this.store.writeFact(
       this.wiki,
       this.rev,
@@ -6597,6 +6623,7 @@ class Applier {
       o.uid,
     );
     if (eventDate) this.newEventDates.add(f.id);
+    if (o.property === 'participant') this.participantsWritten.add(f.id);
     this.bind(o.ref, 'fact', f.uid);
   }
 
@@ -6724,6 +6751,80 @@ class Applier {
           refused: words(f),
         },
       );
+    }
+  }
+
+  /** FB-152: an event's participant entries repeating a person. */
+  private repeatsOf(eventId: number): Repeat[] {
+    return participantRepeats(
+      this.db
+        .prepare<[number], FactRow>(
+          "SELECT * FROM facts WHERE subject_id = ? AND property = 'participant' AND deleted = 0 ORDER BY id",
+        )
+        .all(eventId),
+      personOfIn(this.db),
+    );
+  }
+
+  /** FB-152: the repeats an event had before this revision first touched its participants. */
+  private noteParticipants(subjectId: number): void {
+    if (this.repeatsBefore.has(subjectId)) return;
+    if (this.store.entity(subjectId).type_key !== EVENT_TYPE) return;
+    this.repeatsBefore.set(
+      subjectId,
+      new Set(this.repeatsOf(subjectId).map((r) => pairKey(r.keep.id, r.other.id))),
+    );
+  }
+
+  /**
+   * FB-152 (issue #310): a person is in an event once. A revision that would leave an event with a person in it twice
+   * (the same record, or a person and one of the person's lives, on the same side and with the same dates of their own)
+   * that it did not have before is refused, judged once every operation has run, so that a draft may retract one entry
+   * and change the other in any order. Only a repeat one of whose entries this revision wrote is refused: an event that
+   * already has one can still be edited. A revert, the import and the bridge's own passes are not checked.
+   */
+  checkParticipants(): void {
+    if (!this.participantsWritten.size) return;
+    if (
+      this.row.author === UNCHECKED_AUTHOR ||
+      this.row.reverts !== null ||
+      this.row.author.startsWith('bridge (')
+    )
+      return;
+    for (const [id, before] of this.repeatsBefore) {
+      const e = this.store.entity(id);
+      if (e.deleted) continue;
+      for (const r of this.repeatsOf(id)) {
+        if (before.has(pairKey(r.keep.id, r.other.id))) continue;
+        if (!this.participantsWritten.has(r.keep.id) && !this.participantsWritten.has(r.other.id)) continue;
+        const isNew = (f: FactRow) => f.created_rev === this.rev;
+        const name = (x: number) => this.store.entity(x).display_name;
+        const roles = combinedRole(r.keep.role, r.other.role);
+        const bothNew = isNew(r.keep) && isNew(r.other);
+        const keepRef = bothNew
+          ? r.how === 'life'
+            ? 'the life’s entry'
+            : 'one entry'
+          : isNew(r.keep)
+            ? 'the new entry'
+            : `fact ${r.keep.uid}`;
+        throw new WikiError(
+          'PARTICIPANT_TWICE',
+          `${e.display_name} (${e.uid}) would have ${name(r.person)} in it twice: ${repeatParts(r, this.store)}. A person is in an event once, as the life it happened in where that is known. ${
+            roles
+              ? `Put ${r.keep.role && r.other.role ? 'both roles' : 'the role'} on ${keepRef} (role “${roles}”)`
+              : `Keep ${keepRef}`
+          }, and ${bothNew ? 'leave out the other' : isNew(r.other) ? 'leave out the new entry' : `retract fact ${r.other.uid}`}${
+            r.unresolved ? `. ${unresolvedWords(r)}` : ''
+          }. Nothing was changed.`,
+          {
+            event: e.uid,
+            keep: { fact: r.keep.uid, role: r.keep.role },
+            other: { fact: r.other.uid, role: r.other.role },
+            ...(roles ? { role: roles } : {}),
+          },
+        );
+      }
     }
   }
 

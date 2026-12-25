@@ -423,6 +423,8 @@ export class Findings {
     o: {
       entity?: number;
       kind?: FindingKind;
+      /** FB-146 (issue #272): every kind but this one (loose ends are not counted as needing the owner). */
+      notKind?: FindingKind;
       revision?: number;
       state?: 'open' | 'resolved' | 'dismissed' | 'all';
       /** W5b.2 (ADR 0141): only the pairs resolved as different events (and still remembered). */
@@ -447,6 +449,10 @@ export class Findings {
     if (o.kind !== undefined) {
       where.push('f.kind = ?');
       params.push(o.kind);
+    }
+    if (o.notKind !== undefined) {
+      where.push('f.kind <> ?');
+      params.push(o.notKind);
     }
     if (o.different) {
       where.push('f.id IN (SELECT finding_id FROM same_event_distinct WHERE wiki_id = ?)');

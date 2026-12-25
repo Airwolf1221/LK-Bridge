@@ -74,6 +74,8 @@ export interface ReviewItem {
   readonly createdAt: number;
   readonly canRevert: boolean;
   readonly openFindings: number;
+  /** FB-146 (issue #272): its loose ends still open (what still says what it corrected), apart from its findings. */
+  readonly looseEnds?: number;
 }
 
 export interface ReviewList {
@@ -174,7 +176,13 @@ type Row = Pick<
   | 'applied_at'
   | 'order_uncertain'
   | 'created_at'
-> & { target: string | null; open_count: number; ws_uid: string | null; ws_title: string | null };
+> & {
+  target: string | null;
+  open_count: number;
+  loose_count: number;
+  ws_uid: string | null;
+  ws_title: string | null;
+};
 
 /** The fingerprint of a set of revisions (their uids, in order). */
 export function fingerprintOf(uids: readonly string[]): string {
@@ -238,7 +246,8 @@ export function reviewList(
       `SELECT r.id,r.uid,r.summary,r.state,r.housekeeping,r.author,r.sweep,r.tool,r.reverts,
  r.reviewed_at,r.reviewed_via,r.applied_at,r.order_uncertain,r.created_at,
  (SELECT uid FROM revisions WHERE id=r.reverts) AS target,
- (SELECT count(*) FROM findings WHERE revision_id=r.id AND state='open') AS open_count,
+ (SELECT count(*) FROM findings WHERE revision_id=r.id AND state='open' AND kind<>'loose_end') AS open_count,
+ (SELECT count(*) FROM findings WHERE revision_id=r.id AND state='open' AND kind='loose_end') AS loose_count,
  ws.uid AS ws_uid, ws.title AS ws_title FROM revisions r
          LEFT JOIN workstreams ws ON ws.id = r.workstream_id
        WHERE ${full.where.sql} ORDER BY r.application_seq DESC LIMIT ? OFFSET ?`,
@@ -322,6 +331,7 @@ export function reviewList(
       createdAt: r.created_at,
       canRevert: r.state === 'applied' || r.state === 'verified',
       openFindings: r.open_count,
+      ...(r.loose_count ? { looseEnds: r.loose_count } : {}),
     };
   });
   return {

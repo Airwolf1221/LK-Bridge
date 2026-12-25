@@ -28,7 +28,12 @@ import { checkBirthsAndDeaths, checkProse, mentionSyntaxFound } from './checks/l
 import { declarationsOf } from './checks/retired.js';
 import { checkCanonDocuments, wasSourceExclusion } from './checks/canon.js';
 import { mentionMarksRepair } from './mention-marks.js';
-import { overlapFindings, singleFieldFacts, undatedOverlapText } from './checks/overlaps.js';
+import {
+  overlapFindings,
+  participantRepeatFindings,
+  singleFieldFacts,
+  undatedOverlapText,
+} from './checks/overlaps.js';
 import { NAME_FIELDS, namesOneAtATime } from './names-one-at-a-time.js';
 import { yearDate } from './written-dates.js';
 import { anchorTextIn, withoutAnchorText } from './content.js';
@@ -1798,6 +1803,39 @@ export const INVERSE_LABELS: Upgrade = {
   },
 };
 
+/**
+ * FB-152 (issue #310): a person already in an event twice (the same record, or the person and one of the person's
+ * lives), each given a finding of kind `overlap`, as the live check now raises when an event's participants change.
+ * Nothing is changed: no canon, no revision, no page made due for enrichment. Joined roles need a reader's eye, so the
+ * finding hands each to an agent. Logs the events with a repeat and the findings raised.
+ */
+export const PARTICIPANT_REPEATS: Upgrade = {
+  name: 'fb152-participant-repeats',
+  words:
+    'people already in an event twice (as the person and as a life, or one record twice) each given a finding',
+  run(svc) {
+    let events = 0;
+    let found = 0;
+    let raised = 0;
+    for (const w of svc.db.prepare<[], { id: number }>('SELECT id FROM wikis ORDER BY id').all()) {
+      const ids = svc.db
+        .prepare<[number], { id: number }>(
+          `SELECT f.id FROM facts f JOIN entities e ON e.id = f.subject_id
+            WHERE f.wiki_id = ? AND f.property = 'participant' AND f.deleted = 0
+              AND e.type_key = 'event' AND e.deleted = 0 ORDER BY f.id`,
+        )
+        .all(w.id)
+        .map((r) => r.id);
+      const o = participantRepeatFindings(svc.store, ids);
+      events += new Set(o.found.map((f) => f.entity)).size;
+      found += o.found.length;
+      raised += new Findings(svc.store).reconcile(w.id, null, { kinds: [], items: new Set() }, o.found).raised
+        .length;
+    }
+    return { events, repeats: found, raised };
+  },
+};
+
 export const UPGRADES: Upgrade[] = [
   SPANS_FROM_TIMELINE_RANGES,
   CONTESTS_RECALCULATED,
@@ -1857,6 +1895,8 @@ export const UPGRADES: Upgrade[] = [
   KUMIKAN_768_DAY_YEAR,
   // TOOL-5: the revisions past enrichment records cite are enrichment.
   ENRICHMENT_CITATIONS_MARKED,
+  // FB-152: people already in an event twice, as findings.
+  PARTICIPANT_REPEATS,
 ];
 
 /** Runs each upgrade the file has not had yet, in order, each in its own transaction; returns those run now. */

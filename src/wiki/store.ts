@@ -78,6 +78,8 @@ export type WikiErrorCode =
   | 'ORDER_CONTRADICTS'
   /** TOOL-2: an event given a second date, or its dates put in an order. */
   | 'ONE_DATE'
+  /** FB-152 (issue #310): a person put in an event twice (the same record, or the person and one of the lives). */
+  | 'PARTICIPANT_TWICE'
   /** W4f (ADR 0135): a type change that existing facts depend on (counted, and where). */
   | 'TYPE_IN_USE'
   /** W4f (ADR 0135): an agent's feedback status change or edit without the owner's words asking for it. */

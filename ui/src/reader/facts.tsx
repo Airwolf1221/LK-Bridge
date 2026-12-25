@@ -134,6 +134,8 @@ export interface Saved {
   revision: string;
   findings: { uid: string; kind: string; text: string }[];
   message: string;
+  /** FB-146 (#272): places that still say the old value (“2 passages still say Jehet 20th”); the save stands. */
+  looseEnds?: { note: string; href: string | null };
 }
 
 interface Conflict {
@@ -1943,6 +1945,13 @@ export function SavedNote({ saved, onClose }: { saved: Saved; onClose: () => voi
             <li key={f.uid}>{f.text}</li>
           ))}
         </ul>
+      )}
+      {saved.looseEnds && (
+        <p className="small-text muted" data-testid="loose-ends-note">
+          {saved.looseEnds.note} {saved.looseEnds.href && <a href={saved.looseEnds.href}>Read it</a>}
+          {saved.looseEnds.href && ' · '}
+          <a href={`/ui/review?revision=${saved.revision}`}>See them on Review</a>
+        </p>
       )}
     </div>
   );
