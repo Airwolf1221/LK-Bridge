@@ -5,7 +5,7 @@
  */
 import type Database from 'better-sqlite3';
 import { OPEN_QUESTION } from './question-state.js';
-import { hasWikiTable } from './store.js';
+import { hasWikiTable, rulingStands } from './store.js';
 
 export interface LinkHolding {
   readonly from_entity: number;
@@ -51,7 +51,7 @@ export interface PageHoldings {
   readonly linksTo: readonly LinkHolding[];
   /** The lists (collections) it is an entry of. */
   readonly lists: readonly { readonly id: number; readonly uid: string; readonly title: string }[];
-  /** Rulings whose scope names it. */
+  /** Rulings whose scope names it (WRITE-4: standing ones; a withdrawn ruling holds nothing up). */
   readonly rulings: readonly {
     readonly id: number;
     readonly uid: string;
@@ -135,7 +135,7 @@ export function pageHoldings(db: Database.Database, id: number): PageHoldings {
     rulings: db
       .prepare<[number], { id: number; uid: string; created_rev: number | null }>(
         `SELECT r.id, r.uid, r.created_rev FROM ruling_scope s JOIN rulings r ON r.id = s.ruling_id
-          WHERE s.item_kind = 'entity' AND s.item_id = ? ORDER BY r.id`,
+          WHERE s.item_kind = 'entity' AND s.item_id = ? AND ${rulingStands(db)} ORDER BY r.id`,
       )
       .all(id),
   };

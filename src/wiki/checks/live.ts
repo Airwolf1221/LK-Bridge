@@ -165,6 +165,9 @@ export function checkIntegrity(store: WikiStore, changed: readonly Changed[], re
     'SELECT uid, name, deleted FROM documents WHERE id = ?',
   );
   const label = (kind: string, id: number) => `${kind} ${store.uidOf(kind as ItemKind, id)}`;
+  // WRITE-4 (ADR 0169): on a revert, a problem the state being restored already had doesn't stop it (a folded page
+  // keeps its own name; a deduction cites a source retracted before). Its record was gone then too.
+  const goneThen = goneBeforeRevert(store, revisionId);
   const citedBefore = (before: Record<string, unknown>, factId: number) => {
     const uid = fact.get(factId)?.uid;
     return uid !== undefined && JSON.stringify(before).includes(`"${uid}"`);
@@ -193,7 +196,7 @@ export function checkIntegrity(store: WikiStore, changed: readonly Changed[], re
       // WRITE-2: a document on a page that is gone; one brought back refers to nothing deleted.
       const d = store.document(c.id);
       const e = d.entity_id !== null ? entity.get(d.entity_id) : undefined;
-      if (e?.deleted)
+      if (e?.deleted && !goneThen('entity', d.entity_id!))
         problems.push(`${label('document', c.id)} (“${d.name}”) is on ${target('entity', d.entity_id!)}.`);
       if (isDeleted(c.before))
         for (const b of db
@@ -203,7 +206,8 @@ export function checkIntegrity(store: WikiStore, changed: readonly Changed[], re
           .all(c.id))
           for (const r of refsFrom.all('block', b.id)) {
             const bad = target(r.to_kind, r.to_id);
-            if (bad) problems.push(`${label('block', b.id)} of the document brought back refers to ${bad}.`);
+            if (bad && !goneThen(r.to_kind, r.to_id))
+              problems.push(`${label('block', b.id)} of the document brought back refers to ${bad}.`);
           }
       continue;
     }
@@ -216,13 +220,19 @@ export function checkIntegrity(store: WikiStore, changed: readonly Changed[], re
           // since) never holds up an edit. A finding names it instead (see checkDeductions).
           if (r.to_kind === 'fact' && c.before && !isDeleted(c.before) && citedBefore(c.before, r.to_id))
             continue;
+          if (goneThen(r.to_kind, r.to_id)) continue;
           problems.push(`${label(c.kind, c.id)} refers to ${bad}.`);
         }
       if (c.kind === 'fact') {
         const f = store.fact(c.id);
         const s = entity.get(f.subject_id);
-        if (s?.deleted) problems.push(`${label('fact', c.id)} is about ${target('entity', f.subject_id)}.`);
-        if (f.document_id !== null && docOf.get(f.document_id)?.deleted)
+        if (s?.deleted && !goneThen('entity', f.subject_id))
+          problems.push(`${label('fact', c.id)} is about ${target('entity', f.subject_id)}.`);
+        if (
+          f.document_id !== null &&
+          docOf.get(f.document_id)?.deleted &&
+          !goneThen('document', f.document_id)
+        )
           problems.push(
             `${label('fact', c.id)} is owned by document ${docOf.get(f.document_id)!.uid}, which has been deleted.`,
           );
@@ -270,6 +280,50 @@ export function checkIntegrity(store: WikiStore, changed: readonly Changed[], re
       `The live integrity check refused this revision; nothing was applied. ${problems.slice(0, 12).join(' ')}${problems.length > 12 ? ` (and ${problems.length - 12} more)` : ''}`,
       { problems },
     );
+}
+
+/**
+ * WRITE-4 (ADR 0169): for a revert, whether a record was already deleted (or merged away, or retracted) in the state the
+ * revert restores: as the last revision applied before the earliest one it reverts left it. Always false for any
+ * other revision, and for a record that did not exist then.
+ */
+function goneBeforeRevert(
+  store: WikiStore,
+  revisionId: number | undefined,
+): (kind: string, id: number) => boolean {
+  if (revisionId === undefined) return () => false;
+  const db = store.db;
+  const rev = db
+    .prepare<[number], { id: number; reverts: number | null }>(
+      'SELECT id, reverts FROM revisions WHERE id = ?',
+    )
+    .get(revisionId);
+  if (!rev || rev.reverts === null) return () => false;
+  const seq = db
+    .prepare<[number, number, number], { s: number | null }>(
+      `SELECT MIN(application_seq) AS s FROM revisions
+        WHERE id IN (SELECT target_id FROM revert_targets WHERE revision_id = ?) OR (id = ? AND NOT EXISTS
+              (SELECT 1 FROM revert_targets WHERE revision_id = ?))`,
+    )
+    .get(rev.id, rev.reverts, rev.id)?.s;
+  if (seq === null || seq === undefined) return () => false;
+  const last = db.prepare<[string, number, number], { after: string }>(
+    `SELECT c.after FROM changes c JOIN revisions r ON r.id = c.revision_id
+      WHERE c.item_kind = ? AND c.item_id = ? AND r.application_seq < ?
+      ORDER BY r.application_seq DESC, c.id DESC LIMIT 1`,
+  );
+  const seen = new Map<string, boolean>();
+  return (kind, id) => {
+    if (kind !== 'entity' && kind !== 'fact' && kind !== 'document' && kind !== 'block') return false;
+    const key = `${kind}:${id}`;
+    let gone = seen.get(key);
+    if (gone === undefined) {
+      const row = last.get(kind, id, seq);
+      gone = row !== undefined && (JSON.parse(row.after) as { deleted?: boolean }).deleted === true;
+      seen.set(key, gone);
+    }
+    return gone;
+  };
 }
 
 /**

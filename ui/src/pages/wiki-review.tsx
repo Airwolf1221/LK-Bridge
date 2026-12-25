@@ -116,6 +116,8 @@ export interface OverlapQuestion {
   earlier: string | null;
   now: string | null;
   canPutBack: boolean;
+  /** WRITE-4 (ADR 0169): the version of what `now` shows. */
+  nowVersion?: string;
 }
 
 export interface ReviewWho {
@@ -400,7 +402,11 @@ export function WikiReviewPage() {
 
   const settle = (q: OverlapQuestion, choice: 'keep' | 'put_back') =>
     act(choice === 'keep' ? 'Keeping what stands now…' : 'Putting the earlier version back…', () =>
-      api.post<{ message: string }>(`/wiki/questions/${q.question}/settle`, { choice }),
+      api.post<{ message: string }>(`/wiki/questions/${q.question}/settle`, {
+        choice,
+        // WRITE-4 (ADR 0169): the passage as this page shows it; one changed since is refused, with its words now.
+        ...(choice === 'put_back' && q.nowVersion ? { seen: q.nowVersion } : {}),
+      }),
     );
 
   const d = list.data;

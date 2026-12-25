@@ -48,6 +48,8 @@ export interface QuestionView {
   answer?: string;
   answeredAt?: number;
   ruling?: string;
+  /** WRITE-4 (ADR 0169): the revert that withdrew its ruling. */
+  rulingWithdrawnBy?: string;
   /** W4c.6 (ADR 0127): the unresolved point it asks about. */
   point?: { uid: string; text: string; state: 'open' | 'settled' | 'withdrawn' };
   /** W5b.3 (ADR 0144): whether the answer has been carried out into the wiki. */
@@ -697,6 +699,7 @@ function AnswerRow({
       <td>
         <span>“{q.answer}”</span>
         {q.ruling && <Badge tone="info">ruling {q.ruling}</Badge>}
+        {q.ruling && q.rulingWithdrawnBy && <Badge tone="warn">withdrawn by {q.rulingWithdrawnBy}</Badge>}
       </td>
       <td>{fmtTime(q.createdAt)}</td>
       <td>{fmtTime(q.answeredAt)}</td>

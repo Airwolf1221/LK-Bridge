@@ -216,6 +216,7 @@ import {
   addressName,
   canonical,
   hasWikiTable,
+  rulingStands,
   kindOfUid,
   newTouched,
   WikiError,
@@ -1207,6 +1208,18 @@ export interface RevertReport {
   readonly withdrawn?: readonly string[];
   /** W4h (FB-062): questions it asked that the owner has answered: never withdrawn, each with why. */
   readonly notWithdrawn?: readonly { question: string; why: string }[];
+  /**
+   * WRITE-4 (ADR 0169): the rulings the reverted revision made, withdrawn by this revert (kept, never cited again), each
+   * with what still rests on it (facts and image notes citing it), which stays for the owner to look at.
+   */
+  readonly rulings?: readonly { ruling: string; summary: string; restingOnIt: readonly string[] }[];
+  /** WRITE-4 (ADR 0169): contests the revert opened again or settled, each with its state now. */
+  readonly contests?: readonly { contest: string; state: 'open' | 'settled' }[];
+  /**
+   * WRITE-4 (ADR 0169): facts left as they stand because the value the revert would put back no longer fits today's
+   * rules, each with a question quoting it. The revert is partial: everything else went back.
+   */
+  readonly notRestored?: readonly { kind: ItemKind; uid: string; question: string; why: string }[];
 }
 
 // ---------------------------------------------------------------------------------------------- the engine
@@ -2471,6 +2484,13 @@ export class Revisions {
       ...(reports.some((r) => r.notWithdrawn?.length)
         ? { notWithdrawn: reports.flatMap((r) => r.notWithdrawn ?? []) }
         : {}),
+      ...(reports.some((r) => r.rulings?.length) ? { rulings: reports.flatMap((r) => r.rulings ?? []) } : {}),
+      ...(reports.some((r) => r.contests?.length)
+        ? { contests: reports.flatMap((r) => r.contests ?? []) }
+        : {}),
+      ...(reports.some((r) => r.notRestored?.length)
+        ? { notRestored: reports.flatMap((r) => r.notRestored ?? []) }
+        : {}),
     };
   }
 }
@@ -3357,7 +3377,7 @@ class Applier {
         this.settlePoint(
           p.id,
           o.settlement.trim(),
-          o.ruling !== undefined ? this.store.rulingId(this.u(o.ruling)) : null,
+          o.ruling !== undefined ? this.citedRuling(o.ruling) : null,
         );
         return;
       }
@@ -3370,7 +3390,7 @@ class Applier {
           );
         if (!this.db.prepare(`SELECT 1 FROM questions q WHERE q.id = ? AND ${OPEN_QUESTION}`).get(q.id))
           throw new WikiError('INVALID', `Question ${q.uid} is already answered or withdrawn.`);
-        const ruling = o.ruling !== undefined ? this.store.rulingId(this.u(o.ruling)) : null;
+        const ruling = o.ruling !== undefined ? this.citedRuling(o.ruling) : null;
         if (o.settles) {
           if (q.point_id === null)
             throw new WikiError(
@@ -3451,11 +3471,8 @@ class Applier {
       case 'open_contest': {
         const subject = this.store.entity(this.u(o.subject));
         const uid = this.store.uid('c');
-        this.db
-          .prepare(
-            'INSERT INTO contests (uid, wiki_id, subject_id, property, description, created_rev, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-          )
-          .run(uid, this.wiki, subject.id, o.property, o.description ?? '', this.rev, this.store.now());
+        // WRITE-4 (ADR 0169): through the journal, so reverting this revision settles the contest it opened.
+        this.openContestRow(uid, subject.id, o.property, o.description ?? '');
         for (const fr of o.facts) {
           const f = this.store.fact(this.u(fr));
           if (f.subject_id !== subject.id || f.property !== o.property)
@@ -3475,8 +3492,12 @@ class Applier {
         return;
       }
       case 'settle_contest': {
+        // WRITE-4 (ADR 0169): through the journal, so reverting this revision opens the contest again.
         const id = this.store.contestId(this.u(o.contest));
-        this.db.prepare("UPDATE contests SET state = 'settled' WHERE id = ?").run(id);
+        this.side(
+          { sql: "UPDATE contests SET state = 'settled' WHERE id = ?", params: [id] },
+          { sql: "UPDATE contests SET state = 'open' WHERE id = ?", params: [id] },
+        );
         return;
       }
       case 'rehome_document':
@@ -3522,12 +3543,39 @@ class Applier {
   }
 
   /** W5a: the rulings cited, each one of this wiki's (a `$ref` resolved). */
-  private citedRulings(list: readonly string[]): string[] {
-    return list.map((r) => {
+  private citedRulings(list: readonly string[], had: readonly string[] = []): string[] {
+    const out = list.map((r) => {
       const u = this.u(r);
       this.store.rulingId(u);
       return u;
     });
+    this.refuseWithdrawnRulings(out, had);
+    return out;
+  }
+
+  /** WRITE-4 (ADR 0169): one ruling cited (a point's settlement, a question's answer), by id; a withdrawn one refused. */
+  private citedRuling(r: string): number {
+    const u = this.u(r);
+    const id = this.store.rulingId(u);
+    this.refuseWithdrawnRulings([u], []);
+    return id;
+  }
+
+  /**
+   * WRITE-4 (ADR 0169): a withdrawn ruling can't be cited again. One a record already cited (`had`) stays: what rests on
+   * a ruling when it is withdrawn is left for the owner to look at, never taken away.
+   */
+  private refuseWithdrawnRulings(cited: readonly string[], had: readonly string[]): void {
+    for (const u of cited) {
+      if (had.includes(u)) continue;
+      const w = this.store.rulingWithdrawal(u);
+      if (w)
+        throw new WikiError(
+          'INVALID',
+          `Ruling ${u} was withdrawn by ${w.revision} on ${dayWords(w.at)}, when the revision that made it was reverted: it can't be cited. Ask the owner (wiki_ask) if a ruling is needed.`,
+          { ruling: u, withdrawnBy: w.revision },
+        );
+    }
   }
 
   /**
@@ -3661,7 +3709,7 @@ class Applier {
             ...(o.region !== undefined ? { region: o.region } : {}),
             ...(o.text !== undefined ? { text: this.dashes.text(o.text.trim(), 'images', uid) } : {}),
             ...(o.canon !== undefined ? { canon: o.canon } : {}),
-            ...(o.rulings !== undefined ? { rulings: this.citedRulings(o.rulings) } : {}),
+            ...(o.rulings !== undefined ? { rulings: this.citedRulings(o.rulings, cur.state.rulings) } : {}),
           };
     if (
       o.op === 'edit_image_note' &&
@@ -5079,27 +5127,24 @@ class Applier {
         .get(existing)!.uid;
     else {
       uid = this.store.uid('c');
-      this.side(
-        {
-          sql: "INSERT INTO contests (uid, wiki_id, subject_id, property, description, created_rev, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (uid) DO UPDATE SET state = 'open'",
-          params: [
-            uid,
-            this.wiki,
-            subject.id,
-            property,
-            `Conflicting ${property.replace(/_/g, ' ')}: ${why}.`,
-            this.rev,
-            this.store.now(),
-          ],
-        },
-        { sql: "UPDATE contests SET state = 'settled' WHERE uid = ?", params: [uid] },
-      );
+      this.openContestRow(uid, subject.id, property, `Conflicting ${property.replace(/_/g, ' ')}: ${why}.`);
     }
     for (const f of facts) {
       const fs = this.store.factState(this.store.fact(f.id));
       if (fs.contest === uid) continue;
       this.store.writeFact(this.wiki, this.rev, f.id, { ...fs, contest: uid }, this.touched);
     }
+  }
+
+  /** A new contest, as a side effect: a revert of this revision settles it (the row is kept, with its history). */
+  private openContestRow(uid: string, subjectId: number, property: string, description: string): void {
+    this.side(
+      {
+        sql: "INSERT INTO contests (uid, wiki_id, subject_id, property, description, created_rev, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (uid) DO UPDATE SET state = 'open'",
+        params: [uid, this.wiki, subjectId, property, description, this.rev, this.store.now()],
+      },
+      { sql: "UPDATE contests SET state = 'settled' WHERE uid = ?", params: [uid] },
+    );
   }
 
   /** A chosen uid must be new: a uid is never reused (W1, ADR 0104). */
@@ -6569,7 +6614,11 @@ class Applier {
       );
     const rulings = o.keepRulings
       ? 0
-      : count("SELECT COUNT(*) AS n FROM ruling_scope WHERE item_kind = 'entity' AND item_id = ?", e.id);
+      : count(
+          `SELECT COUNT(*) AS n FROM ruling_scope s JOIN rulings r ON r.id = s.ruling_id
+            WHERE s.item_kind = 'entity' AND s.item_id = ? AND ${rulingStands(this.db)}`,
+          e.id,
+        );
     if (rulings)
       throw new WikiError(
         'IN_USE',
@@ -6770,6 +6819,7 @@ class Applier {
         ...(o.rulings !== undefined ? { rulings: o.rulings.map((s) => this.u(s)) } : {}),
       };
       this.checkStatus(next);
+      this.refuseWithdrawnRulings(next.rulings, cur.rulings);
       this.imageFactRules(next, cur);
       const written = this.dashes.fact(next, this.store.entity(next.subject).type_key === IMAGE_TYPE);
       const oldTitle = this.eventNameRules(written, { id: f.id, state: cur }, o);
@@ -6805,6 +6855,7 @@ class Applier {
       ...(o.side ? { side: this.sideOf(o.side)! } : {}),
     };
     this.checkStatus(s);
+    this.refuseWithdrawnRulings(s.rulings, []);
     this.imageFactRules(s, null);
     this.eventNameRules(s, null, o);
     this.fresh('fact', o.uid);
@@ -7340,6 +7391,7 @@ class Applier {
     // the pages it removes, whose questions from an earlier try at this same revert are moot.
     const broughtBack: number[] = [];
     const removedPages: number[] = [];
+    const notRestored: { kind: ItemKind; uid: string; question: string; why: string }[] = [];
     for (const it of list) {
       const current = this.store.stateOf(it.kind, it.id);
       let goal: ItemState = it.before ?? { ...it.after, deleted: true };
@@ -7403,6 +7455,31 @@ class Applier {
           }
         }
         if (it.kind === 'block') goal = this.restoredPlace(it.id, goal as BlockState);
+        // WRITE-4 (ADR 0169): an old value that no longer fits today's rules (its field converted, its rule tightened)
+        // leaves that fact as it stands, asking, and the rest goes back: the revert is partial, never refused whole.
+        if (it.kind === 'fact' && !(goal as FactState).deleted) {
+          const why = this.wontFit(goal as FactState);
+          if (why !== null) {
+            const uid = this.store.uidOf('fact', it.id);
+            const question = this.openQuestion(
+              'revert_overlap',
+              `Reverting ${target.uid} left fact ${uid} as it stands: the value it would put back, ${this.valueWords((goal as FactState).value)}, no longer fits: ${why} What should it be?`,
+              {
+                reverting: target.uid,
+                kind: 'fact',
+                uid,
+                before: it.before,
+                after: it.after,
+                current,
+                why,
+                notFits: true,
+              },
+              [uid],
+            );
+            notRestored.push({ kind: 'fact', uid, question, why });
+            continue;
+          }
+        }
         try {
           this.store.writeState(this.wiki, this.rev, it.kind, it.id, goal, this.touched);
         } catch (e) {
@@ -7506,6 +7583,12 @@ class Applier {
       );
       questions.push({ question: q, kind: 'entity', uid, why, ...(later.length ? { later } : {}) });
     });
+    // WRITE-4 (ADR 0169): the contests the reverted revision opened or settled, to say what became of them.
+    const contestIds = this.contestsTouchedBy(targetId);
+    const contestState = this.db.prepare<[number], { uid: string; state: 'open' | 'settled' }>(
+      'SELECT uid, state FROM contests WHERE id = ?',
+    );
+    const contestsWere = new Map(contestIds.map((id) => [id, contestState.get(id)?.state]));
     this.journal.revert(targetId, (kind, uid, why) => {
       const question = this.openQuestion(
         'revert_overlap',
@@ -7515,6 +7598,13 @@ class Applier {
       );
       questions.push({ question, kind, uid, why });
     });
+    const contests: { contest: string; state: 'open' | 'settled' }[] = [];
+    for (const id of contestIds) {
+      const now = contestState.get(id);
+      if (now && now.state !== contestsWere.get(id)) contests.push({ contest: now.uid, state: now.state });
+    }
+    // WRITE-4 (ADR 0169): the rulings it made are withdrawn (a side effect, so reverting this revert restores them).
+    const rulings = this.withdrawRulingsOf(targetId);
     // WRITE-2: a document brought back has its index rebuilt from its words (the references its retirement lifted were
     // the words as they stood then, which this revert may have changed); the live integrity check then holds them.
     for (const id of broughtBack) this.reindexDocument(id);
@@ -7552,7 +7642,104 @@ class Applier {
       ...(images.length ? { images } : {}),
       ...(asked.withdrawn.length ? { withdrawn: asked.withdrawn } : {}),
       ...(asked.notWithdrawn.length ? { notWithdrawn: asked.notWithdrawn } : {}),
+      ...(rulings.length ? { rulings } : {}),
+      ...(contests.length ? { contests } : {}),
+      ...(notRestored.length ? { notRestored } : {}),
     };
+  }
+
+  /**
+   * WRITE-4 (ADR 0169): why a fact's old state no longer fits its subject's type today (the words a write refuses
+   * with), or null when it fits.
+   */
+  private wontFit(goal: FactState): string | null {
+    const subject = this.store.entity(goal.subject);
+    return this.store.fieldProblem(this.wiki, subject, goal);
+  }
+
+  /** A fact's value in words, quoted, for a question. */
+  private valueWords(v: FactValue): string {
+    switch (v.kind) {
+      case 'text':
+        return `“${v.text}”`;
+      case 'enum':
+        return `“${v.value}”`;
+      case 'number':
+        return String(v.number);
+      case 'entity': {
+        const e = this.store.entity(v.entity);
+        return `${e.display_name} (${e.uid})`;
+      }
+      default:
+        return JSON.stringify(v);
+    }
+  }
+
+  /** WRITE-4: the contests a revision's journal opened or settled (by id), in order. */
+  private contestsTouchedBy(targetId: number): number[] {
+    const ids = new Set<number>();
+    const byUid = this.db.prepare<[string], { id: number }>('SELECT id FROM contests WHERE uid = ?');
+    for (const r of this.db
+      .prepare<[number], { do_stmt: string }>(
+        "SELECT do_stmt FROM side_effects WHERE revision_id = ? AND do_stmt LIKE '%contests%' ORDER BY seq",
+      )
+      .all(targetId)) {
+      const st = JSON.parse(r.do_stmt) as Stmt;
+      if (st.sql.startsWith('INSERT INTO contests ')) {
+        const id = byUid.get(String(st.params[0]))?.id;
+        if (id !== undefined) ids.add(id);
+      } else if (st.sql.startsWith('UPDATE contests ')) {
+        const key = st.params.at(-1);
+        const id = typeof key === 'number' ? key : byUid.get(String(key))?.id;
+        if (id !== undefined) ids.add(id);
+      }
+    }
+    return [...ids];
+  }
+
+  /**
+   * WRITE-4 (ADR 0169; the owner's decision of 23 December 2026): reverting the revision that made a ruling withdraws
+   * it. It is kept, with when and by which revision; what already rests on it stays, and is listed.
+   */
+  private withdrawRulingsOf(targetId: number): { ruling: string; summary: string; restingOnIt: string[] }[] {
+    if (!hasWikiTable(this.db, 'ruling_withdrawals')) return [];
+    const out: { ruling: string; summary: string; restingOnIt: string[] }[] = [];
+    for (const r of this.db
+      .prepare<[number], { id: number; uid: string; summary: string }>(
+        `SELECT r.id, r.uid, r.summary FROM rulings r WHERE r.created_rev = ? AND ${rulingStands(this.db)} ORDER BY r.id`,
+      )
+      .all(targetId)) {
+      this.side(
+        {
+          sql: 'INSERT INTO ruling_withdrawals (ruling_id, revision_id, withdrawn_at) VALUES (?, ?, ?)',
+          params: [r.id, this.rev, this.store.now()],
+        },
+        { sql: 'DELETE FROM ruling_withdrawals WHERE ruling_id = ?', params: [r.id] },
+      );
+      out.push({ ruling: r.uid, summary: r.summary, restingOnIt: this.restingOnRuling(r.id, r.uid) });
+    }
+    return out;
+  }
+
+  /** WRITE-4: the live facts and image notes citing a ruling. */
+  private restingOnRuling(id: number, uid: string): string[] {
+    const facts = this.db
+      .prepare<[number], { uid: string }>(
+        `SELECT f.uid FROM refs x JOIN facts f ON f.id = x.from_id
+          WHERE x.from_kind = 'fact' AND x.to_kind = 'ruling' AND x.to_id = ? AND f.deleted = 0 ORDER BY f.id`,
+      )
+      .all(id)
+      .map((f) => f.uid);
+    const notes = hasWikiTable(this.db, 'image_notes')
+      ? this.db
+          .prepare<[string, string], { uid: string }>(
+            `SELECT n.uid FROM image_notes n WHERE n.deleted = 0 AND n.rulings LIKE ?
+               AND EXISTS (SELECT 1 FROM json_each(n.rulings) j WHERE j.value = ?) ORDER BY n.id`,
+          )
+          .all(`%${uid}%`, uid)
+          .map((n) => n.uid)
+      : [];
+    return [...facts, ...notes];
   }
 
   /** WRITE-2: a document's references made again from its live blocks' words, recorded with their undoing. */

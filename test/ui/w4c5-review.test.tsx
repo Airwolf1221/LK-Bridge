@@ -408,6 +408,49 @@ describe('Review, for the wiki (W4c.5)', () => {
     expect(api.find('POST', '/wiki/questions/q_1/settle')[0]!.body).toEqual({ choice: 'put_back' });
   });
 
+  it('WRITE-4 put back sends the version shown, and a passage edited while the question was open is refused with its words now', async () => {
+    const now = 'The fort stood by the bay.';
+    const api = installApi(
+      routes({
+        'GET /wiki/revisions': {
+          questions: [
+            {
+              question: 'q_1',
+              text: 'Reverting r_a would undo a change to block b_1 that a later edit has also changed. Which should stand?',
+              reverting: 'r_a',
+              kind: 'block',
+              uid: 'b_1',
+              createdAt: NOW,
+              earlier: 'Tarek Voss is a duellist.',
+              now: 'Tarek Voss was a duellist, once.',
+              canPutBack: true,
+              nowVersion: 'v_shown',
+            },
+          ],
+        },
+        'POST /wiki/questions/q_1/settle': {
+          status: 409,
+          body: {
+            error: {
+              code: 'CONFLICT',
+              message: `The passage b_1 has changed since it was shown, so the earlier version was not put back. It now reads: ${now}`,
+            },
+          },
+        },
+      }),
+    );
+    const user = userEvent.setup();
+    renderApp('/ui/review');
+    const q = within(await screen.findByLabelText('Question q_1'));
+    await user.click(q.getByRole('button', { name: 'Put the earlier version back' }));
+    await waitFor(() => expect(api.find('POST', '/wiki/questions/q_1/settle')).toHaveLength(1));
+    expect(api.find('POST', '/wiki/questions/q_1/settle')[0]!.body).toEqual({
+      choice: 'put_back',
+      seen: 'v_shown',
+    });
+    expect(await screen.findByText(new RegExp(`It now reads: ${now}`))).toBeInTheDocument();
+  });
+
   it('the navigation: Review at the top with the wiki’s unreviewed count; the LegendKeeper review gone (W7a.2)', async () => {
     installApi(routes());
     renderApp('/ui/review');

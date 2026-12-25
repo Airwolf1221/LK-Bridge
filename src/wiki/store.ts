@@ -719,6 +719,22 @@ export class WikiStore {
     if (!r) throw new WikiError('NOT_FOUND', `No ruling ${uid}.`);
     return r.id;
   }
+  /**
+   * WRITE-4 (ADR 0169): when a ruling was withdrawn (reverting the revision that made it), and by which revision; null
+   * while it stands. A database at an older migration has no withdrawals.
+   */
+  rulingWithdrawal(ref: string | number): { revision: string; at: number } | null {
+    if (!hasWikiTable(this.db, 'ruling_withdrawals')) return null;
+    const id = typeof ref === 'number' ? ref : this.rulingId(ref);
+    return (
+      this.db
+        .prepare<[number], { revision: string; at: number }>(
+          `SELECT r.uid AS revision, w.withdrawn_at AS at FROM ruling_withdrawals w JOIN revisions r ON r.id = w.revision_id
+            WHERE w.ruling_id = ?`,
+        )
+        .get(id) ?? null
+    );
+  }
   contestId(uid: string): number {
     const r = this.stmt.idByUid.contest.get(uid);
     if (!r) throw new WikiError('NOT_FOUND', `No contest ${uid}.`);
@@ -1697,6 +1713,29 @@ export function maximumDatedPosition(db: Db, wikiId: number): number | null {
 const CACHED = new WeakSet<Db>();
 const STATEMENT_CACHES = new WeakMap<Db, Map<string, unknown>>();
 const TABLES_PRESENT = new WeakMap<Db, Set<string>>();
+
+/** WRITE-4 (ADR 0169): a withdrawn ruling's mark, as it is shown wherever the ruling is listed or cited. */
+export function withdrawnRuling(w: { revision: string; at: number }): {
+  by: string;
+  on: string;
+  note: string;
+} {
+  return {
+    by: w.revision,
+    on: new Date(w.at).toISOString().slice(0, 10),
+    note: `Withdrawn by ${w.revision}, which reverted the revision that made it: kept for the record, never cited again.`,
+  };
+}
+
+/**
+ * WRITE-4 (ADR 0169): an SQL condition true while the ruling `alias.id` stands (not withdrawn by a revert). A database
+ * at an older migration, without the withdrawals table, has every ruling standing.
+ */
+export function rulingStands(db: Db, alias = 'r'): string {
+  return hasWikiTable(db, 'ruling_withdrawals')
+    ? `NOT EXISTS (SELECT 1 FROM ruling_withdrawals rw WHERE rw.ruling_id = ${alias}.id)`
+    : '1';
+}
 
 /**
  * Whether a wiki table exists yet. A database the migration runner opened has every table; one
