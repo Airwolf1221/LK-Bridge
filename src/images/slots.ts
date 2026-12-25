@@ -200,7 +200,15 @@ export class UploadSlots {
     let headLen = 0;
     let size = 0;
     const fail = async (e: ReceiveError): Promise<never> => {
-      out.destroy();
+      // #407: wait for the stream to close before removing the file. A stream still opening creates the file after
+      // `destroy()`; removing it at once could come first and leave the `.part` behind.
+      await new Promise<void>((resolve) => {
+        if (out.closed) resolve();
+        else {
+          out.once('close', () => resolve());
+          out.destroy();
+        }
+      });
       await rm(part, { force: true });
       this.store.transitionSlot(slot.id, 'receiving', 'expired');
       throw e;

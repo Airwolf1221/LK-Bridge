@@ -856,42 +856,9 @@ sudo ls -l /etc/lk-bridge/
 
 ## Archiving LegendKeeper's history (OPS4, once) ✋
 
-Since OPS4 ([ADR 0137](adr/0137-ops4-faster-deploys-shorter-downtime.md)) the nightly full LegendKeeper snapshot no
-longer runs (LegendKeeper is frozen); the last full one is kept, whatever the snapshot retention says. LegendKeeper's
-history (jobs finished before the switch-over, the write journal, final proposals, appraisals and audits, and every
-snapshot but the kept one) moves once out of `bridge.db` into an archive file beside the backups. Once only, after the
-first OPS4 deploy, with the bridge **running**. Avoid 04:30 to 05:00, when the snapshot retention runs.
-
-1. See what will go, changing nothing (🔒 sudo; a few seconds):
-
-   ```bash
-   sudo -u lkbridge /opt/lk-bridge/app/deploy/lk-run.sh npm run db:archive-lk -- --dry-run
-   ```
-
-   It lists each table's rows and megabytes, and the snapshot kept for each project.
-
-2. Archive (🔒 sudo; allow 5 to 10 minutes; the bridge keeps serving throughout):
-
-   ```bash
-   sudo -u lkbridge /opt/lk-bridge/app/deploy/lk-run.sh npm run db:archive-lk
-   ```
-
-   It prints one line per phase with its time (selection, copy, check, compression, record, then the deletion with
-   rows and MB per table, and the space given back) and ends with `ARCHIVE DONE: /var/lib/lk-bridge/backups/lk-archive-<date>.db.gz`.
-   The copy is checked (`integrity_check`, and row for row) and read back before anything is deleted; the deletion
-   keeps the database's foreign keys on and checks them at the end.
-
-3. If its last phase says the database has no incremental auto-vacuum, run the `npm run db:vacuum` command it prints,
-   once, with the bridge stopped, as in [Reclaiming the database's space](#reclaiming-the-databases-space-ops2-); it
-   says how long to expect. The live database has had incremental auto-vacuum since OPS2, so normally nothing more is
-   needed: `bridge.db` should end at about 450 to 550 MB.
-4. The next off-site copy sends the file to `archives/` on Drive and keeps it there. Keep the local file until that copy
-   has succeeded (the Off-site page).
-5. If the run stops part-way, run step 2 again: it continues from its record. After it has finished, it says "Already
-   archived" and changes nothing.
-
-The Jobs and Maintenance pages, the LegendKeeper-era pages and `bridge_info` then name the archive file; opening an
-archived job, proposal or journal entry says it is in the archive.
+Done: the archive of LegendKeeper's history was made in December 2026, is recorded on the Maintenance page, and lives
+beside the backups (`/var/lib/lk-bridge/backups/lk-archive-<date>.db.gz`) and off-site in `archives/` on Drive; the
+command that made it has been removed (LEFT-1).
 
 ## Reclaiming the database's space (OPS2) ✋
 
@@ -1342,14 +1309,14 @@ them. **To go back to the old layout** (not normally needed): `sudo systemctl st
 
 ## What runs once and what runs each deploy
 
-| Once (by you, 🔒 sudo)                                                                                                | Each deploy (by `deploy.sh`)                                                                    |
-| --------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `apt install` of `git curl xz-utils sqlite3 pigz openssl ca-certificates dnsutils` (§1)                               | confirms `git`, `sqlite3` and `curl` are there (stops if not); warns if `pigz` is missing       |
-| the private Node: `deploy/install-node.sh` (§4; again only to change Node's version)                                  | confirms it is there and root's; never downloads or installs it                                 |
-| the users, directories, units, sudo rule and installed scripts (§2, §8)                                               | installs a changed deploy script or unit, once GitHub confirms it                               |
-| the move to release directories: `migrate-to-releases.sh` (above)                                                     | builds the release beside the running one and switches to it                                    |
-| the archive of LegendKeeper's history: `npm run db:archive-lk` ([below](#archiving-legendkeepers-history-ops4-once-)) | nothing: the nightly LegendKeeper snapshot no longer runs                                       |
-|                                                                                                                       | `npm ci` only when `package-lock.json` or Node's version changed; otherwise reuses the packages |
+| Once (by you, 🔒 sudo)                                                                                              | Each deploy (by `deploy.sh`)                                                                    |
+| ------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `apt install` of `git curl xz-utils sqlite3 pigz openssl ca-certificates dnsutils` (§1)                             | confirms `git`, `sqlite3` and `curl` are there (stops if not); warns if `pigz` is missing       |
+| the private Node: `deploy/install-node.sh` (§4; again only to change Node's version)                                | confirms it is there and root's; never downloads or installs it                                 |
+| the users, directories, units, sudo rule and installed scripts (§2, §8)                                             | installs a changed deploy script or unit, once GitHub confirms it                               |
+| the move to release directories: `migrate-to-releases.sh` (above)                                                   | builds the release beside the running one and switches to it                                    |
+| the archive of LegendKeeper's history: made in December 2026 ([below](#archiving-legendkeepers-history-ops4-once-)) | nothing: the nightly LegendKeeper snapshot no longer runs                                       |
+|                                                                                                                     | `npm ci` only when `package-lock.json` or Node's version changed; otherwise reuses the packages |
 
 A deploy never runs `apt`, never downloads Node and never runs `install-node.sh`; when something it needs is missing it
 stops before anything has changed and prints the one-time command.

@@ -84,9 +84,14 @@ export function bridgeDbCopy(path: string): void {
   rmSync(raw);
 }
 
+/** The prefix of a test world's folder in the temporary root (#382). */
+export const WORLD_PREFIX = 'lkb-test-offsite-';
+
 export async function makeWorld(o: { configured?: boolean } = {}): Promise<World> {
   chmodSync(FAKE_RCLONE, 0o755);
-  const dir = mkdtempSync(join(tmpdir(), 'lkb-offsite-'));
+  // #382: not lkb-offsite-*, which is the runner's own temporary-directory prefix: a start-up anywhere that sweeps the
+  // real temporary root (as the in-process CLI does) would take another worker's world for a leftover and delete it.
+  const dir = mkdtempSync(join(tmpdir(), WORLD_PREFIX));
   const data = join(dir, 'data');
   mkdirSync(data, { recursive: true });
   const dbPath = join(data, 'bridge.db');

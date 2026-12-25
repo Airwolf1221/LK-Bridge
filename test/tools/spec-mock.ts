@@ -1,12 +1,11 @@
 /**
  * A responder for chunk 1's mock LK that answers EVERY operation from the vendored OpenAPI spec: the route table
  * (method + path -> operationId) and the 2xx response schema come from spec/legendkeeper-openapi.json, and a
- * schema-valid example body is generated from it. Also generates example inputs from the registry's schemas.
+ * schema-valid example body is generated from it.
  */
 import { readFileSync } from 'node:fs';
 import type { MockRequest, MockResponse } from '../contract/mock-lk.js';
-import { operationInputSchema, operations, type OperationDef } from '../../src/lk/registry.js';
-import { defs } from '../../src/lk/registry.defs.generated.js';
+import { operations } from '../../src/lk/registry.js';
 
 type Schema = Record<string, unknown>;
 interface Spec {
@@ -103,25 +102,6 @@ export function example(
     default:
       return {};
   }
-}
-
-/** Per-operation fixes where a required-only example is not what LK needs (or not valid on its own). */
-const INPUT_OVERRIDES: Record<string, (base: Record<string, unknown>) => Record<string, unknown>> = {
-  // The schema allows an empty list, but the items tiers cannot cost it.
-  createManyResources: (base) => ({ ...base, body: { resources: [{ name: 'One' }, { name: 'Two' }] } }),
-};
-
-/** A valid caller-facing input `{ path?, query?, ifMatch?, body? }` for an operation. */
-export function exampleInput(op: OperationDef): Record<string, unknown> {
-  const raw = example(op.inputJsonSchema, defs) as Record<string, unknown>;
-  const input = INPUT_OVERRIDES[op.operationId]?.(raw) ?? raw;
-  const parsed = operationInputSchema(op.operationId).safeParse(input);
-  if (!parsed.success) {
-    throw new Error(
-      `example input for ${op.operationId} is invalid: ${JSON.stringify(parsed.error.issues.slice(0, 3))}`,
-    );
-  }
-  return input;
 }
 
 // ------------------------------------------------------------------------------------------------ routes

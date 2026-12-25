@@ -21,35 +21,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": true,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "query": {
-          "type": "object",
-          "properties": {
-            "cursor": {
-              "type": "string",
-              "maxLength": 2048,
-              "description": "Pagination cursor from a previous `nextCursor`."
-            },
-            "limit": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100,
-              "description": "Page size (1–100, default 50)."
-            },
-            "parentId": {
-              "type": "string",
-              "maxLength": 256,
-              "description": "Only return direct children of this resource. `templates` returns the top-level templates. See Templates."
-            }
-          },
-          "additionalProperties": false
-        }
-      },
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "createResource",
@@ -69,16 +41,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "body": {
-          "$ref": "#/$defs/ResourceCreateParams"
-        }
-      },
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "listTemplates",
@@ -96,30 +59,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": true,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "query": {
-          "type": "object",
-          "properties": {
-            "cursor": {
-              "type": "string",
-              "maxLength": 2048,
-              "description": "Pagination cursor from a previous `nextCursor`."
-            },
-            "limit": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100,
-              "description": "Page size (1–100, default 50)."
-            }
-          },
-          "additionalProperties": false
-        }
-      },
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "createManyResources",
@@ -142,16 +82,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "body": {
-          "$ref": "#/$defs/ResourceBatchCreateParams"
-        }
-      },
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "createResourceFromTemplate",
@@ -171,16 +102,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "body": {
-          "$ref": "#/$defs/ResourceFromTemplateParams"
-        }
-      },
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "saveResourceAsTemplate",
@@ -200,32 +122,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "resource",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            }
-          },
-          "required": [
-            "resourceId"
-          ],
-          "additionalProperties": false
-        },
-        "body": {
-          "$ref": "#/$defs/ResourceSaveAsTemplateParams"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "getResource",
@@ -243,29 +140,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            }
-          },
-          "required": [
-            "resourceId"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "updateResource",
@@ -285,32 +160,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "resource",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            }
-          },
-          "required": [
-            "resourceId"
-          ],
-          "additionalProperties": false
-        },
-        "body": {
-          "$ref": "#/$defs/ResourceUpdateParams"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "deleteResource",
@@ -330,39 +180,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "resource",
     "versioned": false,
     "paged": false,
-    "risk": "destructive",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            }
-          },
-          "required": [
-            "resourceId"
-          ],
-          "additionalProperties": false
-        },
-        "query": {
-          "type": "object",
-          "properties": {
-            "cascade": {
-              "type": "boolean",
-              "description": "Delete every descendant that is not deleted together with the resource. Default false. Without `true`, a resource with child resources that are not deleted answers 409 HAS_CHILDREN; children already deleted do not count. A cascade gives the resource and its descendants one shared `deletedAt`, which restoreResource uses to restore them together. A value other than `true` or `false` answers 400 VALIDATION_ERROR."
-            }
-          },
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "destructive"
   },
   {
     "operationId": "moveResource",
@@ -382,32 +200,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "resource",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            }
-          },
-          "required": [
-            "resourceId"
-          ],
-          "additionalProperties": false
-        },
-        "body": {
-          "$ref": "#/$defs/ResourceMoveParams"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "restoreResource",
@@ -427,29 +220,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "resource",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            }
-          },
-          "required": [
-            "resourceId"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "listDocuments",
@@ -467,29 +238,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            }
-          },
-          "required": [
-            "resourceId"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "createDocument",
@@ -509,32 +258,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "resource",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            }
-          },
-          "required": [
-            "resourceId"
-          ],
-          "additionalProperties": false
-        },
-        "body": {
-          "$ref": "#/$defs/DocumentCreateParams"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "getDocument",
@@ -552,34 +276,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "updateDocument",
@@ -599,37 +296,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "document",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId"
-          ],
-          "additionalProperties": false
-        },
-        "body": {
-          "$ref": "#/$defs/DocumentUpdateParams"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "deleteDocument",
@@ -649,34 +316,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "document",
     "versioned": false,
     "paged": false,
-    "risk": "destructive",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "destructive"
   },
   {
     "operationId": "restoreDocument",
@@ -696,34 +336,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "document",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "assignBlockIds",
@@ -743,34 +356,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "document",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "listProperties",
@@ -788,29 +374,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            }
-          },
-          "required": [
-            "resourceId"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "createProperty",
@@ -830,32 +394,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "resource",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            }
-          },
-          "required": [
-            "resourceId"
-          ],
-          "additionalProperties": false
-        },
-        "body": {
-          "$ref": "#/$defs/PropertyCreateRequest"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "getProperty",
@@ -873,34 +412,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "propertyId": {
-              "type": "string",
-              "description": "Property ID"
-            }
-          },
-          "required": [
-            "resourceId",
-            "propertyId"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "updateProperty",
@@ -920,37 +432,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "resource",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "propertyId": {
-              "type": "string",
-              "description": "Property ID"
-            }
-          },
-          "required": [
-            "resourceId",
-            "propertyId"
-          ],
-          "additionalProperties": false
-        },
-        "body": {
-          "$ref": "#/$defs/PropertyUpdateRequest"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "deleteProperty",
@@ -970,34 +452,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "resource",
     "versioned": false,
     "paged": false,
-    "risk": "destructive",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "propertyId": {
-              "type": "string",
-              "description": "Property ID"
-            }
-          },
-          "required": [
-            "resourceId",
-            "propertyId"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "destructive"
   },
   {
     "operationId": "getDocumentBlocks",
@@ -1015,34 +470,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "replaceDocumentBlocks",
@@ -1062,41 +490,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "document",
     "versioned": true,
     "paged": false,
-    "risk": "destructive",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId"
-          ],
-          "additionalProperties": false
-        },
-        "ifMatch": {
-          "type": "string",
-          "description": "Document/board/calendar version to send as If-Match. Omit to let the bridge read the current version first."
-        },
-        "body": {
-          "$ref": "#/$defs/DocumentBlocksWrite"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "destructive"
   },
   {
     "operationId": "insertBlock",
@@ -1116,41 +510,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "document",
     "versioned": true,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId"
-          ],
-          "additionalProperties": false
-        },
-        "ifMatch": {
-          "type": "string",
-          "description": "Document/board/calendar version to send as If-Match. Omit to let the bridge read the current version first."
-        },
-        "body": {
-          "$ref": "#/$defs/BlockInsertRequest"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "getBlock",
@@ -1168,39 +528,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            },
-            "blockId": {
-              "type": "string",
-              "description": "Block id; run assignBlockIds first on legacy documents"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId",
-            "blockId"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "replaceBlock",
@@ -1220,46 +548,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "document",
     "versioned": true,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            },
-            "blockId": {
-              "type": "string",
-              "description": "Block id; run assignBlockIds first on legacy documents"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId",
-            "blockId"
-          ],
-          "additionalProperties": false
-        },
-        "ifMatch": {
-          "type": "string",
-          "description": "Document/board/calendar version to send as If-Match. Omit to let the bridge read the current version first."
-        },
-        "body": {
-          "$ref": "#/$defs/Block"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "updateBlock",
@@ -1279,46 +568,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "document",
     "versioned": true,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            },
-            "blockId": {
-              "type": "string",
-              "description": "Block id; run assignBlockIds first on legacy documents"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId",
-            "blockId"
-          ],
-          "additionalProperties": false
-        },
-        "ifMatch": {
-          "type": "string",
-          "description": "Document/board/calendar version to send as If-Match. Omit to let the bridge read the current version first."
-        },
-        "body": {
-          "$ref": "#/$defs/BlockPatch"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "deleteBlock",
@@ -1338,43 +588,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "document",
     "versioned": true,
     "paged": false,
-    "risk": "destructive",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            },
-            "blockId": {
-              "type": "string",
-              "description": "Block id; run assignBlockIds first on legacy documents"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId",
-            "blockId"
-          ],
-          "additionalProperties": false
-        },
-        "ifMatch": {
-          "type": "string",
-          "description": "Document/board/calendar version to send as If-Match. Omit to let the bridge read the current version first."
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "destructive"
   },
   {
     "operationId": "moveBlock",
@@ -1394,46 +608,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "document",
     "versioned": true,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            },
-            "blockId": {
-              "type": "string",
-              "description": "Block id; run assignBlockIds first on legacy documents"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId",
-            "blockId"
-          ],
-          "additionalProperties": false
-        },
-        "ifMatch": {
-          "type": "string",
-          "description": "Document/board/calendar version to send as If-Match. Omit to let the bridge read the current version first."
-        },
-        "body": {
-          "$ref": "#/$defs/BlockMoveRequest"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "listPropertyRows",
@@ -1451,34 +626,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "propertyId": {
-              "type": "string",
-              "description": "Property ID"
-            }
-          },
-          "required": [
-            "resourceId",
-            "propertyId"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "createPropertyRow",
@@ -1498,41 +646,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "resource",
     "versioned": true,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "propertyId": {
-              "type": "string",
-              "description": "Property ID"
-            }
-          },
-          "required": [
-            "resourceId",
-            "propertyId"
-          ],
-          "additionalProperties": false
-        },
-        "ifMatch": {
-          "type": "string",
-          "description": "Document/board/calendar version to send as If-Match. Omit to let the bridge read the current version first."
-        },
-        "body": {
-          "$ref": "#/$defs/RowCreateRequest"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "updatePropertyRow",
@@ -1552,46 +666,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "resource",
     "versioned": true,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "propertyId": {
-              "type": "string",
-              "description": "Property ID"
-            },
-            "rowId": {
-              "type": "string",
-              "description": "Row id"
-            }
-          },
-          "required": [
-            "resourceId",
-            "propertyId",
-            "rowId"
-          ],
-          "additionalProperties": false
-        },
-        "ifMatch": {
-          "type": "string",
-          "description": "Document/board/calendar version to send as If-Match. Omit to let the bridge read the current version first."
-        },
-        "body": {
-          "$ref": "#/$defs/RowPatchRequest"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "deletePropertyRow",
@@ -1611,43 +686,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "resource",
     "versioned": true,
     "paged": false,
-    "risk": "destructive",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "propertyId": {
-              "type": "string",
-              "description": "Property ID"
-            },
-            "rowId": {
-              "type": "string",
-              "description": "Row id"
-            }
-          },
-          "required": [
-            "resourceId",
-            "propertyId",
-            "rowId"
-          ],
-          "additionalProperties": false
-        },
-        "ifMatch": {
-          "type": "string",
-          "description": "Document/board/calendar version to send as If-Match. Omit to let the bridge read the current version first."
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "destructive"
   },
   {
     "operationId": "listBlockRows",
@@ -1665,39 +704,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            },
-            "blockId": {
-              "type": "string",
-              "description": "Block id; run assignBlockIds first on legacy documents"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId",
-            "blockId"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "createBlockRow",
@@ -1717,46 +724,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "document",
     "versioned": true,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            },
-            "blockId": {
-              "type": "string",
-              "description": "Block id; run assignBlockIds first on legacy documents"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId",
-            "blockId"
-          ],
-          "additionalProperties": false
-        },
-        "ifMatch": {
-          "type": "string",
-          "description": "Document/board/calendar version to send as If-Match. Omit to let the bridge read the current version first."
-        },
-        "body": {
-          "$ref": "#/$defs/RowCreateRequest"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "updateBlockRow",
@@ -1776,51 +744,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "document",
     "versioned": true,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            },
-            "blockId": {
-              "type": "string",
-              "description": "Block id; run assignBlockIds first on legacy documents"
-            },
-            "rowId": {
-              "type": "string",
-              "description": "Row id"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId",
-            "blockId",
-            "rowId"
-          ],
-          "additionalProperties": false
-        },
-        "ifMatch": {
-          "type": "string",
-          "description": "Document/board/calendar version to send as If-Match. Omit to let the bridge read the current version first."
-        },
-        "body": {
-          "$ref": "#/$defs/RowPatchRequest"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "deleteBlockRow",
@@ -1840,48 +764,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "document",
     "versioned": true,
     "paged": false,
-    "risk": "destructive",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            },
-            "blockId": {
-              "type": "string",
-              "description": "Block id; run assignBlockIds first on legacy documents"
-            },
-            "rowId": {
-              "type": "string",
-              "description": "Row id"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId",
-            "blockId",
-            "rowId"
-          ],
-          "additionalProperties": false
-        },
-        "ifMatch": {
-          "type": "string",
-          "description": "Document/board/calendar version to send as If-Match. Omit to let the bridge read the current version first."
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "destructive"
   },
   {
     "operationId": "listBlockPropertyRows",
@@ -1899,44 +782,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            },
-            "blockId": {
-              "type": "string",
-              "description": "Block id; run assignBlockIds first on legacy documents"
-            },
-            "propertyId": {
-              "type": "string",
-              "description": "Infobox property id"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId",
-            "blockId",
-            "propertyId"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "createBlockPropertyRow",
@@ -1956,51 +802,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "document",
     "versioned": true,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            },
-            "blockId": {
-              "type": "string",
-              "description": "Block id; run assignBlockIds first on legacy documents"
-            },
-            "propertyId": {
-              "type": "string",
-              "description": "Infobox property id"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId",
-            "blockId",
-            "propertyId"
-          ],
-          "additionalProperties": false
-        },
-        "ifMatch": {
-          "type": "string",
-          "description": "Document/board/calendar version to send as If-Match. Omit to let the bridge read the current version first."
-        },
-        "body": {
-          "$ref": "#/$defs/RowCreateRequest"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "updateBlockPropertyRow",
@@ -2020,56 +822,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "document",
     "versioned": true,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            },
-            "blockId": {
-              "type": "string",
-              "description": "Block id; run assignBlockIds first on legacy documents"
-            },
-            "propertyId": {
-              "type": "string",
-              "description": "Infobox property id"
-            },
-            "rowId": {
-              "type": "string",
-              "description": "Row id"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId",
-            "blockId",
-            "propertyId",
-            "rowId"
-          ],
-          "additionalProperties": false
-        },
-        "ifMatch": {
-          "type": "string",
-          "description": "Document/board/calendar version to send as If-Match. Omit to let the bridge read the current version first."
-        },
-        "body": {
-          "$ref": "#/$defs/RowPatchRequest"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "deleteBlockPropertyRow",
@@ -2089,53 +842,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "document",
     "versioned": true,
     "paged": false,
-    "risk": "destructive",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            },
-            "blockId": {
-              "type": "string",
-              "description": "Block id; run assignBlockIds first on legacy documents"
-            },
-            "propertyId": {
-              "type": "string",
-              "description": "Infobox property id"
-            },
-            "rowId": {
-              "type": "string",
-              "description": "Row id"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId",
-            "blockId",
-            "propertyId",
-            "rowId"
-          ],
-          "additionalProperties": false
-        },
-        "ifMatch": {
-          "type": "string",
-          "description": "Document/board/calendar version to send as If-Match. Omit to let the bridge read the current version first."
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "destructive"
   },
   {
     "operationId": "listBlockProperties",
@@ -2153,39 +860,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            },
-            "blockId": {
-              "type": "string",
-              "description": "Block id; run assignBlockIds first on legacy documents"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId",
-            "blockId"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "createBlockProperty",
@@ -2205,46 +880,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "document",
     "versioned": true,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            },
-            "blockId": {
-              "type": "string",
-              "description": "Block id; run assignBlockIds first on legacy documents"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId",
-            "blockId"
-          ],
-          "additionalProperties": false
-        },
-        "ifMatch": {
-          "type": "string",
-          "description": "Document/board/calendar version to send as If-Match. Omit to let the bridge read the current version first."
-        },
-        "body": {
-          "$ref": "#/$defs/PropertyCreateRequest"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "getBlockProperty",
@@ -2262,44 +898,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            },
-            "blockId": {
-              "type": "string",
-              "description": "Block id; run assignBlockIds first on legacy documents"
-            },
-            "propertyId": {
-              "type": "string",
-              "description": "Infobox property id"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId",
-            "blockId",
-            "propertyId"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "updateBlockProperty",
@@ -2319,51 +918,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "document",
     "versioned": true,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            },
-            "blockId": {
-              "type": "string",
-              "description": "Block id; run assignBlockIds first on legacy documents"
-            },
-            "propertyId": {
-              "type": "string",
-              "description": "Infobox property id"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId",
-            "blockId",
-            "propertyId"
-          ],
-          "additionalProperties": false
-        },
-        "ifMatch": {
-          "type": "string",
-          "description": "Document/board/calendar version to send as If-Match. Omit to let the bridge read the current version first."
-        },
-        "body": {
-          "$ref": "#/$defs/PropertyUpdateRequest"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "deleteBlockProperty",
@@ -2383,48 +938,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "document",
     "versioned": true,
     "paged": false,
-    "risk": "destructive",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            },
-            "blockId": {
-              "type": "string",
-              "description": "Block id; run assignBlockIds first on legacy documents"
-            },
-            "propertyId": {
-              "type": "string",
-              "description": "Infobox property id"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId",
-            "blockId",
-            "propertyId"
-          ],
-          "additionalProperties": false
-        },
-        "ifMatch": {
-          "type": "string",
-          "description": "Document/board/calendar version to send as If-Match. Omit to let the bridge read the current version first."
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "destructive"
   },
   {
     "operationId": "listLanes",
@@ -2442,34 +956,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "createLane",
@@ -2489,37 +976,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "document",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId"
-          ],
-          "additionalProperties": false
-        },
-        "body": {
-          "$ref": "#/$defs/LaneCreateParams"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "getLane",
@@ -2537,39 +994,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            },
-            "laneId": {
-              "type": "string",
-              "description": "Lane ID"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId",
-            "laneId"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "updateLane",
@@ -2589,42 +1014,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "document",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            },
-            "laneId": {
-              "type": "string",
-              "description": "Lane ID"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId",
-            "laneId"
-          ],
-          "additionalProperties": false
-        },
-        "body": {
-          "$ref": "#/$defs/LaneUpdateParams"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "deleteLane",
@@ -2644,39 +1034,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "document",
     "versioned": false,
     "paged": false,
-    "risk": "destructive",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            },
-            "laneId": {
-              "type": "string",
-              "description": "Lane ID"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId",
-            "laneId"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "destructive"
   },
   {
     "operationId": "listEvents",
@@ -2694,51 +1052,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": true,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId"
-          ],
-          "additionalProperties": false
-        },
-        "query": {
-          "type": "object",
-          "properties": {
-            "cursor": {
-              "type": "string",
-              "maxLength": 2048,
-              "description": "Pagination cursor from a previous `nextCursor`."
-            },
-            "limit": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100,
-              "description": "Page size (1–100, default 50)."
-            }
-          },
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "createEvent",
@@ -2758,37 +1072,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "document",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId"
-          ],
-          "additionalProperties": false
-        },
-        "body": {
-          "$ref": "#/$defs/EventCreateParams"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "getEvent",
@@ -2806,39 +1090,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            },
-            "eventId": {
-              "type": "string",
-              "description": "Event ID"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId",
-            "eventId"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "updateEvent",
@@ -2858,42 +1110,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "document",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            },
-            "eventId": {
-              "type": "string",
-              "description": "Event ID"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId",
-            "eventId"
-          ],
-          "additionalProperties": false
-        },
-        "body": {
-          "$ref": "#/$defs/EventUpdateParams"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "deleteEvent",
@@ -2913,39 +1130,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "document",
     "versioned": false,
     "paged": false,
-    "risk": "destructive",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            },
-            "eventId": {
-              "type": "string",
-              "description": "Event ID"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId",
-            "eventId"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "destructive"
   },
   {
     "operationId": "listFeatures",
@@ -2963,51 +1148,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId"
-          ],
-          "additionalProperties": false
-        },
-        "query": {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "enum": [
-                "pin",
-                "label",
-                "region",
-                "path",
-                "folder"
-              ],
-              "description": "Only return features of this type."
-            }
-          },
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "createFeature",
@@ -3027,37 +1168,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "document",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId"
-          ],
-          "additionalProperties": false
-        },
-        "body": {
-          "$ref": "#/$defs/FeatureCreateParams"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "getFeature",
@@ -3075,39 +1186,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            },
-            "featureId": {
-              "type": "string",
-              "description": "Feature ID"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId",
-            "featureId"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "updateFeature",
@@ -3127,42 +1206,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "document",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            },
-            "featureId": {
-              "type": "string",
-              "description": "Feature ID"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId",
-            "featureId"
-          ],
-          "additionalProperties": false
-        },
-        "body": {
-          "$ref": "#/$defs/FeatureUpdateParams"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "deleteFeature",
@@ -3182,39 +1226,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "document",
     "versioned": false,
     "paged": false,
-    "risk": "destructive",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            },
-            "featureId": {
-              "type": "string",
-              "description": "Feature ID"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId",
-            "featureId"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "destructive"
   },
   {
     "operationId": "getBoardContent",
@@ -3232,34 +1244,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "replaceBoardContent",
@@ -3279,41 +1264,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "document",
     "versioned": true,
     "paged": false,
-    "risk": "destructive",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId"
-          ],
-          "additionalProperties": false
-        },
-        "ifMatch": {
-          "type": "string",
-          "description": "Document/board/calendar version to send as If-Match. Omit to let the bridge read the current version first."
-        },
-        "body": {
-          "$ref": "#/$defs/BoardContentReplaceParams"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "destructive"
   },
   {
     "operationId": "listBoardShapes",
@@ -3331,45 +1282,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId"
-          ],
-          "additionalProperties": false
-        },
-        "query": {
-          "type": "object",
-          "properties": {
-            "pageId": {
-              "type": "string",
-              "maxLength": 256,
-              "description": "Only shapes on this page, at any depth. A `pageId` that names no page of the board answers 404 NOT_FOUND."
-            }
-          },
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "createBoardShapes",
@@ -3389,41 +1302,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "document",
     "versioned": true,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId"
-          ],
-          "additionalProperties": false
-        },
-        "ifMatch": {
-          "type": "string",
-          "description": "Document/board/calendar version to send as If-Match. Omit to let the bridge read the current version first."
-        },
-        "body": {
-          "$ref": "#/$defs/BoardShapesCreateParams"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "updateBoardShapes",
@@ -3443,41 +1322,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "document",
     "versioned": true,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId"
-          ],
-          "additionalProperties": false
-        },
-        "ifMatch": {
-          "type": "string",
-          "description": "Document/board/calendar version to send as If-Match. Omit to let the bridge read the current version first."
-        },
-        "body": {
-          "$ref": "#/$defs/BoardShapesUpdateParams"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "deleteBoardShapes",
@@ -3497,41 +1342,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "document",
     "versioned": true,
     "paged": false,
-    "risk": "destructive",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "resourceId": {
-              "type": "string",
-              "description": "Resource ID"
-            },
-            "documentId": {
-              "type": "string",
-              "description": "Document ID"
-            }
-          },
-          "required": [
-            "resourceId",
-            "documentId"
-          ],
-          "additionalProperties": false
-        },
-        "ifMatch": {
-          "type": "string",
-          "description": "Document/board/calendar version to send as If-Match. Omit to let the bridge read the current version first."
-        },
-        "body": {
-          "$ref": "#/$defs/BoardShapesDeleteParams"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "destructive"
   },
   {
     "operationId": "listAssets",
@@ -3549,35 +1360,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": true,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "query": {
-          "type": "object",
-          "properties": {
-            "cursor": {
-              "type": "string",
-              "maxLength": 2048,
-              "description": "Pagination cursor from a previous `nextCursor`."
-            },
-            "limit": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100,
-              "description": "Page size (1–100, default 50)."
-            },
-            "folderId": {
-              "type": "string",
-              "maxLength": 256,
-              "description": "List a folder's contents (root if omitted)."
-            }
-          },
-          "additionalProperties": false
-        }
-      },
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "createAssetFolder",
@@ -3597,16 +1380,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "body": {
-          "$ref": "#/$defs/AssetCreateParams"
-        }
-      },
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "createImageUpload",
@@ -3627,16 +1401,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "body": {
-          "$ref": "#/$defs/ImageUploadCreateParams"
-        }
-      },
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "createImageAsset",
@@ -3657,16 +1422,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "body": {
-          "$ref": "#/$defs/ImageAssetCreateParams"
-        }
-      },
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "getAsset",
@@ -3684,29 +1440,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "assetId": {
-              "type": "string",
-              "description": "Asset ID"
-            }
-          },
-          "required": [
-            "assetId"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "updateAsset",
@@ -3726,32 +1460,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "assetId": {
-              "type": "string",
-              "description": "Asset ID"
-            }
-          },
-          "required": [
-            "assetId"
-          ],
-          "additionalProperties": false
-        },
-        "body": {
-          "$ref": "#/$defs/AssetUpdateParams"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "deleteAsset",
@@ -3771,29 +1480,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "destructive",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "assetId": {
-              "type": "string",
-              "description": "Asset ID"
-            }
-          },
-          "required": [
-            "assetId"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "destructive"
   },
   {
     "operationId": "listMembers",
@@ -3811,12 +1498,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {},
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "inviteMember",
@@ -3836,16 +1518,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "admin",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "body": {
-          "$ref": "#/$defs/MemberInviteParams"
-        }
-      },
-      "additionalProperties": false
-    }
+    "risk": "admin"
   },
   {
     "operationId": "removeMember",
@@ -3865,29 +1538,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "admin",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "userId": {
-              "type": "string",
-              "description": "User ID"
-            }
-          },
-          "required": [
-            "userId"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "admin"
   },
   {
     "operationId": "listInvites",
@@ -3905,12 +1556,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {},
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "revokeInvite",
@@ -3930,29 +1576,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "admin",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "inviteId": {
-              "type": "string",
-              "description": "Invite ID"
-            }
-          },
-          "required": [
-            "inviteId"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "admin"
   },
   {
     "operationId": "listTags",
@@ -3970,12 +1594,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {},
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "search",
@@ -3993,30 +1612,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "query": {
-          "type": "object",
-          "properties": {
-            "q": {
-              "type": "string",
-              "maxLength": 500,
-              "description": "Search query. An empty or missing `q` answers an empty list."
-            },
-            "limit": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100,
-              "description": "Max results (default 32)."
-            }
-          },
-          "additionalProperties": false
-        }
-      },
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "listCalendars",
@@ -4034,12 +1630,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {},
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "createCalendar",
@@ -4059,16 +1650,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "body": {
-          "$ref": "#/$defs/CalendarSpec"
-        }
-      },
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "updateCalendar",
@@ -4088,36 +1670,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": true,
     "paged": false,
-    "risk": "destructive",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "calendarId": {
-              "type": "string",
-              "description": "Calendar ID"
-            }
-          },
-          "required": [
-            "calendarId"
-          ],
-          "additionalProperties": false
-        },
-        "ifMatch": {
-          "type": "string",
-          "description": "Document/board/calendar version to send as If-Match. Omit to let the bridge read the current version first."
-        },
-        "body": {
-          "$ref": "#/$defs/CalendarSpec"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "destructive"
   },
   {
     "operationId": "deleteCalendar",
@@ -4137,33 +1690,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": true,
     "paged": false,
-    "risk": "destructive",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "object",
-          "properties": {
-            "calendarId": {
-              "type": "string",
-              "description": "Calendar ID"
-            }
-          },
-          "required": [
-            "calendarId"
-          ],
-          "additionalProperties": false
-        },
-        "ifMatch": {
-          "type": "string",
-          "description": "Document/board/calendar version to send as If-Match. Omit to let the bridge read the current version first."
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "additionalProperties": false
-    }
+    "risk": "destructive"
   },
   {
     "operationId": "listProjects",
@@ -4181,30 +1708,7 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": true,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {
-        "query": {
-          "type": "object",
-          "properties": {
-            "cursor": {
-              "type": "string",
-              "maxLength": 2048,
-              "description": "Pagination cursor from a previous `nextCursor`."
-            },
-            "limit": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 100,
-              "description": "Page size (1–100, default 50)."
-            }
-          },
-          "additionalProperties": false
-        }
-      },
-      "additionalProperties": false
-    }
+    "risk": "safe"
   },
   {
     "operationId": "getProject",
@@ -4222,11 +1726,6 @@ export const operations: readonly OperationDef[] = [
     "concurrency": "none",
     "versioned": false,
     "paged": false,
-    "risk": "safe",
-    "inputJsonSchema": {
-      "type": "object",
-      "properties": {},
-      "additionalProperties": false
-    }
+    "risk": "safe"
   }
 ];

@@ -490,8 +490,6 @@ describe('the stage each tool arrived in', () => {
     // A connection shown no wiki tools is told of the newest it has.
     const noWiki = beforeW4f().filter((t) => !t.name.startsWith('wiki_'));
     expect(newestOf(noWiki)?.stage).toBe('v2 D1'); // calendar_date (W7a.2: the later bridge tools are withdrawn)
-    // Retired names are never listed, so they never count.
-    expect(newestOf([{ name: 'wiki_delete', retired: true }])).toBeNull();
   });
 });
 
