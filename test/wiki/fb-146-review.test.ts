@@ -138,4 +138,14 @@ describe('FB-146 loose ends on Review (part 2)', () => {
     expect(WIKI_GUIDE.nightly).toMatch(/open loose ends first: raise none/);
     expect(WIKI_GUIDE.nightly!.length).toBeLessThan(1600);
   });
+
+  it('FB-146 the nightly guide tells agents to resolve a loose end that is right as it is', () => {
+    // FB-146c (#399): one left open would come first every night, so the topic and the handout both say resolve it.
+    expect(WIKI_GUIDE.nightly).toMatch(/right as it is with wiki_findings resolve and a reason/);
+    expect(WIKI_GUIDE.nightly!.length).toBeLessThan(1600);
+    const { w, refs } = corrected();
+    const out = new Sweeps(w, WIKI, 'mcp:night').next({ limit: 2, cap: 50 });
+    const cor = out.entities.find((e) => e.entity === refs.$cor)!;
+    expect(cor.why).toMatch(/right as it is \(wiki_findings resolve, with a reason\)/);
+  });
 });

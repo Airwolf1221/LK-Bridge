@@ -332,7 +332,7 @@ export class Sweeps {
         name: p.name,
         type: p.type,
         why: loose.length
-          ? `an open loose end to work through: ${loose.length === 1 ? 'a passage still says' : `${loose.length} passages still say`} what a correction changed`
+          ? `an open loose end to work through: ${loose.length === 1 ? 'a passage still says' : `${loose.length} passages still say`} what a correction changed: fix the words, or resolve one that is right as it is (wiki_findings resolve, with a reason) so the page stops coming first`
           : p.reviewed_at === null
             ? 'never reviewed'
             : p.last_seq > (p.reviewed_seq ?? 0)
@@ -362,7 +362,7 @@ export class Sweeps {
         }),
         ...(moreFacts ? { moreFacts } : {}),
         openFindings: this.svc.findings(this.wiki, { entity: p.uid, state: 'open', limit: 1 }).total,
-        // FB-146 (#272): fix the words, or leave them (they may be right): the sweep raises no loose end of its own.
+        // FB-146 (#272): fix the words, or resolve one that is right as it is (FB-146c, #399): the sweep raises none of its own.
         ...(loose.length
           ? {
               looseEnds: loose.map((f) => {
