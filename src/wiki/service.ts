@@ -297,7 +297,6 @@ interface FactHitRow extends FactRow {
   hit_rank: number;
   hit_art: number;
   hit_in: string;
-  hit_snips: string;
 }
 
 export interface SearchHit {
@@ -2004,17 +2003,15 @@ export class WikiService {
     if (kind === 'facts') {
       // FB-149 (ADR 0168): a fact's value, note or role, artwork's last. A name's own words are the names list's; a
       // name whose note or role matched is a fact hit here.
-      const ranked = factHitSql(
-        `AND (@type IS NULL OR e.type_key = @type)
-         AND (@among IS NULL OR f.subject_id IN (SELECT value FROM json_each(@among)))`,
-        `HAVING f.property NOT IN ('name', 'alias') OR MAX(h.m <> 'value')`,
-      );
+      const where = `AND (@type IS NULL OR e.type_key = @type)
+         AND (@among IS NULL OR f.subject_id IN (SELECT value FROM json_each(@among)))
+         AND (f.property NOT IN ('name', 'alias') OR h.m <> 'value')`;
       const factParams = { ...params, ...factQueries(q) };
-      const hits = this.db.prepare(`${ranked} ${page}`).all(factParams) as FactHitRow[];
+      const hits = this.db.prepare(`${factHitSql(where)} ${page}`).all(factParams) as FactHitRow[];
       return {
-        total: (this.db.prepare(`SELECT COUNT(*) AS n FROM (${ranked})`).get(factParams) as { n: number }).n,
+        total: (this.db.prepare(factHitSql(where, true)).get(factParams) as { n: number }).n,
         rows: hits.map((r) => {
-          const { row: f, match } = factMatch(r);
+          const { row: f, match } = factMatch(this.db, r, factParams);
           return row(f, match);
         }),
       };
@@ -2087,7 +2084,8 @@ export class WikiService {
     // W4h (ADR 0147, FB-065): a deleted or merged entity's facts are not live (merged is deleted, redirected).
     // FB-149 (ADR 0168): a fact's value, note or role; artwork's facts after all others.
     const factSql = factHitSql();
-    const factParams = { ...factQueries(q), wiki: w.id, open: '[', close: ']' };
+    const factParams = { ...factQueries(q), wiki: w.id };
+    const marks = { ...factParams, open: '[', close: ']' };
     let kept: { f: FactRow; match: FactMatch; stub: boolean }[];
     if (o.stubs !== false)
       kept = this.db
@@ -2096,7 +2094,7 @@ export class WikiService {
         )
         .all({ ...factParams, limit: limit + 1, offset })
         .map((r) => {
-          const { row: f, match } = factMatch(r);
+          const { row: f, match } = factMatch(this.db, r, marks);
           return { f, match, stub: this.isStub(f.subject_id) };
         });
     else {
@@ -2110,7 +2108,7 @@ export class WikiService {
           skipped++;
           continue;
         }
-        const { row: f, match } = factMatch(r);
+        const { row: f, match } = factMatch(this.db, r, marks);
         kept.push({ f, match, stub: false });
         if (kept.length > limit) break;
       }
@@ -4297,34 +4295,48 @@ function factQueries(q: string): { q: string; qn: string; qr: string } {
 /**
  * FB-149 (ADR 0168): fact hits from the value index (`facts_fts`) and the note-and-role index (`facts_extra_fts`, each
  * column searched on its own, so a hit says where its words were), each fact once at its best rank, facts about
- * artwork (image entities) after all others, ties by id. Parameters: those of `factQueries`, `@wiki`, and `@open` and
- * `@close` (the marks around the words in a note's or role's snippet). `where` narrows the facts (f) and their
- * entities (e); `having` the grouped hits.
+ * artwork (image entities) after all others, ties by id; or, with `count`, how many facts that is. Parameters: those
+ * of `factQueries` and `@wiki`. `where` narrows each hit, by its fact (f), entity (e) and place (h.m).
  */
-function factHitSql(where = '', having = ''): string {
-  return `WITH hits (id, r, m, snip) AS (
-      SELECT rowid, rank, 'value', NULL FROM facts_fts WHERE facts_fts MATCH @q
-      UNION ALL SELECT rowid, rank, 'note', snippet(facts_extra_fts, 0, @open, @close, '…', 12)
-        FROM facts_extra_fts WHERE facts_extra_fts MATCH @qn
-      UNION ALL SELECT rowid, rank, 'role', snippet(facts_extra_fts, 1, @open, @close, '…', 12)
-        FROM facts_extra_fts WHERE facts_extra_fts MATCH @qr)
-    SELECT f.*, MIN(h.r) AS hit_rank, json_group_array(h.m) AS hit_in, json_group_array(h.snip) AS hit_snips,
-           e.type_key = 'image' AS hit_art
-      FROM hits h JOIN facts f ON f.id = h.id JOIN entities e ON e.id = f.subject_id
-     WHERE f.wiki_id = @wiki AND f.deleted = 0 AND e.deleted = 0 ${where}
-     GROUP BY f.id ${having} ORDER BY hit_art, hit_rank, f.id`;
+function factHitSql(where = '', count = false): string {
+  const hits = `WITH hits (id, r, m) AS (
+      SELECT rowid, rank, 'value' FROM facts_fts WHERE facts_fts MATCH @q
+      UNION ALL SELECT rowid, rank, 'note' FROM facts_extra_fts WHERE facts_extra_fts MATCH @qn
+      UNION ALL SELECT rowid, rank, 'role' FROM facts_extra_fts WHERE facts_extra_fts MATCH @qr)`;
+  // The hits first (CROSS JOIN keeps the order): left to itself, the planner reads every fact of the wiki and looks
+  // each up among the hits, 50 ms on the 3x world where the hits alone take under one.
+  const from = `FROM hits h CROSS JOIN facts f ON f.id = h.id CROSS JOIN entities e ON e.id = f.subject_id
+     WHERE f.wiki_id = @wiki AND f.deleted = 0 AND e.deleted = 0 ${where}`;
+  if (count) return `${hits} SELECT COUNT(DISTINCT h.id) AS n ${from}`;
+  return `${hits}
+    SELECT f.*, MIN(h.r) AS hit_rank, json_group_array(h.m) AS hit_in, e.type_key = 'image' AS hit_art ${from}
+     GROUP BY f.id ORDER BY hit_art, hit_rank, f.id`;
 }
 
 const MATCH_PLACES = ['value', 'note', 'role'] as const;
 
-/** FB-149 (ADR 0168): a fact-hit row as the fact it is, and where its words were found. */
-function factMatch(r: FactHitRow): { row: FactRow; match: FactMatch } {
-  const { hit_rank: _r, hit_art: _a, hit_in, hit_snips, ...row } = r;
+/**
+ * FB-149 (ADR 0168): a fact-hit row as the fact it is, and where its words were found; a note's or role's snippet
+ * (the note first) made for this row alone, so a search makes snippets for its page only.
+ */
+function factMatch(
+  db: Db,
+  r: FactHitRow,
+  p: { qn: string; qr: string; open: string; close: string },
+): { row: FactRow; match: FactMatch } {
+  const { hit_rank: _r, hit_art: _a, hit_in, ...row } = r;
   const found = JSON.parse(hit_in) as (typeof MATCH_PLACES)[number][];
-  const snips = JSON.parse(hit_snips) as (string | null)[];
   const matchedIn = MATCH_PLACES.filter((m) => found.includes(m));
-  const snippet = matchedIn.map((m) => snips[found.indexOf(m)]).find((x) => x);
-  return { row: row, match: { matchedIn, ...(snippet ? { snippet } : {}) } };
+  const place = matchedIn.find((m) => m !== 'value');
+  const snippet = place
+    ? db
+        .prepare<[{ q: string; id: number; open: string; close: string }], { s: string }>(
+          `SELECT snippet(facts_extra_fts, ${place === 'note' ? 0 : 1}, @open, @close, '…', 12) AS s
+             FROM facts_extra_fts WHERE facts_extra_fts MATCH @q AND rowid = @id`,
+        )
+        .get({ q: place === 'note' ? p.qn : p.qr, id: row.id, open: p.open, close: p.close })?.s
+    : undefined;
+  return { row, match: { matchedIn, ...(snippet ? { snippet } : {}) } };
 }
 
 /** A name as an FTS5 phrase (exact words in order), in each of its spellings (DASH-10, `ftsSpellings`). */
