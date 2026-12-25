@@ -71,6 +71,10 @@ interface SweepRecord {
   questions?: readonly string[];
   left?: string;
   note?: string;
+  /** TOOL-8: with left, the page's existing sweep note this is (its finding uid). */
+  sameAs?: string;
+  /** TOOL-8: with left, this is not one of the page's existing sweep notes. */
+  different?: boolean;
 }
 
 export class Sweeps {
@@ -422,7 +426,10 @@ export class Sweeps {
           };
         }),
         ...(moreFacts ? { moreFacts } : {}),
-        openFindings: this.svc.findings(this.wiki, { entity: p.uid, state: 'open', limit: 1 }).total,
+        // TOOL-8 (brief #341): the person's lives included, saying how many are on each life.
+        ...this.openFindingsOf(p.id, p.uid),
+        // TOOL-8: the page's open and dismissed sweep notes, so a note already left is not left again in other words.
+        ...this.sweepNotesFor(p.id),
         // FB-146 (#272): fix the words, or resolve one that is right as it is (FB-146c, #399): the sweep raises none of its own.
         ...(loose.length
           ? {
@@ -437,6 +444,47 @@ export class Sweeps {
           : {}),
       };
     });
+  }
+
+  /** TOOL-8: open findings on a page, its lives included, with how many are on each life. */
+  private openFindingsOf(
+    id: number,
+    uid: string,
+  ): { openFindings: number; openFindingsOnLives?: Record<string, number> } {
+    const total = this.svc.findings(this.wiki, { entity: uid, state: 'open', limit: 1 }).total;
+    const lives = this.db
+      .prepare<[number], { uid: string; n: number }>(
+        `SELECT e.uid, COUNT(*) AS n FROM findings f JOIN entities e ON e.id = f.entity_id
+          WHERE e.person_id = ? AND e.id <> e.person_id AND f.state = 'open' GROUP BY e.id ORDER BY e.id`,
+      )
+      .all(id);
+    return {
+      openFindings: total,
+      ...(lives.length ? { openFindingsOnLives: Object.fromEntries(lives.map((l) => [l.uid, l.n])) } : {}),
+    };
+  }
+
+  /** TOOL-8: the open and dismissed sweep notes on a page and its lives, newest first. */
+  private notesOn(
+    id: number,
+  ): { id: number; uid: string; key: string; state: string; text: string; details: string }[] {
+    return this.db
+      .prepare<
+        [number, number],
+        { id: number; uid: string; key: string; state: string; text: string; details: string }
+      >(
+        `SELECT f.id, f.uid, f.key, f.state, f.text, f.details FROM findings f JOIN entities e ON e.id = f.entity_id
+          WHERE (e.id = ? OR e.person_id = ?) AND f.kind = 'sweep' AND f.state IN ('open', 'dismissed')
+          ORDER BY f.id DESC LIMIT 20`,
+      )
+      .all(id, id);
+  }
+
+  private sweepNotesFor(id: number) {
+    const notes = this.notesOn(id);
+    return notes.length
+      ? { sweepNotes: notes.map((n) => ({ finding: n.uid, state: n.state, text: n.text })) }
+      : {};
   }
 
   /**
@@ -481,6 +529,37 @@ export class Sweeps {
       if (!this.db.prepare('SELECT 1 FROM questions WHERE wiki_id=? AND uid=?').get(this.w.id, q))
         throw new WikiError('NOT_FOUND', `No question ${q} in this wiki.`);
     }
+    if ((o.sameAs !== undefined || o.different) && o.outcome !== 'left')
+      throw new WikiError('INVALID', 'sameAs and different go with left only.');
+    if (o.sameAs !== undefined && o.different)
+      throw new WikiError('INVALID', 'Give sameAs or different, not both.');
+    // TOOL-8 (brief #341): a note in other words may be one the page already has (open or dismissed). Nothing is
+    // recorded until the agent says whether it is the same.
+    const notes = o.outcome === 'left' ? this.notesOn(e.id) : [];
+    const leftText = o.outcome === 'left' ? o.left!.trim().slice(0, 600) : '';
+    const leftKey = `sweep:${e.uid}:${createHash('sha1').update(leftText.toLowerCase().replace(/\s+/g, ' ')).digest('hex').slice(0, 16)}`;
+    const same = o.sameAs !== undefined ? notes.find((n) => n.uid === o.sameAs) : undefined;
+    if (o.sameAs !== undefined && !same)
+      throw new WikiError(
+        'INVALID',
+        `${o.sameAs} is not an open or dismissed sweep note on ${e.display_name}.${notes.length ? ` Its notes: ${notes.map((n) => n.uid).join(', ')}.` : ' It has none: record without sameAs.'}`,
+      );
+    if (
+      o.outcome === 'left' &&
+      !same &&
+      !o.different &&
+      notes.length &&
+      !notes.some((n) => n.key === leftKey)
+    )
+      throw new WikiError(
+        'INVALID',
+        `${e.display_name} already has ${notes.length === 1 ? 'a sweep note' : `${notes.length} sweep notes`}: ${notes
+          .map((n) => `${n.uid} (${n.state}): “${n.text}”`)
+          .join(
+            '; ',
+          )}. Is this the same? Record again with sameAs (the finding) if it is, or with different: true if it is not. Nothing was recorded.`,
+        { notes: notes.map((n) => ({ finding: n.uid, state: n.state, text: n.text })) },
+      );
 
     // The application sequence, unlike a draft id or clock, orders commits. The
     // subject index includes both sides of moves, life passages and deletions.
@@ -508,15 +587,35 @@ export class Sweeps {
       .run(JSON.stringify(unread), run.id, e.id);
     let finding: { id: number; uid: string } | null = null;
     let dismissedBefore = false;
-    if (o.outcome === 'left') {
-      const text = o.left!.trim().slice(0, 600);
-      const key = `sweep:${e.uid}:${createHash('sha1').update(text.toLowerCase().replace(/\s+/g, ' ')).digest('hex').slice(0, 16)}`;
+    if (same) {
+      // The same as a note the page has: an open one stands for it; a dismissed one stays dismissed.
+      if (same.state === 'open') finding = { id: same.id, uid: same.uid };
+      else dismissedBefore = true;
+    } else if (o.outcome === 'left') {
       const r = new Findings(this.svc.store).reconcile(this.w.id, null, { kinds: [], items: new Set() }, [
-        { kind: 'sweep', key, entity: e.id, item: null, text, details: { run: run.uid } },
+        { kind: 'sweep', key: leftKey, entity: e.id, item: null, text: leftText, details: { run: run.uid } },
       ]);
       const f = r.raised[0] ?? r.again[0];
       if (f) finding = { id: f.id, uid: f.uid };
       else dismissedBefore = true;
+    }
+    // TOOL-8: a page recorded clean or fixed closes the notes this run left on it; older open ones are offered.
+    const closed: string[] = [];
+    const older: { finding: string; text: string }[] = [];
+    if (o.outcome === 'clean' || o.outcome === 'fixed') {
+      const fixIds = revs.map((u) => this.svc.revisionOf(this.wiki, u).id);
+      for (const n of this.notesOn(e.id)) {
+        if (n.state !== 'open') continue;
+        if ((JSON.parse(n.details) as { run?: string }).run === run.uid) {
+          new Findings(this.svc.store).resolveSweep(
+            this.w.id,
+            n.uid,
+            `recorded ${o.outcome} later in the same sweep run`,
+            fixIds,
+          );
+          closed.push(n.uid);
+        } else older.push({ finding: n.uid, text: n.text });
+      }
     }
     this.db
       .prepare(
@@ -565,6 +664,14 @@ export class Sweeps {
       ...(finding ? { finding: finding.uid } : {}),
       ...(dismissedBefore
         ? { note: 'The owner dismissed this before: it is remembered, so no finding was raised again.' }
+        : {}),
+      ...(closed.length ? { closedNotes: closed } : {}),
+      ...(older.length
+        ? {
+            olderNotes: older,
+            offer:
+              'These sweep notes from earlier runs are still open on this page. If this review put them right, resolve each (wiki_findings resolve, with the reason and the revisions).',
+          }
         : {}),
     };
   }
@@ -626,6 +733,20 @@ export class Sweeps {
     };
   }
 
+  /** TOOL-8: the sweep notes this run raised that are still open. */
+  private stillOpen(run: RunRow): number {
+    return this.db
+      .prepare<[number, string], { n: number }>(
+        "SELECT COUNT(*) AS n FROM findings WHERE wiki_id = ? AND kind = 'sweep' AND state = 'open' AND json_extract(details, '$.run') = ?",
+      )
+      .get(this.w.id, run.uid)!.n;
+  }
+
+  private stillOpenNote(run: RunRow, left: number): string {
+    const open = this.stillOpen(run);
+    return open === left ? '' : ` ${open} of the night’s notes ${open === 1 ? 'is' : 'are'} still open.`;
+  }
+
   /** Overview includes the newest run even if it is still in progress. */
   latest() {
     return this.db.transaction(() => {
@@ -679,7 +800,9 @@ export class Sweeps {
           recheck: reviewed
             .filter((r) => r.unverified || r.unread.length)
             .map(({ entity, unverified, unread }) => ({ entity, unverified, unread })),
-          report: `Sweep ${run.uid}: ${counts.reviewed} reviewed (${counts.clean} clean), ${counts.fixed} fixed, ${counts.asked} asked, ${counts.left} left${unreviewed > 0 ? `; ${unreviewed} handed out but not reviewed` : ''}.`,
+          // TOOL-8: what the night left that is really still open (a note closed by a later record is not).
+          stillOpen: this.stillOpen(run),
+          report: `Sweep ${run.uid}: ${counts.reviewed} reviewed (${counts.clean} clean), ${counts.fixed} fixed, ${counts.asked} asked, ${counts.left} left${unreviewed > 0 ? `; ${unreviewed} handed out but not reviewed` : ''}.${this.stillOpenNote(run, counts.left)}`,
         };
       })
       .immediate();

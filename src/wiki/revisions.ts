@@ -203,6 +203,7 @@ import {
   RETROSPECTIVE,
   REVISION_KINDS,
   unlinkedNames,
+  unlinkedNameKeys,
   type AlsoUnlinked,
   type Changed,
   type NameChoice,
@@ -1175,6 +1176,22 @@ export interface Followed {
   readonly words: string;
 }
 
+/** TOOL-8 (brief #341): the entities that held a document before a revision moved it (rehomed, or its page merged). */
+function previousOwners(store: WikiStore, changed: ReturnType<typeof changedBy>): number[] {
+  const out = new Set<number>();
+  for (const c of changed) {
+    if (c.kind !== 'document' || !c.before) continue;
+    const was = (c.before as unknown as DocumentState).entity;
+    if (!was || was === (c.after as unknown as DocumentState).entity) continue;
+    try {
+      out.add(store.entity(was).id);
+    } catch {
+      // A page no longer in the wiki holds nothing to examine.
+    }
+  }
+  return [...out];
+}
+
 export interface RevertReport {
   readonly reverted: string;
   /**
@@ -1812,6 +1829,9 @@ export class Revisions {
       this.store.liveChecks && rev.author !== UNCHECKED_AUTHOR && !(repair && 'dashes' in repair)
         ? this.check(rev, run, housekeeping, preview, sequence)
         : null;
+    // TOOL-8 (brief #341): a name this revision marked not an entity closes the findings asking about it, with that
+    // reason, as a side effect (a revert opens them again).
+    this.closeDecidedNames(rev, run);
     if (repair && 'staleFindings' in repair) {
       for (const id of repair.staleFindings)
         run.side(
@@ -2107,6 +2127,36 @@ export class Revisions {
    * entity), then integrity (refuses), then the checks that find (life spans, prose against facts, deductions), whose
    * findings are reconciled with those already open.
    */
+  /** TOOL-8: the open `unlinked_name` findings a “not an entity” decision of this revision settles. */
+  private closeDecidedNames(rev: RevisionRow, run: Applier): void {
+    const decided = this.db
+      .prepare<[number, number], { norm: string; reason: string }>(
+        'SELECT norm, reason FROM name_decisions WHERE wiki_id = ? AND revision_id = ?',
+      )
+      .all(rev.wiki_id, rev.id);
+    if (!decided.length) return;
+    const open = this.db.prepare<[number, string], { id: number; key: string; item_id: number }>(
+      `SELECT id, key, item_id FROM findings WHERE wiki_id = ? AND kind = 'unlinked_name' AND state = 'open'
+          AND item_kind = 'block' AND json_extract(details, '$.norm') = ?`,
+    );
+    for (const d of decided)
+      for (const f of open.all(rev.wiki_id, d.norm)) {
+        if (unlinkedNameKeys(this.store, rev.wiki_id, [f.item_id]).has(f.key)) continue;
+        run.side(
+          {
+            finding: { id: f.id, reopening: false },
+            sql: "UPDATE findings SET state='resolved',closed_rev=?,closed_at=?,reason=? WHERE id=? AND state='open'",
+            params: [rev.id, this.store.now(), `marked not an entity: ${d.reason}`, f.id],
+          },
+          {
+            finding: { id: f.id, reopening: true },
+            sql: "UPDATE OR IGNORE findings SET state='open',closed_rev=NULL,closed_at=NULL,reason=NULL WHERE id=? AND state='resolved' AND closed_rev=?",
+            params: [f.id, rev.id],
+          },
+        );
+      }
+  }
+
   private check(
     rev: RevisionRow,
     run: Applier,
@@ -2225,6 +2275,8 @@ export class Revisions {
         this.store,
         changed.filter((c) => c.kind === 'document').map((c) => c.id),
       ),
+      // TOOL-8 (brief #341): a document's previous owner is examined again in the same revision.
+      ...previousOwners(this.store, changed),
     ]);
     // W4c.1 (ADR 0122): the names the owner left unlinked, and those still unlinked in the blocks changed.
     const unlinked = unlinkedNames(

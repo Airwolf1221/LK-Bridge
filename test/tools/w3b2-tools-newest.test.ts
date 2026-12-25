@@ -37,7 +37,8 @@ const tool = (name: string) =>
 /** FB-147: the options before FB-147's (wiki_entity life). */
 /** TOOL-5 (brief #338) came after FB-147; looking back past FB-147 leaves out both. */
 /** WRITE-6 (issue #304) came after TOOL-5; TOOL-9 (brief #342) after WRITE-6; TOOL-10 (brief #343) after TOOL-9. */
-const BEFORE_TOOL_10 = LATER_OPTIONS.filter((o) => o.stage !== 'TOOL-10');
+const BEFORE_TOOL_8 = LATER_OPTIONS.filter((o) => o.stage !== 'TOOL-8');
+const BEFORE_TOOL_10 = BEFORE_TOOL_8.filter((o) => o.stage !== 'TOOL-10');
 const BEFORE_TOOL_9 = BEFORE_TOOL_10.filter((o) => o.stage !== 'TOOL-9');
 const BEFORE_WRITE_6 = BEFORE_TOOL_9.filter((o) => o.stage !== 'WRITE-6');
 const BEFORE_TOOL_5 = BEFORE_WRITE_6.filter((o) => o.stage !== 'TOOL-5');
@@ -87,11 +88,18 @@ describe('the stage each tool arrived in', () => {
     }
   });
 
-  // TOOL-10 (brief #343) came after TOOL-9: rulings on a fact of wiki_set_facts is the newest option.
-  it('TOOL-10: rulings on wiki_set_facts is the newest option, for every connection', () => {
+  // TOOL-8 (brief #341) came after TOOL-10: wiki_sweep record sameAs and different is the newest option.
+  it('TOOL-8: wiki_sweep record sameAs and different is the newest option, for every connection', () => {
+    const words = ['wiki_sweep record sameAs and different (a note the page already has, in other words)'];
+    expect(newestOfAll(everyTool())).toEqual({ stage: 'TOOL-8', words });
+    expect(newestOfAll(beforeW6())).toEqual({ stage: 'TOOL-8', words });
+  });
+
+  // TOOL-10 (brief #343) came after TOOL-9: before TOOL-8, rulings on a fact of wiki_set_facts is the newest option.
+  it('TOOL-10: before TOOL-8, rulings on wiki_set_facts is the newest option, for every connection', () => {
     const words = ['rulings on a fact of wiki_set_facts (the owner’s ruling it rests on)'];
-    expect(newestOfAll(everyTool())).toEqual({ stage: 'TOOL-10', words });
-    expect(newestOfAll(beforeW6())).toEqual({ stage: 'TOOL-10', words });
+    expect(newestOfAll(everyTool(), BEFORE_TOOL_8)).toEqual({ stage: 'TOOL-10', words });
+    expect(newestOfAll(beforeW6(), BEFORE_TOOL_8)).toEqual({ stage: 'TOOL-10', words });
   });
 
   // TOOL-9 (brief #342) came after WRITE-6: before TOOL-10, wiki_collection version and wiki_revision takeOver.
@@ -269,7 +277,7 @@ describe('the stage each tool arrived in', () => {
         "wiki_set_facts entity facts project revision summary workstream ",
         "wiki_story continuity project story ",
         "wiki_story_create acts continuity newContinuity principal project span summary title ",
-        "wiki_sweep action entity left limit note outcome project questions revisions run {"type":"string","enum":["next","handed","record","summary"]}",
+        "wiki_sweep action different entity left limit note outcome project questions revisions run sameAs {"type":"string","enum":["next","handed","record","summary"]}",
         "wiki_timeline action all asOf clearRange collection description entities fields from limit offset ownerWords project summary timeline title to undatedAfter version {"type":"string","enum":["read","list","save","change","delete"]}",
         "wiki_type change enrichAgain ownerWords preview project revision settles summary ",
         "wiki_why fact project ",

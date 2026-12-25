@@ -87,6 +87,7 @@ export const STAGES = [
   'WRITE-6',
   'TOOL-9',
   'TOOL-10',
+  'TOOL-8',
 ] as const;
 
 export type Stage = (typeof STAGES)[number];
@@ -320,6 +321,12 @@ export const LATER_OPTIONS: readonly {
     tool: 'wiki_set_facts',
     words: 'rulings on a fact of wiki_set_facts (the owner’s ruling it rests on)',
     stage: 'TOOL-10',
+  },
+  // TOOL-8 (brief #341): a sweep note in other words is said to be the same as one the page has, or different.
+  {
+    tool: 'wiki_sweep',
+    words: 'wiki_sweep record sameAs and different (a note the page already has, in other words)',
+    stage: 'TOOL-8',
   },
 ];
 

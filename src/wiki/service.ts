@@ -453,6 +453,8 @@ export interface FindingView {
   readonly text: string;
   readonly entity: string | null;
   readonly entityName: string | null;
+  /** TOOL-8: listed for a person, the life it is on (its uid), when not the person's own record. */
+  readonly life?: string;
   readonly item: { readonly kind: string; readonly uid: string } | null;
   /** The revision whose checks raised it (null: the import). */
   readonly raisedBy: string | null;
@@ -3712,7 +3714,16 @@ export class WikiService {
       ...(o.offset !== undefined ? { offset: o.offset } : {}),
       ...(o.limit !== undefined ? { limit: o.limit } : {}),
     });
-    return { total: r.total, findings: r.findings.map((f) => this.findingView(f)) };
+    // TOOL-8: a finding on one of the person's lives says which life.
+    return {
+      total: r.total,
+      findings: r.findings.map((f) => {
+        const v = this.findingView(f);
+        return entity !== undefined && f.entity_id !== null && f.entity_id !== entity
+          ? { ...v, life: v.entity! }
+          : v;
+      }),
+    };
   }
 
   /**
