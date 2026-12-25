@@ -165,6 +165,10 @@ export function checkIntegrity(store: WikiStore, changed: readonly Changed[], re
     'SELECT uid, name, deleted FROM documents WHERE id = ?',
   );
   const label = (kind: string, id: number) => `${kind} ${store.uidOf(kind as ItemKind, id)}`;
+  const citedBefore = (before: Record<string, unknown>, factId: number) => {
+    const uid = fact.get(factId)?.uid;
+    return uid !== undefined && JSON.stringify(before).includes(`"${uid}"`);
+  };
   const target = (kind: string, id: number): string | null => {
     if (kind === 'entity') {
       const e = entity.get(id);
@@ -207,7 +211,12 @@ export function checkIntegrity(store: WikiStore, changed: readonly Changed[], re
       if (c.kind === 'block' || c.kind === 'fact')
         for (const r of refsFrom.all(c.kind, c.id)) {
           const bad = target(r.to_kind, r.to_id);
-          if (bad) problems.push(`${label(c.kind, c.id)} refers to ${bad}.`);
+          if (!bad) continue;
+          // WRITE-5: only a new reference to a retracted fact is refused; one it already had (its source retracted
+          // since) never holds up an edit. A finding names it instead (see checkDeductions).
+          if (r.to_kind === 'fact' && c.before && !isDeleted(c.before) && citedBefore(c.before, r.to_id))
+            continue;
+          problems.push(`${label(c.kind, c.id)} refers to ${bad}.`);
         }
       if (c.kind === 'fact') {
         const f = store.fact(c.id);
@@ -2412,12 +2421,28 @@ export function checkDeductions(
   const passages = db.prepare<[number], { from_id: number }>(
     "SELECT from_id FROM refs WHERE to_kind = 'fact' AND to_id = ? AND rel = 'factref' AND from_kind = 'block'",
   );
+  const retracted = db.prepare<[string], { deleted: number }>('SELECT deleted FROM facts WHERE uid = ?');
   for (const id of facts) {
     examined.add(`fact:${id}`);
     const blocks = passages.all(id).map((r) => r.from_id);
     for (const b of blocks) examined.add(`block:${b}`);
     const f = store.fact(id);
-    if (f.deleted || f.status !== 'deduction' || f.stale !== 1) continue;
+    if (f.deleted) continue;
+    if (f.status === 'established') {
+      // WRITE-5: an established fact citing a retracted fact gets the finding a deduction gets when its source changes.
+      const gone = (JSON.parse(f.sources) as string[]).filter((u) => retracted.get(u)?.deleted === 1);
+      if (gone.length)
+        found.push({
+          kind: 'deduction',
+          key: `deduction:${f.uid}`,
+          entity: f.subject_id,
+          item: { kind: 'fact', id: f.id },
+          text: `${whoIs(store, f.subject_id)}’s ${f.property}${f.value_text ? ` (${f.value_text})` : ''} (${f.uid}) cites ${gone.join(', ')}, which has been retracted since: check that it still stands, then cite something else or nothing.`,
+          details: { fact: f.uid, sources: gone },
+        });
+      continue;
+    }
+    if (f.status !== 'deduction' || f.stale !== 1) continue;
     const name = whoIs(store, f.subject_id);
     const sources = JSON.parse(f.sources) as string[];
     const what = `${name}’s ${f.property}${f.value_text ? ` (${f.value_text})` : ''}`;
@@ -2557,7 +2582,7 @@ function placesOf(store: WikiStore): (documentId: number, also?: readonly BlockC
     'SELECT entity_id FROM documents WHERE id = ?',
   );
   const blocks = store.db.prepare<[number], { content: string }>(
-    'SELECT content FROM blocks WHERE document_id = ? AND deleted = 0 ORDER BY position',
+    'SELECT content FROM blocks WHERE document_id = ? AND deleted = 0 ORDER BY position, id',
   );
   const person = (id: number) => {
     const e = store.entity(id);

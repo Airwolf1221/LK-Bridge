@@ -554,7 +554,7 @@ export class LooseEndFinder {
       .prepare<number[], { id: number }>(
         `SELECT b.id FROM documents d JOIN blocks b ON b.document_id = d.id
           WHERE d.entity_id IN (${ids.map(() => '?').join(', ')}) AND d.deleted = 0 AND b.deleted = 0 AND d.kind <> 'narrative'
-          ORDER BY d.id, b.position`,
+          ORDER BY d.id, b.position, b.id`,
       )
       .all(...ids)
       .map((r) => r.id);

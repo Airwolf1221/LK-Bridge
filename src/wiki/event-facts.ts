@@ -184,3 +184,9 @@ export function combinedRole(a: string | null, b: string | null) {
     .filter((r) => !roles.some((s) => s !== r && s.toLowerCase().startsWith(r.toLowerCase() + ' ')))
     .join(' / ');
 }
+
+/** WRITE-5: two facts' notes as one, each line once and in order (the kept fact's first). */
+export function joinNotes(a: string | null | undefined, b: string | null | undefined): string | undefined {
+  const lines = [...new Set([a, b].flatMap((n) => (n ? n.split('\n') : [])).filter((l) => l.trim()))];
+  return lines.length ? lines.join('\n') : undefined;
+}

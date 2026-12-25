@@ -94,7 +94,7 @@ function personality(svc: WikiService, e: EntityRow) {
      FROM documents d JOIN blocks b ON b.document_id=d.id
      WHERE d.entity_id=? AND d.kind='entity' AND d.deleted=0 AND b.deleted=0
        AND json_extract(b.content,'$.type') IN ('heading','paragraph')
-     ORDER BY d.position,d.id,b.position`,
+     ORDER BY d.position,d.id,b.position,b.id`,
     )
     .iterate(e.id);
   let doc = '',

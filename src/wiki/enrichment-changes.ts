@@ -737,7 +737,7 @@ export function connectedChange(
  CROSS JOIN refs r ON r.to_kind='entity' AND r.to_id=target.id AND r.from_kind='block' AND r.rel='mention'
  JOIN blocks b ON b.id=r.from_id AND b.deleted=0 JOIN documents d ON d.id=b.document_id AND d.deleted=0
  JOIN entities x ON x.id=d.entity_id AND x.deleted=0
- WHERE (target.id=? OR target.person_id=?) AND (x.id=? OR x.person_id=?) ORDER BY d.id,b.position`,
+ WHERE (target.id=? OR target.person_id=?) AND (x.id=? OR x.person_id=?) ORDER BY d.id,b.position,b.id`,
     )
     .all(person, person, page, page);
   const rows: Edit[] = [];

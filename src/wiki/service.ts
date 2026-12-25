@@ -1188,7 +1188,7 @@ export class WikiService {
     if (!d) return null;
     const blocks = this.db
       .prepare<[number], { uid: string; version: number; text: string }>(
-        'SELECT uid, version, text FROM blocks WHERE document_id = ? AND deleted = 0 ORDER BY position',
+        'SELECT uid, version, text FROM blocks WHERE document_id = ? AND deleted = 0 ORDER BY position, id',
       )
       .all(d.id);
     const text = blocks
@@ -1209,7 +1209,7 @@ export class WikiService {
         .prepare<number[], { entity_id: number; text: string }>(
           `SELECT d.entity_id, b.text FROM documents d JOIN blocks b ON b.document_id = d.id AND b.deleted = 0
             WHERE d.kind = 'description' AND d.deleted = 0 AND d.entity_id IN (${part.map(() => '?').join(', ')})
-            ORDER BY d.entity_id, b.position`,
+            ORDER BY d.entity_id, b.position, b.id`,
         )
         .all(...part);
       const all = new Map<number, string[]>();
@@ -1279,7 +1279,7 @@ export class WikiService {
     if (d.deleted) throw new WikiError('NOT_FOUND', this.goneDocument(d));
     const blocks = this.db
       .prepare<[number], BlockRow>(
-        'SELECT * FROM blocks WHERE document_id = ? AND deleted = 0 ORDER BY position',
+        'SELECT * FROM blocks WHERE document_id = ? AND deleted = 0 ORDER BY position, id',
       )
       .all(d.id);
     return {

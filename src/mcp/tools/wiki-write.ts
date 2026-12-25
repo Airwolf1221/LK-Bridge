@@ -635,6 +635,8 @@ export function wikiWriteTools(
     ...(r.lifeNames?.length ? { lifeNames: r.lifeNames.map((n) => n.words) } : {}),
     // MERGE-1: a span's own first or last date, folded into it by a merge of events.
     ...(r.spanFolds?.length ? { datesKeptOnce: r.spanFolds } : {}),
+    // WRITE-5: what cited a retracted fact, moved to its twin or named to check.
+    ...(r.retractions?.length ? { retractions: r.retractions } : {}),
     // W4h (ADR 0147, FB-060): a name whose words a longer name of the same call took, never a refusal.
     ...(r.taken?.length
       ? { namesTaken: r.taken.map((t) => `“${t.name}” in ${t.block}: taken by “${t.by}” in the same call`) }
