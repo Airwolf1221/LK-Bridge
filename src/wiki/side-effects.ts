@@ -318,7 +318,11 @@ export class SideEffects {
       }
     // WRITE-3: entries written before #216 (no guard), and a hashed guard whose record's rows are nowhere in this
     // journal, are read from their statements alone, every entry of one record together (at its latest).
-    const legacy = new LegacyJournal(this.store);
+    const reverting =
+      this.store.db
+        .prepare<[number], { reverts: number | null }>('SELECT reverts FROM revisions WHERE id = ?')
+        .get(target)?.reverts != null;
+    const legacy = new LegacyJournal(this.store, reverting);
     const records = new Map<Entry, string>();
     const groups = new Map<string, Entry[]>();
     for (const e of entries)

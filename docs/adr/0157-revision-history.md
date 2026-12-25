@@ -47,8 +47,12 @@ the tag, link, point, question, finding or contest, the pages concerned (on the 
 become, never an internal id; Review's revert preview says the same. A statement in no form read here is refused, as
 before. Old entries are read better when a revert needs them, never rewritten: no migration, no start-up pass.
 
-The forms come from the code before #216, not today's. One limit remains: a link added by `WHERE NOT EXISTS` records
-no sign that the insert did nothing, so an old revert's re-added link is taken away as it was then.
+The forms come from the code before #216, not today's. An old revert journalled every inverse without looking, so in a
+revision that was itself a revert, an insert that may have done nothing (`INSERT OR IGNORE`, or `WHERE NOT EXISTS`, as
+for links) can't be told from one that added the row: someone may already have put it back. Its row is left in place
+and the owner asked; the question says the old journal can't tell whether that revert added it or found it already
+there. A forward revision's inserts always happened (the old code checked before journalling them) and are reversed as
+above.
 
 **A new column.** Revert compares a record's rows now with the rows an entry recorded, but only over the columns the
 entry recorded. A column added to `points`, `questions` or any journalled table later is not part of what an earlier

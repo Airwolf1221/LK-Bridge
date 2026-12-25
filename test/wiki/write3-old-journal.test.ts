@@ -660,6 +660,31 @@ describe('WRITE-3 later work is never overwritten', () => {
     expect(JSON.stringify(c.state(w))).toBe(later);
   });
 
+  it('WRITE-3 later work is never overwritten: a link put back before an old revert re-added it', () => {
+    const w = world();
+    const key = [w.wiki, w.a, 'related', w.b, null, null];
+    // Somebody put the link back by hand; the old revert's own add then found it there and did nothing, but its journal
+    // (written without looking) records the add all the same.
+    w.svc.db
+      .prepare("INSERT INTO links (wiki_id, from_entity, rel, to_entity) VALUES (?, ?, 'related', ?)")
+      .run(w.wiki, w.a, w.b);
+    const forward = w.svc.edit(WIKI, owner, [
+      { op: 'create_entity', type: 'character', name: 'Herald' },
+    ]).revision;
+    const old = oldRevision(w, () => [[linkAdd(key), linkRemove(key)]]);
+    w.svc.db
+      .prepare('UPDATE revisions SET reverts = ? WHERE uid = ?')
+      .run(w.svc.revisionOf(WIKI, forward).id, old);
+    const [q, ...rest] = revert(w, old).revert!.questions;
+    expect(rest).toEqual([]);
+    expect(all(w, 'SELECT from_entity, to_entity FROM links')).toEqual([
+      { from_entity: w.a, to_entity: w.b },
+    ]);
+    const text = one<{ text: string }>(w, 'SELECT text FROM questions WHERE uid = ?', q!.question)!.text;
+    expect(text).toContain('the “related” link from Magda to Bran');
+    expect(text).toContain('can’t tell whether that revert added it or found it already there');
+  });
+
   it('WRITE-3 a record already put back is left alone, with no question', () => {
     const w = world();
     const c = CASES['a point’s words']!;

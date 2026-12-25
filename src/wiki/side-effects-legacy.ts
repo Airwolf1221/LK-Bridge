@@ -34,6 +34,8 @@ interface Insert {
   readonly kind: 'insert';
   readonly table: string;
   readonly rows: readonly Row[];
+  /** `INSERT OR IGNORE` or `WHERE NOT EXISTS`: the insert may have done nothing, and the journal can't say. */
+  readonly conditional: boolean;
 }
 /** `UPDATE questions SET details = json_set(details, '$.withdrawalReason', ?)` and its `json_remove`. */
 interface Reason {
@@ -143,6 +145,7 @@ export function parseLegacy(stmt: Stmt): Parsed | null {
     return {
       kind: 'insert',
       table: 'refs',
+      conditional: true,
       rows: list.map(([from_id, to_kind, to_id, rel]) => ({
         from_kind: 'block',
         from_id,
@@ -164,7 +167,12 @@ export function parseLegacy(stmt: Stmt): Parsed | null {
     const next = () => params[i++] ?? null;
     const row: Row = {};
     cols.forEach((c, k) => (row[c] = literal(values[k]!, next)));
-    return { kind: 'insert', table: m[1]!, rows: [row] };
+    return {
+      kind: 'insert',
+      table: m[1]!,
+      rows: [row],
+      conditional: sql.startsWith('INSERT OR IGNORE ') || m[4] !== undefined,
+    };
   }
   return null;
 }
@@ -199,7 +207,14 @@ function conditions(where: string, params: readonly Value[]): Row {
 }
 
 export class LegacyJournal {
-  constructor(private readonly store: WikiStore) {}
+  /**
+   * `reverting` is true when the target revision is itself a revert: the old revert journalled every inverse without
+   * looking, so an insert of its that may have done nothing (the row already there) can't be told from one that added it.
+   */
+  constructor(
+    private readonly store: WikiStore,
+    private readonly reverting = false,
+  ) {}
 
   private rows(table: string, where: string, params: readonly Value[]): Row[] {
     return this.store.db.prepare<Value[], Row>(`SELECT * FROM ${table} WHERE ${where}`).all(...params);
@@ -276,6 +291,13 @@ export class LegacyJournal {
     if (c.kind === 'insert' && i.kind === 'delete' && c.table === i.table) {
       // The statement added the rows: they can be taken away while they are exactly what it added.
       const present = this.rows(i.table, i.where, i.params);
+      // Review of #421: in an old revert, a conditional insert may have found the row already put back by someone
+      // else. Its state can't be known, so the owner is asked rather than the row taken away.
+      if (exactly(present, c.rows) && c.conditional && this.reverting)
+        return {
+          verdict: 'overlap',
+          why: 'the old journal can’t tell whether that revert added it or found it already there',
+        };
       if (exactly(present, c.rows))
         return { verdict: 'apply', verify: () => !this.rows(i.table, i.where, i.params).length };
       if (!present.length) return { verdict: 'restored' };
