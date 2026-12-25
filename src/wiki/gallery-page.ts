@@ -540,11 +540,21 @@ export function saveImageNote(svc: WikiService, slug: string, input: z.infer<typ
       const cur = imageNoteState(svc.store, input.note);
       if (cur && !cur.state.deleted && cur.wikiId === svc.wiki(slug).id) {
         const now = noteVersion(cur.state);
+        // DASH-8b (#394): a drag sends only the region; refused, the note goes back where it is now.
+        const move = input.region !== undefined && input.text === undefined && input.canon === undefined;
         if (now !== input.version)
           throw new WikiError(
             'CONFLICT',
-            `Not changed: this note was changed since you opened it. It now reads “${cur.state.text}” (${canonWords(cur.state.canon)}). Your changes are still in the form: save again to put them over it (only what you changed is sent).`,
-            { note: input.note, version: now, text: cur.state.text, canon: cur.state.canon },
+            move
+              ? 'Not moved: this note was moved or changed since the picture was opened. It is back where it is now; drag it again to move it.'
+              : `Not changed: this note was changed since you opened it. It now reads “${cur.state.text}” (${canonWords(cur.state.canon)}). Your changes are still in the form: save again to put them over it (only what you changed is sent).`,
+            {
+              note: input.note,
+              version: now,
+              text: cur.state.text,
+              canon: cur.state.canon,
+              region: cur.state.region,
+            },
           );
       }
     }
