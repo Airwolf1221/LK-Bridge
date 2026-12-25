@@ -84,7 +84,10 @@ export const NAV: NavItem[] = [
  * Page modules with no sidebar entry of their own, on purpose: each is reached from its parent page. A test fails when a
  * page module is neither routed from here nor listed below.
  */
-export const SUB_PAGES: { module: string; parent: string }[] = [];
+export const SUB_PAGES: { module: string; parent: string }[] = [
+  // FB-146 (#272): a revision's loose ends, opened from its row on Review.
+  { module: 'wiki-loose-ends', parent: '/review' },
+];
 
 /** The router's table: a path, whether its sub-paths (`/jobs/abc`) are served too, and the page. */
 export const ROUTES: {

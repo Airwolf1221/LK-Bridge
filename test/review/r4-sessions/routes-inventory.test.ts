@@ -116,6 +116,9 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/wiki/revisions/revert-together': { kind: 'no' },
   'POST /api/admin/wiki/questions/:question/settle': { kind: 'no' },
   'POST /api/admin/wiki/findings/:finding/dismiss': { kind: 'no' },
+  // FB-146 (#272): the owner closes loose ends (one, or a revision's list confirmed with its count).
+  'POST /api/admin/wiki/findings/:finding/fine': { kind: 'no' },
+  'POST /api/admin/wiki/review/:revision/loose-ends/fine': { kind: 'no' },
   // FB-102 (ADR 0161): exact passage review, no credential or scope change.
   'POST /api/admin/wiki/findings/:finding/source-boundaries': { kind: 'no' },
   'POST /api/admin/wiki/source-boundary-approvals/:approval/revoke': { kind: 'no' },

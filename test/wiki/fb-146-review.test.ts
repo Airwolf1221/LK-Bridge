@@ -9,6 +9,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { allFine, fineAsItIs, FINE_AS_IT_IS, reviewLooseEnds } from '../../src/wiki/loose-ends-review.js';
+import { WIKI_GUIDE } from '../../src/mcp/tools/wiki-write.js';
 import { saveFacts } from '../../src/wiki/owner-facts.js';
 import { reviewList } from '../../src/wiki/review.js';
 import type { WikiService } from '../../src/wiki/service.js';
@@ -134,5 +135,7 @@ describe('FB-146 loose ends on Review (part 2)', () => {
     const rest = sweeps.next({ run: out.run, limit: 5, cap: 50 });
     expect(rest.entities.every((e) => !('looseEnds' in e))).toBe(true);
     expect(w.findings(WIKI, { state: 'all', limit: 1 }).total).toBe(before);
+    expect(WIKI_GUIDE.nightly).toMatch(/open loose ends first: raise none/);
+    expect(WIKI_GUIDE.nightly!.length).toBeLessThan(1600);
   });
 });

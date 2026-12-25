@@ -458,13 +458,14 @@ it('E-14 seeks active holds past 100 completed runs and 10,000 reviews, before a
   const s = new Sweeps(svc, WIKI);
   const spy = vi.spyOn(db, 'prepare');
   const held = [...s.next({ cap: 5 }).entities, ...s.next({ cap: 5 }).entities];
-  const sql = spy.mock.calls.find(([q]) => q.startsWith('WITH cand'))![0];
+  // FB-146 (#272): the queue opens with the pages holding an open loose end.
+  const sql = spy.mock.calls.find(([q]) => q.includes('cand AS MATERIALIZED'))![0];
   spy.mockRestore();
   const run = s.start(5);
   const plan = () =>
     db
       .prepare<number[], { detail: string }>('EXPLAIN QUERY PLAN ' + sql)
-      .all(run.wiki_id, run.id, run.id, run.started_at - 21600000, 5)
+      .all(run.wiki_id, run.wiki_id, run.id, run.id, run.started_at - 21600000, 5)
       .map((x) => x.detail)
       .join('\n');
   expect(plan()).toContain('active_run');
