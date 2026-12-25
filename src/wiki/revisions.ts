@@ -2507,6 +2507,9 @@ function touchedBy(op: Op): [ItemKind, string][] {
 /** W4g.2 (FB-055): the image type's key (the import's image entities, src/wiki/images/records.ts). */
 const IMAGE_TYPE = 'image';
 const EVENT_TYPE = 'event';
+/** FB-144: why an event's title takes no date. */
+export const EVENT_TITLE_UNDATED =
+  'An event’s title is a catalogue title, given by whoever recorded it, not a name it bore in the world, so it takes no date: retitle it with no from (the old title is kept as an alias). A name the event was known by in the world for a time is a dated alias (wiki_set_facts, property alias, with start and end).';
 
 // ---------------------------------------------------------------------------------------------- the applier
 
@@ -5077,6 +5080,9 @@ class Applier {
           )
           .get(p.id)?.n ?? 0) + 1;
     }
+    // FB-144: an event's title is a catalogue title, not a name it bore in the world: it is never dated.
+    if (o.type === EVENT_TYPE && o.nameStart !== undefined && this.row.author !== UNCHECKED_AUTHOR)
+      throw new WikiError('INVALID', EVENT_TITLE_UNDATED);
     this.fresh('entity', o.uid);
     this.fresh('fact', o.nameUid);
     const e = this.store.writeEntity(
@@ -5413,6 +5419,12 @@ class Applier {
     if (e.type_key === IMAGE_TYPE) {
       if (nameKind) throw new WikiError('INVALID', 'An image title has no nameKind.');
       return this.retitleImage(e, name);
+    }
+    // FB-144: an event's title is retitled in place, undated (a retrospective name keeps its date: it is not a title).
+    if (e.type_key === EVENT_TYPE && !retrospective) {
+      if (start) throw new WikiError('INVALID', EVENT_TITLE_UNDATED);
+      if (nameKind) throw new WikiError('INVALID', 'An event’s title has no nameKind.');
+      return this.retitleEvent(e, name);
     }
     const classification = nameKind ? { nameKind } : {};
     if (!start)
@@ -5946,6 +5958,79 @@ class Applier {
       const slug = this.store.uniqueSlug(this.wiki, addressName(e.display_name, ordinal), e.id, e.type_key);
       this.store.writeEntity(this.wiki, this.rev, e.id, { ...this.store.entityState(e), ordinal, slug });
     }
+  }
+
+  /**
+   * FB-144: an event's title is a catalogue title, given by whoever recorded it, not a name anyone bore in the world.
+   * Its current title fact takes the new words, its dates cleared (its uid, sources and note kept); every other lived
+   * name fact (not a retrospective one, not one marked alias) becomes an undated alias in place, keeping its uid, note
+   * and sources, unless its words are the title's or an alias's already (then it goes); the old title becomes an alias
+   * too. Without an alias field on the type, the other names stay as they are.
+   */
+  private retitleEvent(e: EntityRow, title: string): void {
+    const current = this.store.currentNameFact(e.id);
+    const lived = this.db
+      .prepare<[number], { id: number }>(
+        `SELECT id FROM facts WHERE subject_id = ? AND property = 'name' AND deleted = 0
+            AND ifnull(role, '') NOT IN ('alias', '${RETROSPECTIVE}') ORDER BY id`,
+      )
+      .all(e.id)
+      .map(({ id }) => this.store.fact(id));
+    const keep = lived.find((f) => f.id === current?.id) ?? lived[0];
+    const oldTitle = keep?.value_text ?? null;
+    if (keep)
+      this.store.writeFact(
+        this.wiki,
+        this.rev,
+        keep.id,
+        { ...this.store.factState(keep), value: { kind: 'text', text: title }, start: null, end: null },
+        this.touched,
+      );
+    else
+      this.store.writeFact(
+        this.wiki,
+        this.rev,
+        null,
+        this.newFact(e.uid, 'name', { kind: 'text', text: title }),
+        this.touched,
+      );
+    const def = this.store.typeDef(this.wiki, e.type_key);
+    if (!def?.fields.some((f) => f.key === 'alias')) return;
+    const aliases = new Set(
+      this.db
+        .prepare<[number], { t: string }>(
+          "SELECT value_text AS t FROM facts WHERE subject_id = ? AND property = 'alias' AND deleted = 0",
+        )
+        .all(e.id)
+        .map((r) => r.t),
+    );
+    aliases.add(title);
+    for (const f of lived) {
+      if (f.id === keep?.id) continue;
+      const words = f.value_text ?? '';
+      const { nameKind: _k, ...state } = this.store.factState(f);
+      void _k;
+      if (!words || aliases.has(words)) {
+        this.store.writeFact(this.wiki, this.rev, f.id, { ...state, deleted: true }, this.touched);
+        continue;
+      }
+      aliases.add(words);
+      this.store.writeFact(
+        this.wiki,
+        this.rev,
+        f.id,
+        { ...state, property: 'alias', role: null, start: null, end: null },
+        this.touched,
+      );
+    }
+    if (oldTitle && !aliases.has(oldTitle))
+      this.store.writeFact(
+        this.wiki,
+        this.rev,
+        null,
+        this.newFact(e.uid, 'alias', { kind: 'text', text: oldTitle }),
+        this.touched,
+      );
   }
 
   /**

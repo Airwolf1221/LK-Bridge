@@ -2,6 +2,11 @@
  * W1 (ADR 0104): helpers for the wiki's tests. Every test builds its own in-memory wiki over Arkona's calendar as
  * LegendKeeper defines it (test/fixtures/calendar/oracle.json): no LegendKeeper, no bridge database.
  */
+import {
+  EVENT_TITLES_AUTHOR,
+  eventTitlesDone,
+  runEventTitlesUndated,
+} from '../../src/wiki/event-titles-undated.js';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -102,6 +107,17 @@ export function keepCalendar<T extends WikiService>(svc: T): T {
     .prepare("INSERT OR IGNORE INTO wiki_upgrades (name, applied_at, report) VALUES (?, 0, '{}')")
     .run(KUMIKAN_YEAR_NAME);
   return svc;
+}
+
+/**
+ * FB-144 (issue #270): the start-up pass that undates events' titles is the bridge's, so its revision waits on Review for
+ * the owner. It runs after the start, in steps: this waits for it to finish, then marks its revision reviewed (only
+ * fixtures that require an empty Review queue). Returns how many it marked.
+ */
+export async function reviewEventTitles(svc: WikiService): Promise<number> {
+  await runEventTitlesUndated(svc);
+  for (let i = 0; i < 500 && !eventTitlesDone(svc); i++) await new Promise((r) => setImmediate(r));
+  return reviewSeed(svc, EVENT_TITLES_AUTHOR);
 }
 
 function reviewSeed(svc: WikiService, author: string): number {
