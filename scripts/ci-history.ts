@@ -6,7 +6,7 @@
  *   npm run ci:history -- <PR number>  the newest CI run of that pull request's branch
  *
  * From the run's failed jobs it reads each failed test (file, title and the first line of its error) in both kinds of
- * log: Vitest's (`FAIL  file > title`) and Playwright's (`1) file:line:col › title`, then `Error: …`). It then looks
+ * log: Vitest's (`FAIL  file > title`, the performance budgets' `*.perf.ts` included) and Playwright's (`1) file:line:col › title`, then `Error: …`). It then looks
  * through the CI runs of the last seven days (at most 60 runs, every attempt): for a job of the same name it counts a
  * pass without fetching anything, and fetches the log of a failure (cached under the system's temporary folder; a log
  * GitHub no longer has is skipped and counted). It stops after two minutes and says how far back it got.
@@ -54,10 +54,11 @@ export interface TestFailure {
 // eslint-disable-next-line no-control-regex
 const ANSI = /\u001b\[[0-9;]*[A-Za-z]/g;
 const STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z ?/;
-const TEST_FILE = /(\S+\.(?:test|spec)\.[cm]?[jt]sx?)/;
+// #389: the performance budgets are `*.perf.ts` (vitest.perf.config.ts), which a `.test.`/`.spec.` pattern never named.
+const TEST_FILE = /(\S+\.(?:test|spec|perf)\.[cm]?[jt]sx?)/;
 const VITEST_FAIL = /^\s*FAIL\s/;
 const PLAYWRIGHT_FAIL =
-  /^\s*\d+\)\s+(?:\[[^\]]+\]\s+›\s+)?(\S+\.(?:test|spec)\.[cm]?[jt]sx?):\d+:\d+\s+›\s+(.+?)\s*$/;
+  /^\s*\d+\)\s+(?:\[[^\]]+\]\s+›\s+)?(\S+\.(?:test|spec|perf)\.[cm]?[jt]sx?):\d+:\d+\s+›\s+(.+?)\s*$/;
 const RETRY = /\s*─+\s*Retry #\d+\s*─+\s*$/;
 const SEPARATOR = /^[\s⎯─-]*$|^\s*⎯/;
 
