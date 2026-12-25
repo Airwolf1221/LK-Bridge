@@ -24,3 +24,7 @@ INSERT INTO audit_log (at, actor, action, target, before, after)
 UPDATE policy_settings SET value = '"read"', updated_at = CAST(strftime('%s', 'now') AS INTEGER) * 1000,
        updated_by = 'system'
   WHERE key = 'default_scope' AND value = '"propose"';
+
+-- An INSERT … SELECT that found nothing still leaves audit_log an AUTOINCREMENT row at 0 in sqlite_sequence; with an
+-- empty audit log (a new database) that row is taken out again, so nothing else changes.
+DELETE FROM sqlite_sequence WHERE name = 'audit_log' AND seq = 0 AND NOT EXISTS (SELECT 1 FROM audit_log);
