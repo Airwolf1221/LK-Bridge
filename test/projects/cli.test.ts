@@ -65,43 +65,44 @@ describe('npm run projects', () => {
     check.close();
   });
 
-  it('v2 A2: shows and sets a project setting (validated, audited); "-" clears it', () => {
+  // LEFT-2 (#349): renamed and rewritten. The settings it used (the AI REPOSITORY root, the tree's names and sweep)
+  // were removed because nothing read them; fileSourceEnabled is one of the two left, and a removed one is refused.
+  it('v2 A2: shows and sets a project setting (validated, audited); "-" clears it; a removed one is refused', () => {
     expect(run(dbPath, 'settings', 'test')).toEqual({
       code: 0,
       out: expect.stringMatching(
-        /aiRepositoryRootId {2}not set[\s\S]*treePropertiesName {2}PROPERTIES \(default\)/,
+        /visibleToAgents {2}false \(default\)[\s\S]*fileSourceEnabled {2}true \(default\)/,
       ) as string,
     });
-    expect(run(dbPath, 'set', 'test', 'aiRepositoryRootId', 'h0gczxh7')).toEqual({
+    expect(run(dbPath, 'settings', 'test').out).not.toMatch(/aiRepositoryRootId|treePropertiesName/);
+    expect(run(dbPath, 'set', 'test', 'fileSourceEnabled', 'off')).toEqual({
       code: 0,
-      out: expect.stringMatching(
-        /aiRepositoryRootId of "test" is now h0gczxh7\. The repository tree .* first build/,
-      ) as string,
+      out: 'fileSourceEnabled of "test" is now false.',
     });
-    expect(run(dbPath, 'set', 'test', 'aiRepositoryRootId', 'h0gczxh7').out).toMatch(/already h0gczxh7/);
-    expect(run(dbPath, 'set', 'test', 'treeSweepEnabled', 'off')).toMatchObject({ code: 0 });
-    expect(run(dbPath, 'set', 'test', 'treeCanonicalNameRow', 'Canonical', 'Name')).toMatchObject({
-      code: 0,
-    });
-    // Refused: an id that is not a LegendKeeper id, an unknown key, a setting not editable here.
-    expect(run(dbPath, 'set', 'test', 'aiRepositoryRootId', 'Not An Id')).toMatchObject({
+    expect(run(dbPath, 'set', 'test', 'fileSourceEnabled', 'no').out).toMatch(/already false/);
+    // Refused: a value that is not on or off, an unknown key, and every removed setting, in words.
+    expect(run(dbPath, 'set', 'test', 'fileSourceEnabled', 'maybe')).toMatchObject({
       code: 2,
-      out: expect.stringMatching(/must be a LegendKeeper resource id/) as string,
+      out: expect.stringMatching(/is on or off/) as string,
     });
     expect(run(dbPath, 'set', 'test', 'rootId', 'x')).toMatchObject({
       code: 2,
       out: expect.stringMatching(/Unknown setting "rootId"/) as string,
     });
-    expect(run(dbPath, 'set', 'test', 'templateIds', 'x').out).toMatch(/cannot be edited here/);
-    expect(run(dbPath, 'set', 'nope', 'treeScopeRow', 'x')).toMatchObject({ code: 1 });
+    for (const key of ['aiRepositoryRootId', 'treeSweepEnabled', 'templateIds', 'imageStagingMaxDays'])
+      expect(run(dbPath, 'set', 'test', key, 'h0gczxh7'), key).toEqual({
+        code: 2,
+        out: expect.stringMatching(
+          new RegExp(
+            `^"${key}" was removed: nothing read it .* does nothing\\. Settings: visibleToAgents, fileSourceEnabled\\.`,
+          ),
+        ) as string,
+      });
+    expect(run(dbPath, 'set', 'nope', 'fileSourceEnabled', 'on')).toMatchObject({ code: 1 });
 
     const db = openDatabase(dbPath);
     const p = new ProjectStore(db).byName('test')!;
-    expect(p.settings).toMatchObject({
-      aiRepositoryRootId: 'h0gczxh7',
-      treeSweepEnabled: false,
-      treeCanonicalNameRow: 'Canonical Name',
-    });
+    expect(p.settings).toEqual({ fileSourceEnabled: false });
     // The arkona project is untouched.
     expect(new ProjectStore(db).byName('arkona')!.settings).toEqual({});
     const audit = db
@@ -109,18 +110,23 @@ describe('npm run projects', () => {
         `SELECT target, "before", "after" FROM audit_log WHERE action = 'project.set_setting' ORDER BY id`,
       )
       .all() as { target: string; before: string; after: string }[];
-    expect(audit).toHaveLength(3);
+    expect(audit).toHaveLength(1);
     expect(audit[0]!.target).toBe('test');
     expect(JSON.parse(audit[0]!.after)).toEqual({
-      key: 'aiRepositoryRootId',
-      value: 'h0gczxh7',
+      key: 'fileSourceEnabled',
+      value: false,
       via: 'projects-cli',
     });
+    // A value stored for a removed setting is listed as removed, and kept.
+    new ProjectStore(db).setSetting(p.id, 'treeSweepEnabled', false);
     db.close();
+    expect(run(dbPath, 'settings', 'test').out).toMatch(
+      /treeSweepEnabled {2}false {2}\(removed: kept as stored, does nothing\)/,
+    );
 
-    expect(run(dbPath, 'set', 'test', 'treeSweepEnabled', '-')).toMatchObject({ code: 0 });
+    expect(run(dbPath, 'set', 'test', 'fileSourceEnabled', '-')).toMatchObject({ code: 0 });
     const db2 = openDatabase(dbPath);
-    expect(new ProjectStore(db2).byName('test')!.settings).not.toHaveProperty('treeSweepEnabled');
+    expect(new ProjectStore(db2).byName('test')!.settings).toEqual({ treeSweepEnabled: false });
     db2.close();
   });
 });

@@ -8,7 +8,7 @@
  *   {"task":"maintenance:tree-sweep","project":"…","outcome":"succeeded","ms":8123,
  *    "memory":{"heapUsedMb":420,"rssMb":702},"delta":{"heapUsedMb":8,"rssMb":12},"msg":"task finished"}
  *
- * A task that runs more often than once a minute (the budget sampler every 10 seconds, the instance heartbeat, a
+ * A task that runs more often than once a minute (the instance heartbeat, a
  * dashboard stream's timers) is `quiet`: it logs its finish, with its start's figures, only when memory moved by 1 MB or
  * more during it, or when it failed; two lines every few seconds would bury everything else.
  *

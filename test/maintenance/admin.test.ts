@@ -90,7 +90,7 @@ describe('the registry', () => {
       name: 'Budget sampler',
       implemented: true,
       priority: 'P3',
-      scheduleText: 'Every 10 seconds',
+      scheduleText: 'Every 5 minutes', // LEFT-2 (#349): every 10 seconds before
       lastRun: null,
     });
     // W7a.2: every job left is the bridge's own (no per-project LegendKeeper job).

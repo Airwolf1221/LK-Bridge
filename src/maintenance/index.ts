@@ -76,7 +76,7 @@ export function createMaintenance(o: CreateMaintenanceOptions): Maintenance {
 
 export { MaintenanceScheduler, MaintenanceError, type MaintenanceErrorCode } from './scheduler.js';
 export { createMaintenanceCommands, type MaintenanceCommands } from './commands.js';
-export { builtinJobs, PLACEHOLDER_IDS } from './jobs.js';
+export { builtinJobs } from './jobs.js';
 export {
   scheduleSchema,
   parseSchedule,

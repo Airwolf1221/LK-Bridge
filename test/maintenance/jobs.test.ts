@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { listBudgetSamples } from '../../src/maintenance/budget-samples.js';
-import { PLACEHOLDER_IDS } from '../../src/maintenance/index.js';
 import { PROJECT, maintenanceRig, sampleCount, type MaintenanceRig } from './helpers.js';
 
 let m: MaintenanceRig | undefined;
@@ -20,10 +19,22 @@ const D = 24 * 3_600_000;
 const run = async (id: string) => (await m!.maintenance.commands.runNow('owner', id).done)!;
 
 describe('budget-sampler', () => {
+  it('LEFT-2 (#349) samples every five minutes by default, not every 10 seconds', async () => {
+    m = await maintenanceRig();
+    expect(m.maintenance.scheduler.get('budget-sampler')).toMatchObject({
+      defaultSchedule: { kind: 'interval', everySeconds: 300 },
+      scheduleText: 'Every 5 minutes',
+    });
+    await m.rig.h.clock.advance(299_000);
+    expect(sampleCount(m.rig)).toBe(0);
+    await m.rig.h.clock.advance(1_000);
+    expect(sampleCount(m.rig)).toBe(1);
+  });
+
   it('stores a budget sample per run, which the Request Budgets history reads, and writes nothing to LegendKeeper', async () => {
     m = await maintenanceRig();
     expect(sampleCount(m.rig)).toBe(0);
-    await m.rig.h.clock.advance(30_000);
+    await m.rig.h.clock.advance(900_000);
     expect(sampleCount(m.rig)).toBe(3);
     const samples = listBudgetSamples(m.rig.db, PROJECT, {});
     expect(samples.at(-1)!.at).toBe(m.rig.h.clock.now());
@@ -33,14 +44,14 @@ describe('budget-sampler', () => {
 
   it('is on the run history', async () => {
     m = await maintenanceRig();
-    await m.rig.h.clock.advance(30_000);
+    await m.rig.h.clock.advance(900_000);
     expect(m.maintenance.scheduler.history('budget-sampler')).toHaveLength(3);
   });
 
   it('replaces the interim sampler: nothing else writes samples', async () => {
     m = await maintenanceRig();
     m.maintenance.commands.disable('owner', 'budget-sampler');
-    await m.rig.h.clock.advance(60_000);
+    await m.rig.h.clock.advance(1_200_000);
     expect(sampleCount(m.rig)).toBe(0);
   });
 });
@@ -79,7 +90,6 @@ describe('sqlite-optimise', () => {
 describe('placeholders', () => {
   it('none is left (v3 F3.5); W7a.2 and W7a.5 removed the LegendKeeper and engine jobs rather than stop them', async () => {
     m = await maintenanceRig();
-    expect(PLACEHOLDER_IDS).toEqual([]);
     for (const id of [
       'assign-block-ids-sweep',
       'snapshot-full',

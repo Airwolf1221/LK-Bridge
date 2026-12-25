@@ -7,10 +7,17 @@
  * W7a.2 (ADR 0145): the withdrawn tools, the stopped jobs and most refused actions are gone, and the tool classification
  * with them (ADR 0121's table is history now). W7a.5: the job engine, change snapshots and the proposals went too, so
  * nothing is left to refuse. What stays: the notice, the LegendKeeper-era tools absent, and the mode on the session.
+ *
+ * LEFT-2 (#349): the withdrawn tools' names, a list only this test read, went. The guard is rewritten to hold for any
+ * tool, named or not: no tool given to an agent can write to LegendKeeper, apart from lk_draft writing to its own
+ * drafts (W6.0b, ADR 0167).
  */
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { frozenNotice, LK_STOPS } from '../../src/wiki/freeze.js';
-import { REPOSITORY_CONTENT_TOOLS } from '../../src/wiki/mode.js';
+import { LK_ALLOWED_OPERATIONS, LK_DRAFT_OPERATIONS, LK_READ_OPERATIONS } from '../../src/lk/allowed.js';
+import { requireOperation } from '../../src/lk/registry.js';
+import { frozenNotice } from '../../src/wiki/freeze.js';
 import { startAdminStack, type AdminStack } from '../admin/helpers.js';
 
 describe('the freeze', () => {
@@ -19,7 +26,6 @@ describe('the freeze', () => {
       'LegendKeeper is frozen since 20 December 2026: the wiki is primary.',
     );
     expect(frozenNotice(null)).toBe('LegendKeeper is frozen since the switch-over: the wiki is primary.');
-    expect(LK_STOPS.join(' ')).toMatch(/change snapshots/);
   });
 });
 
@@ -32,9 +38,29 @@ describe('the running bridge in primary', () => {
     await stack.close();
   });
 
-  it('E-27 keeps the historical withdrawal inventory out of the registered tools', () => {
+  it('E-27 offers no tool that writes to LegendKeeper, but lk_draft to its own drafts (W6.0b)', () => {
+    // Only lk_read and lk_draft hold a LegendKeeper client or send through callOp: every other tool cannot reach it.
+    const files = (dir: string): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+        e.isDirectory() ? files(join(dir, e.name)) : e.name.endsWith('.ts') ? [join(dir, e.name)] : [],
+      );
+    const reaching = files('src/mcp')
+      .filter((f) => /\bcallOp\(|\bprojects\.client\(/.test(readFileSync(f, 'utf8')))
+      .map((f) => f.replaceAll('\\', '/'))
+      .sort();
+    expect(reaching).toEqual(['src/mcp/tools/lk-draft.ts', 'src/mcp/tools/lk-read.ts']);
+    // lk_read names only reads.
+    const read = readFileSync('src/mcp/tools/lk-read.ts', 'utf8');
+    const named = [...read.matchAll(/\b(?:call|listAll)\('(\w+)'/g)].map((m) => m[1]!);
+    expect(named.length).toBeGreaterThan(0);
+    for (const op of named) expect(LK_READ_OPERATIONS as readonly string[], op).toContain(op);
+    for (const op of LK_READ_OPERATIONS) expect(requireOperation(op).method, op).toBe('GET');
+    // Every write the bridge may send at all is one of lk_draft's, which callOp refuses anywhere but a draft of its
+    // own (test/tools/w6-0b-lk-draft.test.ts, "whatever code asks, callOp sends no write but to a draft").
+    for (const op of LK_ALLOWED_OPERATIONS)
+      if (requireOperation(op).method !== 'GET')
+        expect(LK_DRAFT_OPERATIONS as readonly string[], op).toContain(op);
     const names = stack.runtime.tools.map((t) => t.name);
-    for (const n of REPOSITORY_CONTENT_TOOLS) expect(names, n).not.toContain(n);
     for (const n of ['bridge_info', 'list_projects', 'calendar_date', 'wiki_sweep', 'wiki_story'])
       expect(names, n).toContain(n);
   });

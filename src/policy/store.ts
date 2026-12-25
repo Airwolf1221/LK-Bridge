@@ -299,17 +299,6 @@ export class PolicyStore {
     return { before, after: this.getProfile(id)! };
   }
 
-  /** v2 B2: shows or hides the low-level tools for a profile's connections (applies at the next tools/list). */
-  updateShowLowLevelTools(id: string, show: boolean): { before: Profile; after: Profile } {
-    const before = this.getProfile(id);
-    if (!before) throw new PolicyError('PROFILE_NOT_FOUND', `No profile ${id}`);
-    this.db
-      .prepare('UPDATE agent_profiles SET show_low_level_tools = ?, updated_at = ? WHERE id = ?')
-      .run(show ? 1 : 0, this.now(), id);
-    this.bump();
-    return { before, after: this.getProfile(id)! };
-  }
-
   // ------------------------------------------------------------------------------------------ settings
 
   /** The scope a new profile gets unless one is chosen (default `read`). */

@@ -1894,8 +1894,7 @@ encrypted secret store, never in the env file.
    `sudo journalctl -u lk-bridge-offsite -f`. The first copy uploads everything; later ones only what changed.
 8. When it has succeeded: **Verify now**. It should say "All good".
 
-From then on: a copy every day at 04:45 London time (after the 04:15 database copy) and after each nightly full snapshot,
-and a verify on the 1st of each month at 05:30; both times are settings on the page. The Overview turns red if the
+From then on: a copy every day at 04:45 London time (after the 04:15 database copy), and a verify on the 1st of each month at 05:30; both times are settings on the page. The Overview turns red if the
 connection breaks or no good copy is younger than 2 days.
 
 What the verify covers (BACKUP-1), the wiki first: the wiki's newest database copy on Drive is downloaded, unpacked and

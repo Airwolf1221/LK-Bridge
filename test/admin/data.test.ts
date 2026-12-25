@@ -17,14 +17,20 @@ beforeAll(async () => {
 afterAll(() => stack.close());
 
 describe('overview', () => {
-  it('reports health, the writes in the last minute and the headline gauges', async () => {
+  it('reports health and the headline gauges (LEFT-2: no writes in the last minute)', async () => {
     const r = await stack.get('/api/admin/overview?refresh=true');
     expect(r.status).toBe(200);
     const o = r.json;
     expect(o.health).toMatchObject({ reachable: true, plan: 'ok' });
     // W7a.5 (ADR 0145): the engine's controls, jobs, errors and proposals went with it.
-    expect(o.writes).toEqual({ perMinute: 0 });
-    for (const k of ['controls', 'activeJobs', 'errorsLastHour', 'pendingProposals', 'unknownWrites'])
+    for (const k of [
+      'writes',
+      'controls',
+      'activeJobs',
+      'errorsLastHour',
+      'pendingProposals',
+      'unknownWrites',
+    ])
       expect(o[k], k).toBeUndefined();
     expect(o.budget.gauges.map((g: any) => g.tier)).toEqual([
       'write-min',

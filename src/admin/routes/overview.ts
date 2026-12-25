@@ -138,7 +138,7 @@ export const registerOverview: Register = (api, ctx) => {
         })),
       health,
       // W7a.5 (ADR 0145): the engine's controls, active jobs, errors, pending proposals and unknown writes went with it.
-      writes: { perMinute: budget?.writesPerMinute ?? 0 },
+      // LEFT-2 (#349, D-23): and the writes in the last minute (only lk_draft writes to LegendKeeper now).
       budget: budget
         ? {
             queues: budget.snapshot.queues,

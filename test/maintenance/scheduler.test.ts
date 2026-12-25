@@ -16,6 +16,8 @@ afterEach(async () => {
 
 const H = 3_600_000;
 const D = 24 * H;
+/** LEFT-2 (#349): the budget sampler's interval, five minutes (10 seconds before). */
+const SAMPLE = 300_000;
 const view = (id: string) => m!.maintenance.scheduler.get(id);
 const history = (id: string) => m!.maintenance.scheduler.history(id, 100);
 
@@ -62,9 +64,9 @@ describe('the registry', () => {
       implemented: true,
       enabled: true,
       priority: 'P3',
-      scheduleText: 'Every 10 seconds',
+      scheduleText: 'Every 5 minutes', // LEFT-2 (#349): every 10 seconds before
       lastRun: null,
-      nextRunAt: now + 10_000,
+      nextRunAt: now + 300_000,
     });
     expect(view('connection-removal')).toMatchObject({ scheduleText: 'Daily at 04:00 (London time)' });
     expect(view('connection-removal').nextRunAt).toBe(nextDailyRun(now, '04:00'));
@@ -95,15 +97,16 @@ describe('intervals', () => {
     m = await maintenanceRig();
     const clock = m.rig.h.clock;
     const t0 = clock.now();
-    await clock.advance(9_999);
+    // LEFT-2 (#349): the sampler's interval is five minutes now (it was 10 seconds).
+    await clock.advance(299_999);
     expect(history('budget-sampler')).toHaveLength(0);
     await clock.advance(1);
     expect(history('budget-sampler')).toHaveLength(1);
-    await clock.advance(30_000);
+    await clock.advance(900_000);
     expect(history('budget-sampler')).toHaveLength(4);
     expect(sampleCount(m.rig)).toBe(4);
-    expect(view('budget-sampler').lastRun).toMatchObject({ at: t0 + 40_000, outcome: 'succeeded' });
-    expect(view('budget-sampler').nextRunAt).toBe(t0 + 50_000);
+    expect(view('budget-sampler').lastRun).toMatchObject({ at: t0 + 1_200_000, outcome: 'succeeded' });
+    expect(view('budget-sampler').nextRunAt).toBe(t0 + 1_500_000);
   });
 
   it('a changed schedule applies from now', async () => {
@@ -135,7 +138,7 @@ describe('intervals', () => {
         MaintenanceError,
       );
     }
-    expect(view('budget-sampler').scheduleText).toBe('Every 10 seconds');
+    expect(view('budget-sampler').scheduleText).toBe('Every 5 minutes');
   });
 });
 
@@ -188,7 +191,7 @@ describe('persistence across a restart', () => {
     const clock = m.rig.h.clock;
     m.maintenance.commands.disable('owner', 'sqlite-optimise');
     m.maintenance.commands.setSchedule('owner', 'database-prune', { kind: 'daily', time: '04:15' });
-    await clock.advance(10_000);
+    await clock.advance(SAMPLE);
     const last = view('budget-sampler').lastRun;
     expect(last).not.toBeNull();
 
@@ -206,11 +209,11 @@ describe('persistence across a restart', () => {
   it('runs an overdue job at most once after the restart, however many slots were missed', async () => {
     m = await maintenanceRig();
     const clock = m.rig.h.clock;
-    await clock.advance(20_000); // two sampler runs, then the process stops
+    await clock.advance(2 * SAMPLE); // two sampler runs, then the process stops
     expect(history('budget-sampler')).toHaveLength(2);
     await m.maintenance.stop();
     m.rig.restart();
-    await clock.advance(3 * D); // three days down: 25,920 sampler slots and three connection-removal slots missed
+    await clock.advance(3 * D); // three days down: 864 sampler slots and three connection-removal slots missed
     m.mount();
     await clock.advance(0);
     const runs = history('budget-sampler');
@@ -220,8 +223,8 @@ describe('persistence across a restart', () => {
     expect(history('connection-removal')[0]).toMatchObject({ trigger: 'catch-up' });
     expect(history('sqlite-optimise')).toHaveLength(0); // weekly, not yet overdue
     // The schedule carries on from now, not from the missed slots.
-    expect(view('budget-sampler').nextRunAt).toBe(clock.now() + 10_000);
-    await clock.advance(10_000);
+    expect(view('budget-sampler').nextRunAt).toBe(clock.now() + SAMPLE);
+    await clock.advance(SAMPLE);
     expect(history('budget-sampler')).toHaveLength(4);
     expect(history('budget-sampler')[0]).toMatchObject({ trigger: 'schedule' });
   });
@@ -395,11 +398,11 @@ describe('enable and disable', () => {
     const clock = m.rig.h.clock;
     m.maintenance.commands.disable('owner', 'budget-sampler');
     expect(view('budget-sampler')).toMatchObject({ enabled: false, nextRunAt: null });
-    await clock.advance(60_000);
+    await clock.advance(2 * SAMPLE);
     expect(history('budget-sampler')).toHaveLength(0);
     m.maintenance.commands.enable('owner', 'budget-sampler');
-    expect(view('budget-sampler').nextRunAt).toBe(clock.now() + 10_000);
-    await clock.advance(10_000);
+    expect(view('budget-sampler').nextRunAt).toBe(clock.now() + SAMPLE);
+    await clock.advance(SAMPLE);
     expect(history('budget-sampler')).toHaveLength(1);
     const actions = m.rig.policy.commands.listAudit('owner').map((a) => a.action);
     expect(actions).toEqual(expect.arrayContaining(['maintenance.enable', 'maintenance.disable']));
@@ -414,7 +417,7 @@ describe('enable and disable', () => {
 });
 
 describe('background jobs (v2 A2)', () => {
-  it('a long job runs alongside the others: the 10-second sampler keeps sampling while it runs', async () => {
+  it('a long job runs alongside the others: the sampler keeps sampling while it runs', async () => {
     let finish: () => void = () => {};
     const gate = new Promise<void>((r) => (finish = r));
     const long = probe({
@@ -430,7 +433,7 @@ describe('background jobs (v2 A2)', () => {
     await clock.advance(60_000); // the long job starts, and stays running
     expect(view('long').running).toBe(true);
     const before = sampleCount(m.rig);
-    await clock.advance(60_000);
+    await clock.advance(6 * SAMPLE);
     expect(sampleCount(m.rig)).toBeGreaterThanOrEqual(before + 5);
     expect(() => m!.maintenance.scheduler.runNow('long')).toThrow(MaintenanceError);
     finish();

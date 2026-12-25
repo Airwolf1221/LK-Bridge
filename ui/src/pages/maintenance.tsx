@@ -14,7 +14,6 @@ import {
 import { fmtAgo, fmtBytes, fmtDuration, fmtTime } from '../format';
 import { useApi, useNow, useReloadOn } from '../hooks';
 import { useProject } from '../project';
-import { Link } from '../router';
 
 /** Maintenance Jobs (PLAN §8 page 6, docs/maintenance.md): the registry, toggles, schedule editing and Run now. */
 
@@ -129,11 +128,8 @@ export function MaintenancePage() {
         <Button onClick={list.reload}>Refresh</Button>
       </PageHeader>
       <p className="muted">
-        Scheduled housekeeping. Every run is queued at priority <strong>P3</strong>, so it keeps to the
-        governor’s maintenance floor and waits while interactive or job work is queued; the whole-repository
-        passes (the full snapshot, the tree and asset checks, the link sweep) at <strong>P4</strong> (bulk),
-        with their own floor, after routine maintenance. A job that writes to LegendKeeper is skipped, and the
-        skip recorded, while read-only mode is on or writes are paused.
+        Scheduled housekeeping: the bridge’s own jobs. None of them calls LegendKeeper (W7a removed every job
+        that did), so none waits on its request budget.
       </p>
       {!schedulerEnabled && (
         <div className="note note-warn" role="status">
@@ -343,19 +339,6 @@ function JobRows({
   );
 }
 
-/** A job link that opens in the run's own project (v2 E5.1), whichever project is selected. */
-function JobLink({ jobId, projectId }: { jobId: string; projectId?: string | undefined }) {
-  const { nameOf } = useProject();
-  const project = projectId && projectId !== '*' ? nameOf(projectId) : null;
-  return (
-    <Link
-      to={`/jobs/${encodeURIComponent(jobId)}${project ? `?project=${encodeURIComponent(project)}` : ''}`}
-    >
-      job{project ? ` (${project})` : ''}
-    </Link>
-  );
-}
-
 /** v2 E5.1: a per-project job's last run and "running now", one line per project. */
 function ProjectLines({ lines, now }: { lines: MaintenanceProjectLine[]; now: number }) {
   if (lines.length === 0) return <span className="muted">no project is served</span>;
@@ -387,15 +370,7 @@ function LastRun({ run, now }: { run: MaintenanceRun | null; now: number }) {
   return (
     <>
       <Badge tone={OUTCOME_TONE[run.outcome]}>{run.outcome}</Badge> {fmtAgo(run.at, now)}
-      <div className="muted small-text">
-        {fmtDuration(run.durationMs)}
-        {run.jobId && (
-          <>
-            {' · '}
-            <JobLink jobId={run.jobId} projectId={run.projectId} />
-          </>
-        )}
-      </div>
+      <div className="muted small-text">{fmtDuration(run.durationMs)}</div>
       {run.detail && <div className="muted small-text">{run.detail}</div>}
     </>
   );
@@ -566,12 +541,6 @@ function History({
               )}
               <Badge tone={OUTCOME_TONE[r.outcome]}>{r.outcome}</Badge> {fmtTime(r.startedAt)} (
               {fmtAgo(r.startedAt, now)}), {r.trigger}, {fmtDuration(r.durationMs)}
-              {r.engineJobId && (
-                <>
-                  {' · '}
-                  <JobLink jobId={r.engineJobId} projectId={r.projectId} />
-                </>
-              )}
               {r.detail && <div className="muted small-text">{r.detail}</div>}
             </li>
           ))}

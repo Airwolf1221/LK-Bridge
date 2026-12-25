@@ -13,48 +13,6 @@ import type { Db } from '../db/open.js';
 
 export type WikiMode = 'shadow' | 'primary';
 
-/**
- * Historical withdrawal assertions only (ADR 0145). These names do not register providers.
- */
-export const REPOSITORY_CONTENT_TOOLS: ReadonlySet<string> = new Set([
-  'search',
-  'get_resource',
-  'read_document',
-  'write_page',
-  'update_document',
-  'create_document',
-  'delete_document',
-  'create_resource',
-  'create_bare_resource',
-  'create_many_resources',
-  'update_resource',
-  'delete_resource',
-  'move_resource',
-  'restore_resource',
-  'browse_repository_tree',
-  'query_facts',
-  'set_facts',
-  'read_infobox',
-  'set_infobox_row',
-  'create_character',
-  'create_index',
-  'archive_page',
-  'unarchive_page',
-  'promote_page',
-  'move_to_working',
-  'arkona_create_character',
-  'arkona_create_owner',
-  'arkona_create_relationship',
-  'arkona_create_territory',
-  'arkona_rename',
-  'arkona_split_owner',
-  'arkona_retag_apply',
-  'lk_api_read',
-  'lk_api_write',
-  'lk_api_batch',
-  'lk_api_paginate_all',
-]);
-
 /** The server's MCP instructions in primary mode: the wiki is the canon, and its guide says how to work in it. */
 export const WIKI_PRIMARY_INSTRUCTIONS =
   'LK-Bridge holds the world’s canon in its wiki (list_projects shows the world). Every tool takes an optional project: leave it out unless list_projects shows more than one (then name it on a write). Only a tool that reads or drafts in LegendKeeper spends its requests, and only its answers end with LegendKeeper’s budget line; every other tool costs nothing.\n' +
@@ -84,19 +42,4 @@ export function shadowRefusal(db: Db): string | null {
     .get();
   if (!w) return null;
   return `WIKI_MODE=shadow is refused: the wiki ${w.slug} has been primary since ${new Date(w.primary_since).toISOString().slice(0, 10)}, and the way back to shadow is retired (the shadow sync would overwrite the wiki's canon with LegendKeeper's frozen copy). Set WIKI_MODE=primary and start again. To recover the wiki, restore its own backup (docs/runbook-wiki-switch-over.md, "Recovery").`;
-}
-
-/**
- * Revisions applied in a wiki since it became primary, the import's aside. A revision reverted since, and the revert of
- * one made since, cancel out (the switch-over's test edit and its revert leave the wiki as LegendKeeper's copy).
- */
-export function primaryRevisions(db: Db, wikiId: number, since: number): number {
-  return db
-    .prepare<[number, number, number], { n: number }>(
-      `SELECT COUNT(*) AS n FROM revisions r
-        WHERE r.wiki_id = ? AND r.applied_at >= ? AND r.state IN ('applied', 'verified') AND r.author <> 'importer'
-          AND NOT EXISTS (SELECT 1 FROM revisions v WHERE v.reverts = r.id AND v.state IN ('applied', 'verified'))
-          AND NOT EXISTS (SELECT 1 FROM revisions o WHERE o.id = r.reverts AND o.applied_at >= ?)`,
-    )
-    .get(wikiId, since, since)!.n;
 }

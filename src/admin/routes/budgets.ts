@@ -13,7 +13,7 @@ interface Point {
   queues: Record<string, number>;
 }
 
-/** Folds the 10-second samples into at most `points` buckets: the busiest value in each bucket, so spikes survive. */
+/** Folds the samples (every five minutes; every 10 seconds before LEFT-2) into at most `points` buckets: the busiest value in each bucket, so spikes survive. */
 export function bucketSamples(
   samples: readonly BudgetSampleView[],
   since: number,

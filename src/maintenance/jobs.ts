@@ -25,21 +25,16 @@ export interface BuiltinJobDeps {
 
 const NOT_IMPLEMENTED = 'Not implemented yet';
 
-/**
- * Ids of the placeholders, for tests and docs. (v2 A2: `tree-snapshot` became `tree-sweep` and `tree-check`; v3 F3.5,
- * ADR 0056: `assign-block-ids-sweep`, the last one, became the block-id sweep.) The framework still takes a placeholder
- * (`implemented: false`): it cannot be enabled, run or rescheduled.
- */
-export const PLACEHOLDER_IDS: readonly string[] = [];
-
 export function builtinJobs(d: BuiltinJobDeps): MaintenanceJobDef[] {
   return [
     {
       id: 'budget-sampler',
       name: 'Budget sampler',
       description:
-        'Stores one snapshot of every project’s request budgets (each project has its own governor) every 10 seconds. The Request Budgets sparklines are drawn from these samples.',
-      defaultSchedule: { kind: 'interval', everySeconds: 10 },
+        'Stores one snapshot of every project’s request budgets (each project has its own governor) every five minutes. The Request Budgets sparklines are drawn from these samples.',
+      // LEFT-2 (#349): every five minutes, not every 10 seconds: only the health checks, lk_read and lk_draft call
+      // LegendKeeper now, so a sample every 10 seconds stored the same numbers again and again.
+      defaultSchedule: { kind: 'interval', everySeconds: 300 },
       defaultEnabled: true,
       implemented: true,
       writes: false,

@@ -114,7 +114,8 @@ it, when they apply: the advice to turn on the authenticator app, a problem with
 difference between the env file and the store, the off-site copy's state (red when the connection is broken, no good
 copy is younger than the staleness setting, or the last verify found problems; amber for a failed copy or an
 unfinished set-up), low disk space, and projects that need attention. Then **Health** (whether LegendKeeper is
-reachable with the project's key, the key's role and the plan) and **Writing** (writes in the last minute).
+reachable with the project's key, the key's role and the plan). LEFT-2 (#349) took away the **Writing** card: it
+counted writes to LegendKeeper in the last minute, which only `lk_draft` makes now.
 
 **Last sweep** (on the Wiki card) shows how many pages the agent reviewed out of those handed out. Expand Reviewed,
 Clean, Fixed, Asked or Left to see the pages, changes, questions and findings. "Last activity" means the agent has yet
@@ -263,7 +264,9 @@ project is shown. Every project-scoped route takes `?project=<name or id>` (defa
 one is a `400 UNKNOWN_PROJECT`.
 
 The **Projects** page lists every project with its flags, LegendKeeper id and name, whether its key is configured (the
-variable's name or its last four characters, never the key) and valid, its status and reason, and its settings. It
+variable's name or its last four characters, never the key) and valid, its status and reason, and its settings (since
+LEFT-2, #349, only **Images: ChatGPT’s file source**; the sandbox's **Visible to agents** is below; the 33 settings
+nothing read went, and a value still stored for one is kept but not shown). It
 adds a project by checking a pasted key with LegendKeeper and then confirming it (stored encrypted), replaces a key
 (same LegendKeeper project only), removes a project (its history is kept, read-only; never the project that holds the
 wiki, which the page marks and the server refuses), **Check again** checks a key, **Make default** chooses the default
@@ -290,7 +293,8 @@ lists or names it for agents.
 
 - **A row per call:** when; the **connection** and the **profile** with its scope at the time; the **tool** and the
   project the answer named; a short summary of the **arguments**; the **outcome** (Success, or Error with its code); how
-  long it took; the request **budget** it used.
+  long it took; the request **budget** it used. A row from before W7a.5 may still say Proposal captured, Waiting or
+  Queued, marked "before W7a", until retention removes it; no filter offers those any more (LEFT-2, #349).
 - **Names and sizes, never content.** An argument shows as `markdown (1204 chars)`, `facts (3 keys)`,
   `items (12 items)`. Its value is shown only for booleans, numbers and a short list of reference arguments (`page`,
   `mode`, `section`, `query`, `status`, `type`…). Page text, fact values, images, upload ids, versions and URLs never
@@ -371,7 +375,8 @@ only that group); and the **Reserve floors** for the minute and hour tiers and f
 ## Maintenance Jobs
 
 The scheduled housekeeping jobs, their schedules, last runs and **Run now**, and the **Database** card: see
-[maintenance.md](maintenance.md).
+[maintenance.md](maintenance.md). A run made by the old job engine no longer links to its `/jobs/…` page, which went
+with the engine (LEFT-2, #349).
 
 ## Settings and when they apply
 

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * v2 A2 on the Projects page: editing a project setting, audited by the bridge. (The Repository Tree page went in W7a.2,
+ * v2 A2 on the Projects page: switching a project setting, audited by the bridge. (The Repository Tree page went in W7a.2,
  * ADR 0145.)
  */
 import { screen, waitFor, within } from '@testing-library/react';
@@ -11,30 +11,21 @@ import { SETTING_KEYS, baseRoutes, installApi, project, projectsJson, renderApp,
 useDom();
 
 describe('Projects page settings (v2 A2)', () => {
-  it('P-14 hides retired project controls while editing an unrelated setting', async () => {
-    const keys = [
-      ...SETTING_KEYS.map((k) => ({ ...k, editable: k.key !== 'templateIds' })),
-      {
-        key: 'treePropertiesName',
-        label: 'Tree: key-value property',
-        kind: 'name',
-        default: 'PROPERTIES',
-        editable: true,
-      },
-      {
-        key: 'treeSweepEnabled',
-        label: 'Tree: hourly structural sweep',
-        kind: 'on/off',
-        default: true,
-        editable: true,
-      },
-    ];
+  // LEFT-2 (#349): renamed and rewritten. The AI REPOSITORY root it edited was removed with the other settings nothing
+  // read; the switch left is ChatGPT's file source, and no removed setting is shown, however it is stored.
+  it('P-14 shows no removed setting and switches the one left, audited by the bridge', async () => {
+    const keys = SETTING_KEYS.map((k) => ({ ...k, editable: true }));
     const api = installApi({
       ...baseRoutes(),
       'GET /projects': {
         ...projectsJson([
           project({
-            settings: { treeSweepEnabled: true, assetRefreshEnabled: false, imageStagingMaxDays: 3 },
+            settings: {
+              aiRepositoryRootId: 'h0gczxh7',
+              treeSweepEnabled: true,
+              assetRefreshEnabled: false,
+              imageStagingMaxDays: 3,
+            },
           }),
         ]),
         settingKeys: keys,
@@ -45,21 +36,20 @@ describe('Projects page settings (v2 A2)', () => {
     renderApp('/ui/projects');
     const box = await screen.findByLabelText('Settings of baisheng');
     expect(box).not.toHaveTextContent(
-      /PROPERTIES|hourly structural sweep|assetRefreshEnabled|imageStagingMaxDays/,
+      /AI REPOSITORY|h0gczxh7|treeSweepEnabled|assetRefreshEnabled|imageStagingMaxDays/,
     );
     expect(screen.getByRole('link', { name: 'LegendKeeper request diagnostics' })).toHaveAttribute(
       'href',
       '/ui/budgets',
     );
-    await user.click(within(box).getByRole('button', { name: 'Edit AI REPOSITORY root of baisheng' }));
-    await user.type(within(box).getByLabelText('AI REPOSITORY root of baisheng'), 'h0gczxh7');
-    await user.click(within(box).getByRole('button', { name: 'Save' }));
+    expect(within(box).queryByRole('textbox')).toBeNull();
+    await user.click(
+      within(box).getByRole('button', { name: 'Switch Images: ChatGPT’s file source of baisheng' }),
+    );
     await waitFor(() => expect(api.find('PUT', '/projects/baisheng/settings')).toHaveLength(1));
     expect(api.find('PUT', '/projects/baisheng/settings')[0]!.body).toEqual({
-      key: 'aiRepositoryRootId',
-      value: 'h0gczxh7',
+      key: 'fileSourceEnabled',
+      value: false,
     });
-    // Template ids are not editable here yet.
-    expect(within(box).queryByRole('button', { name: /Template ids/ })).toBeNull();
   });
 });

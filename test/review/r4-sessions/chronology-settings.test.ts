@@ -20,10 +20,12 @@ beforeAll(async () => {
 afterAll(async () => stack?.close());
 
 describe("a project's chronology settings", () => {
+  // LEFT-2 (#349): the chronology settings were removed (nothing read them), so the change is the ordinary setting left,
+  // a sandbox's visibility switched off; a removed setting is refused in words (test/admin/r2-scope-reauth.test.ts).
   it('SE-15: the project settings route takes the same session’s change without a step-up', async () => {
     const r = await owner.call('PUT', `/api/admin/projects/${name}/settings`, {
-      key: 'chronologyResourceId',
-      value: 'r4chron01',
+      key: 'visibleToAgents',
+      value: false,
     });
     expect({ status: r.status, code: r.json?.error?.code ?? null }, r.text).toEqual({
       status: 200,

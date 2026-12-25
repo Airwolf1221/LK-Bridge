@@ -283,8 +283,8 @@ export interface Overview {
   /** Every project's status, so a stopped one shows on the Overview whichever project is selected. */
   projects?: ProjectStatusSummary[];
   health: Health;
-  /** W7a.5 (ADR 0145): the engine's controls, active jobs, errors, proposals and unknown writes went with it. */
-  writes: { perMinute: number };
+  // W7a.5 (ADR 0145): the engine's controls, active jobs, errors, proposals and unknown writes went with it; LEFT-2
+  // (#349, D-23) the writes in the last minute.
   /** Null when the project has no governor now (its key is not in use). */
   budget: {
     queues: Record<PriorityClass, number>;

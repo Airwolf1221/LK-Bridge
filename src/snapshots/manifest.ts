@@ -51,42 +51,6 @@ export interface MissingPiece {
   readonly reason: string;
 }
 
-/** v3 F2 (ADR 0049 decision 4): one missing piece of a partial snapshot, with the page it belongs to. */
-export interface MissingPieceView {
-  /** The page's (or template's) id; null for the asset library. */
-  readonly pageId: string | null;
-  readonly pageName: string | null;
-  readonly piece: string;
-  readonly ref?: string;
-  readonly reason: string;
-}
-
-/**
- * v3 F2: every missing piece a manifest records (each page's, each template's and the library's), in manifest order.
- * The Snapshots page and list_snapshots show them; before F2 they were only in the gzipped manifest on disk.
- */
-export function missingPiecesOf(m: Manifest): MissingPieceView[] {
-  const out: MissingPieceView[] = [];
-  for (const p of [...m.pages, ...(m.templates ?? [])])
-    for (const x of p.missing ?? [])
-      out.push({
-        pageId: p.id,
-        pageName: p.name ?? null,
-        piece: x.piece,
-        ...(x.ref !== undefined ? { ref: x.ref } : {}),
-        reason: x.reason,
-      });
-  for (const x of m.library?.missing ?? [])
-    out.push({
-      pageId: null,
-      pageName: null,
-      piece: x.piece,
-      ...(x.ref !== undefined ? { ref: x.ref } : {}),
-      reason: x.reason,
-    });
-  return out;
-}
-
 export interface PageEntry {
   // The tree: id, parent, rank, name, kind.
   readonly id: string;
@@ -155,13 +119,6 @@ export interface Manifest {
     readonly logicalBytes: number;
     readonly missing: number;
   };
-}
-
-/** `20261112T031500Z-full-a1b2c3`: sorts by time; the kind is in the name. */
-export function newSnapshotId(kind: SnapshotKind, at: number, random: string): string {
-  const iso = new Date(at).toISOString(); // 2026-11-12T03:15:00.000Z
-  const stamp = `${iso.slice(0, 4)}${iso.slice(5, 7)}${iso.slice(8, 10)}T${iso.slice(11, 13)}${iso.slice(14, 16)}${iso.slice(17, 19)}Z`;
-  return `${stamp}-${kind}-${random}`;
 }
 
 /** Every piece a manifest refers to (for the index and the garbage collector), with the page it belongs to. */

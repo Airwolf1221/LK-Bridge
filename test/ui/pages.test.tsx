@@ -103,7 +103,7 @@ function overview(over: Record<string, unknown> = {}) {
 }
 
 describe('Overview', () => {
-  it('shows health, the writes in the last minute and the headline gauges', async () => {
+  it('shows health and the headline gauges, and no writes in the last minute (LEFT-2, D-23)', async () => {
     installApi({ ...baseRoutes(), 'GET /overview': overview() });
     renderApp('/ui');
     expect(await h1('Overview')).toBeInTheDocument();
@@ -113,9 +113,9 @@ describe('Overview', () => {
     expect(within(health).getByText('paid plan')).toBeInTheDocument();
     expect(within(health).getByText('Project: Baisheng')).toBeInTheDocument();
     // W7a.5 (ADR 0145): the engine's read-only flag, writes state and Activity card went with it.
-    const writing = screen.getByRole('region', { name: 'Writing' });
-    expect(within(writing).getByText('Writes in the last minute')).toBeInTheDocument();
-    expect(within(writing).getByText('12')).toBeInTheDocument();
+    // LEFT-2 (#349, D-23): the Writing card and its writes in the last minute went (only lk_draft writes now).
+    expect(screen.queryByRole('region', { name: 'Writing' })).toBeNull();
+    expect(screen.queryByText('Writes in the last minute')).toBeNull();
     expect(screen.queryByRole('region', { name: 'Activity' })).toBeNull();
     const budget = screen.getByRole('region', { name: 'Request budget' });
     expect(within(budget).getByText('Writes per minute')).toBeInTheDocument();

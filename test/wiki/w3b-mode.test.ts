@@ -9,13 +9,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ToolDeps } from '../../src/mcp/tools/shape.js';
 import { wikiWriteTools } from '../../src/mcp/tools/wiki-write.js';
-import {
-  markPrimary,
-  primaryRevisions,
-  REPOSITORY_CONTENT_TOOLS,
-  shadowRefusal,
-  WIKI_PRIMARY_INSTRUCTIONS,
-} from '../../src/wiki/mode.js';
+import { markPrimary, shadowRefusal, WIKI_PRIMARY_INSTRUCTIONS } from '../../src/wiki/mode.js';
 import { WikiService } from '../../src/wiki/service.js';
 import { startStack, type Stack } from '../tools/helpers.js';
 import { ARKONA_CALENDAR } from './helpers.js';
@@ -32,14 +26,12 @@ describe('going back to shadow (retired, W4f)', () => {
   it('is refused once the wiki has been primary, saying why and how to recover', () => {
     const svc = WikiService.open(':memory:');
     svc.createWiki('arkona', 'Arkona', ARKONA_CALENDAR);
-    const w = svc.wiki('arkona');
     expect(shadowRefusal(svc.db)).toBeNull();
     const since = Date.now() - 1;
     markPrimary(svc.db, since);
     svc.edit('arkona', { author: 'agent' }, [
       { op: 'create_entity', ref: '$r', type: 'polity', name: 'Real polity' },
     ]);
-    expect(primaryRevisions(svc.db, w.id, since)).toBe(1);
     const why = shadowRefusal(svc.db)!;
     expect(why).toMatch(/^WIKI_MODE=shadow is refused: the wiki arkona has been primary since /);
     expect(why).toContain('the way back to shadow is retired');
@@ -89,9 +81,8 @@ describe('the running bridge in primary', () => {
     await stack.close();
   });
 
-  it('withdraws the repository content tools, keeps the rest and points the instructions at the guide', () => {
+  it('keeps the wiki and bridge tools and points the instructions at the guide', () => {
     const names = new Set(stack.runtime.tools.map((t) => t.name));
-    for (const n of REPOSITORY_CONTENT_TOOLS) expect(names.has(n), n).toBe(false);
     for (const n of ['wiki_edit', 'wiki_guide', 'wiki_search', 'list_projects', 'bridge_info'])
       expect(names.has(n), n).toBe(true);
     expect(stack.runtime.instructions).toBe(WIKI_PRIMARY_INSTRUCTIONS);

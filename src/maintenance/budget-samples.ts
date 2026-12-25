@@ -1,6 +1,6 @@
 /**
- * The budget samples behind the Budgets page's sparklines (chunk 6): one row of `budget_samples` per project every 10
- * seconds, written by the `budget-sampler` maintenance job and pruned by `database-prune`. W7a.5 (ADR 0145) moved the
+ * The budget samples behind the Budgets page's sparklines (chunk 6): one row of `budget_samples` per project every five
+ * minutes (every 10 seconds before LEFT-2, #349), written by the `budget-sampler` maintenance job and pruned by `database-prune`. W7a.5 (ADR 0145) moved the
  * writer and the reader here from the job engine, unchanged in what they store; both go with the governor at W7b.
  */
 import type { Db } from '../db/open.js';

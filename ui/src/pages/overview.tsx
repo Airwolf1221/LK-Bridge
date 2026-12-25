@@ -380,7 +380,6 @@ function OverviewContent({ primary, live }: { primary: boolean; live: ReturnType
   const gauges = budget ? (live ? budget.gauges.map((g) => live.snapshot.tiers[g.tier]) : budget.gauges) : [];
   const queues = live?.snapshot.queues ?? budget?.queues;
   const waits = live?.snapshot.waits ?? budget?.waits;
-  const perMinute = live?.writesPerMinute ?? d.writes.perMinute;
   const h = d.health;
 
   return (
@@ -438,24 +437,6 @@ function OverviewContent({ primary, live }: { primary: boolean; live: ReturnType
             {h.note && <p className="note note-warn small-text">{h.note}</p>}
             <p className="muted small-text">
               {h.checkedAt === null ? 'Not checked yet.' : `Checked ${fmtAgo(h.checkedAt, now)}.`}
-            </p>
-          </div>
-        </section>
-
-        <section className="card" aria-labelledby="mode-h">
-          <h2 id="mode-h">Writing</h2>
-          <div className="stack">
-            <div className="row">
-              <span>Writes in the last minute</span>
-              <strong>{fmtInt(perMinute)}</strong>
-            </div>
-            <p className="small-text">
-              {!primary && (
-                <>
-                  <Link to="/budgets">Request budgets</Link> ·{' '}
-                </>
-              )}
-              <Link to="/settings">Settings</Link>
             </p>
           </div>
         </section>

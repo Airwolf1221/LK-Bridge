@@ -58,16 +58,18 @@ describe('outcomeOf', () => {
       outcome: 'success',
       project: 'test',
     });
+    // LEFT-2 (#349, D-23): no tool answers a proposal, a wait for budget or a queued job since W7a.5, so those are no
+    // outcomes of their own now; a status that still says so is recorded as it came, under a success.
     expect(
       outcomeOf(
         text('{"project":"test","status":"proposal_captured","proposalId":"prop_1"}\nbudget (test): x'),
       ),
-    ).toMatchObject({ outcome: 'proposal', proposalId: 'prop_1' });
+    ).toMatchObject({ outcome: 'success', code: 'proposal_captured', proposalId: 'prop_1' });
     expect(outcomeOf(text('{"project":"test","status":"waiting_budget","jobId":"job_1"}'))).toMatchObject({
-      outcome: 'waiting',
+      outcome: 'success',
       jobId: 'job_1',
     });
-    expect(outcomeOf(text('{"status":"queued","jobId":"j"}'))).toMatchObject({ outcome: 'queued' });
+    expect(outcomeOf(text('{"status":"queued","jobId":"j"}'))).toMatchObject({ outcome: 'success' });
     expect(
       outcomeOf(
         text('{"project":"p","error":{"code":"VERSION_CONFLICT","message":"m"}}\nbudget (p): x', true),

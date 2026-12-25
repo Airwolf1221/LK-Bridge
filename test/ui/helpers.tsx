@@ -241,11 +241,10 @@ export const sandboxProject = (over: Record<string, unknown> = {}) =>
     ...over,
   });
 
+/** LEFT-2 (#349): the two project settings left. */
 export const SETTING_KEYS = [
-  { key: 'aiRepositoryRootId', label: 'AI REPOSITORY root', kind: 'resource id' },
-  { key: 'charactersRootId', label: 'Characters root', kind: 'resource id' },
-  { key: 'chronologyResourceId', label: 'Chronology resource', kind: 'resource id' },
-  { key: 'templateIds', label: 'Template ids', kind: 'role → template id' },
+  { key: 'visibleToAgents', label: 'Sandbox: visible to agents', kind: 'on/off', default: false },
+  { key: 'fileSourceEnabled', label: 'Images: ChatGPT’s file source', kind: 'on/off', default: true },
 ];
 
 /** `GET /projects`. */
