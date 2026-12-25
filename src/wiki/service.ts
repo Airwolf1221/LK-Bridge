@@ -56,6 +56,7 @@ import {
   type Range,
 } from './dates.js';
 import { openWikiDatabase, type OpenWikiOptions } from './db.js';
+import { checkpointerOf, startCheckpointer } from './checkpointer.js';
 import { entityImpact, impactOf, unlinkedText, type EntityImpact, type Impact } from './impact.js';
 import { EMPTY as EMPTY_LOOSE_ENDS, looseEndsOfRevision, type LooseEnds } from './loose-ends.js';
 import { viewHref, type WikiView } from './views.js';
@@ -616,6 +617,8 @@ export class WikiService {
   /** Opens the wiki's own database (creating and migrating it) and the service over it. */
   static open(path: string, options: StoreOptions & OpenWikiOptions = {}): WikiService {
     const { db } = openWikiDatabase(path, options);
+    // #389 (ADR 0172): the log is checkpointed by a worker, never inside a commit on the event loop.
+    startCheckpointer(db);
     return new WikiService(db, options);
   }
 
@@ -624,6 +627,7 @@ export class WikiService {
   }
 
   close(): void {
+    checkpointerOf(this.store.db)?.close();
     this.store.db.close();
   }
 

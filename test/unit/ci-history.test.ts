@@ -22,6 +22,7 @@ const fixture = (name: string): string =>
   readFileSync(new URL(`../fixtures/ci-history/${name}`, import.meta.url), 'utf8');
 const PLAYWRIGHT = fixture('playwright-e2e.txt');
 const VITEST = fixture('vitest-shard.txt');
+const PERF = fixture('vitest-perf.txt');
 const E2E_TEST =
   'test/e2e/zzzz-image-bin.spec.ts > FB-140 the dialog, the bin and Delete now, at a phone’s width';
 const E2E_ERROR = 'Error: expect(locator).toContainText(expected) failed';
@@ -142,6 +143,17 @@ describe('reading the logs', () => {
       'the stage each tool arrived in > E-24 schema change: should a new action or filter be announced in LATER_OPTIONS?',
     );
     expect(f!.error).toMatch(/^Error: Snapshot `the stage each tool arrived in > .* 1` mismatched$/);
+  });
+
+  it('#389 reads a failed performance budget (a `*.perf.ts` file) in a `perf` job’s log', () => {
+    expect(PERF).toContain('\u001b[');
+    expect(parseFailures(PERF)).toEqual([
+      {
+        file: 'test/wiki/perf/due.perf.ts',
+        title: 'keeps three live dashboards responsive during agent edits and the entire due drain',
+        error: 'AssertionError: expected 166.9365939999998 to be less than 100',
+      },
+    ]);
   });
 
   it('gives each of several Vitest headers over one error that error, and reads a file that failed whole', () => {
