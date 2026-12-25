@@ -62,7 +62,7 @@ import { viewHref, type WikiView } from './views.js';
 import { RevisionScope } from './scope.js';
 import { wikiChanged } from './events.js';
 import { localRefs, Revisions, type ApplyResult, type Authorship, type Op } from './revisions.js';
-import { operationWords, type OpNamer } from './op-words.js';
+import { operationWords, rulingWords, type OpNamer } from './op-words.js';
 import { Findings, type FindingKind, type FindingRow } from './checks/findings.js';
 import type { QuestionOptions } from './question-filter.js';
 import { whoOf } from './review.js';
@@ -3090,7 +3090,12 @@ export class WikiService {
         // W3b.2: what a split leaves to link, while the new entity is there.
         toLink = this.splitFollowUp(rev.wiki_id, one);
         const say = this.sayer(rev.wiki_id);
-        return [...describeChanges(one, say), ...this.pointEdits(rev.id), ...this.tagEdits(rev.id)];
+        return [
+          ...describeChanges(one, say),
+          ...this.pointEdits(rev.id),
+          ...this.rulingEdits(rev.id),
+          ...this.tagEdits(rev.id),
+        ];
       });
     } catch (e) {
       // W3b amendment: a conflict reads the same as at apply, with what the record says now.
@@ -3110,6 +3115,77 @@ export class WikiService {
       ...(stored.length ? { stored } : {}),
       ...(retirements.length ? { retirements } : {}),
       result: p.result,
+    };
+  }
+
+  /** FB-151: the rulings a revision recorded, with or without a `ref`, each by uid and summary. */
+  rulingEdits(rev: number): string[] {
+    return this.db
+      .prepare<[number], { uid: string; summary: string }>(
+        'SELECT uid, summary FROM rulings WHERE created_rev = ? ORDER BY id',
+      )
+      .all(rev)
+      .map((r) => rulingWords(r.uid, r.summary));
+  }
+
+  /**
+   * FB-151: the owner's rulings whose scope holds one of these entities (an entity and its lives), newest first, each
+   * with its summary, the owner's words (clipped), when it was decided, the revision that recorded it, and the later
+   * ruling that supersedes it, if one does. At most `limit` (default 20); `more` counts the rest.
+   */
+  rulingsAbout(
+    wiki: string,
+    entities: readonly string[],
+    o: { limit?: number } = {},
+  ): {
+    rulings: {
+      ruling: string;
+      summary: string;
+      words: string;
+      decidedOn: string;
+      recordedIn: string | null;
+      supersededBy?: string;
+    }[];
+    more?: number;
+  } {
+    const w = this.wiki(wiki);
+    const ids = [...new Set(entities.map((e) => this.store.entity(e).id))];
+    if (!ids.length) return { rulings: [] };
+    const marks = ids.map(() => '?').join(', ');
+    const from = `FROM rulings r WHERE r.wiki_id = ? AND EXISTS (SELECT 1 FROM ruling_scope s WHERE s.ruling_id = r.id
+       AND s.item_kind = 'entity' AND s.item_id IN (${marks}))`;
+    const total = this.db
+      .prepare<number[], { n: number }>(`SELECT COUNT(*) AS n ${from}`)
+      .get(w.id, ...ids)!.n;
+    const limit = Math.min(Math.max(1, o.limit ?? 20), 200);
+    const rows = this.db
+      .prepare<
+        number[],
+        {
+          uid: string;
+          summary: string;
+          words: string;
+          decided_on: string;
+          recorded: string | null;
+          superseded_by: string | null;
+        }
+      >(
+        `SELECT r.uid, r.summary, r.words, r.decided_on,
+                (SELECT v.uid FROM revisions v WHERE v.id = r.created_rev) AS recorded,
+                (SELECT l.uid FROM rulings l WHERE l.supersedes = r.id ORDER BY l.id DESC LIMIT 1) AS superseded_by
+         ${from} ORDER BY r.decided_on DESC, r.id DESC LIMIT ?`,
+      )
+      .all(w.id, ...ids, limit);
+    return {
+      rulings: rows.map((r) => ({
+        ruling: r.uid,
+        summary: r.summary,
+        words: r.words.length > 200 ? r.words.slice(0, 199) + '…' : r.words,
+        decidedOn: r.decided_on,
+        recordedIn: r.recorded,
+        ...(r.superseded_by ? { supersededBy: r.superseded_by } : {}),
+      })),
+      ...(total > rows.length ? { more: total - rows.length } : {}),
     };
   }
 
@@ -3294,6 +3370,7 @@ export class WikiService {
       ...replacementWords(rev.result),
       ...describeChanges(one, say),
       ...this.pointEdits(rev.id),
+      ...this.rulingEdits(rev.id),
       ...this.tagEdits(rev.id),
       ...collectionChangeWords(this.store, rev.id, (uid) => {
         try {

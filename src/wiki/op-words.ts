@@ -47,6 +47,11 @@ function contentWords(c: unknown): string {
 }
 
 /** One operation in words. */
+/** FB-151: a ruling a revision records, in words, with its uid when it has one (a draft's op, or the stored ruling). */
+export function rulingWords(uid: string | undefined, summary: string): string {
+  return `records a ruling${uid ? ` ${uid}` : ''}: “${clip(summary, 100)}”`;
+}
+
 export function operationWords(op: Op, say: OpNamer): string {
   switch (op.op) {
     case 'use_entity':
@@ -165,7 +170,7 @@ export function operationWords(op: Op, say: OpNamer): string {
               ? `marks “${op.name}” not an entity for this revision only: ${holder} holds this name (${op.notEntity})`
               : `marks “${op.name}” not an entity: ${op.notEntity}`)(say.nameHolder?.(op.name));
     case 'create_ruling':
-      return `records a ruling: “${clip(op.summary, 100)}”`;
+      return rulingWords(op.uid, op.summary);
     case 'open_contest':
       return `contests ${say.entity(op.subject)}’s ${op.property} between ${op.facts.length} facts`;
     case 'settle_contest':
