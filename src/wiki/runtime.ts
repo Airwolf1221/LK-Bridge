@@ -13,6 +13,12 @@ import { WikiError } from './store.js';
 import { startupPasses } from './startup.js';
 import { NAMES_LINKS_REPAIRED, namesLinksLogLine, runNamesLinksRepaired } from './names-links-repaired.js';
 import { EVENT_TITLES_UNDATED, eventTitlesLogLine, runEventTitlesUndated } from './event-titles-undated.js';
+import {
+  ENRICHMENT_HANDOUT_EDITS,
+  handoutEditsDone,
+  handoutEditsLogLine,
+  runHandoutEditsMarked,
+} from './enrichment-handout-edits.js';
 import { Thumbnails } from './images/thumbs.js';
 import { ArtImports, DEFAULT_ART_LIMITS, type ArtImportLimits } from './images/art-import.js';
 import { MapTiler, type TilingProgress } from './maps/tiles.js';
@@ -275,7 +281,23 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
         }
       const index = dueIndex(svc);
       const failed = (err: unknown) => o.log?.warn({ err }, 'wiki: enrichment update failed');
-      void index.rebuild(o.log).catch(failed);
+      // TOOL-5b (issue #401): the once-only pass marking agents' uncited edits to the pages they held as enrichment,
+      // read in steps that give the loop a turn; the due state is rebuilt after it (at once when it has run already).
+      if (handoutEditsDone(svc)) void index.rebuild(o.log).catch(failed);
+      else
+        void runHandoutEditsMarked(svc, () => current === svc)
+          .then(
+            (c) => {
+              if (c) o.log?.info({ upgrade: ENRICHMENT_HANDOUT_EDITS, ...c }, handoutEditsLogLine(c));
+            },
+            (e: unknown) =>
+              o.log?.warn(
+                { err: e instanceof Error ? e.message : String(e) },
+                `wiki: the ${ENRICHMENT_HANDOUT_EDITS} pass failed (nothing of it was kept)`,
+              ),
+          )
+          .then(() => (current === svc ? index.rebuild(o.log) : undefined))
+          .catch(failed);
       syncTiles('start');
       unlisten = onWikiChange((c) => {
         if (
