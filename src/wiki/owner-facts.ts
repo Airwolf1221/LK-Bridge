@@ -28,7 +28,7 @@ import { durationPointWords, dateSpecSchema, rangeOf, type DateSpec } from './da
 import { ongoingDate, singleDate } from './written-dates.js';
 import { IDENTITY, LABELS } from './reader.js';
 import { readerHref } from './render.js';
-import { nearDuplicates, OWNER_AUTHOR, type ApplyResult } from './revisions.js';
+import { EVENT_TITLE_UNDATED, nearDuplicates, OWNER_AUTHOR, type ApplyResult } from './revisions.js';
 import type { WikiService } from './service.js';
 import { WikiError, type EntityRow, type FactRow } from './store.js';
 import { fieldOf, NAME_FIELD, type FieldDef, type TypeDefinition } from './types.js';
@@ -919,6 +919,18 @@ export function renameEntity(
       input.artist
         ? `Retitled ${e.display_name} “${name}”, its artist ${input.artist} moved to its credits`
         : `Retitled ${e.display_name} “${name}” (an image’s title is undated)`,
+    );
+    return { revision: r.revision, made: [], findings: findingsOf(r), message: saidSaved(r) };
+  }
+  // FB-144: an event's title is a catalogue title too: retitled in place, undated, the old title kept as an alias.
+  if (e.type_key === 'event') {
+    if (input.from) throw new WikiError('INVALID', EVENT_TITLE_UNDATED);
+    const r = applyOwner(
+      svc,
+      slug,
+      [{ op: 'rename_entity', entity: e.uid, name }],
+      {},
+      `Retitled ${e.display_name} “${name}” (an event’s title is undated)`,
     );
     return { revision: r.revision, made: [], findings: findingsOf(r), message: saidSaved(r) };
   }

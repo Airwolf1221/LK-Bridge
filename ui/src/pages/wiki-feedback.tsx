@@ -11,7 +11,7 @@ import {
   useAction,
   RefreshError,
 } from '../components';
-import { api as plainApi } from '../api';
+import { ApiError, api as plainApi } from '../api';
 import { fmtAgo, fmtTime } from '../format';
 import { useApi, useNow } from '../hooks';
 import { useListFilter, useActivity, feedbackChanged } from './wiki-live';
@@ -517,6 +517,9 @@ function Detail(props: {
   const { run, busy } = useAction();
   const [text, setText] = useState('');
   const [status, setStatus] = useState<Status | ''>('');
+  // DASH-8b (#394): the status the entry showed when the owner chose another, sent with it.
+  const [seen, setSeen] = useState<Status | null>(null);
+  const [changed, setChanged] = useState<string | null>(null);
   const [fixedIn, setFixedIn] = useState('');
   const [of, setOf] = useState('');
   const [said, setSaid] = useState<string | null>(null);
@@ -531,18 +534,35 @@ function Detail(props: {
   const f = e.data;
   const r = f.report;
   const save = async () => {
-    const out = await run(() =>
-      api.post<{ message: string }>(`/wiki/feedback/${f.entry}/note`, {
-        text,
-        ...(status ? { status } : {}),
-        ...(status === 'fixed' ? { fixedIn } : {}),
-        ...(status === 'duplicate' ? { of } : {}),
-      }),
-    );
+    setChanged(null);
+    const out = await run(async () => {
+      try {
+        return await api.post<{ message: string }>(`/wiki/feedback/${f.entry}/note`, {
+          text,
+          ...(status ? { status, seen: seen ?? f.status } : {}),
+          ...(status === 'fixed' ? { fixedIn } : {}),
+          ...(status === 'duplicate' ? { of } : {}),
+        });
+      } catch (x) {
+        // DASH-8b (#394): changed by someone else meanwhile: the page shows the status now, and the owner chooses again
+        // (their note stays in the box).
+        if (x instanceof ApiError && x.code === 'CONFLICT') {
+          setChanged(x.message);
+          setSaid(null);
+          setStatus('');
+          setSeen(null);
+          e.reload();
+          props.onChanged();
+          return undefined;
+        }
+        throw x;
+      }
+    });
     if (out) {
       setSaid(out.message);
       setText('');
       setStatus('');
+      setSeen(null);
       setFixedIn('');
       setOf('');
       e.reload();
@@ -675,7 +695,14 @@ function Detail(props: {
       />
       <label>
         Status{' '}
-        <select value={status} onChange={(x) => setStatus(x.target.value as Status | '')}>
+        <select
+          value={status}
+          onChange={(x) => {
+            setStatus(x.target.value as Status | '');
+            setSeen(x.target.value ? f.status : null);
+            setChanged(null);
+          }}
+        >
           <option value="">Unchanged ({f.status})</option>
           {FEEDBACK_STATUSES.filter((s) => s !== f.status).map((s) => (
             <option key={s} value={s}>
@@ -708,6 +735,11 @@ function Detail(props: {
           {status ? `Set ${status}` : 'Add the note'}
         </Button>
       </div>
+      {changed && (
+        <p className="note note-warn" role="alert">
+          {changed}
+        </p>
+      )}
       {said && (
         <p className="ok" role="status">
           {said}

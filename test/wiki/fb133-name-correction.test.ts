@@ -116,9 +116,10 @@ describe('FB-133: correcting a name that was never a name', () => {
     expect(namesOf(w, ev).map((n) => n.text)).toEqual([NAME]);
   });
 
-  it('FB-133 without correction and without from, a rename is still refused with today’s message', async () => {
+  // FB-144 (issue #270): an event's title is undated now, so this is a place's rename (an event's needs no from).
+  it('FB-133 without correction and without from, a place’s rename is still refused with today’s message', async () => {
     const { w, call } = setup();
-    const ev = w.edit(WIKI, AGENT, [{ op: 'create_entity', ref: '$e', type: 'event', name: LABEL }]).refs.$e!;
+    const ev = w.edit(WIKI, AGENT, [{ op: 'create_entity', ref: '$e', type: 'place', name: LABEL }]).refs.$e!;
     const r = await call('wiki_rename', { entity: ev, name: NAME });
     expect(r.isError).toBe(true);
     expect(r.text).toContain('An entity’s new name needs from: when it begins, in the world’s calendar.');

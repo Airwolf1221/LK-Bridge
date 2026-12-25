@@ -775,8 +775,14 @@ function NoteEditor({ page, writable }: { page: ImageData; writable: boolean }) 
       } catch (e) {
         const d = e instanceof ApiError && e.code === 'CONFLICT' ? e.extra.details : undefined;
         const v = d && typeof d === 'object' ? (d as { note?: unknown; version?: unknown }) : null;
-        if (v && typeof v.note === 'string' && typeof v.version === 'string')
-          setSeen((m) => ({ ...m, [v.note as string]: v.version as string }));
+        if (v && typeof v.note === 'string' && typeof v.version === 'string') {
+          const uid = v.note;
+          setSeen((m) => ({ ...m, [uid]: v.version as string }));
+          // DASH-8b (#394): a refused move puts the note back where it is now (the refusal says where).
+          const region = (d as { region?: Region }).region;
+          if (body.region && !body.text && body.canon === undefined && region)
+            setMoved((m) => ({ ...m, [uid]: region }));
+        }
         throw e;
       }
     }, done);

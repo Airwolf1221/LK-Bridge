@@ -118,6 +118,8 @@ describe('the Feedback page', () => {
     expect(api.find('POST', '/wiki/feedback/FB-001/note')[0]!.body).toEqual({
       text: 'Fixed in W4d.3.',
       status: 'fixed',
+      // DASH-8b (#394): with the status the owner saw when choosing.
+      seen: 'observed',
       fixedIn: '1.0.3',
     });
     expect(await card.findByText('FB-001 is now fixed; your note is kept with it.')).toBeInTheDocument();

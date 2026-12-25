@@ -1137,7 +1137,15 @@ export class Feedback {
    */
   note(
     entry: string,
-    o: { text: string; status?: FeedbackStatus; fixedIn?: string; items?: readonly string[]; of?: string },
+    o: {
+      text: string;
+      status?: FeedbackStatus;
+      fixedIn?: string;
+      items?: readonly string[];
+      of?: string;
+      /** DASH-8b (#394): the status the owner saw when choosing another (the dashboard's); agents send none. */
+      seen?: FeedbackStatus;
+    },
     stamp: FeedbackStamp,
     by: 'agent' | 'owner',
   ): { entry: string; status: FeedbackStatus; notes: number } {
@@ -1146,6 +1154,14 @@ export class Feedback {
     const text = this.clean(o.text, 'note');
     const from = shownStatus(r.status);
     const to = o.status && o.status !== from ? o.status : undefined;
+    // DASH-8b (#394): a status chosen while the entry showed another is refused, saying what it is now, so a page
+    // left open never puts an older choice over a change made meanwhile. The note waits with it.
+    if (to && o.seen !== undefined && o.seen !== from)
+      throw new WikiError(
+        'CONFLICT',
+        `Not saved: ${name} was changed from ${o.seen} to ${from} since you chose ${to}. Your note is still in the form: choose the status again.`,
+        { entry: name, status: from },
+      );
     if (o.status && !FEEDBACK_STATUSES.includes(o.status))
       throw new WikiError('INVALID', `status is one of ${FEEDBACK_STATUSES.join(', ')}.`);
     if (to && by === 'agent') {

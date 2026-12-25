@@ -117,6 +117,37 @@ describe('the Feedback routes', () => {
     expect((await stack.get('/api/admin/wiki/feedback')).json.open).toBe(1);
   });
 
+  it('DASH-8b refuse a status chosen while the entry showed another, saying what it is now', async () => {
+    // An agent reproduces FB-002 while the owner's page still shows observed.
+    new Feedback(live, name).note(
+      'FB-002',
+      { text: 'Smaller.', status: 'reproduced' },
+      { author: 'agent' },
+      'agent',
+    );
+    const stale = await stack.post('/api/admin/wiki/feedback/FB-002/note', {
+      text: 'Not one.',
+      status: 'not a defect',
+      seen: 'observed',
+    });
+    expect(stale.status, stale.text).toBe(409);
+    expect(stale.json.error).toMatchObject({
+      code: 'CONFLICT',
+      details: { entry: 'FB-002', status: 'reproduced' },
+    });
+    expect(new Feedback(live, name).read('FB-002').status).toBe('reproduced');
+    expect(
+      (await stack.post('/api/admin/wiki/feedback/FB-002/note', { text: 'x', seen: 'nope' })).status,
+    ).toBe(400);
+    const current = await stack.post('/api/admin/wiki/feedback/FB-002/note', {
+      text: 'Not one.',
+      status: 'not a defect',
+      seen: 'reproduced',
+    });
+    expect(current.status, current.text).toBe(200);
+    expect(new Feedback(live, name).read('FB-002').status).toBe('not a defect');
+  });
+
   it('give the chosen entries as Markdown for a build brief', async () => {
     const r = await stack.post('/api/admin/wiki/feedback/brief', { entries: ['FB-001', 'FB-002'] });
     expect(r.status, r.text).toBe(200);
