@@ -435,10 +435,7 @@ export class LooseEndFinder {
           .prepare<
             number[],
             FactLite & { start_lo: number; start_hi: number; end_lo: number; end_hi: number }
-          >(
-            `SELECT ${FACT_COLS}, start_lo, start_hi, end_lo, end_hi FROM facts
-              WHERE deleted = 0 AND (subject_id IN (${marks}) OR value_entity IN (${marks}))`,
-          )
+          >(ofOrNaming(`${FACT_COLS}, start_lo, start_hi, end_lo, end_hi`, marks))
           .all(...around, ...around)) {
           if (f.id === c.fact) continue;
           const began = f.start_lo === old.range.lo && f.start_hi === old.range.hi;
@@ -613,8 +610,7 @@ export class LooseEndFinder {
           ];
     const facts = this.db
       .prepare<number[], FactLite>(
-        `SELECT ${FACT_COLS} FROM facts WHERE deleted = 0 AND (subject_id IN (${marks}) OR value_entity IN (${marks}))
-           AND (role IS NOT NULL OR note IS NOT NULL OR value_text IS NOT NULL)`,
+        ofOrNaming(FACT_COLS, marks, 'AND (role IS NOT NULL OR note IS NOT NULL OR value_text IS NOT NULL)'),
       )
       .all(...family, ...family);
     const points = this.db
@@ -889,6 +885,15 @@ export class LooseEndFinder {
 type StoredOld = { kind: 'name'; text: string } | { kind: 'date'; words: string; lo: number; hi: number };
 
 const FACT_COLS = 'id, uid, subject_id, property, role, note, value_text, value_entity';
+/**
+ * PERF-5 (issue #398): the live facts of some entities or naming them as their value, as two indexed lookups
+ * (`facts_subject`, `facts_value_entity`) joined. Written as one `subject_id IN (…) OR value_entity IN (…)`, SQLite walked
+ * every live fact instead: about 45 ms a correction on a wiki of 95,000 facts, so 1,500 retitled events took minutes. Its
+ * parameters are the ids twice, as before.
+ */
+const ofOrNaming = (cols: string, marks: string, also = ''): string =>
+  `SELECT DISTINCT * FROM (SELECT ${cols} FROM facts WHERE deleted = 0 AND subject_id IN (${marks}) ${also}
+   UNION ALL SELECT ${cols} FROM facts WHERE deleted = 0 AND value_entity IN (${marks}) ${also}) ORDER BY id`;
 interface FactLite {
   readonly id: number;
   readonly uid: string;
