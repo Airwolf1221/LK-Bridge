@@ -2079,7 +2079,8 @@ export class WikiService {
           scope: JSON.parse(d.scope) as string[],
         }))
       : [];
-    // W5c.1 (ADR 0142): map features by name (hidden ones too: the owner sees them; never a deleted map's).
+    // W5c.1 (ADR 0142): map features by name (never a deleted map's). Agents never get hidden ones (ADR 0143: the
+    // editor only); the owner's reader search is searchPage.
     const mapFeatures = cut(
       'mapFeatures',
       this.db
@@ -2091,7 +2092,8 @@ export class WikiService {
            FROM map_features_fts JOIN map_features f ON f.id = map_features_fts.rowid
            JOIN maps m ON m.entity_id = f.map_id JOIN entities me ON me.id = m.entity_id
            LEFT JOIN entities e ON e.id = f.entity_id
-          WHERE map_features_fts MATCH ? AND f.wiki_id = ? AND f.deleted = 0 AND m.deleted = 0 AND me.deleted = 0
+          WHERE map_features_fts MATCH ? AND f.wiki_id = ? AND f.deleted = 0 AND f.hidden = 0 AND m.deleted = 0
+            AND me.deleted = 0
           ORDER BY rank, f.id LIMIT ? OFFSET ?`,
         )
         .all(q, w.id, limit + 1, offset),

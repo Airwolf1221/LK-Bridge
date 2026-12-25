@@ -127,6 +127,42 @@ describe('FB-149: wiki_search says when a list was cut at its limit, and pages',
     }
   });
 
+  it('hidden map features are left out, and never set more.mapFeatures', async () => {
+    const { svc, dir } = mapWorld();
+    try {
+      const map = svc.db
+        .prepare<[], { uid: string }>("SELECT uid FROM entities WHERE display_name='Ranalore - Map'")
+        .get()!.uid;
+      const r = svc.edit(WIKI, OWNER, [
+        {
+          op: 'add_feature',
+          ref: '$shown',
+          map,
+          type: 'label',
+          name: 'Kyubi Rock',
+          geometry: { point: [10, 20] },
+        },
+        {
+          op: 'add_feature',
+          ref: '$hidden',
+          map,
+          type: 'label',
+          name: 'Kyubi Cave',
+          geometry: { point: [30, 20] },
+        },
+      ]).refs;
+      svc.edit(WIKI, OWNER, [{ op: 'change_feature', feature: r.$hidden!, hidden: true }]);
+      const tools = toolsOf(svc);
+      const found = await search(tools, { limit: 1 });
+      expect(found.mapFeatures.map((f: { feature: string }) => f.feature)).toEqual([r.$shown]);
+      expect(found.more).toBeUndefined();
+      expect((await search(tools, { limit: 1, offset: 1 })).mapFeatures).toBeUndefined();
+    } finally {
+      svc.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('the description says what search covers and that a list not in more is complete', () => {
     const { w, tools } = world(0);
     const d = tools.get('wiki_search')!.description;
