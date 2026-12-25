@@ -1001,7 +1001,9 @@ type Repair =
   | { titles: string[] }
   | { names: Found[] }
   | { staleFindings: number[] }
-  | { supersededChecks: SupersededCheck[] };
+  | { supersededChecks: SupersededCheck[] }
+  /** WRITE-4b (issue #423): rulings withdrawn by this revision (their answers were reverted before migration 0056). */
+  | { rulings: number[] };
 /** The import's revisions are not checked live: it has its own report (and records identity-copy findings itself). */
 const UNCHECKED_AUTHOR = 'importer';
 
@@ -1232,6 +1234,11 @@ export interface RevertReport {
    * with what still rests on it (facts and image notes citing it), which stays for the owner to look at.
    */
   readonly rulings?: readonly { ruling: string; summary: string; restingOnIt: readonly string[] }[];
+  /**
+   * WRITE-4b (issue #423): the rulings the reverted revision had withdrawn (a revert, or the start-up pass for answers
+   * reverted before migration 0056), standing again.
+   */
+  readonly standAgain?: readonly { ruling: string; summary: string }[];
   /** WRITE-4 (ADR 0169): contests the revert opened again or settled, each with its state now. */
   readonly contests?: readonly { contest: string; state: 'open' | 'settled' }[];
   /**
@@ -1847,6 +1854,7 @@ export class Revisions {
           },
         );
     }
+    if (repair && 'rulings' in repair) run.withdrawRulings(repair.rulings);
     if (repair && 'supersededChecks' in repair) {
       // ADR 0160 (#231): a closing is a resolved check hold whose baseline covers exactly the revisions that
       // no longer create the check, so nothing later is suppressed. Its revisions record the outcome as
@@ -2539,6 +2547,9 @@ export class Revisions {
         ? { notWithdrawn: reports.flatMap((r) => r.notWithdrawn ?? []) }
         : {}),
       ...(reports.some((r) => r.rulings?.length) ? { rulings: reports.flatMap((r) => r.rulings ?? []) } : {}),
+      ...(reports.some((r) => r.standAgain?.length)
+        ? { standAgain: reports.flatMap((r) => r.standAgain ?? []) }
+        : {}),
       ...(reports.some((r) => r.contests?.length)
         ? { contests: reports.flatMap((r) => r.contests ?? []) }
         : {}),
@@ -2547,6 +2558,27 @@ export class Revisions {
         : {}),
     };
   }
+}
+
+/** WRITE-4: the live facts and image notes citing a ruling (WRITE-4b: also read by its start-up pass). */
+export function restingOnRuling(db: Database, id: number, uid: string): string[] {
+  const facts = db
+    .prepare<[number], { uid: string }>(
+      `SELECT f.uid FROM refs x JOIN facts f ON f.id = x.from_id
+        WHERE x.from_kind = 'fact' AND x.to_kind = 'ruling' AND x.to_id = ? AND f.deleted = 0 ORDER BY f.id`,
+    )
+    .all(id)
+    .map((f) => f.uid);
+  const notes = hasWikiTable(db, 'image_notes')
+    ? db
+        .prepare<[string, string], { uid: string }>(
+          `SELECT n.uid FROM image_notes n WHERE n.deleted = 0 AND n.rulings LIKE ?
+             AND EXISTS (SELECT 1 FROM json_each(n.rulings) j WHERE j.value = ?) ORDER BY n.id`,
+        )
+        .all(`%${uid}%`, uid)
+        .map((n) => n.uid)
+    : [];
+  return [...facts, ...notes];
 }
 
 /** W3b.2: “also unlinked in this block” in words, shortly. */
@@ -7643,6 +7675,16 @@ class Applier {
       'SELECT uid, state FROM contests WHERE id = ?',
     );
     const contestsWere = new Map(contestIds.map((id) => [id, contestState.get(id)?.state]));
+    // WRITE-4b (issue #423): the rulings the reverted revision withdrew (a revert, or the start-up pass), to say which
+    // stand again.
+    const withdrewThem = hasWikiTable(this.db, 'ruling_withdrawals')
+      ? this.db
+          .prepare<[number], { id: number; uid: string; summary: string }>(
+            `SELECT r.id, r.uid, r.summary FROM ruling_withdrawals w JOIN rulings r ON r.id = w.ruling_id
+              WHERE w.revision_id = ? ORDER BY r.id`,
+          )
+          .all(targetId)
+      : [];
     this.journal.revert(targetId, (kind, uid, why, words) => {
       // WRITE-3 (ADR 0157): an entry from before #216 is named in words, with the pages concerned and what it would
       // have become; never an internal id.
@@ -7663,6 +7705,13 @@ class Applier {
     }
     // WRITE-4 (ADR 0169): the rulings it made are withdrawn (a side effect, so reverting this revert restores them).
     const rulings = this.withdrawRulingsOf(targetId);
+    const standAgain = withdrewThem.length
+      ? withdrewThem
+          .filter((r) =>
+            this.db.prepare(`SELECT 1 FROM rulings r WHERE r.id = ? AND ${rulingStands(this.db)}`).get(r.id),
+          )
+          .map((r) => ({ ruling: r.uid, summary: r.summary }))
+      : [];
     // WRITE-2: a document brought back has its index rebuilt from its words (the references its retirement lifted were
     // the words as they stood then, which this revert may have changed); the live integrity check then holds them.
     for (const id of broughtBack) this.reindexDocument(id);
@@ -7701,6 +7750,7 @@ class Applier {
       ...(asked.withdrawn.length ? { withdrawn: asked.withdrawn } : {}),
       ...(asked.notWithdrawn.length ? { notWithdrawn: asked.notWithdrawn } : {}),
       ...(rulings.length ? { rulings } : {}),
+      ...(standAgain.length ? { standAgain } : {}),
       ...(contests.length ? { contests } : {}),
       ...(notRestored.length ? { notRestored } : {}),
     };
@@ -7761,12 +7811,28 @@ class Applier {
    */
   private withdrawRulingsOf(targetId: number): { ruling: string; summary: string; restingOnIt: string[] }[] {
     if (!hasWikiTable(this.db, 'ruling_withdrawals')) return [];
+    return this.withdrawRulings(
+      this.db
+        .prepare<[number], { id: number }>(
+          `SELECT r.id FROM rulings r WHERE r.created_rev = ? AND ${rulingStands(this.db)} ORDER BY r.id`,
+        )
+        .all(targetId)
+        .map((r) => r.id),
+    );
+  }
+
+  /**
+   * WRITE-4 (ADR 0169): withdraws each standing ruling named, by this revision, as a side effect (reverting this
+   * revision puts it back). WRITE-4b (issue #423): also the start-up pass for answers reverted before migration 0056.
+   */
+  withdrawRulings(ids: readonly number[]): { ruling: string; summary: string; restingOnIt: string[] }[] {
     const out: { ruling: string; summary: string; restingOnIt: string[] }[] = [];
-    for (const r of this.db
-      .prepare<[number], { id: number; uid: string; summary: string }>(
-        `SELECT r.id, r.uid, r.summary FROM rulings r WHERE r.created_rev = ? AND ${rulingStands(this.db)} ORDER BY r.id`,
-      )
-      .all(targetId)) {
+    const get = this.db.prepare<[number], { id: number; uid: string; summary: string }>(
+      `SELECT r.id, r.uid, r.summary FROM rulings r WHERE r.id = ? AND ${rulingStands(this.db)}`,
+    );
+    for (const id of ids) {
+      const r = get.get(id);
+      if (!r) continue;
       this.side(
         {
           sql: 'INSERT INTO ruling_withdrawals (ruling_id, revision_id, withdrawn_at) VALUES (?, ?, ?)',
@@ -7774,30 +7840,9 @@ class Applier {
         },
         { sql: 'DELETE FROM ruling_withdrawals WHERE ruling_id = ?', params: [r.id] },
       );
-      out.push({ ruling: r.uid, summary: r.summary, restingOnIt: this.restingOnRuling(r.id, r.uid) });
+      out.push({ ruling: r.uid, summary: r.summary, restingOnIt: restingOnRuling(this.db, r.id, r.uid) });
     }
     return out;
-  }
-
-  /** WRITE-4: the live facts and image notes citing a ruling. */
-  private restingOnRuling(id: number, uid: string): string[] {
-    const facts = this.db
-      .prepare<[number], { uid: string }>(
-        `SELECT f.uid FROM refs x JOIN facts f ON f.id = x.from_id
-          WHERE x.from_kind = 'fact' AND x.to_kind = 'ruling' AND x.to_id = ? AND f.deleted = 0 ORDER BY f.id`,
-      )
-      .all(id)
-      .map((f) => f.uid);
-    const notes = hasWikiTable(this.db, 'image_notes')
-      ? this.db
-          .prepare<[string, string], { uid: string }>(
-            `SELECT n.uid FROM image_notes n WHERE n.deleted = 0 AND n.rulings LIKE ?
-               AND EXISTS (SELECT 1 FROM json_each(n.rulings) j WHERE j.value = ?) ORDER BY n.id`,
-          )
-          .all(`%${uid}%`, uid)
-          .map((n) => n.uid)
-      : [];
-    return [...facts, ...notes];
   }
 
   /** WRITE-2: a document's references made again from its live blocks' words, recorded with their undoing. */

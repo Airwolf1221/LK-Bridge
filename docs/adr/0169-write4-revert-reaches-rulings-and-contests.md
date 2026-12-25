@@ -54,7 +54,7 @@ keeps its own name, and a deduction may cite a source retracted before.
 ## Consequences
 
 - A ruling whose revision was reverted before migration 0056 stays as it is: nothing stored is rewritten. A later
-  ruling can supersede it.
+  ruling can supersede it. (Amended on 25 December 2026, below: one made by an answer is withdrawn by a start-up pass.)
 - A partial revert leaves a question per fact it could not put back; the owner settles it as any overlap (keep what
   stands, or change the fact by hand).
 - The overlap question reads the record when it is listed, not only when it was asked.
@@ -67,3 +67,25 @@ converted field, a merge made before the conversion and a tightened rule; the qu
 refusing a changed one; a fold and a deduction reverted twice), `test/admin/wiki-review.test.ts` (a stale version
 refused, 409, with the words now), `test/ui/w4c5-review.test.tsx` (the dashboard sends the version shown and shows the
 refusal), and the migration lists in `migration-0015` and `migration-0028`.
+
+## Amendment of 25 December 2026 (WRITE-4b, issue #423): rulings of answers reverted before this
+
+**The owner's decision of 25 December 2026**, answering the question the review of #415 left: “When an answer was
+reverted before this change, should the ruling it made be withdrawn too?” Yes.
+
+- A once-only start-up pass (`write4b-reverted-answers-rulings-withdrawn`, in `UPGRADES`, so before the server listens)
+  withdraws every ruling made by an answer (a revision with `answer_question`: an agent's answer or the owner's on the
+  Questions page) whose revision is reverted by a revert that stands (applied, and not itself reverted), and that has no
+  withdrawal yet.
+- It makes **one revision per wiki**, by `bridge (write4b-reverted-answers-rulings-withdrawn)`, on Review with Revert.
+  Each withdrawal is a side effect of that revision, with the same undoing as a revert's, and names it, not the old
+  revert, since that is what withdrew it. Reverting it puts every ruling back; the revert's report lists them
+  (`standAgain`, “put back the ruling … it stands again”), as does any revert of a revision that withdrew rulings.
+- What rests on a ruling stays, as above; the revision's words list it per ruling. Questions, answers, facts, prose and
+  scopes are unchanged, no ruling is deleted, nothing is made due for enrichment and no finding is raised.
+- A ruling recorded with `wiki_ruling` whose revision was reverted before 0056 is **left standing**: the decision covers
+  answers only. The pass counts them (`rulingsLeft`, with their uids in `left`) for the owner to decide.
+- Its start-up line gives the rulings checked, those withdrawn (`withdrawn`, `rulings`), the revision (`revisions`,
+  empty when there were none) and those left. The rulings are few, so it needs no sliced write.
+
+Tests: `test/wiki/write4b-reverted-answers.test.ts`.
