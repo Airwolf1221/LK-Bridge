@@ -52,6 +52,13 @@ export function wikiSweepTool(
         .optional()
         .describe('record, left: what could not be fixed after one retry, and why (the finding’s text).'),
       note: z.string().min(1).max(500).optional().describe('record: anything the owner should know.'),
+      sameAs: ref(
+        'record, left: the page already has this sweep note (its finding, fi_…, from the handout’s sweepNotes), in other words.',
+      ).optional(),
+      different: z
+        .boolean()
+        .optional()
+        .describe('record, left: true when this is not one of the page’s sweep notes.'),
       project: projectArg,
     }),
     // TOOL-1: the settings each action takes; any other is refused, naming the one that takes it.
@@ -60,7 +67,7 @@ export function wikiSweepTool(
       takes: {
         next: ['run', 'limit'],
         handed: ['run', 'limit'],
-        record: ['run', 'entity', 'outcome', 'revisions', 'questions', 'left', 'note'],
+        record: ['run', 'entity', 'outcome', 'revisions', 'questions', 'left', 'note', 'sameAs', 'different'],
         summary: ['run'],
       },
     },
@@ -89,6 +96,8 @@ export function wikiSweepTool(
           ...(a.questions ? { questions: a.questions } : {}),
           ...(a.left ? { left: a.left } : {}),
           ...(a.note ? { note: a.note } : {}),
+          ...(a.sameAs ? { sameAs: a.sameAs } : {}),
+          ...(a.different ? { different: true } : {}),
         });
       }),
   });

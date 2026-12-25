@@ -1181,8 +1181,8 @@ function previousOwners(store: WikiStore, changed: ReturnType<typeof changedBy>)
   const out = new Set<number>();
   for (const c of changed) {
     if (c.kind !== 'document' || !c.before) continue;
-    const was = (c.before as DocumentState).entity;
-    if (!was || was === (c.after as DocumentState).entity) continue;
+    const was = (c.before as unknown as DocumentState).entity;
+    if (!was || was === (c.after as unknown as DocumentState).entity) continue;
     try {
       out.add(store.entity(was).id);
     } catch {
