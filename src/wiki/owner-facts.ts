@@ -572,7 +572,7 @@ export const factChangeSchema = z
     property: z.string().min(1).max(60).optional(),
     value: valueInputSchema.optional(),
     nameKind: z.enum(NAME_KINDS).nullable().optional(),
-    role: z.string().min(1).max(60).nullable().optional(),
+    role: z.string().min(1).max(200).nullable().optional(),
     start: dateInputSchema.nullable().optional(),
     end: dateInputSchema.nullable().optional(),
     status: z.enum(['established', 'deduction', 'unresolved']).optional(),

@@ -32,6 +32,7 @@ import {
   type ReaderDate,
 } from './reader.js';
 import { SINGLE_VALUED } from './revisions.js';
+import { combinedRole } from './event-facts.js';
 import type { WikiService } from './service.js';
 import { maximumDatedPosition, hasWikiTable, WikiError, type EntityRow, type FactRow } from './store.js';
 import { agesOf } from './timeaxis.js';
@@ -810,16 +811,35 @@ function eventMarks(
   const marks: Mark[] = [];
   const undated: Undated[] = [];
   const seen = new Set<string>();
-  const one = (r: Omit<EventRow, 'pid' | 'pstatus' | 'ppoint' | 'pcontest'> & { pid: number | null }) => {
+  /**
+   * FB-152 (issue #310): one mark for each event and date, whatever the records say: a person named in an event both
+   * as the person and as a life (or twice as one record, or as two lives) is in it once. Its role joins the roles, its
+   * side the sides, and it names every life that took part.
+   */
+  interface Part {
+    eid: number;
+    euid: string;
+    name: string;
+    slug: string;
+    did: number | null;
+    roles: (string | null)[];
+    vias: number[];
+    sides: string[];
+    pids: number[];
+  }
+  const one = (r: Part) => {
     const href = readerHref(r.slug);
-    const side =
-      r.side_entity !== null ? nameOfEntity(c, r.side_entity).display_name : (r.side_text ?? undefined);
+    const role = r.roles.reduce<string | null>((a, b) => combinedRole(a, b), null);
+    const side = r.sides.length ? r.sides.join(' / ') : undefined;
+    const lives = [...new Set(r.vias.filter((v) => v !== self))].map(
+      (v) => c.svc.store.entity(v).display_name,
+    );
     const category = c.category(r.eid);
     const extra = {
       ...c.sequence.info(r.euid),
-      ...(r.role ? { role: r.role } : {}),
+      ...(role ? { role } : {}),
       ...(side ? { side } : {}),
-      ...(r.via !== self ? { life: c.svc.store.entity(r.via).display_name } : {}),
+      ...(lives.length ? { life: lives.join(' and ') } : {}),
       ...(category ? { category } : {}),
     };
     if (r.did === null) {
@@ -829,9 +849,8 @@ function eventMarks(
       return;
     }
     const d = c.svc.store.fact(r.did);
-    const key = `${d.uid}|${r.via}`;
-    if (seen.has(key)) return;
-    seen.add(key);
+    if (seen.has(d.uid)) return;
+    seen.add(d.uid);
     const spec = d.value_date ? (JSON.parse(d.value_date) as DateSpec) : null;
     const shape = spec ? momentShape(c, spec, d.value_lo, d.value_hi) : null;
     if (!spec || !shape) {
@@ -839,7 +858,7 @@ function eventMarks(
         label: r.name,
         entity: r.euid,
         fact: d.uid,
-        via: r.via,
+        via: r.vias[0]!,
         dates: [{ fact: d.uid, date: spec ? c.say.date(spec) : 'unknown' }],
         href,
         ...extra,
@@ -849,13 +868,14 @@ function eventMarks(
       return;
     }
     let st = standingOf(c, d);
-    if (st.truth === 'true' && r.pid !== null) {
-      const pf = c.svc.store.fact(r.pid);
-      const ps = standingOf(c, pf);
-      if (ps.truth !== 'true') st = { truth: ps.truth, reason: `its part in it: ${ps.reason ?? ''}` };
+    if (st.truth === 'true' && r.pids.length) {
+      // Its part in it: true if any entry for it is; otherwise the first entry's standing.
+      const parts = r.pids.map((p) => standingOf(c, c.svc.store.fact(p)));
+      if (!parts.some((ps) => ps.truth === 'true'))
+        st = { truth: parts[0]!.truth, reason: `its part in it: ${parts[0]!.reason ?? ''}` };
     }
     marks.push({
-      id: seen.has(d.uid) ? key : d.uid,
+      id: d.uid,
       kind: 'event',
       label: r.name,
       date: c.say.date(spec),
@@ -869,9 +889,33 @@ function eventMarks(
       href,
       sort: sortOf(shape),
     });
-    seen.add(d.uid);
   };
-  for (const r of rows) one(r);
+  const parts = new Map<string, Part>();
+  for (const r of rows) {
+    const key = `${r.eid}|${r.did ?? ''}`;
+    let p = parts.get(key);
+    if (!p) {
+      p = {
+        eid: r.eid,
+        euid: r.euid,
+        name: r.name,
+        slug: r.slug,
+        did: r.did,
+        roles: [],
+        vias: [],
+        sides: [],
+        pids: [],
+      };
+      parts.set(key, p);
+    }
+    p.roles.push(r.role);
+    p.vias.push(r.via);
+    p.pids.push(r.pid);
+    const side =
+      r.side_entity !== null ? nameOfEntity(c, r.side_entity).display_name : (r.side_text ?? undefined);
+    if (side && !p.sides.includes(side)) p.sides.push(side);
+  }
+  for (const p of parts.values()) one(p);
   // An event's own lane: the event itself.
   if (also && also.type_key === 'event') {
     const ds = c.svc.db
@@ -879,32 +923,19 @@ function eventMarks(
         "SELECT id FROM facts WHERE subject_id = ? AND property = 'date' AND deleted = 0",
       )
       .all(also.id);
-    if (!ds.length)
-      one({
-        pid: null,
-        role: null,
-        via: self,
-        side_text: null,
-        side_entity: null,
-        eid: also.id,
-        euid: also.uid,
-        name: also.display_name,
-        slug: also.slug,
-        did: null,
-      });
-    for (const d of ds)
-      one({
-        pid: null,
-        role: null,
-        via: self,
-        side_text: null,
-        side_entity: null,
-        eid: also.id,
-        euid: also.uid,
-        name: also.display_name,
-        slug: also.slug,
-        did: d.id,
-      });
+    const own = (did: number | null): Part => ({
+      eid: also.id,
+      euid: also.uid,
+      name: also.display_name,
+      slug: also.slug,
+      did,
+      roles: [],
+      vias: [self],
+      sides: [],
+      pids: [],
+    });
+    if (!ds.length) one(own(null));
+    for (const d of ds) one(own(d.id));
   }
 
   return { marks, undated };

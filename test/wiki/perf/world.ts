@@ -533,14 +533,16 @@ export function generateWorld(size: WorldSize, o: GenerateOptions = {}): World {
             : { kind: 'relative', after: [prior] }
           : date(Y - int(0, 2000));
       ops.push({ op: 'set_fact', ref: `$e${i}d`, subject: `$e${i}`, property: 'date', value: { date: d } });
-      for (let k = int(1, 5); k > 0; k--)
-        ops.push({
-          op: 'link',
-          from: `$e${i}`,
-          property: 'participant',
-          to: pick(characters),
-          role: pick(['bride', 'groom', 'victor', 'witness', 'envoy']),
-        });
+      // FB-152: a person is in an event once. The same draws are made as before (the world is otherwise unchanged);
+      // a character drawn twice for one event is left out the second time.
+      const chosen = new Set<string>();
+      for (let k = int(1, 5); k > 0; k--) {
+        const to = pick(characters);
+        const role = pick(['bride', 'groom', 'victor', 'witness', 'envoy']);
+        if (chosen.has(to)) continue;
+        chosen.add(to);
+        ops.push({ op: 'link', from: `$e${i}`, property: 'participant', to, role });
+      }
       ops.push({ op: 'link', from: `$e${i}`, property: 'place', to: pick(places) });
       if (chance(0.03) && institutions.length > 0)
         ops.push({
@@ -583,7 +585,7 @@ export function generateWorld(size: WorldSize, o: GenerateOptions = {}): World {
         value: { date: point(base + int(16, 40)) },
       });
       ops.push({ op: 'link', from: wedding, property: 'participant', to: a, role: 'spouse' });
-      ops.push({ op: 'link', from: wedding, property: 'participant', to: b, role: 'spouse' });
+      if (b !== a) ops.push({ op: 'link', from: wedding, property: 'participant', to: b, role: 'spouse' });
       const phases = int(1, 4);
       ops.push({
         op: 'set_fact',
