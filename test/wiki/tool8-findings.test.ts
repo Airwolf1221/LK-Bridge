@@ -211,6 +211,25 @@ describe('TOOL-8 dismissing one bad date mutes only that one', () => {
     expect(f!.text).not.toMatch(/Camue 51st|Isar 47th/u);
   });
 
+  it('TOOL-8 a dismissal whose listing was cut short still covers everything', () => {
+    const { w, r } = world();
+    w.edit(WIKI, AGENT, [
+      { op: 'insert_block', document: r.$d!, content: p('The kingdom fell on Camue 51st, 4A 300.') },
+    ]);
+    const f = open(w)[0]!;
+    // As a finding with more than 100 bad dates leaves it: the listing holds the first 100 of a larger total.
+    const row = w.store.db
+      .prepare<[string], { details: string }>('SELECT details FROM findings WHERE uid = ?')
+      .get(f.uid)!;
+    const details = { ...(JSON.parse(row.details) as Record<string, unknown>), total: 140 };
+    w.store.db.prepare('UPDATE findings SET details = ? WHERE uid = ?').run(JSON.stringify(details), f.uid);
+    w.dismissFinding(WIKI, f.uid, '');
+    w.edit(WIKI, AGENT, [
+      { op: 'insert_block', document: r.$d!, content: p('A comet came on Zahras 40th, 4A 320.') },
+    ]);
+    expect(open(w)).toEqual([]);
+  });
+
   it('TOOL-8 dismissing design history mutes only the passages dismissed', () => {
     const { w, r } = world();
     w.edit(WIKI, AGENT, [

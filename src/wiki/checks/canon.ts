@@ -136,7 +136,10 @@ export function checkCanonDocuments(
     const covered = new Set<string>();
     let listedAny = false;
     for (const r of dismissedRows.all(wikiId, key)) {
-      const d = JSON.parse(r.details) as { found?: Hit[] };
+      const d = JSON.parse(r.details) as { found?: Hit[]; total?: number; blocksTotal?: number };
+      // A listing cut short (more than LISTED hits or blocks) can't say what it left out: it covers everything, as before TOOL-8.
+      if ((d.total !== undefined && d.total > (d.found?.length ?? 0)) || d.blocksTotal !== undefined)
+        return { hits: [], left: hits.length };
       for (const h of d.found ?? []) {
         listedAny = true;
         covered.add(`${h.block}\u0000${h.text}`);
