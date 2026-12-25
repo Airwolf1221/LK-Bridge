@@ -401,10 +401,12 @@ lkb_github_verify() {
 # "… and N more" when there are more. GIT... is the git command (deploy.sh passes `as_build git`). git itself keeps to
 # the limit (-n): a pipe into head would close early, and under pipefail git's SIGPIPE would stop the deploy (FB-131).
 # Fails only when git does; the caller decides what that means (deploy.sh: a warning, never a stop).
+# --no-pager: on a terminal git would hand the list to its pager (less), and over a limited SSH terminal less stops
+# with "Press RETURN to continue", so the deploy waited for a key (DEPLOY-1). A deploy never waits for a key.
 commit_preview() {
   local from="$1" to="$2" total
   shift 2
-  "$@" log -n 20 --oneline "${from}..${to}" || return
+  "$@" --no-pager log -n 20 --oneline "${from}..${to}" || return
   total="$("$@" rev-list --count "${from}..${to}")" || return
   if ((total > 20)); then log "… and $((total - 20)) more"; fi
 }
