@@ -7,8 +7,9 @@
  *   and fixed, waiting for a retest).
  * - `GET /wiki/feedback/:entry`: one entry: its report, its items (each with its words and where it opens in the
  *   reader) and its notes.
- * - `POST /wiki/feedback/:entry/note` `{text, status?, fixedIn?}`: the owner's note, and a status change if one is
- *   given (any status; fixed needs the version it was fixed in).
+ * - `POST /wiki/feedback/:entry/note` `{text, status?, fixedIn?, seen?}`: the owner's note, and a status change if one
+ *   is given (any status; fixed needs the version it was fixed in). DASH-8b (#394): `seen`, the status the owner saw
+ *   when choosing; changed since, the note and status are refused (409) with the status now.
  * - W4f (ADR 0135): `POST /wiki/feedback/:entry/changes/:change/undo`: undoes a status change or edit an agent made on
  *   the owner's instruction (the values before it come back, recorded as an undo; refused when they changed again since).
  *   The note takes `of` for a duplicate.
@@ -91,6 +92,10 @@ export const registerWikiFeedback: Register = (api, ctx) => {
         e.code === 'NOT_FOUND' ? 404 : e.code === 'CONFLICT' ? 409 : 400,
         e.code,
         e.message,
+        // DASH-8b (#394): a refused status says what it is now.
+        e.code === 'CONFLICT' && e.details && typeof e.details === 'object'
+          ? { details: e.details }
+          : undefined,
       );
     throw e;
   };
@@ -228,11 +233,23 @@ export const registerWikiFeedback: Register = (api, ctx) => {
   api.post('/wiki/feedback/:entry/note', (req) => {
     const t = log(req.query as { project?: string; wiki?: string });
     const entry = (req.params as { entry: string }).entry;
-    const body = (req.body ?? {}) as { text?: unknown; status?: unknown; fixedIn?: unknown; of?: unknown };
+    const body = (req.body ?? {}) as {
+      text?: unknown;
+      status?: unknown;
+      fixedIn?: unknown;
+      of?: unknown;
+      seen?: unknown;
+    };
     if (typeof body.text !== 'string' || !body.text.trim())
       throw new AdminHttpError(400, 'INVALID', 'text is your note (a status change needs one too).');
     if (body.status !== undefined && !FEEDBACK_STATUSES.includes(body.status as FeedbackStatus))
       throw new AdminHttpError(400, 'INVALID', `status is one of ${FEEDBACK_STATUSES.join(', ')}.`);
+    if (body.seen !== undefined && !FEEDBACK_STATUSES.includes(body.seen as FeedbackStatus))
+      throw new AdminHttpError(
+        400,
+        'INVALID',
+        `seen is the status you saw, one of ${FEEDBACK_STATUSES.join(', ')}.`,
+      );
     if (body.fixedIn !== undefined && typeof body.fixedIn !== 'string')
       throw new AdminHttpError(400, 'INVALID', 'fixedIn is the version it was fixed in.');
     if (body.of !== undefined && typeof body.of !== 'string')
@@ -245,6 +262,7 @@ export const registerWikiFeedback: Register = (api, ctx) => {
           ...(body.status ? { status: body.status as FeedbackStatus } : {}),
           ...(body.fixedIn ? { fixedIn: body.fixedIn } : {}),
           ...(body.of ? { of: body.of } : {}),
+          ...(body.seen ? { seen: body.seen as FeedbackStatus } : {}),
         },
         { author: 'owner', build: ctx.deps.version, toolsHash: null },
         'owner',

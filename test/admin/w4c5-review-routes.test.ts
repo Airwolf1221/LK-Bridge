@@ -246,3 +246,23 @@ it('the owner opens, renames, decides, retires, closes with a hand-off and reope
   });
   expect((await stack.get(path + '/w_missing')).status).toBe(404);
 });
+
+it('DASH-8b refuses a rename made from a title changed since, saying the title now', async () => {
+  const path = '/api/admin/wiki/workstreams';
+  const uid = (await stack.post(path, { title: 'Old' })).json.workstream as string;
+  const page = path + '/' + uid;
+  const seen = (await stack.get(page)).json.titleVersion as string;
+  expect(seen).toMatch(/^[0-9a-f]{16}$/);
+  live.changeWorkstream(name, uid, { action: 'rename', title: 'Newer' }, 'agent');
+  const stale = await stack.post(page, { action: 'rename', title: 'Mine', version: seen });
+  expect(stale.status, stale.text).toBe(409);
+  const now = (await stack.get(page)).json;
+  expect(stale.json.error).toMatchObject({
+    code: 'CONFLICT',
+    details: { title: 'Newer', version: now.titleVersion },
+  });
+  expect(now.title).toBe('Newer');
+  const over = await stack.post(page, { action: 'rename', title: 'Mine', version: now.titleVersion });
+  expect(over.status, over.text).toBe(200);
+  expect((await stack.get(page)).json.title).toBe('Mine');
+});
