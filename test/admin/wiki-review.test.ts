@@ -163,8 +163,17 @@ describe('the Wiki review routes', () => {
     expect(q.earlier).not.toBe(q.now);
     expect(list.json.revisions.find((x: any) => x.revision === edit1).revertedBy).toEqual([r.json.revision]);
 
+    // WRITE-4 (ADR 0169): a version other than the one shown is refused, with the passage's words now.
+    const stale = await stack.post(`/api/admin/wiki/questions/${q.question}/settle`, {
+      choice: 'put_back',
+      seen: '0000000000000000',
+    });
+    expect(stale.status, stale.text).toBe(409);
+    expect(stale.json.error.message).toContain('It now reads: Tarek Voss was a duellist; once.');
+    expect(q.nowVersion).toMatch(/^[0-9a-f]{16}$/);
     const s = await stack.post(`/api/admin/wiki/questions/${q.question}/settle`, {
       choice: 'put_back',
+      seen: q.nowVersion,
     });
     expect(s.status, s.text).toBe(200);
     expect(s.json.message).toMatch(/^Put the earlier version back/);

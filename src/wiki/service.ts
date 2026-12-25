@@ -69,9 +69,13 @@ import { whoOf } from './review.js';
 import { byParent } from './reverted.js';
 import { Answers, CARRIES_OUT, TO_CARRY_OUT, type AnswerOutcome, type AnswerReset } from './answers.js';
 import { DIFFERENT_EVENTS, reconcileSameEvents } from './checks/same-event.js';
+import { createHash } from 'node:crypto';
 import {
+  canonical,
   hasWikiTable,
   maximumDatedPosition,
+  rulingStands,
+  withdrawnRuling,
   WikiError,
   WikiStore,
   type BlockRow,
@@ -552,9 +556,24 @@ export interface OverlapQuestion {
   readonly createdAt: number;
   /** What the revert would put back (the record before the reverted revision). */
   readonly earlier: string | null;
-  /** What stands now (after the later edit). */
+  /** What stands now: WRITE-4 (ADR 0169), the record as it is today, not as it was when the revert ran. */
   readonly now: string | null;
   readonly canPutBack: boolean;
+  /**
+   * WRITE-4 (ADR 0169): a token for what `now` shows; putting the earlier version back is refused, with the new text,
+   * if the record has changed since (a block's words, or its deletion).
+   */
+  readonly nowVersion?: string;
+}
+
+/**
+ * WRITE-4 (ADR 0169): a token for a record's state as an overlap question shows it (a block's words and whether it is
+ * deleted; any other record's whole state), so putting an earlier version back can tell whether it changed since.
+ */
+export function overlapVersion(s: ItemState): string {
+  const b = s as Partial<BlockState>;
+  const shown = 'content' in b ? { content: b.content, deleted: b.deleted } : s;
+  return createHash('sha256').update(canonical(shown)).digest('hex').slice(0, 16);
 }
 
 // ---------------------------------------------------------------------------------------------- the service
@@ -2249,13 +2268,16 @@ export class WikiService {
   why(uid: string) {
     const f = this.store.fact(uid);
     const s = this.store.factState(f);
-    const rulings = s.rulings.map((r) =>
-      this.db
+    // WRITE-4 (ADR 0169): a withdrawn ruling still cited says so.
+    const rulings = s.rulings.map((r) => {
+      const row = this.db
         .prepare<[string], { uid: string; decided_on: string; summary: string; words: string }>(
           'SELECT uid, decided_on, summary, words FROM rulings WHERE uid = ?',
         )
-        .get(r)!,
-    );
+        .get(r)!;
+      const w = this.store.rulingWithdrawal(r);
+      return { ...row, ...(w ? { withdrawn: withdrawnRuling(w) } : {}) };
+    });
     return {
       fact: this.factView(f),
       rulings,
@@ -2668,6 +2690,7 @@ export class WikiService {
           version: string;
           created_at: number;
           ruling: string | null;
+          ruling_withdrawn_by: string | null;
           author: string | null;
           point: string | null;
           point_text: string | null;
@@ -2680,7 +2703,9 @@ export class WikiService {
       >(
         `SELECT q.id, q.uid, q.kind, q.text, q.details, q.state, q.answer, q.answered_at, q.answered_rev, q.created_at,
                 COALESCE((SELECT uid FROM revisions WHERE id=q.answered_rev),'legacy:'||q.id||':'||q.answered_at) AS version,
-                r.uid AS ruling, v.author, p.uid AS point, p.text AS point_text, p.state AS point_state,
+                r.uid AS ruling, (SELECT x.uid FROM ruling_withdrawals rw JOIN revisions x ON x.id = rw.revision_id
+                                   WHERE rw.ruling_id = r.id) AS ruling_withdrawn_by,
+                v.author, p.uid AS point, p.text AS point_text, p.state AS point_state,
                 wr.uid AS withdrawn_by, qw.withdrawn_at, ws.uid AS stream, ws.title
            ${source} LEFT JOIN rulings r ON r.id = q.ruling_id
                 LEFT JOIN points p ON p.id = q.point_id
@@ -2781,6 +2806,8 @@ export class WikiService {
           ...(q.answer !== null ? { answer: q.answer } : {}),
           ...(q.answered_at !== null ? { answeredAt: q.answered_at, answerVersion: q.version } : {}),
           ...(q.ruling ? { ruling: q.ruling } : {}),
+          // WRITE-4 (ADR 0169): its ruling was withdrawn (the answer reverted, and the question answered again).
+          ...(q.ruling && q.ruling_withdrawn_by ? { rulingWithdrawnBy: q.ruling_withdrawn_by } : {}),
           ...(q.point ? { point: { uid: q.point, text: q.point_text!, state: q.point_state! } } : {}),
           ...(carryOut ? { carryOut } : {}),
           ...(history.length ? { history } : {}),
@@ -3286,6 +3313,8 @@ export class WikiService {
       decidedOn: string;
       recordedIn: string | null;
       supersededBy?: string;
+      /** WRITE-4 (ADR 0169): withdrawn by reverting the revision that made it; kept, never cited again. */
+      withdrawn?: { by: string; on: string; note: string };
     }[];
     more?: number;
   } {
@@ -3309,12 +3338,17 @@ export class WikiService {
           decided_on: string;
           recorded: string | null;
           superseded_by: string | null;
+          withdrawn_by: string | null;
+          withdrawn_at: number | null;
         }
       >(
         `SELECT r.uid, r.summary, r.words, r.decided_on,
                 (SELECT v.uid FROM revisions v WHERE v.id = r.created_rev) AS recorded,
-                (SELECT l.uid FROM rulings l WHERE l.supersedes = r.id ORDER BY l.id DESC LIMIT 1) AS superseded_by
-         ${from} ORDER BY r.decided_on DESC, r.id DESC LIMIT ?`,
+                (SELECT l.uid FROM rulings l WHERE l.supersedes = r.id AND ${rulingStands(this.db, 'l')}
+                  ORDER BY l.id DESC LIMIT 1) AS superseded_by,
+                x.uid AS withdrawn_by, rw0.withdrawn_at
+         ${from.replace('FROM rulings r', 'FROM rulings r LEFT JOIN ruling_withdrawals rw0 ON rw0.ruling_id = r.id LEFT JOIN revisions x ON x.id = rw0.revision_id')}
+         ORDER BY r.decided_on DESC, r.id DESC LIMIT ?`,
       )
       .all(w.id, ...ids, limit);
     return {
@@ -3325,6 +3359,9 @@ export class WikiService {
         decidedOn: r.decided_on,
         recordedIn: r.recorded,
         ...(r.superseded_by ? { supersededBy: r.superseded_by } : {}),
+        ...(r.withdrawn_by !== null && r.withdrawn_at !== null
+          ? { withdrawn: withdrawnRuling({ revision: r.withdrawn_by, at: r.withdrawn_at }) }
+          : {}),
       })),
       ...(total > rows.length ? { more: total - rows.length } : {}),
     };
@@ -3807,6 +3844,9 @@ export class WikiService {
           current?: ItemState;
         };
         const hasBoth = d.current !== undefined && 'before' in d;
+        // WRITE-4 (ADR 0169): what stands now is read now, so the button never overwrites an edit it doesn't show.
+        const live = this.liveState(d.kind, d.uid);
+        const now = live ?? d.current;
         return {
           question: q.uid,
           text: q.text,
@@ -3815,8 +3855,9 @@ export class WikiService {
           uid: d.uid,
           createdAt: q.created_at,
           earlier: hasBoth ? stateWords(d.kind, d.before ?? null, say) : null,
-          now: d.current !== undefined ? stateWords(d.kind, d.current, say) : null,
+          now: now !== undefined ? stateWords(d.kind, now, say) : null,
           canPutBack: hasBoth && d.kind === 'block',
+          ...(hasBoth && d.kind === 'block' && live ? { nowVersion: overlapVersion(live) } : {}),
         };
       });
   }
@@ -3826,7 +3867,14 @@ export class WikiService {
    * (a block only: its words as they were before the reverted revision). Either way the question is answered, in one
    * revision by the owner.
    */
-  settleOverlap(wiki: string, question: string, choice: 'keep' | 'put_back', author = 'owner'): ApplyResult {
+  settleOverlap(
+    wiki: string,
+    question: string,
+    choice: 'keep' | 'put_back',
+    author = 'owner',
+    /** WRITE-4 (ADR 0169): the `nowVersion` the owner saw; without it, the record as the revert left it. */
+    seen?: string,
+  ): ApplyResult {
     const w = this.wiki(wiki);
     const q = this.db
       .prepare<[string, number], { details: string; state: string; kind: string }>(
@@ -3837,11 +3885,25 @@ export class WikiService {
       throw new WikiError('NOT_FOUND', `No overlap question ${question}.`);
     if (q.state !== 'open')
       throw new WikiError('REVISION_STATE', `Question ${question} is already answered.`);
-    const d = JSON.parse(q.details) as { kind: ItemKind; uid: string; before?: BlockState | null };
+    const d = JSON.parse(q.details) as {
+      kind: ItemKind;
+      uid: string;
+      before?: BlockState | null;
+      current?: ItemState;
+    };
     const ops: unknown[] = [];
     if (choice === 'put_back') {
       if (d.kind !== 'block' || !('before' in d))
         throw new WikiError('INVALID', `Only a block can be put back from here; change ${d.uid} by hand.`);
+      // WRITE-4 (ADR 0169): refused if the passage changed since it was shown, with the passage as it is now.
+      const live = this.liveState('block', d.uid);
+      const shown = seen ?? (d.current !== undefined ? overlapVersion(d.current) : undefined);
+      if (live && shown !== undefined && overlapVersion(live) !== shown)
+        throw new WikiError(
+          'CONFLICT',
+          `The passage ${d.uid} has changed since it was shown, so the earlier version was not put back. It now reads: ${stateWords('block', live, this.sayer(w.id))}`,
+          { now: stateWords('block', live, this.sayer(w.id)), nowVersion: overlapVersion(live) },
+        );
       const before = d.before ?? null;
       ops.push(
         before === null || before.deleted
@@ -3865,6 +3927,25 @@ export class WikiService {
       },
       ops,
     );
+  }
+
+  /** WRITE-4: a record's state as it stands, by uid (null if there is no such record). */
+  private liveState(kind: string, uid: string): ItemState | null {
+    if (kind !== 'block' && kind !== 'fact' && kind !== 'document' && kind !== 'entity') return null;
+    try {
+      const id =
+        kind === 'block'
+          ? this.store.block(uid).id
+          : kind === 'fact'
+            ? this.store.fact(uid).id
+            : kind === 'document'
+              ? this.store.document(uid).id
+              : this.store.entity(uid).id;
+      return this.store.stateOf(kind, id);
+    } catch (e) {
+      if (e instanceof WikiError && e.code === 'NOT_FOUND') return null;
+      throw e;
+    }
   }
 
   /** What depends on the existing records a revision changes (W1's impact), compactly. */
@@ -4187,6 +4268,23 @@ export class WikiService {
       parts.push(
         `kept ${r.notWithdrawn.map((q) => q.question).join(', ')}, which the owner has answered (a new question can correct it)`,
       );
+    // WRITE-4 (ADR 0169): rulings withdrawn, contests opened again or settled, and what could not go back.
+    for (const x of r.rulings ?? [])
+      parts.push(
+        `withdrew the ruling ${x.ruling} (“${x.summary}”), which it recorded: it can't be cited again${x.restingOnIt.length ? `; ${x.restingOnIt.join(', ')} still ${x.restingOnIt.length === 1 ? 'cites' : 'cite'} it, and ${x.restingOnIt.length === 1 ? 'stays' : 'stay'} for you to look at` : ''}`,
+      );
+    for (const c of r.contests ?? [])
+      parts.push(
+        c.state === 'open'
+          ? `opened the contest ${c.contest} again`
+          : `settled the contest ${c.contest}, which it opened`,
+      );
+    if (r.notRestored?.length)
+      parts.push(
+        `could not put back ${r.notRestored.map((x) => `${x.kind} ${x.uid}`).join(', ')}, whose old ${r.notRestored.length === 1 ? 'value no longer fits' : 'values no longer fit'} (${r.notRestored.map((x) => x.question).join(', ')} ${r.notRestored.length === 1 ? 'asks' : 'ask'} what ${r.notRestored.length === 1 ? 'it' : 'they'} should be)`,
+      );
+    if (r.notRestored?.length)
+      return `Reverting ${r.reverted} (partly: not everything could go back): ${parts.join('; ')}.`;
     return parts.length
       ? `Reverting ${r.reverted}: ${parts.join('; ')}.`
       : `Reverting ${r.reverted}: nothing needed putting back.`;
