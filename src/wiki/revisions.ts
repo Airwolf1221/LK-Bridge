@@ -1197,6 +1197,8 @@ export interface RevertReport {
     why: string;
     /** W3b amendment: the later revisions in the way (revert them first, or together with this one). */
     later?: readonly string[];
+    /** WRITE-3: what a record from an old journal entry is, in words. */
+    what?: string;
   }[];
   /** Later work depending on the reverted change (impact analysis), for the owner to look at. */
   readonly dependents: readonly { kind: 'fact' | 'block'; uid: string; rel: string; on: string }[];
@@ -7589,14 +7591,18 @@ class Applier {
       'SELECT uid, state FROM contests WHERE id = ?',
     );
     const contestsWere = new Map(contestIds.map((id) => [id, contestState.get(id)?.state]));
-    this.journal.revert(targetId, (kind, uid, why) => {
+    this.journal.revert(targetId, (kind, uid, why, words) => {
+      // WRITE-3 (ADR 0157): an entry from before #216 is named in words, with the pages concerned and what it would
+      // have become; never an internal id.
       const question = this.openQuestion(
         'revert_overlap',
-        `Reverting ${target.uid} left ${kind} ${uid} unchanged because ${why}. Please check what should stand.`,
-        { reverting: target.uid, kind, uid, why },
-        [],
+        words
+          ? `Reverting ${target.uid} left ${words.what} unchanged because ${why}: ${words.would}. Please check what should stand.`
+          : `Reverting ${target.uid} left ${kind} ${uid} unchanged because ${why}. Please check what should stand.`,
+        { reverting: target.uid, kind, uid, why, ...(words ? { what: words.what, would: words.would } : {}) },
+        words ? [...words.pages] : [],
       );
-      questions.push({ question, kind, uid, why });
+      questions.push({ question, kind, uid, why, ...(words ? { what: words.what } : {}) });
     });
     const contests: { contest: string; state: 'open' | 'settled' }[] = [];
     for (const id of contestIds) {

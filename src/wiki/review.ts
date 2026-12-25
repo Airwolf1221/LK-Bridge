@@ -836,7 +836,7 @@ export function revertPreview(svc: WikiService, slug: string, revisions: readonl
           goesBack: words.changes,
           more: words.more ?? 0,
           overlaps: (rep?.questions ?? []).map((q) => ({
-            what: name(q.kind, q.uid),
+            what: q.what ?? name(q.kind, q.uid),
             why: q.why,
             later: q.later ?? [],
           })),
