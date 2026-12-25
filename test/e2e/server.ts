@@ -20,6 +20,7 @@ import { Enrichment } from '../../src/wiki/enrichment.js';
 import { ENRICHMENT_INFERRED } from '../../src/wiki/enrichment-inference.js';
 import { addLifeWorld } from '../wiki/life-world.js';
 import { addLifeTabWorld } from '../wiki/life-tab-world.js';
+import { world as fb146World } from '../wiki/fb146-world.js';
 import { WikiService } from '../../src/wiki/service.js';
 import {
   addLargeDocument,
@@ -69,6 +70,7 @@ let readerWorld: ReaderWorld | null = null;
 let shaForReader: string;
 let lifeWorld: ReturnType<typeof addLifeWorld> | undefined;
 let lifeTabWorld: ReturnType<typeof addLifeTabWorld> | undefined;
+let looseEndsWorld: { revision: string } | undefined;
 let lifeArt: { sha: string; bytes: number };
 let timelineWorld: TimelineWorld | null = null;
 let timelineBlock: { document: string; saved: string; slug: string } | null = null;
@@ -235,6 +237,19 @@ createServer((req, res) => {
       if (!w) throw new Error('no wiki');
       lifeTabWorld ??= addLifeTabWorld(w, 'test');
       res.end(JSON.stringify({ ...lifeTabWorld, address: w.store.entity(lifeTabWorld.aria).slug }));
+    } else if (url.pathname === '/wiki-loose-ends') {
+      // FB-146 (#272): a coronation moved by an agent, leaving two passages with the old date
+      // (test/e2e/zzzzzzz-loose-ends.spec.ts).
+      const w = runtime.wiki?.wiki();
+      if (!w) throw new Error('no wiki');
+      if (!looseEndsWorld) {
+        const x = fb146World(w, 'test');
+        const r = w.edit('test', { author: 'mcp:e2e/agent' }, [
+          { op: 'set_fact', fact: x.refs.$date!, value: { date: x.NEW } },
+        ]);
+        looseEndsWorld = { revision: r.revision };
+      }
+      res.end(JSON.stringify(looseEndsWorld));
     } else if (url.pathname === '/wiki-empty-map') {
       const image = live.resolveMention('test', 'The Salahad, painted');
       const result = live.edit('test', { author: 'owner' }, [

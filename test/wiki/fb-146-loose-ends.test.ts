@@ -6,61 +6,9 @@
  * agent resolves with a reason is never raised again for the same words. Names below are invented.
  */
 import { describe, expect, it } from 'vitest';
-import { describeDate } from '../../src/wiki/dates.js';
 import type { WikiService } from '../../src/wiki/service.js';
 import { checkedWiki, day, freshWiki, WIKI } from './helpers.js';
-
-const Y = 1250918; // 4A 611
-const OWNER = { author: 'owner' };
-const AGENT = { author: 'mcp:agent' };
-
-const para = (...content: unknown[]) => ({ type: 'paragraph', content }) as never;
-const text = (t: string) => ({ type: 'text', text: t });
-const mention = (entity: string, words: string) => ({ type: 'mention', entity, words });
-
-/** The date as the owner writes it (“Kumikas 20th, 4A 611”). */
-const written = (w: WikiService, d: ReturnType<typeof day>) => describeDate(w.calendar(WIKI), d, () => '');
-
-function world(w: WikiService) {
-  const OLD = day(Y, 'jan', 20);
-  const NEW = day(Y, 'jan', 25);
-  const old = written(w, OLD);
-  const r = w.edit(WIKI, OWNER, [
-    { op: 'create_entity', ref: '$ilsa', type: 'character', name: 'Ilsa Varrow', firstLife: '$ilsa1' },
-    { op: 'create_entity', ref: '$hall', type: 'place', name: 'Hall of Tenmoor' },
-    { op: 'create_entity', ref: '$cor', type: 'event', name: 'The Coronation of Ilsa' },
-    { op: 'set_fact', ref: '$date', subject: '$cor', property: 'date', value: { date: OLD } },
-    { op: 'link', ref: '$at', from: '$cor', property: 'place', to: '$hall', role: 'day 1: the vigil' },
-    { op: 'link', from: '$cor', property: 'participant', to: '$ilsa1', role: 'crowned' },
-    { op: 'create_entity', ref: '$reh', type: 'event', name: 'The Rehearsal at Tenmoor' },
-    { op: 'set_fact', subject: '$reh', property: 'date', value: { date: OLD } },
-    // The event's own page.
-    { op: 'create_document', ref: '$cdoc', entity: '$cor', name: 'The Coronation of Ilsa - Account' },
-    { op: 'insert_block', ref: '$own', document: '$cdoc', content: para(text(`It took place on ${old}.`)) },
-    // A passage on her page that mentions the event and keeps the old date.
-    { op: 'create_document', ref: '$idoc', entity: '$ilsa', name: 'Ilsa Varrow - Character Core' },
-    {
-      op: 'insert_block',
-      ref: '$hers',
-      document: '$idoc',
-      content: para(text('She was crowned at '), mention('$cor', 'her coronation'), text(` on ${old}.`)),
-    },
-    // A passage giving that date to another event it mentions: left out.
-    { op: 'create_document', ref: '$hdoc', entity: '$hall', name: 'Hall of Tenmoor - Notes' },
-    {
-      op: 'insert_block',
-      ref: '$other',
-      document: '$hdoc',
-      content: para(
-        mention('$reh', 'The rehearsal'),
-        text(` was held on ${old}, before `),
-        mention('$cor', 'the coronation'),
-        text('.'),
-      ),
-    },
-  ]);
-  return { refs: r.refs, OLD, NEW, old, newWords: written(w, NEW) };
-}
+import { AGENT, mention, OWNER, para, text, world, written, Y } from './fb146-world.js';
 
 const uids = (xs: readonly { item: { uid: string } }[] | undefined) => (xs ?? []).map((x) => x.item.uid);
 
@@ -283,6 +231,17 @@ describe('FB-146 kept loose ends (list A as findings)', () => {
       },
     ]);
     expect(kept(w, refs.$hers!).at(-1)?.state).toBe('open');
+  });
+
+  it('FB-146 a preview names no finding: what it kept is rolled back', () => {
+    const w = checkedWiki(146);
+    const { refs, NEW } = world(w);
+    const rev = w.openRevision(WIKI, AGENT);
+    w.addOperations(rev, [{ op: 'set_fact', fact: refs.$date!, value: { date: NEW } }]);
+    const p = w.previewInWords(rev).result.looseEnds!;
+    expect(uids(p.saysOld)).toContain(refs.$own);
+    expect(p.saysOld.every((e) => e.finding === undefined)).toBe(true);
+    expect(kept(w, refs.$own!)).toEqual([]);
   });
 
   it('FB-146 a loose end closes when the correction is reverted', () => {

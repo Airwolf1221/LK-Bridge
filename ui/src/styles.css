@@ -4915,3 +4915,23 @@ ul.stream-lines > li {
 .toast-dismiss {
   margin-left: 0.5rem;
 }
+
+/* FB-146 (#272): a revision's loose ends on Review: the line, then the list it opens to. */
+.loose-ends > summary {
+  cursor: pointer;
+  margin-block: 0.3rem;
+}
+.loose-ends-list {
+  padding-inline-start: 0.6rem;
+  border-inline-start: 2px solid var(--line);
+}
+.loose-ends-list .loose-end .row {
+  margin-block-start: 0.25rem;
+}
+.loose-ends-list .loose-end input {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+.loose-ends-list q {
+  overflow-wrap: anywhere;
+}

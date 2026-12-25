@@ -1899,7 +1899,6 @@ export class Revisions {
    * value; a revert closes those its targets raised. Not for the import, a repair or a revert's own changes.
    */
   private looseEnds(rev: RevisionRow, preview: boolean, repair?: Repair): { ends?: LooseEnds; kept: number } {
-    void preview;
     if (rev.author === UNCHECKED_AUTHOR || repair) return { kept: 0 };
     const findings = new Findings(this.store);
     const changed = changedBy(this.store, rev.id);
@@ -1914,13 +1913,14 @@ export class Revisions {
         for (const f of onItem.all(c.kind, c.id)) if (!finder.stillSays(f)) gone.push(f.id);
     if (gone.length) findings.resolveFor(gone, rev.id, LOOSE_END_WORDS_CHANGED);
     if (rev.reverts !== null) {
-      const targets = new Set(this.targetsOf(rev).map((id) => this.byId(id).uid));
+      // The loose ends the targets raised (findings_revision index), never every open loose end in the wiki.
+      const targets = this.targetsOf(rev);
       const raised = this.db
-        .prepare<[number], { id: number; details: string }>(
-          "SELECT id, details FROM findings WHERE wiki_id = ? AND kind = 'loose_end' AND state = 'open'",
+        .prepare<[string], { id: number }>(
+          `SELECT id FROM findings WHERE revision_id IN (SELECT value FROM json_each(?))
+              AND kind = 'loose_end' AND state = 'open'`,
         )
-        .all(rev.wiki_id)
-        .filter((f) => targets.has((JSON.parse(f.details) as { revision?: string }).revision ?? ''))
+        .all(JSON.stringify(targets))
         .map((f) => f.id);
       if (raised.length) findings.resolveFor(raised, rev.id, LOOSE_END_REVERTED);
       return { kept: 0 };
@@ -1941,7 +1941,8 @@ export class Revisions {
       ends = {
         ...ends,
         saysOld: ends.saysOld.map((e) => {
-          const uid = byKey.get(`${e.item.kind}:${e.item.uid}`);
+          // A preview rolls back: its findings never exist, so it names none.
+          const uid = preview ? undefined : byKey.get(`${e.item.kind}:${e.item.uid}`);
           return uid ? { ...e, finding: uid } : e;
         }),
       };
