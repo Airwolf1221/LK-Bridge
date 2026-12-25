@@ -202,8 +202,10 @@ function rig(settings: Partial<ToolsSettings> = {}, readOnly = false) {
       scope,
       principal: { principalId: 'pat_1', profile, label: 'Test' },
     } as never);
+    // DASH-4: a read-only project's refusal comes before the tool, on one line (no budget line: nothing was sent).
     const lines = (r.content[0] as { text: string }).text.split('\n');
-    return { body: JSON.parse(lines.slice(0, -1).join('\n')), isError: r.isError === true };
+    const json = lines.length > 1 ? lines.slice(0, -1).join('\n') : lines[0]!;
+    return { body: JSON.parse(json), isError: r.isError === true };
   };
   const ok = async (args: Obj): Promise<any> => {
     const r = await call(args);
@@ -477,9 +479,9 @@ describe('W6.0b who may use lk_draft', () => {
     };
     expect(await refused(rig(), 'ChatGPT')).toBe('TOOL_NOT_AVAILABLE');
     expect(await refused(rig(), 'Claude', 'read')).toBe('TOOL_NOT_AVAILABLE');
-    expect(await refused(rig(), 'Claude', 'propose')).toBe('TOOL_NOT_AVAILABLE');
+    expect(await refused(rig(), 'Claude', 'propose')).toBe('TOOL_NOT_AVAILABLE'); // DASH-4: an old value counts as read
     expect(await refused(rig({ lkDraftProfiles: '' }))).toBe('TOOL_NOT_AVAILABLE');
-    expect(await refused(rig({}, true))).toBe('READ_ONLY');
+    expect(await refused(rig({}, true))).toBe('PROJECT_READ_ONLY'); // DASH-4: refused before the tool runs
     expect((await rig({ lkDraftProfiles: 'gemini, CHATGPT' }).call(list, 'ChatGPT')).isError).toBe(false);
   });
 

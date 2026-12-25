@@ -45,7 +45,7 @@ export interface Managed {
   };
   /** Re-authenticates the stack's owner session (password, and `totp` when given). */
   reauth(totp?: string): Promise<Reply>;
-  connect(label: string, scope: 'read' | 'propose' | 'write'): Promise<Client>;
+  connect(label: string, scope: 'read' | 'write'): Promise<Client>;
   call(
     client: Client,
     name: string,

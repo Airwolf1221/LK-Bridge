@@ -6,8 +6,9 @@
  * - No cookies are read or set, no CORS headers are sent (a browser page elsewhere cannot read an answer), no redirects.
  * - Refused: a missing, malformed, expired, used, unknown or mismatched capability (ONE generic refusal that never says
  *   which); a connection whose scope has dropped to `read` or that was removed; a declared Content-Length over the
- *   prepared length (before reading anything); a body longer than the prepared length (reading stops at length + 1);
- *   a different SHA-256 or a different magic-byte type; a body too slow (idle and total time limits).
+ *   prepared length (before reading anything); an upload to a project the owner made read-only (DASH-4); a body
+ *   longer than the prepared length (reading stops at length + 1); a different SHA-256 or a different magic-byte type;
+ *   a body too slow (idle and total time limits).
  * - Rate limits: per client address, counting only requests that fail authentication or are refused before it (v3 F7c,
  *   ADR 0075, Z3: an authenticated request is never counted, so a batch of uploads cannot lock out its own address), and
  *   per principal (accepted uploads; a runaway brake).
@@ -23,6 +24,8 @@ export interface UploadsPluginOptions {
   /** The principal's live scope (the policy gate), or undefined when it is unknown, revoked or expired. */
   readonly scopeOf: (principalId: string) => string | undefined;
   readonly audit?: (actor: string, action: string, target: string, after?: unknown) => void;
+  /** DASH-4 (brief #326): whether the owner has made the project read-only (read live at each upload). */
+  readonly readOnly?: (projectId: string) => boolean;
 }
 
 const STATUS: Record<ReceiveError['refusal'], number> = {
@@ -90,9 +93,23 @@ export function uploadsPlugin(app: FastifyInstance, o: UploadsPluginOptions): Pr
         true,
       );
     };
-    // The connection that prepared it must still be allowed to write (or propose).
+    // The connection that prepared it must still be allowed to write (DASH-4: only `write` writes).
     const scope = o.scopeOf(slot.principalId);
-    if (slot.principalId !== 'system' && scope !== 'write' && scope !== 'propose') return generic();
+    if (slot.principalId !== 'system' && scope !== 'write') return generic();
+    // DASH-4: "Make read-only" refuses an agent's upload too. The slot is kept, for once writes are allowed again.
+    if (slot.principalId !== 'system' && o.readOnly?.(slot.projectId) === true) {
+      svc.store.transitionSlot(slot.id, 'receiving', 'prepared');
+      return send(
+        reply,
+        403,
+        {
+          error: 'read_only',
+          message:
+            'The owner has made this project read-only, so it takes no uploads from agents now. Nothing was stored.',
+        },
+        true,
+      );
+    }
     const pwait = svc.rate.upload.retryAfterMs(slot.principalId);
     if (pwait > 0) {
       svc.store.transitionSlot(slot.id, 'receiving', 'prepared');

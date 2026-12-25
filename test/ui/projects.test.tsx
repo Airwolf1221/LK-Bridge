@@ -252,6 +252,37 @@ describe('Projects page', () => {
     await waitFor(() => expect(api.find('GET', '/projects').length).toBeGreaterThan(loads)); // reloaded
   });
 
+  it('DASH-4 no pause and drain; the read-only switch says what it covers; the project that holds the wiki has no Remove', async () => {
+    installApi({
+      ...baseRoutes(),
+      'GET /projects': projectsJson([project({ holdsWiki: true }), otherProject({ readOnly: true })]),
+    });
+    const user = userEvent.setup();
+    renderApp('/ui/projects');
+    const row = (name: string) => document.querySelector<HTMLElement>(`tr[data-project="${name}"]`)!;
+    await screen.findByRole('button', { name: 'Make baisheng read-only' });
+    expect(screen.queryByRole('button', { name: /Pause and drain|Resume/ })).toBeNull();
+    expect(document.body.textContent).not.toMatch(/drain|propos/i);
+    const main = row('baisheng');
+    expect(main).toHaveTextContent(
+      'Refuses every write by an agent at once; your own changes on the dashboard still work.',
+    );
+    expect(within(main).getByText('holds the wiki')).toBeInTheDocument();
+    expect(within(main).queryByRole('button', { name: 'Remove baisheng' })).toBeNull();
+    expect(main).toHaveTextContent('Can’t be removed: it holds the wiki');
+    expect(row('test')).toHaveTextContent(
+      'Your own changes on the dashboard, Revert among them, still work.',
+    );
+    expect(within(row('test')).getByRole('button', { name: 'Remove test' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Make baisheng read-only' }));
+    const dialog = screen.getByRole('alertdialog');
+    expect(dialog).toHaveTextContent('uploads included');
+    expect(dialog).toHaveTextContent(
+      'Your own changes here on the dashboard, Revert among them, still work.',
+    );
+    expect(dialog.textContent).not.toMatch(/queued|propos/i);
+  });
+
   it('allows writes to a read-only project again after a confirmation', async () => {
     const api = installApi({
       ...baseRoutes(),

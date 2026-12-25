@@ -31,7 +31,7 @@ const auth = () => stack.services.store;
 const count = (sql: string, ...args: unknown[]) => (stack.db.prepare(sql).get(...args) as { n: number }).n;
 let seq = 0;
 
-function profile(label: string, scope: 'read' | 'propose' | 'write' = 'read') {
+function profile(label: string, scope: 'read' | 'write' = 'read') {
   return (
     stack.policy.store.getProfileByLabel(label) ??
     stack.policy.commands.createProfile('owner', { label, kind: 'other', scope })

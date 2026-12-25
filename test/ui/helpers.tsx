@@ -438,7 +438,7 @@ export const baseRoutes = (): Routes => ({
     connections,
     settings: { autoRemoveDays: 30, staleAfterDays: 14 },
     kinds: ['claude', 'chatgpt', 'claude-code', 'other'],
-    scopes: ['read', 'propose', 'write'],
+    scopes: ['read', 'write'],
   },
 });
 

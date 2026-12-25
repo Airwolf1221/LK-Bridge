@@ -72,13 +72,13 @@ export function scopeChangeToken(profileId: string, from: Scope, to: Scope): str
   return `${profileId}:${from}:${to}`;
 }
 
-const SCOPE_RANK: Readonly<Record<Scope, number>> = { read: 0, propose: 1, write: 2 };
+const SCOPE_RANK: Readonly<Record<Scope, number>> = { read: 0, write: 1 };
 
 /**
  * CR-2026-11-R4 (SE-02 to SE-04b; ADR 0062 decision 5, the owner's rule: tightening is one click, loosening asks):
  * whether a choice on the consent page needs the step-up first, as the same change on the dashboard does: an existing
  * profile's scope raised, a new profile given a scope above the default for new connections, or a connection on a
- * profile at scope `write` (a credential that writes, as a token is). An ordinary connection at `read` or `propose` (an
+ * profile at scope `write` (a credential that writes, as a token is). An ordinary connection at `read` (an
  * existing profile at its own scope, a new one at the default or below) and every lowering do not.
  */
 export function consentStepUp(c: {
@@ -127,7 +127,7 @@ export function createConsentProfiles(store: PolicyStore, connections?: Connecti
           return { ok: false, error: 'That profile no longer exists. Start again from the application.' };
         chosen = current ? current.scope : store.defaultScope();
       }
-      if (!isScope(chosen)) return { ok: false, error: 'Choose read, propose or write.' };
+      if (!isScope(chosen)) return { ok: false, error: 'Choose read or write.' };
       const scope: Scope = chosen;
       // CR-2026-11-R4: a choice that lets a connection do more needs the step-up first (`consentStepUp`); checked once
       // the choice is otherwise valid (and an existing profile's change confirmed), before anything is changed.

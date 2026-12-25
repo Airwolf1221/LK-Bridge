@@ -36,7 +36,7 @@ afterAll(() => stack.close());
 const writesAtMock = () => stack.mock.calls.filter((c) => c.method !== 'GET').length;
 const names = async (c: Client) => (await c.listTools()).tools.map((t) => t.name).sort();
 
-async function as(label: string, scope: 'read' | 'propose' | 'write') {
+async function as(label: string, scope: 'read' | 'write') {
   const t = stack.newToken(label, scope);
   return { ...t, client: await stack.connect(t.token) };
 }
@@ -63,7 +63,7 @@ describe('every tool acts as the caller', () => {
 
 describe('bridge_info', () => {
   it("reports the calling connection's profile and scope", async () => {
-    for (const scope of ['read', 'propose', 'write'] as const) {
+    for (const scope of ['read', 'write'] as const) {
       const c = await as(`info-${scope}`, scope);
       const info = await stack.call(c.client, 'bridge_info');
       expect(info.body).toMatchObject({ profile: `info-${scope}`, scope, principalId: c.patId });

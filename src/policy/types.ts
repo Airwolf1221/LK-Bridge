@@ -1,10 +1,10 @@
 /** Shared types of the policy layer (docs/policy.md). */
 import type { Principal } from './principal.js';
 
-export const SCOPES = ['read', 'propose', 'write'] as const;
+export const SCOPES = ['read', 'write'] as const;
 /**
- * `read`: reads only. `write`: writes run (within every guard). `propose` is kept for stored profiles: since W7a.5 (ADR
- * 0145) there are no proposals, and the wiki treats it as it always has (its own revisions are the review).
+ * `read`: reads only. `write`: writes run (within every guard). DASH-4 (brief #326): `propose` has gone with the
+ * proposals (W7a.5, ADR 0145); migration 5920 turned every stored one into `read`.
  */
 export type Scope = (typeof SCOPES)[number];
 
@@ -21,6 +21,11 @@ export function profileKindLabel(kind: string): string {
 
 export function isScope(v: unknown): v is Scope {
   return typeof v === 'string' && (SCOPES as readonly string[]).includes(v);
+}
+
+/** DASH-4 (brief #326): a stored scope as the bridge reads it. A value it doesn't know (a `propose` included) is `read`. */
+export function storedScope(v: unknown): Scope {
+  return isScope(v) ? v : 'read';
 }
 
 export function isProfileKind(v: unknown): v is ProfileKind {

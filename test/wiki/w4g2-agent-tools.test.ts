@@ -283,17 +283,19 @@ it('E-16 replies briefly and pages 300 revisions even at equal times', async () 
   );
   expect(next.retiredDecisions[0].id).toBe(1);
 });
-it('E-10 read grants list but cannot mark or resolve, write and propose pass the scope gate', async () => {
+it('E-10 read grants list but cannot mark or resolve; write passes the scope gate (DASH-4: an old propose does not)', async () => {
   for (const [name, action] of [
     ['wiki_findings', 'resolve'],
     ['wiki_open_questions', 'mark'],
   ] as const) {
     expect((await call(name, {}, READER)).isError).toBe(false);
     expect((await call(name, { action }, READER)).body.error.code).toBe('READ_ONLY');
-    for (const scope of ['write', 'propose'])
-      expect((await call(name, { action }, { principal, scope } as never)).body.error.code).not.toBe(
-        'READ_ONLY',
-      );
+    expect((await call(name, { action }, { principal, scope: 'write' } as never)).body.error.code).not.toBe(
+      'READ_ONLY',
+    );
+    expect((await call(name, { action }, { principal, scope: 'propose' } as never)).body.error.code).toBe(
+      'READ_ONLY',
+    );
   }
 });
 it('P-06 finds a passage alone and deduplicates earlier answers across lives', async () => {

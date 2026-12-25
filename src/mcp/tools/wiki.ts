@@ -985,7 +985,7 @@ export function wikiTools(
           a.project,
           ({ svc, slug }) => {
             // A write: refused for a connection that may only read (the tool is listed for reading).
-            if (ctx?.scope !== undefined && ctx.scope !== 'write' && ctx.scope !== 'propose')
+            if (ctx?.scope !== undefined && ctx.scope !== 'write')
               throw new WikiError(
                 'READ_ONLY',
                 'Marking an answer writes to the wiki: this connection may only read.',
@@ -1104,7 +1104,7 @@ export function wikiTools(
           a.project,
           ({ svc, slug }) => {
             // A write: refused for a connection that may only read (the tool is listed for reading).
-            if (ctx?.scope !== undefined && ctx.scope !== 'write' && ctx.scope !== 'propose')
+            if (ctx?.scope !== undefined && ctx.scope !== 'write')
               throw new WikiError(
                 'READ_ONLY',
                 'Resolving a finding writes to the wiki: this connection may only read.',

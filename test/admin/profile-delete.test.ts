@@ -37,7 +37,7 @@ const expire = () => setReauth(null);
 const reauth = () => setReauth(now());
 const asked = (r: { status: number; json?: any }) =>
   r.status === 403 && r.json?.error?.code === 'REAUTH_REQUIRED';
-const make = (label: string, scope: 'read' | 'propose' | 'write' = 'read') =>
+const make = (label: string, scope: 'read' | 'write' = 'read') =>
   s.policy.commands.createProfile('owner', { label, kind: 'other', scope });
 const del = (id: string) => s.delete(`/api/admin/clients/profiles/${id}`);
 const row = (id: string) =>

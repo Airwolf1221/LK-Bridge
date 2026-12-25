@@ -30,7 +30,7 @@ describe('scopes', () => {
     const api = installApi(baseRoutes());
     const user = userEvent.setup();
     renderApp('/ui/clients');
-    await user.selectOptions(await screen.findByLabelText('Scope for Claude'), 'propose');
+    await user.selectOptions(await screen.findByLabelText('Scope for Claude'), 'write');
     await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Cancel' }));
     expect(api.find('PUT', /scope/)).toHaveLength(0);
   });
@@ -61,19 +61,17 @@ describe('scopes', () => {
   });
 
   it('confirms raising the default scope for new connections', async () => {
-    const api = installApi({ ...baseRoutes(), 'PUT /clients/default-scope': { defaultScope: 'propose' } });
+    const api = installApi({ ...baseRoutes(), 'PUT /clients/default-scope': { defaultScope: 'write' } });
     const user = userEvent.setup();
     renderApp('/ui/clients');
     await user.selectOptions(
       await screen.findByRole('combobox', { name: 'Default scope for new connections' }),
-      'propose',
+      'write',
     );
-    await user.click(
-      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Raise to propose' }),
-    );
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Raise to write' }));
     await waitFor(() => expect(api.find('PUT', '/clients/default-scope')).toHaveLength(1));
     expect(api.find('PUT', '/clients/default-scope')[0]!.body).toEqual({
-      scope: 'propose',
+      scope: 'write',
       confirmRaise: true,
     });
   });

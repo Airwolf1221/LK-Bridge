@@ -102,8 +102,6 @@ export interface ProjectView {
   readonly keyHint: string | null;
   /** OPS2: the env file holds a different key than the store; the stored key is used. Names only. */
   readonly keyConflict: string | null;
-  /** OPS2: paused and draining before removal: takes no new work; running work finishes. */
-  readonly draining: boolean;
   readonly archivedAt: number | null;
   /** P1 (ADR 0095): agents may see and use it (every ordinary project; a sandbox only while the owner allows it). */
   readonly agentVisible: boolean;

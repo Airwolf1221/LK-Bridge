@@ -19,7 +19,7 @@ Code: `src/policy/` (entry point `src/policy/index.ts`; the live gate in `gate.t
 | ------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | **Principal** | Who a request acts for: an OAuth grant (`grant_…`, one consent for one client) or a personal access token (`pat_…`).                   |
 | **Profile**   | A named policy bundle (`agent_profiles`): `label` (unique), `kind` (`claude`, `chatgpt`, `claude-code`, `other`) and `scope`.          |
-| **Scope**     | `read`, `propose` or `write`. Attached to the profile, never to a token.                                                               |
+| **Scope**     | `read` or `write`. Attached to the profile, never to a token.                                                                          |
 | **Owner**     | The only authority. Chooses profile and scope at consent, changes them on the dashboard, and reviews and reverts the wiki's revisions. |
 
 - **Identity comes from the server-issued token only.** The bearer token resolves to its grant or PAT; the grant or
@@ -35,20 +35,30 @@ Code: `src/policy/` (entry point `src/policy/index.ts`; the live gate in `gate.t
 
 ## Scopes
 
-| Scope     | Reads | Writes                                                                                                                               |
-| --------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `read`    | allow | refused: the tool says the connection is read-only and that the owner can change its profile's scope                                 |
-| `propose` | allow | allowed in the wiki, exactly as at `write`: nothing is held for approval any more. Not enough for `lk_draft`, which needs `write`    |
-| `write`   | allow | allowed in the wiki: each change is a revision on the Review page, with Revert. `lk_draft` too, for a profile in `LK_DRAFT_PROFILES` |
+| Scope   | Reads | Writes                                                                                                                               |
+| ------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `read`  | allow | refused: the tool says the connection is read-only and that the owner can change its profile's scope                                 |
+| `write` | allow | allowed in the wiki: each change is a revision on the Review page, with Revert. `lk_draft` too, for a profile in `LK_DRAFT_PROFILES` |
 
-`propose` remains a scope that can be chosen (at consent, on Clients & Access and with `npm run pat`), so existing
-connections keep working, but it no longer means "the owner approves first". The wiki's own checks still apply at every
-scope: some changes need the owner's words (`ownerWords`), and the live checks raise findings and questions.
+DASH-4 (issue #326, the owner's decision of 24 December 2026): the `propose` scope has gone with the proposals it
+named. Migration 5920 turned every stored `propose` (a profile's, and the default for new connections) into `read`,
+never `write`, with an audit-log line for each; any stored value the bridge doesn't know counts as `read`. The wiki's
+own checks still apply at `write`: some changes need the owner's words (`ownerWords`), and the live checks raise
+findings and questions.
+
+### A read-only project
+
+"Make read-only" on the Projects page refuses every write an agent sends to that project, whatever its scope, read
+live from its very next call: each writing tool (and each writing action of a tool that mostly reads, such as
+`wiki_findings resolve`) answers `PROJECT_READ_ONLY` before it does anything, and so do the uploads (`wiki_image`
+`prepare` and `import`, and `POST /uploads/<id>`, which keeps the slot for later). Reading carries on; `bridge_info`
+and `list_projects` say the project is read-only. The owner's own changes on the dashboard, Revert among them, still
+work, and a draft revision already open is kept, to be applied once writes are allowed again.
 
 ### Tool lists
 
-`tools/list` is built per request: a principal at `read` sees only tools with `access: 'read'` (17); at `propose` and
-`write` it sees every tool. A tool without `access` counts as `write` unless it is annotated `readOnlyHint: true`. The
+`tools/list` is built per request: a principal at `read` sees only tools with `access: 'read'` (17); at `write` it
+sees every tool. A tool without `access` counts as `write` unless it is annotated `readOnlyHint: true`. The
 list is a convenience, not the control: a hidden write tool called directly by a `read` connection is refused at call
 time with the read-only message (every tool stays registered; only `tools/list` is filtered). `lk_read` is listed only
 for a profile in `LK_READ_PROFILES`, and `lk_draft` only for a write connection on a profile in `LK_DRAFT_PROFILES`
@@ -97,7 +107,7 @@ Errors are `PolicyError` with a stable `code`: `NOT_OWNER`, `INVALID_INPUT`, `PR
   radio is _Keep the chosen profile's current scope_ (`keep`), preselected whichever profile is chosen. On the server
   `keep` is the chosen existing profile's current scope, or the default scope for a new profile (`read` unless the
   owner changed it), so approving without touching anything changes nothing and `keep` never asks for a confirmation.
-  Choosing read, propose or write explicitly still goes through the confirmation below. **A change to an existing profile's scope is confirmed first:** the bridge shows a second page
+  Choosing read or write explicitly still goes through the confirmation below. **A change to an existing profile's scope is confirmed first:** the bridge shows a second page
   with the warning that it affects every connection on that profile (and how many there are), the change (`from` →
   `to`) and two buttons, _Change to … and approve_ and _Keep … and approve_. Only that confirmation, for exactly that
   change, applies it (audited `profile.set_scope`, `via: consent`); picking another existing profile in the list
@@ -107,7 +117,7 @@ Errors are `PolicyError` with a stable `code`: `NOT_OWNER`, `INVALID_INPUT`, `PR
   scope `write` also need the owner's step-up within the window (`AUTH_STEP_UP_WINDOW_SECONDS`, 12 hours; ADR 0081),
   asked on the consent page itself ("Confirm
   it’s you": the authenticator code, or the password without one) before anything is applied or any code issued; see
-  [auth.md](auth.md#consent-and-profiles-chunk-2b). An ordinary connection at `read` or `propose` and a lowering do not.
+  [auth.md](auth.md#consent-and-profiles-chunk-2b). An ordinary connection at `read` and a lowering do not.
 - **Replace on reconnect (ADR 0033).** When the application being approved already has active connections, the page
   lists them in "This application's existing connections", each with a checkbox ticked by default (label, profile,
   created, last used). The same application is the same `client_id` for a Client ID Metadata Document client; for any
@@ -118,7 +128,7 @@ Errors are `PolicyError` with a stable `code`: `NOT_OWNER`, `INVALID_INPUT`, `PR
   transaction that stores the new grant, each is re-checked (still active, still the same application, else skipped)
   and revoked with `revoked_reason = 'replaced by <new grant id>'`, audited `connection.revoke` with `via: 'replaced'`.
   If the code is never exchanged, or the exchange fails, the old connections are untouched.
-- **PATs:** `npm run pat -- create --name "<name>" [--profile <label>] [--scope read|propose|write]`. The profile
+- **PATs:** `npm run pat -- create --name "<name>" [--profile <label>] [--scope read|write]`. The profile
   (default `claude-code`) is created if absent, at the default scope unless `--scope` is given; with an existing
   profile, `--scope` changes its scope (audited). `npm run pat -- list` shows each token's profile and scope. Claude
   Code's PAT profile is expected to be `claude-code` at `write`, set deliberately by the owner.

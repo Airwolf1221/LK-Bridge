@@ -174,7 +174,7 @@ reviewInverseLabels(live);
 reviewImageCredits(live);
 // A profile for the token the dashboard test makes (W7a.5: the proposer that once made it went with the job engine).
 if (!runtime.policy.store.getProfileByLabel('Scribe'))
-  runtime.policy.commands.createProfile('owner', { label: 'Scribe', kind: 'claude', scope: 'propose' });
+  runtime.policy.commands.createProfile('owner', { label: 'Scribe', kind: 'claude', scope: 'read' });
 await app.listen({ host: '127.0.0.1', port: PORT });
 
 let wardrobe: ReturnType<typeof dressWorld> | undefined;

@@ -15,12 +15,15 @@ beforeAll(async () => {
 });
 afterAll(() => stack.close());
 
-/** The served project's name, and whether it is draining now (W7a.5: the state change these tests make). */
+/**
+ * The served project's name, and whether it is read-only now (the state change these tests make; DASH-4: "Pause and
+ * drain", the one they made before, has gone).
+ */
 const name = () => stack.runtime.projects.defaultProject().name;
-const draining = async (): Promise<boolean> =>
-  ((await stack.get('/api/admin/projects')).json.projects as { name: string; draining: boolean }[]).find(
+const readOnly = async (): Promise<boolean> =>
+  ((await stack.get('/api/admin/projects')).json.projects as { name: string; readOnly: boolean }[]).find(
     (p) => p.name === name(),
-  )!.draining;
+  )!.readOnly;
 
 /** A concrete path for a route template; values only need to be well-formed, nothing runs before the guard. */
 const concrete = (url: string) =>
@@ -33,7 +36,7 @@ describe('which routes exist', () => {
       'GET /api/admin/overview',
       'GET /api/admin/budgets',
       'PUT /api/admin/budgets/reserve-floors',
-      'PUT /api/admin/projects/:name/draining',
+      'PUT /api/admin/projects/:name/read-only',
       'GET /api/admin/clients',
       'POST /api/admin/clients/pats',
       'GET /api/admin/settings',
@@ -138,14 +141,14 @@ describe('every admin route accepts only the owner session', () => {
       for (const [method, path] of [
         ['GET', '/api/admin/overview?refresh=true'],
         ['GET', '/api/admin/session'],
-        ['PUT', `/api/admin/projects/${name()}/draining`],
+        ['PUT', `/api/admin/projects/${name()}/read-only`],
       ] as const) {
         const r = await stack.call(method, path, { headers: { 'sec-fetch-site': site } });
         expect(r.status, `${method} ${path} ${site}`).toBe(403);
         expect(r.json.error.code).toBe('CROSS_SITE');
       }
     }
-    expect(await draining()).toBe(false);
+    expect(await readOnly()).toBe(false);
     // The dashboard's own requests, an address typed into the bar, and clients that send no such header still work.
     for (const headers of [{ 'sec-fetch-site': 'same-origin' }, { 'sec-fetch-site': 'none' }, {}]) {
       expect((await stack.call('GET', '/api/admin/session', { headers })).status).toBe(200);
@@ -209,22 +212,28 @@ describe('state-changing routes need Origin and a CSRF token', () => {
 
   it('does nothing when refused: no audit row is written', async () => {
     const before = stack.audit().length;
-    await stack.put(`/api/admin/projects/${name()}/draining`, { value: true }, { csrf: null });
     await stack.put(
-      `/api/admin/projects/${name()}/draining`,
-      { value: true },
+      `/api/admin/projects/${name()}/read-only`,
+      { value: true, confirm: true },
+      { csrf: null },
+    );
+    await stack.put(
+      `/api/admin/projects/${name()}/read-only`,
+      { value: true, confirm: true },
       { origin: 'https://evil.example' },
     );
     expect(stack.audit().length).toBe(before);
-    expect(await draining()).toBe(false);
+    expect(await readOnly()).toBe(false);
   });
 
   it('accepts the right pair', async () => {
-    const r = await stack.put(`/api/admin/projects/${name()}/draining`, { value: true });
+    const r = await stack.put(`/api/admin/projects/${name()}/read-only`, { value: true, confirm: true });
     expect(r.status).toBe(200);
-    expect(await draining()).toBe(true);
-    expect((await stack.put(`/api/admin/projects/${name()}/draining`, { value: false })).status).toBe(200);
-    expect(await draining()).toBe(false);
+    expect(await readOnly()).toBe(true);
+    expect(
+      (await stack.put(`/api/admin/projects/${name()}/read-only`, { value: false, confirm: true })).status,
+    ).toBe(200);
+    expect(await readOnly()).toBe(false);
   });
 
   it('does not need CSRF for reads (they change nothing), but still needs the session', async () => {
@@ -241,7 +250,7 @@ describe('error shape', () => {
   });
 
   it('rejects bad input with a 400 that names the field and no stack', async () => {
-    const r = await stack.put(`/api/admin/projects/${name()}/draining`, { value: 'many' });
+    const r = await stack.put(`/api/admin/projects/${name()}/read-only`, { value: 'many', confirm: true });
     expect(r.status).toBe(400);
     expect(r.json.error.code).toBe('INVALID_INPUT');
     expect(r.text).not.toMatch(/\bat \w+.*\.ts/);

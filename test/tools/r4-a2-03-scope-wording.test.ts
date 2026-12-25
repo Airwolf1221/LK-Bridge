@@ -1,8 +1,8 @@
 /**
  * R4 A2-03 (v3 F12, ADR 0081 D1 and D4): at scope write an agent's canon and lifecycle changes, its deletes and the
- * pack tools run directly (on the owner's Review page, with Revert); only scope propose makes them proposals. No tool
- * description, schema description or refusal hint says otherwise: the phrases the review found are gone, and the texts
- * it named say what happens at each scope.
+ * pack tools run directly (on the owner's Review page, with Revert); scope propose, which once made them proposals,
+ * has gone (DASH-4). No tool description, schema description or refusal hint says otherwise: the phrases the review
+ * found are gone, and the texts it named say what happens at each scope.
  */
 import { describe, expect, it } from 'vitest';
 import * as z from 'zod';

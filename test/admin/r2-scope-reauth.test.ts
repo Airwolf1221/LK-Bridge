@@ -25,22 +25,25 @@ const setReauth = (at: number | null) =>
 /** No step-up on the session. */
 const expire = () => setReauth(null);
 const reauth = () => setReauth(now());
-const profile = (label: string, scope: 'read' | 'propose' | 'write') =>
+const profile = (label: string, scope: 'read' | 'write') =>
   s.policy.commands.createProfile('owner', { label, kind: 'other', scope });
 const asked = (r: { status: number; json?: { error?: { code?: string } } }) =>
   r.status === 403 && r.json?.error?.code === 'REAUTH_REQUIRED';
 
 describe('the step-up for every change to what a connection may do (R2-50, ADR 0081)', () => {
   it('a profile’s scope changed, raised or lowered, needs it', async () => {
-    const p = profile('r2 raise', 'propose');
+    // DASH-4 (brief #326): two scopes now, so one profile is raised and another lowered.
+    const p = profile('r2 raise', 'read');
+    const q = profile('r2 lower', 'write');
     expire();
     const raise = await s.put(`/api/admin/clients/profiles/${p.id}/scope`, {
       scope: 'write',
       confirmRaise: true,
     });
-    const lower = await s.put(`/api/admin/clients/profiles/${p.id}/scope`, { scope: 'read' });
+    const lower = await s.put(`/api/admin/clients/profiles/${q.id}/scope`, { scope: 'read' });
     expect([asked(raise), asked(lower)], `${raise.text} ${lower.text}`).toEqual([true, true]);
-    expect(s.policy.store.getProfile(p.id)?.scope).toBe('propose');
+    expect(s.policy.store.getProfile(p.id)?.scope).toBe('read');
+    expect(s.policy.store.getProfile(q.id)?.scope).toBe('write');
     reauth();
     const raised = await s.put(`/api/admin/clients/profiles/${p.id}/scope`, {
       scope: 'write',
@@ -48,7 +51,7 @@ describe('the step-up for every change to what a connection may do (R2-50, ADR 0
     });
     expect(raised.status, raised.text).toBe(200);
     expect(s.policy.store.getProfile(p.id)?.scope).toBe('write');
-    const lowered = await s.put(`/api/admin/clients/profiles/${p.id}/scope`, { scope: 'read' });
+    const lowered = await s.put(`/api/admin/clients/profiles/${q.id}/scope`, { scope: 'read' });
     expect(lowered.status, lowered.text).toBe(200);
   });
 

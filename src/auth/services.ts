@@ -144,7 +144,7 @@ export interface ConsentProfileChoice {
   readonly newLabel?: string;
   readonly newKind?: string;
   /**
-   * `read`, `propose` or `write`, or `keep` (hotfix, ADR 0033): the chosen existing profile's current scope, or the
+   * `read` or `write`, or `keep` (hotfix, ADR 0033): the chosen existing profile's current scope, or the
    * default scope for a new profile. `keep` never asks for the scope-change confirmation.
    */
   readonly scope: string;

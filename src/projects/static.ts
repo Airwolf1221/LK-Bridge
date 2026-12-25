@@ -138,7 +138,6 @@ export class StaticProjects implements ProjectsRuntime, SelectableProjects {
       keySource: null,
       keyHint: null,
       keyConflict: null,
-      draining: false,
       archivedAt: r?.archivedAt ?? null,
       agentVisible: r ? visibleToAgents(r) : true,
       agentVisibleSince: r?.agentVisibleSince ?? null,

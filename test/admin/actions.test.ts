@@ -178,9 +178,9 @@ describe('clients and access', () => {
     expect(stack.policy.store.getProfile(profile.id)?.scope).toBe('read');
 
     await audited('profile.set_scope', profile.id, () =>
-      stack.put(`/api/admin/clients/profiles/${profile.id}/scope`, { scope: 'propose', confirmRaise: true }),
+      stack.put(`/api/admin/clients/profiles/${profile.id}/scope`, { scope: 'write', confirmRaise: true }),
     );
-    expect(stack.policy.store.getProfile(profile.id)?.scope).toBe('propose');
+    expect(stack.policy.store.getProfile(profile.id)?.scope).toBe('write');
     // Lowering needs no confirmation.
     await stack.put(`/api/admin/clients/profiles/${profile.id}/scope`, { scope: 'read' });
     expect(stack.policy.store.getProfile(profile.id)?.scope).toBe('read');
@@ -189,7 +189,7 @@ describe('clients and access', () => {
       'CONFIRMATION_REQUIRED',
     );
     await audited('policy.set_default_scope', 'default_scope', () =>
-      stack.put('/api/admin/clients/default-scope', { scope: 'propose', confirmRaise: true }),
+      stack.put('/api/admin/clients/default-scope', { scope: 'write', confirmRaise: true }),
     );
     await stack.put('/api/admin/clients/default-scope', { scope: 'read' });
   });

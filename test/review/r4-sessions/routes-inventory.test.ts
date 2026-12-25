@@ -86,7 +86,6 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/projects/check': { kind: 'asks', body: { name: 'r4x', apiKey: 'not-a-key' } },
   'POST /api/admin/projects/:name/key/check': { kind: 'asks', body: { apiKey: 'not-a-key' } },
   'POST /api/admin/projects/confirm': { kind: 'asks', body: { checkId: 'r4x', confirm: true } },
-  'PUT /api/admin/projects/:name/draining': { kind: 'was-asked' },
   'POST /api/admin/projects/:name/remove': { kind: 'asks', body: { confirm: true } },
   'POST /api/admin/projects/:name/default': { kind: 'was-asked', body: { confirm: true } },
   'PUT /api/admin/projects/:name/read-only': { kind: 'was-asked' },
@@ -284,7 +283,7 @@ describe('every mutating admin route, against ADR 0081', () => {
     out.newProfileWithScope = await code('POST', '/clients/profiles', {
       label: 'r4 se14 new',
       kind: 'other',
-      scope: 'propose',
+      scope: 'write',
     });
     out.newProfileAtDefault = await code('POST', '/clients/profiles', {
       label: 'r4 se14 new 2',

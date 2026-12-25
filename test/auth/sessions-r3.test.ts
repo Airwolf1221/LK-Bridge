@@ -316,7 +316,13 @@ describe('the step-up (ADR 0062 decision 5, narrowed by ADR 0081)', () => {
     const profile = stack.policy.commands.createProfile('owner', {
       label: 'r3 brakes',
       kind: 'other',
-      scope: 'propose',
+      scope: 'read',
+    });
+    // DASH-4 (brief #326): two scopes now, so the lowering is asked of a second profile.
+    const writer = stack.policy.commands.createProfile('owner', {
+      label: 'r3 writer',
+      kind: 'other',
+      scope: 'write',
     });
     const conn = stack.services.pats.create({ name: 'r3 brakes', profileId: profile.id });
     const step = (method: string, path: string, body: unknown = {}) =>
@@ -341,16 +347,17 @@ describe('the step-up (ADR 0062 decision 5, narrowed by ADR 0081)', () => {
     // A token, and a connection's scope changed either way, ask.
     await asks('POST', '/clients/pats', { name: 'r3 key', profileId: profile.id });
     await asks('PUT', `/clients/profiles/${profile.id}/scope`, { scope: 'write', confirmRaise: true });
-    await asks('PUT', `/clients/profiles/${profile.id}/scope`, { scope: 'read' });
-    expect(stack.policy.store.getProfile(profile.id)?.scope).toBe('propose');
+    await asks('PUT', `/clients/profiles/${writer.id}/scope`, { scope: 'read' });
+    expect(stack.policy.store.getProfile(profile.id)?.scope).toBe('read');
+    expect(stack.policy.store.getProfile(writer.id)?.scope).toBe('write');
     // Revoking a connection asks now (the owner listed revoking).
     await asks('POST', `/clients/connections/${conn.pat.id}/revoke`);
     setReauth(stack, nowS());
     await oneClick('POST', `/clients/connections/${conn.pat.id}/revoke`);
-    await oneClick('PUT', `/clients/profiles/${profile.id}/scope`, { scope: 'read' });
+    await oneClick('PUT', `/clients/profiles/${writer.id}/scope`, { scope: 'read' });
   });
 
-  it('a project: read-only and draining are one click both ways', async () => {
+  it('a project: read-only is one click both ways (DASH-4: pause and drain has gone)', async () => {
     s = await startAdminStack();
     const stack = s;
     await stack.runtime.ready;
@@ -360,9 +367,6 @@ describe('the step-up (ADR 0062 decision 5, narrowed by ADR 0081)', () => {
     expect((await put('/read-only', { value: true, confirm: true })).status).toBe(200);
     const off = await put('/read-only', { value: false, confirm: true });
     expect(off.status, off.text).toBe(200);
-    expect((await put('/draining', { value: true })).status).toBe(200);
-    const undrain = await put('/draining', { value: false });
-    expect(undrain.status, undrain.text).toBe(200);
   });
 });
 

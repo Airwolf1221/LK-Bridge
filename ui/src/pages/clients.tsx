@@ -17,7 +17,7 @@ import { useApi, useNow, useReloadOn } from '../hooks';
 import type { ClientsResponse, Connection, Profile, Scope, SessionInfo } from '../types';
 import { useReauth } from '../reauth';
 
-const RANK: Record<Scope, number> = { read: 0, propose: 1, write: 2 };
+const RANK: Record<Scope, number> = { read: 0, write: 1 };
 
 /** The profile kinds as shown to the owner. Gemini has a proper name; the older kinds still show as stored. */
 const kindLabel = (kind: string): string => (kind === 'gemini' ? 'Gemini' : kind);
@@ -27,9 +27,8 @@ const DEFAULT_PAT_PROFILE = 'claude-code';
 
 const SCOPE_HELP: Record<Scope, string> = {
   read: 'reads only; writes are refused',
-  propose: 'writes become proposals you approve',
-  // v3 F12 (ADR 0081): canon and lifecycle changes included; each on the Review page with Revert.
-  write: 'writes run directly, canon and lifecycle included (on the Review page, with Revert)',
+  // DASH-4 (brief #326): only `write` writes; each write is a revision on the Review page, with Revert.
+  write: 'writes run directly, each a revision on the Review page, with Revert',
 };
 
 export function ClientsPage({ session }: { session?: SessionInfo }) {
@@ -310,8 +309,8 @@ function RemoveInactive({ connections, onChanged }: { connections: Connection[];
             message: (
               <>
                 <p>
-                  Their credentials are deleted. The journal, proposals, jobs, errors and the audit log keep
-                  naming them as “removed”.
+                  Their credentials are deleted. The wiki’s revisions, the tool-call log and the audit log
+                  keep naming them as “removed”.
                 </p>
                 <ConnectionList items={dead} />
               </>
@@ -503,7 +502,7 @@ function ScopeSelect({
       disabled={disabled}
       onChange={(e) => onPick(e.target.value as Scope)}
     >
-      {(['read', 'propose', 'write'] as const).map((s) => (
+      {(['read', 'write'] as const).map((s) => (
         <option key={s} value={s}>
           {s} – {SCOPE_HELP[s]}
         </option>

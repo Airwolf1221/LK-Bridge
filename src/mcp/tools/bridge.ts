@@ -13,7 +13,15 @@ import { LK_DRAFT_SENTENCE, mayDraftInLegendKeeper } from './lk-draft-access.js'
 import { LK_READ_SENTENCE, mayReadLegendKeeper } from './lk-read-access.js';
 import { followBatch } from './wiki-art.js';
 import { lkHistoryNote, snapshotStoppedNote } from '../../db/lk-archive-record.js';
-import { errorResult, projectArg, render, withProject, type ProjectDeps, type ToolDeps } from './shape.js';
+import {
+  errorResult,
+  projectArg,
+  projectReadOnly,
+  render,
+  withProject,
+  type ProjectDeps,
+  type ToolDeps,
+} from './shape.js';
 
 const iso = (ms: number | null | undefined) =>
   ms === null || ms === undefined ? null : new Date(ms).toISOString();
@@ -26,12 +34,14 @@ function infoTool(deps: ToolDeps) {
     title: 'Bridge information',
     access: 'read',
     description:
-      'Shows the bridge version, the tools version (a hash of the tools you are shown, with the build; the bridge knows only the list this connection last fetched, not this chat’s: `tools.lastFetchedIsCurrent` false means that list is older, and `tools.newest` names the newest tools and options, so if your list lacks one, ask the person to refresh this connector’s tools), the project, who YOU are (your profile and your live scope: read, propose or write), and, with the wiki on, the wiki’s state (live, primary, writable) apart from LegendKeeper’s (frozen in primary). Use it to learn what you may do.',
+      'Shows the bridge version, the tools version (a hash of the tools you are shown, with the build; the bridge knows only the list this connection last fetched, not this chat’s: `tools.lastFetchedIsCurrent` false means that list is older, and `tools.newest` names the newest tools and options, so if your list lacks one, ask the person to refresh this connector’s tools), the project (and whether the owner has made it read-only), who YOU are (your profile and your live scope: read or write), and, with the wiki on, the wiki’s state (live, primary, writable) apart from LegendKeeper’s (frozen in primary). Use it to learn what you may do.',
     inputSchema: z.object({ project: projectArg }),
     annotations: READ_ANNOTATIONS,
     handler: ({ project: asked }, ctx) =>
       withProject(deps, asked, 'read', (pd) => {
         const view = deps.projects.resolve(pd.project.id);
+        // DASH-4 (brief #326): "Make read-only", read live; while it is on, nothing an agent sends writes.
+        const readOnly = projectReadOnly(deps, pd.project.id);
         return render(
           {
             bridge: 'LK-Bridge',
@@ -45,6 +55,7 @@ function infoTool(deps: ToolDeps) {
               id: pd.project.id,
               displayName: view?.displayName ?? null,
               default: pd.project.isDefault,
+              readOnly,
             },
             projects: deps.projects.agentNames(),
             // W4d.3 (ADR 0130, BR-006): LegendKeeper's state apart from the wiki's.
@@ -55,6 +66,7 @@ function infoTool(deps: ToolDeps) {
               mayReadLegendKeeper(deps.settings, ctx.principal?.profile),
               // W6.0b (ADR 0167): whether it may build hidden drafts there with lk_draft.
               ctx.scope === 'write' && mayDraftInLegendKeeper(deps.settings, ctx.principal?.profile),
+              readOnly,
             ),
             uploads: {
               maxBytes: deps.settings.upload.maxBytes,
@@ -67,12 +79,11 @@ function infoTool(deps: ToolDeps) {
             profile: ctx.principal?.profile ?? null,
             scope: ctx.scope ?? null,
             principalId: ctx.principal?.principalId ?? null,
-            canWriteAs:
-              ctx.scope === 'write'
+            canWriteAs: readOnly
+              ? 'no (the owner has made the project read-only)'
+              : ctx.scope === 'write'
                 ? 'direct'
-                : ctx.scope === 'propose'
-                  ? 'proposal (the owner approves)'
-                  : 'no (read-only)',
+                : 'no (read-only)',
           },
           pd,
         );
@@ -91,11 +102,16 @@ export function wikiAndLegendKeeper(
   mayRead = false,
   /** W6.0b (ADR 0167): the caller may build hidden draft pages with lk_draft (the owner's pages stay frozen to it). */
   mayDraft = false,
+  /** DASH-4 (brief #326): the owner has made the project read-only, so no agent may write to it now. */
+  projectReadOnly = false,
 ) {
   const w = deps.wikiState?.();
   if (!w?.enabled) return {};
   const primary = w.mode === 'primary';
-  const wikiWrites = scope === 'write' || scope === 'propose';
+  const wikiWrites = scope === 'write' && !projectReadOnly;
+  const readOnlyNote = projectReadOnly
+    ? ' The owner has made this project read-only: every write is refused until they allow writes again.'
+    : '';
   // OPS4 (ADR 0137): the nightly full snapshot has stopped (the last one is kept), and the history may be archived.
   const archive = primary ? (deps.lkArchive?.record() ?? null) : null;
   const lastFull = primary ? (deps.lkArchive?.lastFullSnapshotAt() ?? null) : null;
@@ -119,7 +135,8 @@ export function wikiAndLegendKeeper(
           state: 'live',
           primary: true,
           canWrite: wikiWrites,
-          note: 'The wiki holds the canon and takes the writes (wiki_* tools; every write a revertible revision). Start with wiki_guide.',
+          note: `The wiki holds the canon and takes the writes (wiki_* tools; every write a revertible revision). Start with wiki_guide.${readOnlyNote}`,
+          ...(projectReadOnly ? { readOnly: true } : {}),
         }
       : {
           state: 'shadow',
