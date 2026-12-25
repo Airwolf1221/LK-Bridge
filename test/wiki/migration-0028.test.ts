@@ -101,6 +101,7 @@ it('adds the history’s indexes to a wiki as Arkona holds it, and the renamed p
     expect.stringMatching(/^0052/),
     expect.stringMatching(/^0053/),
     expect.stringMatching(/^0054/),
+    expect.stringMatching(/^0055/),
   ]);
   // 0041 adds application order and answer identity without changing old columns.
   for (const row of kept.revisions!)

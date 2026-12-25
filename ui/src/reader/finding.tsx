@@ -56,7 +56,12 @@ interface SearchData {
     end?: string;
     /** DASH-10: at the reader's date it had ended, or had not yet begun. */
     when?: 'ended' | 'later';
+    /** FB-149 (ADR 0168): where the words were found, and the note or role they were found in. */
+    matchedIn?: ('value' | 'note' | 'role')[];
+    snippet?: string;
   }[];
+  /** FB-149 (ADR 0168): open unresolved points whose words match. */
+  points?: { point: string; entity: string; entityName: string; snippet: string; href: string }[];
   /** W5c.1 (ADR 0142): map features by name. */
   features?: { feature: string; name: string; type: string; map: string; mapName: string; href: string }[];
   /** DASH-10: how many of each kind there are in all. */
@@ -64,9 +69,15 @@ interface SearchData {
 }
 
 /** DASH-10: the kinds of result, each counted, and shown 20 more at a time. */
-type SearchKind = 'names' | 'passages' | 'facts' | 'features';
-const KINDS: readonly SearchKind[] = ['names', 'passages', 'facts', 'features'];
+type SearchKind = 'names' | 'passages' | 'facts' | 'points' | 'features';
+const KINDS: readonly SearchKind[] = ['names', 'passages', 'facts', 'points', 'features'];
 const FIRST = 20;
+
+/** FB-149 (ADR 0168): “note”, “role” or “note and role” for a fact found outside its value; nothing for a value hit. */
+function foundIn(where: readonly string[] | undefined): string | null {
+  const outside = (where ?? []).filter((w) => w === 'note' || w === 'role');
+  return outside.length ? outside.join(' and ') : null;
+}
 const MORE = 20;
 /** DASH-10: the server marks the words found with these (control characters, never in prose). */
 const MATCH_OPEN = '\u0002';
@@ -143,6 +154,7 @@ function useResultLabels(key: string, ids: string[], reload: () => void) {
           s.entities ||
           s.types ||
           s.facts ||
+          s.points ||
           s.documents ||
           s.features ||
           s.gone
@@ -215,6 +227,7 @@ export function SearchView() {
     names: useReadApi<SearchData>(extraOf('names'), {}, false),
     passages: useReadApi<SearchData>(extraOf('passages'), {}, false),
     facts: useReadApi<SearchData>(extraOf('facts'), {}, false),
+    points: useReadApi<SearchData>(extraOf('points'), {}, false),
     features: useReadApi<SearchData>(extraOf('features'), {}, false),
   };
   const types = useLiveRead<{ types: TypeCount[] }>('browse?limit=1', (s) => !!s.types);
@@ -225,6 +238,7 @@ export function SearchView() {
   const names = rowsOf('names');
   const passages = rowsOf('passages');
   const facts = rowsOf('facts');
+  const points = rowsOf('points');
   const features = rowsOf('features');
   const { labels, chip } = useResultLabels(
     q ? query.toString() : '',
@@ -232,6 +246,7 @@ export function SearchView() {
       ...names.map((n) => n.uid),
       ...passages.flatMap((p) => (p.entity ? [p.entity] : [])),
       ...facts.map((f) => f.entity).filter(Boolean),
+      ...points.map((p) => p.entity),
     ],
     () => {
       r.reload();
@@ -243,7 +258,7 @@ export function SearchView() {
   const root = useRef<HTMLElement>(null);
   const content = useMemo(
     () => (r.data ? [r.data, ...KINDS.map((k) => extra[k].data)] : null),
-    [r.data, extra.names.data, extra.passages.data, extra.facts.data, extra.features.data],
+    [r.data, extra.names.data, extra.passages.data, extra.facts.data, extra.points.data, extra.features.data],
   );
   useListPlace(q ? 'search:' + query.toString() : '', root, content);
   const writable = useReaderInfo()?.writable === true;
@@ -405,10 +420,38 @@ export function SearchView() {
                     {f.when === 'ended' && <span className="truth"> ended</span>}
                     {f.when === 'later' && <span className="truth"> not yet</span>}
                     {f.status && <span className="truth"> {f.status}</span>}
+                    {foundIn(f.matchedIn) && (
+                      <span className="muted small-text"> · found in the {foundIn(f.matchedIn)}</span>
+                    )}
+                    {f.snippet && (
+                      <p className="passage small-text">
+                        <Snippet text={f.snippet} />
+                      </p>
+                    )}
                   </li>
                 ))}
               </ul>
               {more('facts', facts.length)}
+            </section>
+          )}
+          {points.length > 0 && (
+            <section>
+              {heading('Unresolved points', 'points', points.length)}
+              <ul className="plain-list">
+                {points.map((p) => (
+                  <li key={p.point} className="card-lite" data-live-row={p.point}>
+                    <p className="small-text">
+                      <WLink href={labels.get(p.entity)?.href ?? p.href}>
+                        {labels.get(p.entity)?.name ?? p.entityName}
+                      </WLink>
+                    </p>
+                    <p className="passage">
+                      <Snippet text={p.snippet} />
+                    </p>
+                  </li>
+                ))}
+              </ul>
+              {more('points', points.length)}
             </section>
           )}
           {features.length > 0 && (

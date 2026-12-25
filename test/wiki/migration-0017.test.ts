@@ -168,11 +168,15 @@ it('makes the import’s unresolved material points and keeps the questions for 
   db.exec('ALTER TABLE questions DROP COLUMN point_id');
   db.exec('ALTER TABLE questions DROP COLUMN became_point');
   db.exec('DROP TABLE point_items');
+  // 0055 (FB-149) indexes open points' words over the points table: replayed after it too.
+  for (const t of ['insert', 'update', 'delete']) db.exec(`DROP TRIGGER facts_extra_fts_${t}`);
+  db.exec('DROP TABLE points_fts');
+  db.exec('DROP TABLE facts_extra_fts');
   db.exec('DROP TABLE points');
   // Rebuilding points also removes its 0038 column, so replay that migration too.
   db.exec('DROP INDEX point_withdrawals');
   db.exec('ALTER TABLE facts DROP COLUMN name_kind');
-  db.prepare("DELETE FROM schema_migrations WHERE version IN ('0017','0038','0040')").run();
+  db.prepare("DELETE FROM schema_migrations WHERE version IN ('0017','0038','0040','0055')").run();
 
   // ---- Before: the import's unresolved material counted among the open questions.
   const openBefore = db

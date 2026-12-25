@@ -628,7 +628,7 @@ export function wikiTools(
     name: 'wiki_search',
     title: 'Search the wiki (read-only)',
     access: 'read',
-    description: `Full-text search of the wiki: passages (each with its block and document), facts, documents whose scope holds the words, and map features by name, every name an entity has ever had included (earlier ones marked formerly, retrospective ones marked so). Search covers passages, fact values, scopes and map features only, not fact notes, roles or unresolved points. Each list stops at limit: \`more\` names the lists cut there and the \`offset\` of their next page, and a list it does not name is complete for what search covers. Never report that nothing is left from a list named in \`more\`. With \`type\` and no text: every entity of that type, by name, paged (\`after\` the last uid), optionally restricted to entities missing a field. Each result carries its entity's description, short, when it has one.${SHADOW} Cost: none.`,
+    description: `Full-text search: passages (with block and document), facts (value, note or role: matchedIn says which, and a note or role hit has a snippet), open unresolved points (with entity and snippet), documents whose scope holds the words, and map features. Every name an entity has had counts (earlier ones marked formerly, retrospective ones so). Facts about artwork come after other facts. Each list stops at limit: \`more\` names the lists cut there and the \`offset\` of their next page; a list it does not name is complete. Never report that nothing is left from a list named in \`more\`. With \`type\` and no text: every entity of that type, by name, paged (\`after\` the last uid), optionally only those missing a field. Each result carries its entity's description, short.${SHADOW} Cost: none.`,
     inputSchema: z.object({
       text: z
         .string()
@@ -743,7 +743,11 @@ export function wikiTools(
         // R2.2 (ADR 0152, part 8): each result carries its entity's description, short.
         const uids = [
           ...new Set(
-            [...r.blocks.map((b) => b.entity), ...r.facts.map((f) => f.subject)].filter((u) => u !== null),
+            [
+              ...r.blocks.map((b) => b.entity),
+              ...r.facts.map((f) => f.subject),
+              ...(r.points ?? []).map((p) => p.entity),
+            ].filter((u) => u !== null),
           ),
         ];
         const idOf = new Map(uids.map((u) => [u, svc.store.entity(u).id]));
@@ -763,7 +767,21 @@ export function wikiTools(
             ...(f.alsoKnownAs ? { alsoKnownAs: true } : {}),
             ...(f.retrospective ? { retrospective: true, ...(f.start ? { inUseFrom: f.start } : {}) } : {}),
             ...(f.stub ? { stub: true } : {}),
+            // FB-149 (ADR 0168): where the words were found, and a note's or role's snippet.
+            matchedIn: f.matchedIn,
+            ...(f.snippet ? { snippet: f.snippet } : {}),
           })),
+          ...(r.points
+            ? {
+                points: r.points.map((p) => ({
+                  point: p.point,
+                  entity: p.entity,
+                  entityName: p.entityName,
+                  ...described(p.entity),
+                  snippet: p.snippet,
+                })),
+              }
+            : {}),
           ...(r.scopes ? { scopes: r.scopes } : {}),
           ...(r.mapFeatures ? { mapFeatures: r.mapFeatures } : {}),
           // FB-149: the lists cut at the limit, and where their next page starts; absent when every list is complete.
@@ -772,6 +790,7 @@ export function wikiTools(
                 more: {
                   ...(r.more.blocks ? { passages: true } : {}),
                   ...(r.more.facts ? { facts: true } : {}),
+                  ...(r.more.points ? { points: true } : {}),
                   ...(r.more.scopes ? { scopes: true } : {}),
                   ...(r.more.mapFeatures ? { mapFeatures: true } : {}),
                   offset: offset + limit,

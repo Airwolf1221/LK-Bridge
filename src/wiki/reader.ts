@@ -1700,7 +1700,7 @@ export const MATCH_OPEN = '\u0002';
 export const MATCH_CLOSE = '\u0003';
 
 /** DASH-10: the kinds of search result, each counted and paged on its own (“Show more”). */
-export const SEARCH_KINDS = ['names', 'passages', 'facts', 'features'] as const;
+export const SEARCH_KINDS = ['names', 'passages', 'facts', 'points', 'features'] as const;
 export type SearchKind = (typeof SEARCH_KINDS)[number];
 
 /**
@@ -1836,7 +1836,9 @@ export function search(
   });
   const q = o.date ? svc.asOfRange(slug, o.date.spec) : null;
   const ctx = q ? svc.undatedContext(svc.wiki(slug).id) : null;
-  const factsPage = wants('facts') ? svc.searchPage(slug, text, 'facts', { ...type, ...at('facts') }) : null;
+  const factsPage = wants('facts')
+    ? svc.searchPage(slug, text, 'facts', { ...type, ...at('facts'), marks: [MATCH_OPEN, MATCH_CLOSE] })
+    : null;
   const facts = (factsPage?.rows ?? []).flatMap((f) => {
     if (f.kind !== 'fact') return [];
     const s = svc.store.entity(f.subject);
@@ -1859,8 +1861,20 @@ export function search(
         ...(start ? { start } : {}),
         ...(end ? { end } : {}),
         ...(when ? { when } : {}),
+        // FB-149 (ADR 0168): where the words were found, and the note or role they were found in.
+        matchedIn: f.matchedIn,
+        ...(f.snippet ? { snippet: f.snippet } : {}),
       },
     ];
+  });
+  // FB-149 (ADR 0168): open unresolved points whose words match, each opening its entity's page.
+  const pointsPage = wants('points')
+    ? svc.searchPage(slug, text, 'points', { ...type, ...at('points'), marks: [MATCH_OPEN, MATCH_CLOSE] })
+    : null;
+  const points = (pointsPage?.rows ?? []).flatMap((p) => {
+    if (p.kind !== 'point') return [];
+    const { kind: _k, ...rest } = p;
+    return [{ ...rest, href: readerHref(svc.store.entity(p.entity).slug) }];
   });
   // W5c.1 (ADR 0142): map features by name, each opening its map at the feature.
   const featuresPage =
@@ -1880,11 +1894,13 @@ export function search(
     }),
     passages,
     facts,
+    ...(points.length ? { points } : {}),
     ...(features.length ? { features } : {}),
     totals: {
       names: nameTotal,
       passages: passagesPage?.total ?? svc.searchPage(slug, text, 'passages', { ...type, limit: 1 }).total,
       facts: factsPage?.total ?? svc.searchPage(slug, text, 'facts', { ...type, limit: 1 }).total,
+      points: pointsPage?.total ?? svc.searchPage(slug, text, 'points', { ...type, limit: 1 }).total,
       features: o.type
         ? 0
         : (featuresPage?.total ?? svc.searchPage(slug, text, 'features', { limit: 1 }).total),

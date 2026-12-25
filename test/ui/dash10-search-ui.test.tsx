@@ -54,6 +54,16 @@ beforeAll(() => {
       start: d('5A 900'),
       end: d('5A 915'),
     },
+    // FB-149 (ADR 0168): a word in a fact's note and in an open unresolved point.
+    { op: 'create_entity', ref: '$arch2', type: 'place', name: 'Lower Stacks' },
+    {
+      op: 'set_fact',
+      subject: '$arch',
+      property: 'contained_in',
+      value: { entity: '$arch2' },
+      note: 'Per the Quorvane survey.',
+    },
+    { op: 'record_point', entity: '$arch', text: 'Whether Quorvane saw the archive is unknown.' },
   ]);
 });
 
@@ -102,6 +112,20 @@ describe('DASH-10 Search', () => {
       .closest('li')!;
     expect(item).toHaveTextContent('5A 900 to 5A 915');
     expect(item).toHaveTextContent('ended');
+  });
+
+  it('FB-149 search shows unresolved points and a fact found in its note', async () => {
+    installApi(routes());
+    renderApp('/ui/w/search?q=Quorvane');
+    const heading = await screen.findByRole('heading', { name: /Unresolved points/ });
+    const point = within(heading.parentElement!).getByText(/saw the archive/);
+    expect(point.closest('.passage')!.querySelector('mark')).toHaveTextContent('Quorvane');
+    expect(within(heading.parentElement!).getByRole('link', { name: 'Sealed Archive' })).toBeInTheDocument();
+    const facts = screen.getByRole('heading', { name: /Facts/ });
+    const item = within(facts.parentElement!)
+      .getByText(/found in the note/)
+      .closest('li')!;
+    expect(item.querySelector('mark')).toHaveTextContent('Quorvane');
   });
 
   it('DASH-10 brackets in prose stay as written', async () => {
