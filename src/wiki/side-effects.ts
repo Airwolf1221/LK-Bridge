@@ -41,6 +41,17 @@ export const guardHash = (before: readonly Row[], after: readonly Row[]): string
 type Recorded = Stmt & { guard?: StoredGuard };
 type Overlap = (kind: 'point' | 'question' | 'record', uid: string, why: string) => void;
 
+/**
+ * WRITE-3 (ADR 0157 amendment): today's rows cut down to the columns a journal entry recorded. A column added to a table
+ * after the entry was written is not part of what the entry changed, so it never makes the record look edited since.
+ */
+function recordedColumns(current: readonly Row[], recorded: readonly (readonly Row[])[]): Row[] {
+  const sample = recorded.flat()[0];
+  if (!sample) return [...current];
+  const cols = Object.keys(sample);
+  return current.map((row) => Object.fromEntries(cols.map((c) => [c, c in row ? row[c]! : null])));
+}
+
 // A point and its scope are one edit. In particular, undoing an old narrowing
 // must not restore half its items after somebody has narrowed it again.
 function selection(change: Stmt, inverse: Stmt): Query {
@@ -263,7 +274,7 @@ export class SideEffects {
         continue;
       }
       if (!allowed.has(key)) {
-        const current = this.read(guard.query);
+        const current = recordedColumns(this.read(guard.query), [rows.before, rows.after]);
         const restored = isDeepStrictEqual(current, goals.get(key));
         const matches = isDeepStrictEqual(current, rows.after);
         allowed.set(key, !restored && matches);
