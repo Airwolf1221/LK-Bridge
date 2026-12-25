@@ -91,11 +91,12 @@ describe('FB-131: the commit preview of a fetch-mode deploy', () => {
 
   it('FB-131 a commit preview that fails is a warning naming the preview, and the deploy goes on', () => {
     const s = (server = makeServer());
-    // The build user's PATH starts with the private Node's bin/: a git there fails `git log` and passes the rest on.
+    // The build user's PATH starts with the private Node's bin/: a git there fails `git log` (run as
+    // `git --no-pager log` since DEPLOY-1) and passes the rest on.
     const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
     writeFileSync(
       join(s.dir, 'node', 'bin', 'git'),
-      `#!/bin/sh\nif [ "$1" = log ]; then echo "fatal: stand-in git log failure" >&2; exit 128; fi\nexec ${realGit} "$@"\n`,
+      `#!/bin/sh\nif [ "$1" = --no-pager ]; then shift; fi\nif [ "$1" = log ]; then echo "fatal: stand-in git log failure" >&2; exit 128; fi\nexec ${realGit} "$@"\n`,
       { mode: 0o755 },
     );
     s.release({ 'README.md': 'a release\n' }, 'a release');
