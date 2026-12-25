@@ -31,6 +31,8 @@ export const FINDING_KINDS = [
   'map',
   'sequence',
   'name',
+  // FB-146 (issue #271, migration 0054): a passage or fact that still says what a correction replaced.
+  'loose_end',
 ] as const;
 /** W4e (ADR 0132): the reason an open finding on a retired document's block is resolved with. */
 export const RETIRED_FINDING_REASON = 'document retired';
@@ -298,6 +300,29 @@ export class Findings {
     if (f.state !== 'open') throw new WikiError('INVALID', `Finding ${uid} is already ${f.state}.`);
     if (!reason.trim()) throw new WikiError('INVALID', 'Say why the finding is resolved (reason).');
     this.close(f, 'resolved', revisions.at(-1) ?? null, reason.trim());
+    return this.finding(uid);
+  }
+
+  /**
+   * FB-146 (issue #271): an agent resolves a loose end that is right as it is, with the reason (“this is the date of the
+   * rehearsal”). Its key (the passage or fact, the old value and its words) is remembered, so the same words are never
+   * raised again for that value; once its words change, a later correction may raise it again.
+   */
+  resolveLooseEnd(wikiId: number, uid: string, reason: string): FindingRow {
+    const f = this.finding(uid);
+    if (f.wiki_id !== wikiId) throw new WikiError('NOT_FOUND', `No finding ${uid} in this wiki.`);
+    if (f.kind !== 'loose_end')
+      throw new WikiError('INVALID', `Finding ${uid} is a ${f.kind} finding, not a loose_end one.`);
+    if (f.state !== 'open') throw new WikiError('INVALID', `Finding ${uid} is already ${f.state}.`);
+    if (!reason.trim()) throw new WikiError('INVALID', 'Say why its words are right as they are (reason).');
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          'INSERT OR REPLACE INTO finding_dismissals (wiki_id, key, reason, dismissed_at) VALUES (?, ?, ?, ?)',
+        )
+        .run(wikiId, f.key, reason.trim(), this.store.now());
+      this.close(f, 'resolved', null, reason.trim());
+    })();
     return this.finding(uid);
   }
 

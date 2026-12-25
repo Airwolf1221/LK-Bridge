@@ -796,7 +796,9 @@ export function wikiTools(
     access: 'read',
     description: `What depends on an entity, fact or block, to a depth (default 3): what a change to it would reach. For an entity: everything pointing at it, its documents and its incarnations (mentions, typed links, facts with it as their value, events it took part in); then, apart, "unlinked text": blocks naming it in words without linking it (full-text search; the name may be another's). "covered" says what was searched, so an empty answer never reads as "nothing depends on this".${SHADOW} Cost: none.`,
     inputSchema: z.object({
-      item: ref('An entity (uid or any name), a fact (f_…) or a block (b_…).'),
+      item: ref(
+        'An entity (uid or any name), a fact (f_…), a block (b_…), or a revision (r_…): its loose ends (what still says what it corrected, and what to read).',
+      ),
       depth: z.number().int().min(1).max(6).optional(),
       limit: z.number().int().min(1).max(500).optional(),
       project: projectArg,
@@ -806,6 +808,8 @@ export function wikiTools(
       call(a, ({ svc, slug }) => {
         const depth = a.depth ?? 3;
         const limit = a.limit ?? 200;
+        // FB-146 (issue #271): a revision's loose ends, in full, as things stand now.
+        if (/^r_[0-9a-z]{16}$/.test(a.item)) return { item: a.item, looseEnds: svc.looseEnds(slug, a.item) };
         if (!/^[fb]_[0-9a-z]{16}$/.test(a.item)) {
           return svc.entityImpact(svc.entity(slug, a.item).uid, { depth, limit });
         }
@@ -975,12 +979,12 @@ export function wikiTools(
     name: 'wiki_findings',
     title: 'List findings or resolve a finding',
     access: 'read',
-    description: `List live findings by entity, kind, group, revision or state, newest first. These include facts outside a lifespan, contradictory prose, changed deduction sources, unlinked names, sweep findings and possible duplicate events. A revision can close a finding and the owner can dismiss it. To resolve a sweep finding, give action resolve, finding, reason and the revisions that fixed it. Omit revisions for a tool fix or recheck. For a same_event pair or occasion, use the reason “different events: …” without revisions. The decision stands until the owner reopens it. If the events are one, use wiki_merge.${SHADOW} Cost: none.`,
+    description: `List live findings by entity, kind, group, revision or state, newest first. These include facts outside a lifespan, contradictory prose, changed deduction sources, unlinked names, sweep findings and possible duplicate events. A revision can close a finding and the owner can dismiss it. To resolve a sweep finding, give action resolve, finding, reason and the revisions that fixed it. Omit revisions for a tool fix or recheck. For a same_event pair or occasion, use the reason “different events: …” without revisions. A loose_end whose words are right as they are: the reason, without revisions. The decision stands until the owner reopens it. If the events are one, use wiki_merge.${SHADOW} Cost: none.`,
     inputSchema: z.object({
       action: z
         .enum(['list', 'resolve'])
         .optional()
-        .describe('list (the default) or resolve (a sweep or same_event finding).'),
+        .describe('list (the default) or resolve (a sweep, same_event or loose_end finding).'),
       finding: z.string().min(1).max(100).optional().describe('resolve: the finding (fi_…).'),
       reason: z.string().min(1).max(1000).optional().describe('resolve: why it is resolved, in a sentence.'),
       revisions: z
@@ -994,7 +998,7 @@ export function wikiTools(
         .enum(FINDING_KINDS)
         .optional()
         .describe(
-          'lifespan, prose, deduction, sweep, unlinked_name, name, sequence or same_event (identity_copy: retired).',
+          'lifespan, prose, deduction, sweep, unlinked_name, name, sequence, same_event or loose_end (identity_copy: retired).',
         ),
       group: z
         .enum(['pairs', 'occasions'])
