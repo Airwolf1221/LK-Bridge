@@ -210,6 +210,7 @@ import {
   type UnresolvedName,
 } from './checks/live.js';
 import { checkCanonDocuments, entitiesOfBlocks, entitiesOfDocuments } from './checks/canon.js';
+import { crossesHeading, typeChangeRefusal, typeChangeWords, type Passage } from './type-change.js';
 import { bareName, editDistance, NameDictionary, nearLimit, normName } from './checks/names.js';
 import {
   addressName,
@@ -222,6 +223,7 @@ import {
   DESCRIPTION_KIND,
   DESCRIPTION_MAX_CHARS,
   DESCRIPTION_NAME,
+  type BlockRow,
   type BlockState,
   type DocumentRow,
   type EntityRow,
@@ -737,7 +739,15 @@ export const opSchema = z.discriminatedUnion('op', [
       uid: uidOf('b'),
     })
     .strict(),
-  z.object({ op: z.literal('edit_block'), block: ref, content: blockContentSchema }).strict(),
+  z
+    .object({
+      op: z.literal('edit_block'),
+      block: ref,
+      content: blockContentSchema,
+      // WRITE-6 (issue #304): an agent's edit may change a heading into a passage, or a passage into a heading.
+      allowTypeChange: z.boolean().optional(),
+    })
+    .strict(),
   z.object({ op: z.literal('delete_block'), block: ref }).strict(),
   z
     .object({
@@ -1267,7 +1277,7 @@ export class Revisions {
   add(
     uid: string,
     ops: readonly unknown[],
-    o: { validate?: boolean; principalId?: string | undefined } = {},
+    o: { validate?: boolean; principalId?: string | undefined; guardTypes?: boolean } = {},
   ): { operations: number; refs: Record<string, string>; newTags?: string[] } {
     const rev = this.revision(uid);
     if (rev.state !== 'draft')
@@ -1300,7 +1310,8 @@ export class Revisions {
     let newTags: string[] = [];
     if (o.validate) {
       this.refuseDraftDuplicates(before, added);
-      newTags = this.tryOut(rev, all, before.length);
+      // WRITE-6 (issue #304): an agent's operations are checked for a heading swapped by mistake, as now added.
+      newTags = this.tryOut(rev, all, before.length, o.guardTypes ? (i) => i > before.length : undefined);
     }
     this.saveDraft(rev, all, bases, o.principalId);
     return { operations: all.length, refs: localRefs(all), ...(newTags.length ? { newTags } : {}) };
@@ -1426,6 +1437,7 @@ export class Revisions {
     index: number,
     replacement: readonly unknown[] | null,
     principalId?: string,
+    guardTypes = false,
   ): { operations: number; refs: Record<string, string>; stillFails?: string } {
     const rev = this.revision(uid);
     if (rev.state !== 'draft')
@@ -1460,7 +1472,8 @@ export class Revisions {
     this.refuseDraftDuplicates([], next);
     let stillFails: string | undefined;
     try {
-      this.tryOut(rev, next, 0);
+      // WRITE-6 (issue #304): an agent's replacement operations are checked for a heading swapped by mistake.
+      this.tryOut(rev, next, 0, guardTypes ? (i) => i >= index && i < index + parsed.length : undefined);
     } catch (e) {
       // FB-040: taking an operation out of a draft that already fails (another writer made the same entity meanwhile)
       // is how it is repaired: allowed, saying what still fails, since preview and apply check the whole draft again.
@@ -1562,16 +1575,28 @@ export class Revisions {
     }
   }
 
-  private tryOut(rev: RevisionRow, ops: readonly Op[], firstNew: number): string[] {
-    return this.typesKept(() => this.tryOutIn(rev, ops, firstNew));
+  /** `guard`: the operations (numbered from 1) checked for a heading swapped by mistake (WRITE-6). */
+  private tryOut(
+    rev: RevisionRow,
+    ops: readonly Op[],
+    firstNew: number,
+    guard?: (index: number) => boolean,
+  ): string[] {
+    return this.typesKept(() => this.tryOutIn(rev, ops, firstNew, guard));
   }
 
-  private tryOutIn(rev: RevisionRow, ops: readonly Op[], firstNew: number): string[] {
+  private tryOutIn(
+    rev: RevisionRow,
+    ops: readonly Op[],
+    firstNew: number,
+    guard?: (index: number) => boolean,
+  ): string[] {
     const rollback = new Error('try');
     const newTags: string[] = [];
     try {
       this.db.transaction(() => {
         const run = new Applier(this.store, rev);
+        if (guard) run.guardTypes = guard;
         ops.forEach((op, i) => {
           try {
             const count = run.newTags.length;
@@ -1589,6 +1614,8 @@ export class Revisions {
             });
           }
         });
+        // WRITE-6 (issue #304): every heading swapped by mistake, named at once.
+        run.checkTypeChanges('Nothing was added.');
         // FB-148: a title holding the artist is refused, once the call's credits have been recorded.
         try {
           run.checkTitles();
@@ -1617,9 +1644,10 @@ export class Revisions {
   }
 
   /** Applies a draft as one transaction. Throws `CONFLICT` naming each record changed since it was read. */
-  apply(uid: string, principalId?: string): ApplyResult {
+  /** `guardTypes`: an agent's edit applied at once, checked for a heading swapped by mistake (WRITE-6). */
+  apply(uid: string, principalId?: string, guardTypes = false): ApplyResult {
     return this.typesKept(() =>
-      this.db.transaction(() => this.applyIn(uid, false, undefined, principalId))(),
+      this.db.transaction(() => this.applyIn(uid, false, undefined, principalId, guardTypes))(),
     );
   }
 
@@ -1671,17 +1699,29 @@ export class Revisions {
     })();
   }
 
-  private applyIn(uid: string, preview = false, repair?: Repair, principalId?: string): ApplyResult {
+  private applyIn(
+    uid: string,
+    preview = false,
+    repair?: Repair,
+    principalId?: string,
+    guardTypes = false,
+  ): ApplyResult {
     const previous = this.store.scope;
     this.store.scope = !preview && collecting() ? new RevisionScope(this.store) : undefined;
     try {
-      return this.runApply(uid, preview, repair, principalId);
+      return this.runApply(uid, preview, repair, principalId, guardTypes);
     } finally {
       this.store.scope = previous;
     }
   }
 
-  private runApply(uid: string, preview: boolean, repair?: Repair, principalId?: string): ApplyResult {
+  private runApply(
+    uid: string,
+    preview: boolean,
+    repair?: Repair,
+    principalId?: string,
+    guardTypes = false,
+  ): ApplyResult {
     const rev = this.revision(uid);
     if (rev.state !== 'draft')
       throw new WikiError('REVISION_STATE', `Revision ${uid} is ${rev.state}, not a draft.`);
@@ -1699,7 +1739,10 @@ export class Revisions {
         { conflicts },
       );
     const run = new Applier(this.store, rev);
+    if (guardTypes) run.guardTypes = () => true;
     for (const op of JSON.parse(rev.ops) as Op[]) run.op(op);
+    // WRITE-6 (issue #304): an agent's edit applied at once: every heading swapped by mistake, named at once.
+    run.checkTypeChanges('Nothing was applied.');
     // FB-148: a title holding the artist is refused, once the call's credits have been recorded.
     run.checkTitles();
     // TOOL-2: an event has one date, judged at the end of the revision.
@@ -2595,6 +2638,14 @@ class Applier {
   private readonly participantsWritten = new Set<number>();
   /** WRITE-2: documents and questions that followed a merge to the page that survives. */
   readonly followed: Followed[] = [];
+  /**
+   * WRITE-6 (issue #304): the operations (numbered from 1) that are an agent's, checked for an edit that swaps a heading
+   * for a passage or a passage for a heading by mistake; null (the owner's editor, a revert, a start-up pass, a draft
+   * applied): none.
+   */
+  guardTypes: ((index: number) => boolean) | null = null;
+  /** WRITE-6: each passage such an edit would have swapped, in words. */
+  private readonly typeChanges: string[] = [];
   /** MERGE-1: a span's own first or last date folded into it by a merge of events, in words. */
   readonly spanFolds: string[] = [];
 
@@ -3204,6 +3255,7 @@ class Applier {
         if (b.deleted) throw new WikiError('NOT_FOUND', `Block ${b.uid} has been deleted.`);
         const doc = this.store.document(b.document_id);
         const input = this.content(o.content);
+        if (o.allowTypeChange !== true && this.guardTypes?.(this.opIndex)) this.noteTypeChange(b, input);
         const written = this.store.writeBlock(
           this.wiki,
           this.rev,
@@ -3827,6 +3879,43 @@ class Applier {
     this.store.writeDocument(this.wiki, this.rev, doc.id, {
       ...this.store.documentState(doc),
       deleted: true,
+    });
+  }
+
+  /**
+   * WRITE-6 (issue #304): an edit that turns a heading into something else, or something else into a heading, with
+   * other words, noted with its likely intended neighbour (the passage as the draft has it so far).
+   */
+  private noteTypeChange(b: BlockRow, now: BlockContent): void {
+    const was = JSON.parse(b.content) as BlockContent;
+    if (!crossesHeading(was, now)) return;
+    const near = (dir: 'before' | 'after'): Passage | null => {
+      const row = this.db
+        .prepare<[number, string, string, number], { uid: string; content: string }>(
+          dir === 'after'
+            ? `SELECT uid, content FROM blocks WHERE document_id = ? AND deleted = 0
+                AND (position > ? OR (position = ? AND id > ?)) ORDER BY position, id LIMIT 1`
+            : `SELECT uid, content FROM blocks WHERE document_id = ? AND deleted = 0
+                AND (position < ? OR (position = ? AND id < ?)) ORDER BY position DESC, id DESC LIMIT 1`,
+        )
+        .get(b.document_id, b.position, b.position, b.id);
+      return row ? { uid: row.uid, content: JSON.parse(row.content) as BlockContent } : null;
+    };
+    this.typeChanges.push(
+      typeChangeWords(
+        { uid: b.uid, content: was },
+        now,
+        was.type === 'heading' ? null : near('before'),
+        was.type === 'heading' ? near('after') : null,
+      ),
+    );
+  }
+
+  /** WRITE-6: refuses the call, naming every passage it would have swapped. */
+  checkTypeChanges(ending: string): void {
+    if (!this.typeChanges.length) return;
+    throw new WikiError('TYPE_CHANGE', typeChangeRefusal(this.typeChanges, ending), {
+      passages: this.typeChanges.length,
     });
   }
 

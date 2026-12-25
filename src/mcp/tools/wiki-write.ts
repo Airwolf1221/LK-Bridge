@@ -85,6 +85,8 @@ const markdownEdit = z.object({
   block: ref('The block the Markdown replaces, when it is one block written without its anchor.').optional(),
   after: ref('Where new blocks go when no anchor in the Markdown places them: after this block.').optional(),
   before: ref('… or before this block.').optional(),
+  // WRITE-6 (issue #304): a heading swapped for a passage, or a passage for a heading, is refused without it.
+  allowTypeChange: z.boolean().optional().describe('Heading may become passage, or back.'),
 });
 
 /** W3b (ADR 0114): how each proper name in the prose is resolved (the names check). */
@@ -257,7 +259,10 @@ export function wikiWriteTools(
     if (o.revision) {
       c.svc.revisionOf(c.slug, o.revision);
       const had = new Set(c.svc.draftRefs(o.revision).map((r) => r.ref));
-      const n = c.svc.addOperations(o.revision, ops, { principalId: authorshipOf(ctx).principalId });
+      const n = c.svc.addOperations(o.revision, ops, {
+        principalId: authorshipOf(ctx).principalId,
+        guardTypes: true,
+      });
       // W3b amendment: what this call created, by the local ref later calls in the draft can name it by.
       const made = Object.fromEntries(Object.entries(n.refs).filter(([r]) => !had.has(r)));
       return {
@@ -279,6 +284,8 @@ export function wikiWriteTools(
         ...(o.workstream ? { workstream: o.workstream } : {}),
       },
       ops,
+      // WRITE-6 (issue #304): an agent's edit swapping a heading for a passage, or back, by mistake is refused.
+      true,
     );
     return { ...applied(c, r), ...longPeriodOf(c, ops) };
   };
@@ -560,7 +567,7 @@ export function wikiWriteTools(
     asRead = true,
   ) => {
     if (revision) for (const r of c.svc.draftRefsUsed(revision)) taken.add(r);
-    return c.svc.planMarkdown(
+    const plan = c.svc.planMarkdown(
       c.slug,
       {
         document: e.document,
@@ -575,6 +582,12 @@ export function wikiWriteTools(
       // WRITE-1 (ADR 0164): the agent's text is compared with what it read; a description is written whole (below).
       asRead,
     );
+    // WRITE-6 (issue #304): the edit's own say-so that a heading may become a passage, or a passage a heading.
+    if (!e.allowTypeChange) return plan;
+    return {
+      ...plan,
+      ops: plan.ops.map((o) => (o.op === 'edit_block' ? { ...o, allowTypeChange: true } : o)),
+    };
   };
 
   /** W3b: the names' resolve_name operations (and a stub's create_entity before it). */
@@ -768,7 +781,10 @@ export function wikiWriteTools(
             ];
             if (!ops.length) throw new WikiError('INVALID', 'Nothing to add: give operations or markdown.');
             const had = new Set(c.svc.draftRefs(a.revision).map((r) => r.ref));
-            const n = c.svc.addOperations(a.revision, ops, { principalId: authorshipOf(ctx).principalId });
+            const n = c.svc.addOperations(a.revision, ops, {
+              principalId: authorshipOf(ctx).principalId,
+              guardTypes: true,
+            });
             const made = Object.fromEntries(Object.entries(n.refs).filter(([r]) => !had.has(r)));
             return {
               revision: a.revision,
@@ -793,6 +809,7 @@ export function wikiWriteTools(
               a.index,
               a.action === 'remove' ? null : rawOps(c, a.operations!),
               authorshipOf(ctx).principalId,
+              true,
             );
             return {
               revision: a.revision,
@@ -1967,7 +1984,7 @@ export const WIKI_GUIDE: Record<string, string> = {
   finding:
     'wiki_search finds passages and facts by any name an entity has ever had (earlier ones marked formerly), words in a fact’s value, note or role (matchedIn says which), and open unresolved points; facts about artwork come last. Before saying a name or phrase is used nowhere else, check every list, and page any that more names. stubs: false leaves stubs out. With type and no text, wiki_search lists entities by name. Use {type: "event", missing: "category"} for uncategorised events. A current fact has no end date and has not been deleted. For a life field, {type: "character", missing: "culture"} lists each character once if any life lacks a current culture. total counts all matches. Pass next as after with the same filters until next is null. wiki_entity takes a uid or any name and gives the entity as of a date (asOf; default the world’s present): the facts true then, the names it went by, a person’s lives. wiki_as_of says which facts hold at a date and why; wiki_why says why a fact stands (the rulings it cites, what a deduction follows from, every revision that changed it); wiki_impact shows what depends on an entity, fact or block, plus the text naming it without a link. Pages imported from LegendKeeper (its tagging standards, tool guides) that name its withdrawn tools (arkona_*, write_page, lk_api_*) are history: never look for those tools; this guide says how to work now.',
   markdown:
-    'Use a spaced ASCII hyphen ( - ) for separators. The wiki replaces em dashes and spaced en dashes, keeps ranges (1990–1995) and fenced code, and escapes dialogue lines. Read wiki_read first. Keep each <!-- b_… @N --> anchor (@N: when you read it, as in f_…@N) with its JSON attributes. A passage changed since your read refuses the edit, shown as it stands: redo it there. Edit a block (block: b_…) or section (section: heading or whole document). Kept anchors edit changed words, unanchored blocks are new, reordering moves blocks and omissions in section edits delete them. Mentions: [[Entity name|words written]] or [[e_…|words]]; [[Name]] alone when the words are the name; |follow makes the words follow renames. Mention words are plain text. Never nest, overlap or escape mentions. For ambiguous or unknown names use the uid from the candidates. Fact references {{f_…|value}} keep the fact; the value is regenerated. Containers are block quotes opened by > [!NOTE] (a callout; also INFO, WARNING, …), > **▸ Title** (an expand) or > **Secret**; a new block written inside one continues it. A table read by rows (<!-- b_… rows 3–40 of 900 -->) is edited by those rows only. A block read in parts by character cannot be edited from a part. An image: ![caption](e_… the image’s uid), a paragraph of its own (topic art). A timeline, on a line of its own: ::timeline {"timeline":"tl_…","caption":"…"} (a saved one) or {"lanes":["e:Name","all:type=person"],"from":"5A 800","to":"5A 900"}. A map likewise: ::map {"map":"e_…","caption":"…","date":"4A 300"} (topic maps).',
+    'Separators: a spaced hyphen ( - ). The wiki replaces em dashes and spaced en dashes, keeps ranges (1990–1995) and fenced code, and escapes dialogue lines. Read wiki_read first. Keep each <!-- b_… @N --> anchor (@N: when you read it, as in f_…@N) with its JSON attributes. Each anchor belongs to the passage below it. A passage changed since your read refuses the edit, shown as it stands: redo it there. Edit a block (block: b_…) or section (section: heading or whole document). Kept anchors edit changed words, unanchored blocks are new, reordering moves blocks and omissions in section edits delete them. Mentions: [[Entity name|words written]] or [[e_…|words]]; [[Name]] alone when the words are the name; |follow makes the words follow renames. Mention words are plain text. Never nest, overlap or escape mentions. For an ambiguous or unknown name use a candidate’s uid. Fact references {{f_…|value}} keep the fact; the value is regenerated. Containers are block quotes opened by > [!NOTE] (a callout; also INFO, WARNING, …), > **▸ Title** (an expand) or > **Secret**; a new block written inside one continues it. A table read by rows (<!-- b_… rows 3–40 of 900 -->) is edited by those rows only. A part of a block read by character cannot be edited. An image: ![caption](e_… the image’s uid), a paragraph of its own (topic art). A timeline, on a line of its own: ::timeline {"timeline":"tl_…","caption":"…"} (a saved one) or {"lanes":["e:Name","all:type=person"],"from":"5A 800","to":"5A 900"}. A map likewise: ::map {"map":"e_…","caption":"…","date":"4A 300"} (topic maps).',
   names:
     'Separators: a spaced hyphen ( - ) (topic markdown). Set nameKind on a name fact (wiki_set_facts or wiki_rename) only from evidence, never spelling. An event’s title is undated (wiki_rename, no from; the old one becomes an alias); names it bore in the world for a time are dated aliases. Personal and unset names are checked against the given name and surname held that day in that life (on the person without lives); regnal, title and assumed are not. naming_culture governs names, falling back to culture (belonging). Mention ([[…]]) each new or changed proper name, or resolve it in the revision with names: [{name, entity}] (link it), {name, stub: type} (a new stub, linked: a named figure) or {name, notEntity: reason} (a month, a title, a phrase; kept for the wiki unless an entity holds the name: then this revision only). A name its block already links to one entity is linked for you. Preview lists unresolved names with candidates (best first, with why); apply refuses them. Unchanged names are advisory (alsoUnlinked). Re-pointing mentions changes no prose. A possessive ends a name (Alvina Su’s name is two people), but one inside a name stays (Tarihm’s Honour). Ranks, document labels (Biography), adjectives (Tianluan) and Ages are not asked about. A new entity named near an existing one is refused (distinct: true if it is another). After a split, toLink lists what to link in a later edit. To link a name already in blocks, never resend them: names {name, entity, blocks: [b_…]} links it in place (wiki_edit, no markdown), keeping its bold; a call’s longest names go first.',
   // R2.2 (ADR 0152, part 8).
@@ -1976,7 +1993,7 @@ export const WIKI_GUIDE: Record<string, string> = {
   revisions:
     'wiki_revision open → add (operations or markdown edits; the other write tools take revision) → preview → apply. add checks each operation at once (field names, value kinds, refs) and adds nothing if one fails; remove or replace one by its number (index). show lists a draft’s operations in words. The high-level tools return the refs of what they create in the draft ($desert), and later calls may name it by that ref or by its name. preview says what would change in words, what depends on it, the uids apply will make, and whether it is housekeeping (formatting, whitespace, link targets or spelling only: decided by the wiki from what changed, never claimed). On a conflict (another change touched a block or fact the revision read) nothing is applied, in preview or apply: the error shows the block as it is now; re-read it and redo the edit. wiki_revert undoes a revision; reverting a revert is safe and brings entities back with their original uids. If a later revision is in the way, the result names it: revert it first, or both at once (together). If another writer made an entity your draft creates, remove what you no longer want (allowed while the draft fails; stillFails says what does) and replace the create_entity with use_entity {ref, entity}. A correction (a date, name or one-at-a-time value that was wrong; not a succession) gives looseEnds: work through saysOld (words still saying the old) before calling it finished, resolving one that is right as it is with wiki_findings resolve and a reason; read dependsOn. wiki_impact item r_… lists them in full.',
   operations:
-    'Operations (wiki_revision add): create_entity {type, name, ref}, rename_entity {entity, name, start (an image or an event: none); correction: true corrects the current name in place, no start}, retype {entity, type, fields: {old: new}}, set_fact {fact|subject, property, value, start, end, status, sources, point}, retract_fact {fact}, create_document {entity, name, ref}, update_document {document, name, scope}, insert_block {document, after|before, content, ref} (neither: first if empty), edit_block {block, content}, delete_block {block}, move_block {block, after|before}, resolve_name {name, entity|notEntity}, open_question {text, items, sides, context, point}, answer_question {question, answer, ruling, settles}, record_point {entity, text, items, ref}, edit_point {point, text}, narrow_point {point, items, text}, settle_point {point, settlement, ruling}, create_ruling {summary, words, decidedOn, scope}, rehome_document {document, to, facts}, merge_entities {from, into, allowTypeChange}, fold_entity {from, into}, delete_entity {entity, redirect}, retire_document {document, redirect, facts: {to}}, add_tag and remove_tag {entity, tag}, set_link {from, rel: depends_on|related, to|document, remove}. Lives, order, images and type changes: topic operations-model. $ref: what an earlier op made (ref: "$desert", then to: "$desert"). A block’s content is a node, never a string: {"type": "paragraph", "content": [{"type":"text","text":"Words."},{"type":"mention","entity":"e_…","words":"Name"}]}. Prose: prefer wiki_edit.',
+    'Operations (wiki_revision add): create_entity {type, name, ref}, rename_entity {entity, name, start (an image or an event: none); correction: true corrects the current name in place, no start}, retype {entity, type, fields: {old: new}}, set_fact {fact|subject, property, value, start, end, status, sources, point}, retract_fact {fact}, create_document {entity, name, ref}, update_document {document, name, scope}, insert_block {document, after|before, content, ref} (neither: first if empty), edit_block {block, content, allowTypeChange}, delete_block {block}, move_block {block, after|before}, resolve_name {name, entity|notEntity}, open_question {text, items, sides, context, point}, answer_question {question, answer, ruling, settles}, record_point {entity, text, items, ref}, edit_point {point, text}, narrow_point {point, items, text}, settle_point {point, settlement, ruling}, create_ruling {summary, words, decidedOn, scope}, rehome_document {document, to, facts}, merge_entities {from, into, allowTypeChange}, fold_entity {from, into}, delete_entity {entity, redirect}, retire_document {document, redirect, facts: {to}}, add_tag and remove_tag {entity, tag}, set_link {from, rel: depends_on|related, to|document, remove}. Lives, order, images and type changes: topic operations-model. $ref: what an earlier op made (ref: "$desert", then to: "$desert"). A block’s content is a node, never a string: {"type": "paragraph", "content": [{"type":"text","text":"Words."},{"type":"mention","entity":"e_…","words":"Name"}]}. Prose: prefer wiki_edit.',
   'operations-model':
     'More operations (wiki_revision add). order_names {entity, field, names: [earliest … latest]}: values known in order, not dated (topic order). order_lives {person, lives: [earliest … latest]}: renumbers a person’s lives (every life once; nothing else changes), when the first was recorded after a later one; the reader and as-of answers follow. retype into a type with lives makes the entity a person whose first life takes its names and life facts. set_fact side {text}|{entity} on an event’s participant: whose side it was on (role attacker, defender or mediator; null removes it). Images (topic gallery): add_image_note {image, region, text}, edit_image_note, delete_image_note {note}, link_images {from, rel, to, position}, unlink_images; an image’s name is an undated title (wiki_rename, no from). Types (wiki_type, owner’s ask only, with ownerWords): add_type, add_field, change_field, remove_field, change_type, convert_field {type, field, types, map: [{value, entity}|{value, stub: type}]}: a text field (a culture, a species) made entities. Preview it first (wiki_type preview: true): each value with the entity proposed (by name or alias, singular or plural), the unmatched and the ambiguous (never guessed); refused while a value is unmapped; one revision, reverted exactly; prose untouched.',
   structure:

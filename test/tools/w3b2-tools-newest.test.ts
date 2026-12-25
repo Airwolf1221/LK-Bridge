@@ -36,7 +36,9 @@ const tool = (name: string) =>
 /** TOOL-1 (brief #334): the later options before it, for the stages the tests below look back to. */
 /** FB-147: the options before FB-147's (wiki_entity life). */
 /** TOOL-5 (brief #338) came after FB-147; looking back past FB-147 leaves out both. */
-const BEFORE_TOOL_5 = LATER_OPTIONS.filter((o) => o.stage !== 'TOOL-5');
+/** WRITE-6 (issue #304) came after TOOL-5. */
+const BEFORE_WRITE_6 = LATER_OPTIONS.filter((o) => o.stage !== 'WRITE-6');
+const BEFORE_TOOL_5 = BEFORE_WRITE_6.filter((o) => o.stage !== 'TOOL-5');
 const BEFORE_FB_147 = BEFORE_TOOL_5.filter((o) => o.stage !== 'FB-147');
 const BEFORE_TOOL_1 = BEFORE_FB_147.filter((o) => o.stage !== 'TOOL-1');
 const beforeW6b = () => everyTool().filter((t) => t.name !== 'lk_draft');
@@ -83,14 +85,23 @@ describe('the stage each tool arrived in', () => {
     }
   });
 
-  // TOOL-5 (brief #338) came after FB-147: its options of wiki_enrichment and the write tools are now the newest.
-  it('TOOL-5: wiki_enrichment retry and the write tools’ workstream are the newest options, for every connection', () => {
+  // WRITE-6 (issue #304) came after TOOL-5: allowTypeChange on wiki_edit is the newest option.
+  it('WRITE-6: allowTypeChange is the newest option, for every connection', () => {
+    const words = [
+      'allowTypeChange on wiki_edit and wiki_revision (a heading made a passage, or a passage a heading)',
+    ];
+    expect(newestOfAll(everyTool())).toEqual({ stage: 'WRITE-6', words });
+    expect(newestOfAll(beforeW6())).toEqual({ stage: 'WRITE-6', words });
+  });
+
+  // TOOL-5 (brief #338) came after FB-147: before WRITE-6, its options of wiki_enrichment and the write tools are the newest.
+  it('TOOL-5: before WRITE-6, wiki_enrichment retry and the write tools’ workstream are the newest options, for every connection', () => {
     const words = [
       'wiki_enrichment next retry (skipped and partly done pages)',
       'workstream on wiki_edit, wiki_set_facts, wiki_create, wiki_rename, wiki_merge and wiki_rehome (a change applied at once)',
     ];
-    expect(newestOfAll(everyTool())).toEqual({ stage: 'TOOL-5', words });
-    expect(newestOfAll(beforeW6())).toEqual({ stage: 'TOOL-5', words });
+    expect(newestOfAll(everyTool(), BEFORE_WRITE_6)).toEqual({ stage: 'TOOL-5', words });
+    expect(newestOfAll(beforeW6(), BEFORE_WRITE_6)).toEqual({ stage: 'TOOL-5', words });
   });
 
   // FB-147 came after TOOL-1: before TOOL-5, its option of wiki_entity is the newest to every connection.
@@ -217,7 +228,7 @@ describe('the stage each tool arrived in', () => {
         "wiki_collection action add asOf collection delete description entity list offset project query remove summary title {"type":"string","enum":["list","read","make","change"]}",
         "wiki_create description distinct documents facts image name nameFrom names person place places project revision summary type workstream ",
         "wiki_delete document documentName entity factsTo images ownerWords plainText preview project redirect revision summary ",
-        "wiki_edit after before block description document documentOrder entity markdown names project revision section summary tags workstream ",
+        "wiki_edit after allowTypeChange before block description document documentOrder entity markdown names project revision section summary tags workstream ",
         "wiki_enrichment action entity handout limit neighbour note outcome project reason retry revisions type workstream {"type":"string","enum":["next","record","release","status","checks","resolve","recover"]}",
         "wiki_entity asOf entity life lifeFrom project questions ",
         "wiki_feedback action canon confidence did differentFrom entry expected fixedIn happened item items kind limit of offset open ownerWords project severity status text title tool workaround workstream {"type":"string","enum":["report","note","status","edit","list","read"]}",

@@ -84,6 +84,7 @@ export const STAGES = [
   'TOOL-1',
   'FB-147',
   'TOOL-5',
+  'WRITE-6',
 ] as const;
 
 export type Stage = (typeof STAGES)[number];
@@ -293,6 +294,13 @@ export const LATER_OPTIONS: readonly {
     words:
       'workstream on wiki_edit, wiki_set_facts, wiki_create, wiki_rename, wiki_merge and wiki_rehome (a change applied at once)',
     stage: 'TOOL-5',
+  },
+  // WRITE-6 (issue #304): an edit that swaps a heading for a passage, or back, is refused without it.
+  {
+    tool: 'wiki_edit',
+    words:
+      'allowTypeChange on wiki_edit and wiki_revision (a heading made a passage, or a passage a heading)',
+    stage: 'WRITE-6',
   },
 ];
 
