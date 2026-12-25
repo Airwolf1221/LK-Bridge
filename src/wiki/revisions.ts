@@ -19,7 +19,14 @@ import { refuseRepeat } from './question-repeats.js';
 import { OPEN_QUESTION, SET_WITHDRAWAL_REASON } from './question-state.js';
 import { insertedBy, listEntriesAddedBy, pageHoldings } from './holdings.js';
 import { checkNameParts } from './checks/name-parts.js';
-import { eventFolds, combinedRole, datesDisagree, joinNotes, spanEndFolds, type Fold } from './event-facts.js';
+import {
+  eventFolds,
+  combinedRole,
+  datesDisagree,
+  joinNotes,
+  spanEndFolds,
+  type Fold,
+} from './event-facts.js';
 import {
   pairKey,
   participantRepeats,
@@ -4841,7 +4848,9 @@ class Applier {
         "SELECT DISTINCT from_kind, from_id FROM refs WHERE to_kind = 'fact' AND to_id = ?",
       )
       .all(f.id)
-      .filter((r) => !(r.from_kind === 'fact' ? this.store.fact(r.from_id) : this.store.block(r.from_id)).deleted)
+      .filter(
+        (r) => !(r.from_kind === 'fact' ? this.store.fact(r.from_id) : this.store.block(r.from_id)).deleted,
+      )
       .filter((r) => !(r.from_kind === 'fact' && r.from_id === f.id));
     if (!citing.length) return;
     const fs = this.store.factState(f);
@@ -7337,7 +7346,14 @@ class Applier {
       if (it.kind === 'block' && it.before !== null) {
         const merged = mergeBlock(it.before as BlockState, it.after as BlockState, current as BlockState);
         if (merged) {
-          this.store.writeState(this.wiki, this.rev, 'block', it.id, this.restoredPlace(it.id, merged), this.touched);
+          this.store.writeState(
+            this.wiki,
+            this.rev,
+            'block',
+            it.id,
+            this.restoredPlace(it.id, merged),
+            this.touched,
+          );
           restored.push({ kind: 'block', uid: this.store.uidOf('block', it.id), merged: true });
           continue;
         }

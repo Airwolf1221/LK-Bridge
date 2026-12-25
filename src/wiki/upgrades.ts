@@ -1846,7 +1846,8 @@ export const PARTICIPANT_REPEATS: Upgrade = {
  */
 export const ANCHORED_DATES_RECALCULATED: Upgrade = {
   name: 'write5-anchored-dates-recalculated',
-  words: 'every date anchored to an event recalculated (positions only), after the fix to merged events’ dates',
+  words:
+    'every date anchored to an event recalculated (positions only), after the fix to merged events’ dates',
   run(svc) {
     let examined = 0;
     const moved = new Set<number>();

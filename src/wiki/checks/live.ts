@@ -214,7 +214,8 @@ export function checkIntegrity(store: WikiStore, changed: readonly Changed[], re
           if (!bad) continue;
           // WRITE-5: only a new reference to a retracted fact is refused; one it already had (its source retracted
           // since) never holds up an edit. A finding names it instead (see checkDeductions).
-          if (r.to_kind === 'fact' && c.before && !isDeleted(c.before) && citedBefore(c.before, r.to_id)) continue;
+          if (r.to_kind === 'fact' && c.before && !isDeleted(c.before) && citedBefore(c.before, r.to_id))
+            continue;
           problems.push(`${label(c.kind, c.id)} refers to ${bad}.`);
         }
       if (c.kind === 'fact') {

@@ -44,8 +44,22 @@ function mergedPlaces(w: WikiService, first: Record<string, unknown>, second: Re
     { op: 'create_entity', ref: '$p', type: 'place', name: 'Rangawan' },
     { op: 'create_entity', ref: '$a', type: 'place', name: 'Ashar' },
     { op: 'create_entity', ref: '$b', type: 'place', name: 'Ashar Town' },
-    { op: 'set_fact', ref: '$fa', subject: '$a', property: 'contained_in', value: { entity: '$p' }, ...first },
-    { op: 'set_fact', ref: '$fb', subject: '$b', property: 'contained_in', value: { entity: '$p' }, ...second },
+    {
+      op: 'set_fact',
+      ref: '$fa',
+      subject: '$a',
+      property: 'contained_in',
+      value: { entity: '$p' },
+      ...first,
+    },
+    {
+      op: 'set_fact',
+      ref: '$fb',
+      subject: '$b',
+      property: 'contained_in',
+      value: { entity: '$p' },
+      ...second,
+    },
   ]).refs as Record<'$p' | '$a' | '$b' | '$fa' | '$fb', string>;
   w.edit(WIKI, OWNER, [{ op: 'merge_entities', from: r.$b, into: r.$a }]);
   return { ...r, kept: factsOf(w, r.$a, 'contained_in') };
@@ -74,11 +88,7 @@ describe('1. a merge never weakens a fact', () => {
       { op: 'record_point', ref: '$u1', entity: '$e', text: 'Which polity first?' },
       { op: 'record_point', ref: '$u2', entity: '$e', text: 'Which polity later?' },
     ]).refs;
-    const r = mergedPlaces(
-      w,
-      { status: 'unresolved', point: u.$u1 },
-      { status: 'unresolved', point: u.$u2 },
-    );
+    const r = mergedPlaces(w, { status: 'unresolved', point: u.$u1 }, { status: 'unresolved', point: u.$u2 });
     expect(r.kept).toHaveLength(2);
   });
 
@@ -88,11 +98,27 @@ describe('1. a merge never weakens a fact', () => {
       { op: 'create_entity', ref: '$c', type: 'character', name: 'Tamar' },
       { op: 'create_entity', ref: '$a', type: 'event', name: 'The Siege of Ashar' },
       { op: 'create_entity', ref: '$b', type: 'event', name: 'Siege of Ashar' },
-      { op: 'set_fact', subject: '$a', property: 'participant', value: { entity: '$c' }, side: { text: 'east' } },
-      { op: 'set_fact', subject: '$b', property: 'participant', value: { entity: '$c' }, side: { text: 'west' } },
+      {
+        op: 'set_fact',
+        subject: '$a',
+        property: 'participant',
+        value: { entity: '$c' },
+        side: { text: 'east' },
+      },
+      {
+        op: 'set_fact',
+        subject: '$b',
+        property: 'participant',
+        value: { entity: '$c' },
+        side: { text: 'west' },
+      },
     ]).refs as Record<string, string>;
     w.edit(WIKI, OWNER, [{ op: 'merge_entities', from: r.$b!, into: r.$a! }]);
-    expect(factsOf(w, r.$a!, 'participant').map((f) => f.side_text).sort()).toEqual(['east', 'west']);
+    expect(
+      factsOf(w, r.$a!, 'participant')
+        .map((f) => f.side_text)
+        .sort(),
+    ).toEqual(['east', 'west']);
   });
 
   it('WRITE-5 two of the same fold into one, their notes joined without repeats', () => {
@@ -112,12 +138,27 @@ describe('2. a rename leaves aliases alone', () => {
     const w = importTypedWiki(5);
     const r = w.edit(WIKI, OWNER, [
       { op: 'create_entity', ref: '$c', type: 'place', name: 'Ashar' },
-      { op: 'set_fact', ref: '$al', subject: '$c', property: 'name', role: 'alias', value: { text: 'Old Ashar' } },
+      {
+        op: 'set_fact',
+        ref: '$al',
+        subject: '$c',
+        property: 'name',
+        role: 'alias',
+        value: { text: 'Old Ashar' },
+      },
     ]).refs as Record<string, string>;
     w.edit(WIKI, OWNER, [
-      { op: 'rename_entity', entity: r.$c!, name: 'First Ashar', start: day(5300, 'jan', 1), retrospective: true },
+      {
+        op: 'rename_entity',
+        entity: r.$c!,
+        name: 'First Ashar',
+        start: day(5300, 'jan', 1),
+        retrospective: true,
+      },
     ]);
-    w.edit(WIKI, AGENT, [{ op: 'rename_entity', entity: r.$c!, name: 'New Ashar', start: day(5400, 'jan', 1) }]);
+    w.edit(WIKI, AGENT, [
+      { op: 'rename_entity', entity: r.$c!, name: 'New Ashar', start: day(5400, 'jan', 1) },
+    ]);
     const names = factsOf(w, r.$c!, 'name');
     const open = (text: string) => names.find((f) => f.value_text === text)!.end_date;
     expect(open('Old Ashar')).toBeNull();
@@ -160,9 +201,23 @@ describe('3. undoing a merge of events leaves nothing on the wrong date', () => 
       { op: 'set_fact', subject: '$y', property: 'date', value: { date: day(5410, 'feb', 3) } },
       { op: 'create_entity', ref: '$p', type: 'place', name: 'Rangawan' },
       { op: 'create_entity', ref: '$q', type: 'place', name: 'Ashar' },
-      { op: 'set_fact', ref: '$fx', subject: '$q', property: 'contained_in', value: { entity: '$p' }, start: at('$x') },
+      {
+        op: 'set_fact',
+        ref: '$fx',
+        subject: '$q',
+        property: 'contained_in',
+        value: { entity: '$p' },
+        start: at('$x'),
+      },
       { op: 'create_entity', ref: '$s', type: 'place', name: 'Kesh' },
-      { op: 'set_fact', ref: '$fy', subject: '$s', property: 'contained_in', value: { entity: '$p' }, start: at('$y') },
+      {
+        op: 'set_fact',
+        ref: '$fy',
+        subject: '$s',
+        property: 'contained_in',
+        value: { entity: '$p' },
+        start: at('$y'),
+      },
     ]).refs as Record<string, string>;
     return r;
   }
@@ -193,7 +248,14 @@ describe('3. undoing a merge of events leaves nothing on the wrong date', () => 
     const merge = w.edit(WIKI, AGENT, [{ op: 'merge_entities', from: r.$x!, into: r.$y! }]);
     // Written while the fall held the siege's date.
     const fy = w.edit(WIKI, AGENT, [
-      { op: 'set_fact', ref: '$fy', subject: r.$s!, property: 'contained_in', value: { entity: r.$p! }, start: at(r.$y!) },
+      {
+        op: 'set_fact',
+        ref: '$fy',
+        subject: r.$s!,
+        property: 'contained_in',
+        value: { entity: r.$p! },
+        start: at(r.$y!),
+      },
     ]).refs.$fy!;
     const dated = w.store.fact(fy).start_lo;
     expect(misplaced(w)).toEqual([]);
@@ -210,13 +272,19 @@ describe('3. undoing a merge of events leaves nothing on the wrong date', () => 
     const r = twoEvents(w);
     // A position left behind (as the bug left them): stored wrong, its date as written.
     const f = w.store.fact(r.$fx!);
-    w.db.prepare('UPDATE facts SET start_lo = start_lo + 86400, start_hi = start_hi + 86400 WHERE id = ?').run(f.id);
+    w.db
+      .prepare('UPDATE facts SET start_lo = start_lo + 86400, start_hi = start_hi + 86400 WHERE id = ?')
+      .run(f.id);
     const revisions = w.db.prepare('SELECT count(*) AS n FROM revisions').get();
     const findings = w.db.prepare('SELECT count(*) AS n FROM findings').get();
     expect(UPGRADES).toContain(ANCHORED_DATES_RECALCULATED);
     const [report] = runUpgrades(w, [ANCHORED_DATES_RECALCULATED]);
     expect(report!.counts).toEqual({ examined: 2, moved: 1, unplaced: 0 });
-    expect(w.store.fact(r.$fx!)).toMatchObject({ start_lo: f.start_lo, start_hi: f.start_hi, start_date: f.start_date });
+    expect(w.store.fact(r.$fx!)).toMatchObject({
+      start_lo: f.start_lo,
+      start_hi: f.start_hi,
+      start_date: f.start_date,
+    });
     expect(w.db.prepare('SELECT count(*) AS n FROM revisions').get()).toEqual(revisions);
     expect(w.db.prepare('SELECT count(*) AS n FROM findings').get()).toEqual(findings);
     expect(runUpgrades(w, [ANCHORED_DATES_RECALCULATED])).toEqual([]);
@@ -245,7 +313,9 @@ describe('4. two passages never share one place', () => {
     const w = importTypedWiki(8);
     const r = page(w);
     const del = w.edit(WIKI, OWNER, [{ op: 'delete_block', block: r.$b2! }]);
-    const add = w.edit(WIKI, OWNER, [{ op: 'insert_block', ref: '$n', document: r.$d!, content: para('New last.') }]);
+    const add = w.edit(WIKI, OWNER, [
+      { op: 'insert_block', ref: '$n', document: r.$d!, content: para('New last.') },
+    ]);
     w.revert(WIKI, del.revision, OWNER);
     const ps = positions(w, r.$d!);
     expect(ps.map((p) => p.uid)).toEqual([r.$b1, r.$b2, add.refs.$n]);
@@ -275,7 +345,9 @@ describe('4. two passages never share one place', () => {
     const del = w.edit(WIKI, OWNER, [{ op: 'delete_block', block: r.$b2! }]);
     const p2 = w.store.block(r.$b2!).position;
     // A passage written straight into the deleted one's place (as before this fix).
-    const add = w.edit(WIKI, OWNER, [{ op: 'insert_block', ref: '$n', document: r.$d!, content: para('Later.') }]);
+    const add = w.edit(WIKI, OWNER, [
+      { op: 'insert_block', ref: '$n', document: r.$d!, content: para('Later.') },
+    ]);
     w.db.prepare('UPDATE blocks SET position = ? WHERE uid = ?').run(p2, add.refs.$n);
     w.revert(WIKI, del.revision, OWNER);
     const ps = positions(w, r.$d!);
@@ -351,7 +423,14 @@ describe('6. retracting a fact never leaves what cites it uneditable', () => {
         value: { entity: '$p' },
         start: day(5400, 'jan', 1),
       },
-      { op: 'set_fact', ref: '$c', subject: '$b', property: 'contained_in', value: { entity: '$p' }, sources: ['$dup'] },
+      {
+        op: 'set_fact',
+        ref: '$c',
+        subject: '$b',
+        property: 'contained_in',
+        value: { entity: '$p' },
+        sources: ['$dup'],
+      },
     ]).refs as Record<string, string>;
   }
 
@@ -381,7 +460,14 @@ describe('6. retracting a fact never leaves what cites it uneditable', () => {
       },
       { op: 'create_entity', ref: '$q', type: 'place', name: 'Ashar' },
       { op: 'create_entity', ref: '$p', type: 'place', name: 'Rangawan' },
-      { op: 'set_fact', ref: '$c', subject: '$q', property: 'contained_in', value: { entity: '$p' }, sources: ['$dy'] },
+      {
+        op: 'set_fact',
+        ref: '$c',
+        subject: '$q',
+        property: 'contained_in',
+        value: { entity: '$p' },
+        sources: ['$dy'],
+      },
     ]).refs as Record<string, string>;
     w.edit(WIKI, OWNER, [{ op: 'merge_entities', from: r.$y!, into: r.$x! }]);
     // The two dates differ in status, so both are kept on the survivor; the duplicate is then retracted.
@@ -410,12 +496,17 @@ describe('6. retracting a fact never leaves what cites it uneditable', () => {
     const w = importTypedWiki(17);
     const r = cited(w, false);
     w.edit(WIKI, AGENT, [{ op: 'retract_fact', fact: r.$dup! }]);
-    const more = w.edit(WIKI, OWNER, [
-      { op: 'create_entity', ref: '$z', type: 'place', name: 'Kesh' },
-    ]).refs as Record<string, string>;
+    const more = w.edit(WIKI, OWNER, [{ op: 'create_entity', ref: '$z', type: 'place', name: 'Kesh' }])
+      .refs as Record<string, string>;
     expect(() =>
       w.edit(WIKI, AGENT, [
-        { op: 'set_fact', subject: more.$z!, property: 'contained_in', value: { entity: r.$p! }, sources: [r.$dup!] },
+        {
+          op: 'set_fact',
+          subject: more.$z!,
+          property: 'contained_in',
+          value: { entity: r.$p! },
+          sources: [r.$dup!],
+        },
       ]),
     ).toThrow(/retracted/);
   });

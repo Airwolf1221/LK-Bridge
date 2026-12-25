@@ -1515,7 +1515,7 @@ export class WikiStore {
         // finding closes when the checks look again); any other change to a source flags it.
         const back = this.restsOnSources(from_id);
         const changes = back
-          ? this.db.prepare("UPDATE facts SET stale = 0 WHERE id = ? AND stale = 1").run(from_id).changes
+          ? this.db.prepare('UPDATE facts SET stale = 0 WHERE id = ? AND stale = 1').run(from_id).changes
           : this.stmt.markStale.run(from_id).changes;
         if (!back) stale += changes;
         if (changes)
