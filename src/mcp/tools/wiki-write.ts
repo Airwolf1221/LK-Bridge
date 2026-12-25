@@ -1968,22 +1968,6 @@ export function wikiWriteTools(
  */
 export const CALENDAR_LENGTHS = '⟨the calendar’s lengths⟩';
 
-const SMALL_NUMBERS = [
-  'no',
-  'one',
-  'two',
-  'three',
-  'four',
-  'five',
-  'six',
-  'seven',
-  'eight',
-  'nine',
-  'ten',
-  'eleven',
-  'twelve',
-];
-
 /**
  * CAL-2 (#306): one short sentence of a calendar's lengths, read from its definition: the day's hours, minutes and
  * seconds, the year's days and months, the week's days, and, when a year is a whole number of weeks, that a date keeps
@@ -2002,12 +1986,9 @@ export function calendarLengths(world: string, cal: WikiCalendar): string {
     week > 0 &&
     !varies &&
     (def.weekResetsEachMonth === true ? every.every((m) => m.length % week === 0) : days % week === 0);
-  const day = `${world}’s day has ${hours} hours (0–${hours - 1}) of ${def.minutesInHour} minutes${seconds > 1 ? ` of ${seconds} seconds` : ''}`;
-  const year = `its year ${days} days in ${every.length} months${varies ? ' (some years more)' : ''}`;
-  const weekText =
-    week > 0
-      ? `; its week ${SMALL_NUMBERS[week] ?? week} days${keeps ? ', so a date keeps its weekday every year' : ''}`
-      : '';
+  const day = `${world}’s day: ${hours} hours (0–${hours - 1}) of ${def.minutesInHour} minutes${seconds > 1 ? ` of ${seconds} seconds` : ''}`;
+  const year = `year: ${days} days in ${every.length} months${varies ? ' (some years more)' : ''}`;
+  const weekText = week > 0 ? `; week: ${week} days${keeps ? ' (dates keep their weekday)' : ''}` : '';
   return `${day}; ${year}${weekText}.`;
 }
 
@@ -2046,7 +2027,7 @@ export const WIKI_GUIDE: Record<string, string> = {
     'Tags are loose groupings that types and facts do not cover. Never substitute a tag for a typed fact. Check wiki_search tags:true or tag, then wiki_edit with entity and tags {add, remove}. Rehome (wiki_rehome) moves a document to another entity, keeping its uid; to {type, name} creates that entity in the same revision; its facts move (the default) or stay. Merge (wiki_merge) says two entities are one: documents, facts, names (as aliases), references (their words kept), links, tags, questions and rulings all go to the target, and the merged uid redirects; Kulu Menkhet’s pages are one person, so they merge. Fold-in (wiki_merge as: documents) says an entity was only ever a page of another: its documents and their facts move, references and links redirect, its uid and addresses redirect, but its names are not added; each document takes its distinguishing title (Devlet’s Census, for example). wiki_delete, only when the owner said so in this conversation, removes an entity with no documents (references need redirect or plainText), or retires a document (preview first; kept in history). Links to it need a redirect (a document, or the entity); its facts move (factsTo, else the entity); findings resolve. Check wiki_impact first. Places nest by contained_in (a fact: the region a place lies in), not by documents; control and sovereignty are separate, dated facts. All of these are revertible. Collections (wiki_collection) are the owner’s lists and saved queries, not structure: read them freely; make or change one only when the owner asked in this conversation.',
   canon:
     'A fact has a status. established: the owner wrote or said it (the default). deduction: a necessary deduction from established facts; give its sources, and a finding opens if they change. unresolved: explicitly not established; it cites an unresolved point (point, or pointText to record one with wiki_set_facts). A point records what isn’t established about an entity (its words, the facts or blocks it concerns where known); a question asks the owner to decide (wiki_ask). They are different things: never open a question just to record that something is unknown, and never invent past a point. When the work needs a point settled, ask about it (wiki_ask with point): the owner’s answer can settle it. Name the subject in the question itself. Points are recorded, reworded (edit_point also corrects settled wording without reopening it), narrowed to the facts or blocks they concern (narrow_point) and settled with what settled them (settle_point: the owner’s ruling, or what canon now establishes) in revisions, each revertible; wiki_entity lists them. Never present a guess as established. A ruling (wiki_ruling) records the owner’s decision, made in this conversation, with its words and the records it settles; an answer the owner marks as settling canon becomes one.',
-  time: `Use the world’s calendar at known precision: “3A 91”, “Surion, 3A 91”, “Surion 17th, 3A 91”, with time “Surion 17th, 3A 91, 14:30” (or “14:30:15”); calendar_date reads and orders them (never assume the months’ order). ${CALENDAR_LENGTHS} Recurring: “every year on Azah 16th”, “every week on Naelia, 08:00–20:00”, “every 13 years on Azah 18th (anchor 3A 91)”; day unknown: “every year”, “every year in Azah”, “every month”, “every week”. Omit unknown anchors. Fact dates limit it. A span lasted from one date to another (“Surion 17th - 27th, 3A 91”: true throughout), while “between A and B” is one moment known only to fall between them. Dates read back as input: “c. 3A 91 (± 5 years)”, “unknown (by 3A 91)” or “by 3A 91”, “at <event>”, “after <event>”, “before <event>”. In wiki_set_facts, a start or event date “after Camue 19th, 4A 628” is unknown, possible only after that day. An end “unknown after 3A 91” means true through that year, possibly afterwards. Set event order only from prose (“then”, “after the battle”, “following”) or the owner; never guess. Write an event that lasted as a span, never as its beginning alone; a fact’s start and end, a birth and a death are each one moment. An end known only to come before a date is end “before X”: it ended between start and X. An end on a died fact is its last moment dead before resuscitation. The death stays true, and undone. A life ends at its last death without one. Topic order: names in order, periods, overlaps, as-of.`,
+  time: `Use the world’s calendar at known precision: “3A 91”, “Surion, 3A 91”, “Surion 17th, 3A 91”, with time “Surion 17th, 3A 91, 14:30” (or “14:30:15”); calendar_date reads and orders them (never assume the months’ order). ${CALENDAR_LENGTHS} Recurring: “every year on Azah 16th”, “every week on Naelia, 08:00–20:00”, “every 13 years on Azah 18th (anchor 3A 91)”; day unknown: “every year”, “every year in Azah”, “every month”, “every week”. Omit unknown anchors. Fact dates limit it. A span lasted from one date to another (“Surion 17th - 27th, 3A 91”: true throughout), while “between A and B” is one moment known only to fall between them. Dates read back as input: “c. 3A 91 (± 5 years)”, “unknown (by 3A 91)” or “by 3A 91”, “at <event>”, “after <event>”, “before <event>”. In wiki_set_facts, a start or event date “after Camue 19th, 4A 628” is unknown, possible only later. An end “unknown after 3A 91” means true through that year, possibly later. Set event order only from prose (“then”, “after the battle”, “following”) or the owner; never guess. Write an event that lasted as a span, never as its beginning alone; a fact’s start and end, a birth and a death are each one moment. An end known only to come before a date is end “before X”: it ended between start and X. An end on a died fact is its last moment dead before resuscitation. The death stays true, and undone. A life ends at its last death without one. Topic order: names in order, periods, overlaps, as-of.`,
   // W4g (ADR 0136): split from time (each topic under 1,600 characters).
   order:
     'A name others gave later (a posthumous regnal number) is retrospective (wiki_rename retrospective: true), never lived under; one recorded as lived under is marked so with wiki_set_facts (role retrospective), reopening the name it ended (end null). Values known in order but not dated: order_names {entity, field (default name; or any one-at-a-time field, a culture), names: [earliest … latest]}; no date is written, and an order the dates contradict is refused. Each by its words or fact uid (in a field of entities, also the entity’s uid). The last not ended is current, earlier ones before it (possibly, at a past date: placed only by the order); names show formerly and also known as. A name, given name or surname is one at a time: a new one ends the old the day before (or put undated ones in order with order_names); names used alongside one another are aliases. An undated fact of a lifelong field (species, soul) holds for its subject’s whole life; any other undated fact holds at the present and possibly before (not dated: known only by the present). A period includes its end day: a fact that ends on Isar 1st holds that day, so a reign that ends as the next begins ends the day before. Two overlapping facts of a one-at-a-time property (a name, a sovereign) are warned of in the preview and raised as an overlap finding at apply, never refused; the same value twice is a duplicate: retract one. As of a date (wiki_entity asOf, wiki_as_of) each fact is true, possibly (its dates may or may not reach the date) or false, and nameAsOf is the name it lived under then.',
