@@ -13,15 +13,15 @@ export function wikiEnrichmentTool(kit: Pick<FictionKit, 'write' | 'read'>, cap?
     title: 'Enrichment queue and history',
     access: 'write',
     description:
-      'See wiki_guide topic enrichment. next reserves due pages for six hours. Give a workstream alone for pages its revisions touched, or with type to attribute the type run. Work next until it gives nothing (it says why; retry: true for skipped pages). checks reserves comparisons oldest first, optionally by type. Compare change.diff with change.passages. Use resolve with handout or entity (add neighbour if ambiguous), giving outcome consistent or your fixing revisions. Resume from the previous note. record each handout once with outcome and your own applied revisions. Give a note for partly (what remains) or skipped (why). recover lists your page and check tokens here. Both share one cap. Use release with handout and reason even after merge or deletion. Only enriched closes covered reasons. Later changes stay due. status counts pages by state and reason for one type. Cost: none.',
+      'See wiki_guide topic enrichment. next reserves due pages for six hours. Give a workstream alone for pages its revisions touched, or with type to attribute the type run. Work next until it gives nothing (it says why; retry: true for skipped pages). checks reserves comparisons oldest first, optionally by type. Compare change.diff with change.passages. Use resolve with handout or entity (add neighbour if ambiguous), giving outcome consistent or your fixing revisions. Resume from the previous note. record each handout once with outcome and your own applied revisions. Give a note for partly (what remains) or skipped (why). recover lists your handouts and sweep runs. Both share one cap. Use release with handout and reason even after merge or deletion. Only enriched closes covered reasons. Later changes stay due. status counts a type’s pages by state and reason, or explains one. Cost: none.',
     inputSchema: z.object({
       action: z.enum(['next', 'record', 'release', 'status', 'checks', 'resolve', 'recover']),
       type: ref.optional(),
-      workstream: ref.optional(),
+      workstream: ref.optional().describe('recover: only the handouts given in this workstream.'),
       limit: z.number().int().min(1).max(20).optional(),
       retry: z.literal(true).optional(),
-      handout: ref.optional(),
-      entity: ref.optional(),
+      handout: ref.optional().describe('recover: this one in full, as next or checks gave it.'),
+      entity: ref.optional().describe('status: whether this page is enriched, due or waiting, and why.'),
       neighbour: ref.optional(),
       reason: z.string().trim().min(1).max(600).optional(),
       outcome: z.enum(['enriched', 'partly', 'skipped', 'consistent']).optional(),
@@ -36,10 +36,10 @@ export function wikiEnrichmentTool(kit: Pick<FictionKit, 'write' | 'read'>, cap?
         next: ['type', 'workstream', 'limit', 'retry'],
         record: ['handout', 'outcome', 'note', 'revisions', 'workstream'],
         release: ['handout', 'reason'],
-        status: ['type'],
+        status: ['type', 'entity'],
         checks: ['type', 'limit'],
         resolve: ['handout', 'entity', 'neighbour', 'outcome', 'revisions'],
-        recover: [],
+        recover: ['handout', 'workstream'],
       },
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
@@ -53,7 +53,9 @@ export function wikiEnrichmentTool(kit: Pick<FictionKit, 'write' | 'read'>, cap?
           ctx?.log,
           cap?.(),
         );
-        if (a.action === 'recover') return queue.recover();
+        // TOOL-9 (brief #342): in brief, or of one workstream, or one handout in full.
+        if (a.action === 'recover')
+          return a.handout ? queue.recoverOne(a.handout) : queue.recover({ workstream: a.workstream });
         if (a.action === 'next') return queue.next(a);
         if (a.action === 'checks') return queue.checks(a);
         if (a.action === 'resolve') {
@@ -62,7 +64,8 @@ export function wikiEnrichmentTool(kit: Pick<FictionKit, 'write' | 'read'>, cap?
           return queue.resolve({ ...a, outcome: a.outcome });
         }
         if (a.action === 'status') {
-          if (!a.type) throw new WikiError('INVALID', 'Give a type for status.');
+          if (a.entity) return queue.pageStatus(a.entity);
+          if (!a.type) throw new WikiError('INVALID', 'Give a type, or an entity, for status.');
           return queue.status(a.type);
         }
         if (a.action === 'release') {

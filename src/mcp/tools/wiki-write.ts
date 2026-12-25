@@ -17,6 +17,14 @@ import { EVENT_TITLE_UNDATED, opSchema, type ApplyResult } from '../../wiki/revi
 import { recurringSpecSchema } from '../../wiki/recurring.js';
 import { AGENT_BIN_MAX, binImages, binPreview } from '../../wiki/images/bin.js';
 import { WikiError } from '../../wiki/store.js';
+import {
+  mayChangeDraft,
+  openDrafts,
+  takeoversOf,
+  touchDraft,
+  type Asker,
+  type ConnectionGone,
+} from '../../wiki/holders.js';
 import { stripMarks, withReadMarks } from '../../wiki/read-marks.js';
 import { defineTool } from './define.js';
 import { legendKeeperSentences } from './lk-draft-access.js';
@@ -228,6 +236,12 @@ export function wikiWriteTools(
 ): McpToolProvider[] {
   // W3b (ADR 0114): in primary the wiki holds the canon and takes the writes; in shadow they are refused.
   const primary = o.mode === 'primary';
+  // TOOL-9 (brief #342, ADR 0170): a draft is its connection's; one whose connection was removed may be taken over.
+  const gone: ConnectionGone = (id) => deps.principalNames?.([id]).get(id)?.type === 'removed';
+  const askerOf = (ctx: McpToolContext | undefined): Asker => ({
+    author: authorOf(ctx),
+    principalId: authorshipOf(ctx).principalId,
+  });
   // WRITE-1 (ADR 0164): a uid may come with its read's mark (`f_…@48213`); the call's operations are based on what
   // was read at that mark (src/wiki/read-marks.ts).
   const write = (a: { project?: string | undefined }, fn: (c: Ctx) => unknown) => {
@@ -259,11 +273,13 @@ export function wikiWriteTools(
       );
     if (o.revision) {
       c.svc.revisionOf(c.slug, o.revision);
+      mayChangeDraft(c.svc, c.slug, o.revision, askerOf(ctx), { action: 'add to', gone });
       const had = new Set(c.svc.draftRefs(o.revision).map((r) => r.ref));
       const n = c.svc.addOperations(o.revision, ops, {
         principalId: authorshipOf(ctx).principalId,
         guardTypes: true,
       });
+      touchDraft(c.svc, c.slug, o.revision, askerOf(ctx));
       // W3b amendment: what this call created, by the local ref later calls in the draft can name it by.
       const made = Object.fromEntries(Object.entries(n.refs).filter(([r]) => !had.has(r)));
       return {
@@ -725,7 +741,7 @@ export function wikiWriteTools(
     title: 'A revision of the wiki: open, add, preview, apply',
     access: 'write',
     description:
-      'A revision groups changes so they apply together or not at all. action open (summary, workstream) gives a draft; add puts operations or annotated Markdown edits in it (each checked as it is added; the other write tools take revision too, and return the $ref of what they create, which later calls in the draft can name, as can its name); remove takes operation index out, replace puts operations in its place; preview says in words what it would do, what it would change and what depends on it, keeping nothing; apply applies it (refused, naming the one block or fact and showing it now, if another change touched what it read); abandon gives it up; show reads any revision (a draft: its operations, numbered). A single change needs none of this: the write tools apply it at once. Cost: none (the wiki only).\n' +
+      'A revision groups changes so they apply together or not at all. action open (summary, workstream) gives a draft; add puts operations or annotated Markdown edits in it (each checked as it is added; the other write tools take revision too, and return the $ref of what they create, which later calls in the draft can name, as can its name); remove takes operation index out, replace puts operations in its place; preview says in words what it would do, what it would change and what depends on it, keeping nothing; apply applies it (refused, naming the one block or fact and showing it now, if another change touched what it read); abandon gives it up; show reads any revision (a draft: its operations, numbered; none: your drafts). A draft is its connection’s (takeOver). A single change needs none of this: the write tools apply it at once. Cost: none (the wiki only).\n' +
       operationGuide,
     inputSchema: z.object({
       action: z.enum(['open', 'add', 'remove', 'replace', 'preview', 'apply', 'abandon', 'show']),
@@ -741,6 +757,12 @@ export function wikiWriteTools(
       operations: z.array(z.record(z.string(), z.unknown())).max(500).optional().describe(operationGuide),
       markdown: z.array(markdownEdit).max(50).optional().describe('Annotated Markdown edits (add).'),
       names: namesArg,
+      takeOver: z
+        .literal(true)
+        .optional()
+        .describe(
+          'add, remove, replace, apply, abandon: carry on another connection’s draft, untouched for a day or whose connection was removed (recorded on it). Anyone may show and preview a draft.',
+        ),
       project: projectArg,
     }),
     // TOOL-1: the settings each action takes; any other is refused, naming the one that takes it.
@@ -748,12 +770,12 @@ export function wikiWriteTools(
       key: 'action',
       takes: {
         open: ['summary', 'workstream'],
-        add: ['revision', 'operations', 'markdown', 'names'],
-        remove: ['revision', 'index'],
-        replace: ['revision', 'index', 'operations'],
+        add: ['revision', 'operations', 'markdown', 'names', 'takeOver'],
+        remove: ['revision', 'index', 'takeOver'],
+        replace: ['revision', 'index', 'operations', 'takeOver'],
         preview: ['revision'],
-        apply: ['revision'],
-        abandon: ['revision'],
+        apply: ['revision', 'takeOver'],
+        abandon: ['revision', 'takeOver'],
         show: ['revision'],
       },
     },
@@ -768,8 +790,35 @@ export function wikiWriteTools(
           });
           return { revision: r, state: 'draft', next: 'add operations or markdown, then preview and apply' };
         }
+        // TOOL-9: a draft lost when the chat was shortened: show without a revision lists this connection's open drafts.
+        if (a.action === 'show' && !a.revision)
+          return {
+            ...openDrafts(c.svc, c.slug, authorshipOf(ctx).principalId),
+            next: 'show one with its revision',
+          };
         if (!a.revision) throw new WikiError('INVALID', `${a.action} needs the revision (r_…).`);
-        c.svc.revisionOf(c.slug, a.revision);
+        const rev = c.svc.revisionOf(c.slug, a.revision);
+        // TOOL-9 (ADR 0170): only the draft's connection (or the owner) changes or ends it; takeOver for a stale one.
+        const verbs = {
+          add: 'add to',
+          remove: 'change',
+          replace: 'change',
+          apply: 'apply',
+          abandon: 'abandon',
+        };
+        const held =
+          a.action in verbs
+            ? mayChangeDraft(c.svc, c.slug, a.revision, askerOf(ctx), {
+                action: verbs[a.action as keyof typeof verbs],
+                takeOver: a.takeOver,
+                gone,
+              })
+            : {};
+        const took = held.takenOver ? { takenOver: held.takenOver } : {};
+        const touched = <T>(x: T): T => {
+          touchDraft(c.svc, c.slug, a.revision!, askerOf(ctx));
+          return x;
+        };
         switch (a.action) {
           case 'add': {
             const taken = refsIn(a.operations ?? []);
@@ -787,13 +836,14 @@ export function wikiWriteTools(
               guardTypes: true,
             });
             const made = Object.fromEntries(Object.entries(n.refs).filter(([r]) => !had.has(r)));
-            return {
+            return touched({
               revision: a.revision,
               added: ops.length,
               operations: n.operations,
               ...(n.newTags ? { newTags: n.newTags } : {}),
               ...(Object.keys(made).length ? { refs: made } : {}),
-            };
+              ...took,
+            });
           }
           case 'remove':
           case 'replace': {
@@ -812,14 +862,15 @@ export function wikiWriteTools(
               authorshipOf(ctx).principalId,
               true,
             );
-            return {
+            return touched({
               revision: a.revision,
               [a.action === 'remove' ? 'removed' : 'replaced']: a.index,
               operations: n.operations,
               now: c.svc.operationsInWords(a.revision),
               // FB-040: a draft that already failed may be repaired a step at a time; what still fails is said.
               ...(n.stillFails ? { stillFails: n.stillFails } : {}),
-            };
+              ...took,
+            });
           }
           case 'preview': {
             const p = c.svc.previewInWords(a.revision);
@@ -853,15 +904,17 @@ export function wikiWriteTools(
             };
           }
           case 'apply':
-            return applied(c, c.svc.apply(a.revision, authorshipOf(ctx).principalId));
+            return { ...applied(c, c.svc.apply(a.revision, authorshipOf(ctx).principalId)), ...took };
           case 'abandon':
             c.svc.abandon(c.slug, a.revision);
-            return { revision: a.revision, state: 'abandoned' };
+            return { revision: a.revision, state: 'abandoned', ...took };
           case 'show': {
             const v = c.svc.revisionInWords(a.revision);
             const changes = shownChanges(v.changes, 40);
+            const takeovers = takeoversOf(c.svc, rev);
             return {
               ...v,
+              ...(takeovers.length ? { takenOver: takeovers } : {}),
               ...(v.state === 'draft' ? { next: 'preview says what the operations would change' } : {}),
               changes,
               ...(v.changes.length > changes.length ? { more: v.changes.length - changes.length } : {}),

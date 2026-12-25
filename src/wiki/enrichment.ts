@@ -7,7 +7,7 @@ import type { Reason, Check, EnrichmentCounts } from './enrichment-types.js';
 import { wikiChanged } from './events.js';
 import type { WikiService } from './service.js';
 import { WikiError } from './store.js';
-import { SWEEP_HOLD_MS } from './sweep.js';
+import { SWEEP_HOLD_MS, Sweeps } from './sweep.js';
 
 import { computePages, priority, summary, type Outcome, type Version, dueIndex } from './enrichment-due.js';
 
@@ -363,9 +363,165 @@ export class Enrichment {
       .all({ wiki: this.wikiId, now: this.svc.store.now(), ...scope });
   }
 
-  recover() {
+  /**
+   * TOOL-9 (brief #342): what this connection holds here, after its chat was shortened. In brief: each page and check
+   * handout with when it was given and (a page's) workstream, optionally of one workstream only, and its open sweep
+   * runs. `recoverOne` gives one page or check in full, as next or checks gave it.
+   */
+  recover(o: { workstream?: string | undefined } = {}) {
+    const brief = this.heldHere();
+    if (o.workstream) this.stream(o.workstream);
+    const shown = o.workstream ? brief.filter((r) => r.workstream === o.workstream) : brief;
+    return {
+      handouts: shown,
+      runs: new Sweeps(this.svc, this.wiki, this.author, this.principal).openRuns().runs,
+      more: 'recover with handout gives one in full; wiki_revision show without revision lists your open drafts',
+    };
+  }
+
+  /** TOOL-9: one handout this connection holds, in full, as next or checks gave it. */
+  recoverOne(handout: string) {
+    const h = this.heldHere().find((r) => r.handout === handout);
+    if (!h)
+      throw new WikiError(
+        'NOT_FOUND',
+        'This connection holds no such handout here: recover without handout lists those it holds.',
+      );
+    return h.kind === 'page' ? { page: this.pageAgain(h) } : { check: this.checkAgain(h) };
+  }
+
+  private heldHere() {
     if (!this.principal) throw new WikiError('INVALID', 'Recover handouts on the original connection.');
-    return { handouts: this.reservations({ principal: this.principal }) };
+    const rows = this.reservations({ principal: this.principal });
+    const streams = this.db.prepare<[string], { workstream: string | null }>(
+      'SELECT w.uid workstream FROM enrichment_handed h LEFT JOIN workstreams w ON w.id=h.workstream_id WHERE h.token=?',
+    );
+    return rows.map((r) => {
+      const workstream = r.kind === 'page' ? (streams.get(r.handout)?.workstream ?? null) : null;
+      return {
+        ...r,
+        given: new Date(r.expires - SWEEP_HOLD_MS).toISOString(),
+        ...(workstream ? { workstream } : {}),
+      };
+    });
+  }
+
+  /** TOOL-9: a held page as next gave it (its reasons, the earlier attempt to resume, its workstream). */
+  private pageAgain(h: {
+    handout: string;
+    entity: string;
+    given: string;
+    expires: number;
+    workstream?: string;
+  }) {
+    const held = this.db
+      .prepare<
+        [string],
+        { id: number; application_seq: number; checklist_version: number; fields_version: number }
+      >(
+        'SELECT entity_id id,application_seq,checklist_version,fields_version FROM enrichment_handed WHERE token=?',
+      )
+      .get(h.handout)!;
+    const p = computePages(this.svc, this.wikiId, [held.id], { ownOnly: true })[0];
+    const resume = p?.attempt && p.outcome !== 'enriched' ? this.resumeOf(p.attempt) : null;
+    return {
+      ...(p ? summary(p) : { entity: h.entity }),
+      handout: h.handout,
+      given: h.given,
+      expires: h.expires,
+      ...(h.workstream ? { workstream: h.workstream } : {}),
+      application_seq: held.application_seq,
+      checklistVersion: held.checklist_version,
+      fieldsVersion: held.fields_version,
+      ...(resume && p ? { resume: { ...resume, note: p.note, outcome: p.outcome } } : {}),
+      ...(p ? whatsNew(this.svc, this.wikiId, p) : {}),
+    };
+  }
+
+  /** TOOL-9: a held check as checks gave it (the change to compare). */
+  private checkAgain(h: {
+    handout: string;
+    entity: string;
+    name: string;
+    type: string;
+    given: string;
+    expires: number;
+  }) {
+    const held = this.db
+      .prepare<[string], { id: number; neighbour: number }>(
+        'SELECT entity_id id,neighbour FROM enrichment_check_holds WHERE token=?',
+      )
+      .get(h.handout)!;
+    const page = computePages(this.svc, this.wikiId, [held.id], {
+      pairs: new Map([[held.id, [held.neighbour]]]),
+    })[0];
+    const c = page?.checks.find((x) => x.neighbour === held.neighbour);
+    return {
+      handout: h.handout,
+      entity: h.entity,
+      name: h.name,
+      type: h.type,
+      given: h.given,
+      expires: h.expires,
+      ...(c
+        ? {
+            neighbour: c.entity,
+            change: connectedChange(this.svc, this.wiki, held.id, c.entity, c.revisions, c.baseline),
+          }
+        : { nothing: 'The check no longer stands (its neighbour changed back or was merged): release it.' }),
+    };
+  }
+
+  private resumeOf(attempt: number) {
+    const r = this.db
+      .prepare<[number], { workstream: string | null; title: string | null; revisions: string }>(
+        'SELECT w.uid workstream,w.title,a.revisions FROM enrichments a LEFT JOIN workstreams w ON w.id=a.workstream_id WHERE a.id=?',
+      )
+      .get(attempt);
+    return r ? { ...r, revisions: JSON.parse(r.revisions) as string[] } : null;
+  }
+
+  /**
+   * TOOL-9 (brief #342): one page's enrichment state, and why: enriched, due (its reasons), waiting after a skipped or
+   * partly done attempt, or in progress (held by a connection until when), with its last attempt.
+   */
+  pageStatus(entity: string) {
+    const uid = this.svc.store.follow(this.svc.store.entity(this.svc.resolveMention(this.wiki, entity))).uid;
+    const p = this.stored([uid])[0];
+    if (!p)
+      throw new WikiError(
+        'NOT_FOUND',
+        `${entity} is not a page enrichment works on (a life or an image is not).`,
+      );
+    const last = this.db
+      .prepare<[number], { outcome: Outcome; note: string | null; at: number }>(
+        'SELECT outcome,note,recorded_at at FROM enrichments WHERE entity_id=? ORDER BY id DESC LIMIT 1',
+      )
+      .get(p.id);
+    const why =
+      p.state === 'inProgress'
+        ? `Handed to ${p.connection} until ${new Date(p.until!).toISOString()}.`
+        : p.state === 'enriched'
+          ? 'Enriched, and nothing since makes it due.'
+          : p.state === 'waiting'
+            ? 'Due, but waiting after a skipped or partly done attempt with nothing changed since: next with retry: true takes it.'
+            : p.state === 'never'
+              ? 'Due: never enriched.'
+              : 'Due: see reasons.';
+    const { id: _id, ...page } = p;
+    return {
+      ...page,
+      why,
+      ...(last
+        ? {
+            lastAttempt: {
+              outcome: last.outcome,
+              at: new Date(last.at).toISOString(),
+              ...(last.note ? { note: last.note } : {}),
+            },
+          }
+        : {}),
+    };
   }
 
   // A dashboard row must not disclose a token or match a reissue (SQLite can reuse a rowid).

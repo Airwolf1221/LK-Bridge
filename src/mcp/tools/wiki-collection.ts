@@ -6,7 +6,12 @@
 import * as z from 'zod';
 import type { McpToolProvider } from '../server.js';
 import { collectionsOf, listCollections, readCollection } from '../../wiki/collections.js';
-import { collectionQuerySchema, collectionRow, stateOf } from '../../wiki/collection-store.js';
+import {
+  collectionChangedSince,
+  collectionQuerySchema,
+  collectionRow,
+  stateOf,
+} from '../../wiki/collection-store.js';
 import { readDate } from '../../wiki/reader.js';
 import { WikiError } from '../../wiki/store.js';
 import { defineTool } from './define.js';
@@ -31,7 +36,7 @@ export function wikiCollectionTool(
     title: 'The owner’s collections: list, read, make, change',
     access: 'write',
     description:
-      'Collections are the owner’s curated lists (entities in order, each with a note) and saved queries (Browse’s filters, read as of a date). list and read are always allowed (read: its entities with their header facts, as of asOf). make and change ONLY when the owner asked for it in this conversation: never on your own initiative, never to organise your own work. change: title, description, list (given whole, in order), query, add/remove entities, or delete. Each is a revision on Review with Revert; not canon. Cost: none (the wiki only).',
+      'Collections are the owner’s curated lists (entities in order, each with a note) and saved queries (Browse’s filters, read as of a date). list and read are always allowed (read: its entities with their header facts, as of asOf). make and change ONLY when the owner asked for it in this conversation: never on your own initiative, never to organise your own work. change: title, description, list (given whole, in order), query, add/remove entities, or delete. A whole list, a query or a delete needs the version you read (read or list gives it): an older one is refused, showing what changed since; add and remove need none. Each is a revision on Review with Revert; not canon. Cost: none (the wiki only).',
     inputSchema: z.object({
       action: z.enum(['list', 'read', 'make', 'change']),
       collection: ref('read, change: the collection (co_…).').optional(),
@@ -45,6 +50,12 @@ export function wikiCollectionTool(
       add: z.array(itemArg).max(100).optional().describe('change: added at the end of a list.'),
       remove: z.array(ref('An entity')).max(100).optional().describe('change: taken out of a list.'),
       delete: z.literal(true).optional().describe('change: delete the collection.'),
+      version: z
+        .number()
+        .int()
+        .positive()
+        .optional()
+        .describe('change: the version you read (read or list gives it); needed with list, query or delete.'),
       summary: z.string().min(1).max(300).optional(),
       project: projectArg,
     }),
@@ -55,7 +66,18 @@ export function wikiCollectionTool(
         list: ['entity'],
         read: ['collection', 'asOf', 'offset'],
         make: ['title', 'description', 'list', 'query', 'summary'],
-        change: ['collection', 'title', 'description', 'list', 'query', 'add', 'remove', 'delete', 'summary'],
+        change: [
+          'collection',
+          'title',
+          'description',
+          'list',
+          'query',
+          'add',
+          'remove',
+          'delete',
+          'version',
+          'summary',
+        ],
       },
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
@@ -101,8 +123,23 @@ export function wikiCollectionTool(
         if (!a.collection) throw new WikiError('INVALID', 'change needs the collection (co_…).');
         const row = collectionRow(c.svc.store, a.collection);
         const s = stateOf(row);
+        // TOOL-9 (brief #342, ADR 0124): a whole list, a query or a delete is checked against the version the agent
+        // read, never the one read here, so an older list cannot silently take out what another agent added since.
+        const whole = a.list !== undefined || a.query !== undefined || a.delete === true;
+        if (whole && a.version === undefined)
+          throw new WikiError(
+            'INVALID',
+            `${a.delete ? 'delete' : a.list ? 'A whole list' : 'A query'} needs the version you read (wiki_collection read or list gives it). add and remove need none.`,
+          );
+        if (a.version !== undefined && a.version !== row.version)
+          throw new WikiError(
+            'CONFLICT',
+            `The collection “${s.title}” has changed since version ${a.version} (it is at ${row.version} now): read it again, then make your change on what it holds now.`,
+            { collection: row.uid, changedSince: collectionChangedSince(c.svc.store, row, a.version) },
+          );
+        const version = a.version ?? row.version;
         if (a.delete)
-          return kit.run(c, ctx, [{ op: 'delete_collection', collection: row.uid, version: row.version }], {
+          return kit.run(c, ctx, [{ op: 'delete_collection', collection: row.uid, version }], {
             summary: a.summary ?? `Deleted the collection “${s.title}” (the owner asked)`,
           });
         let list = a.list ? items(a.list) : undefined;
@@ -120,7 +157,7 @@ export function wikiCollectionTool(
             {
               op: 'change_collection',
               collection: row.uid,
-              version: row.version,
+              version,
               ...(a.title !== undefined ? { title: a.title } : {}),
               ...(a.description !== undefined ? { description: a.description } : {}),
               ...(list ? { list } : {}),

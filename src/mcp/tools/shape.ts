@@ -49,7 +49,14 @@ export interface ToolDeps {
    * Hotfix (ADR 0033): names principal ids (a live connection's label, or a removed connection's tombstone with the
    * day it was removed). Without it (tests of the tool layer alone) tools fall back to the profile.
    */
-  readonly principalNames?: ((ids: Iterable<string>) => Map<string, { readonly name: string }>) | undefined;
+  readonly principalNames?:
+    | ((
+        ids: Iterable<string>,
+      ) => Map<
+        string,
+        { readonly name: string; /** `removed`: the connection is gone. */ readonly type?: string }
+      >)
+    | undefined;
   /** BRIDGE_PUBLIC_URL: where agents reach the bridge (the binary upload endpoint's address). */
   readonly publicUrl?: string | undefined;
   /** Test seam for the upload guard (resolver, CA, allowed addresses). Never set in production. */

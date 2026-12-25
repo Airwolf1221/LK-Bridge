@@ -15,6 +15,8 @@ import { factDetails, HANDOUT_NOTE_CHARS } from './fact-details.js';
 import { Findings, type FindingRow } from './checks/findings.js';
 import type { WikiService } from './service.js';
 import { hasWikiTable, WikiError, type FactRow } from './store.js';
+import { connectionWords } from './holders.js';
+import { OWNER_AUTHOR } from './revisions.js';
 
 export type SweepOutcome = 'clean' | 'fixed' | 'asked' | 'left';
 
@@ -27,6 +29,9 @@ interface RunRow {
   readonly started_at: number;
   readonly finished_at: number | null;
   readonly active_at: number | null;
+  /** TOOL-9 (migration 0057): the connection that began it, and its author label (null: from before). */
+  readonly principal_id?: string | null;
+  readonly author?: string | null;
 }
 
 /** One rendered Markdown allowance across all documents and lives in the batch. */
@@ -73,7 +78,52 @@ export class Sweeps {
     readonly svc: WikiService,
     readonly wiki: string,
     private readonly author?: string,
+    /** TOOL-9 (brief #342): the calling connection's principal id; its runs are its own. */
+    private readonly principal?: string,
   ) {}
+
+  /**
+   * TOOL-9 (brief #342, ADR 0170): only the connection that began a run, or the owner, hands out more on it, records
+   * in it or summarises it. A run from before connections were recorded may be used by anyone, as before.
+   */
+  private mayChange(run: RunRow, action: string): void {
+    if (!run.principal_id || this.author === OWNER_AUTHOR || this.principal === run.principal_id) return;
+    throw new WikiError(
+      'ANOTHER_CONNECTION',
+      `Sweep run ${run.uid} is ${connectionWords(run.author)}’s: only that connection or the owner may ${action} it. Start a run of your own (wiki_sweep next without run); wiki_sweep handed without run lists yours.`,
+      { run: run.uid, holder: connectionWords(run.author) },
+    );
+  }
+
+  /**
+   * TOOL-9: this connection's unfinished runs, newest activity first, so a run id lost when the chat was shortened can
+   * be found again: each with when it began and was last active, what it handed out and has not recorded, and whether
+   * it still holds those pages (active within SWEEP_HOLD_MS).
+   */
+  openRuns(limit = 20) {
+    if (!this.principal) return { runs: [], total: 0 };
+    const rows = this.db
+      .prepare<[string, number], RunRow & { outstanding: number }>(
+        `SELECT o.*, (SELECT count(*) FROM sweep_handed h WHERE h.run_id = o.id
+                   AND NOT EXISTS (SELECT 1 FROM sweep_reviews r WHERE r.run_id = o.id AND r.entity_id = h.entity_id)) AS outstanding
+           FROM sweep_runs o WHERE o.principal_id = ? AND o.wiki_id = ? AND o.finished_at IS NULL
+          ORDER BY COALESCE(o.active_at, o.started_at) DESC, o.id DESC`,
+      )
+      .all(this.principal, this.w.id);
+    const since = this.svc.store.now() - SWEEP_HOLD_MS;
+    return {
+      runs: rows.slice(0, limit).map((r) => ({
+        run: r.uid,
+        started: new Date(r.started_at).toISOString(),
+        active: new Date(r.active_at ?? r.started_at).toISOString(),
+        cap: r.cap,
+        handedOut: r.handed,
+        outstanding: r.outstanding,
+        holding: (r.active_at ?? r.started_at) >= since,
+      })),
+      total: rows.length,
+    };
+  }
 
   private get db() {
     return this.svc.db;
@@ -104,8 +154,18 @@ export class Sweeps {
   start(cap: number): RunRow {
     const uid = this.svc.store.uid('sw');
     this.db
-      .prepare('INSERT INTO sweep_runs (uid, wiki_id, cap, started_at, active_at) VALUES (?, ?, ?, ?, ?)')
-      .run(uid, this.w.id, cap, this.svc.store.now(), this.svc.store.now());
+      .prepare(
+        'INSERT INTO sweep_runs (uid, wiki_id, cap, started_at, active_at, principal_id, author) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      )
+      .run(
+        uid,
+        this.w.id,
+        cap,
+        this.svc.store.now(),
+        this.svc.store.now(),
+        this.principal ?? null,
+        this.author ?? null,
+      );
     return this.run(uid);
   }
 
@@ -195,6 +255,7 @@ export class Sweeps {
     const run = o.run ? this.run(o.run) : this.start(o.cap);
     if (run.finished_at !== null)
       throw new WikiError('INVALID', `Sweep run ${run.uid} is finished: start a new one (leave run out).`);
+    this.mayChange(run, 'hand out more on');
     const room = Math.max(0, run.cap - run.handed);
     const want = Math.min(o.limit ?? 5, room);
     const picked = want > 0 ? this.queue(run, want) : [];
@@ -400,6 +461,7 @@ export class Sweeps {
         'INVALID',
         `Sweep run ${run.uid} is finished. Read its report with wiki_sweep summary.`,
       );
+    this.mayChange(run, 'record in');
     const e = this.svc.store.follow(this.svc.store.entity(this.svc.resolveMention(this.wiki, o.entity)));
     const handed = this.db
       .prepare<[number, number], { handed_seq: number | null }>(
@@ -591,6 +653,8 @@ export class Sweeps {
     return this.db
       .transaction(() => {
         const run = this.run(runUid);
+        // TOOL-9: reading a finished run's report again is anyone's; ending a run is its connection's.
+        if (run.finished_at === null) this.mayChange(run, 'summarise (and so end)');
         const { reviewed, counts } = this.outcomes(run);
         const finished = run.finished_at ?? this.svc.store.now();
         if (run.finished_at === null) {

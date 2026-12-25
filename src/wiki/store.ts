@@ -97,7 +97,9 @@ export type WikiErrorCode =
   /** FB-148: an image's title that holds the artist (the artist goes in its credits). */
   | 'ARTIST_IN_TITLE'
   /** WRITE-6 (issue #304): an agent's edit swaps a heading for a passage, or a passage for a heading (allowTypeChange). */
-  | 'TYPE_CHANGE';
+  | 'TYPE_CHANGE'
+  /** TOOL-9 (brief #342, ADR 0170): a sweep run or a draft that another connection began (only it, or the owner). */
+  | 'ANOTHER_CONNECTION';
 
 export class WikiError extends Error {
   constructor(

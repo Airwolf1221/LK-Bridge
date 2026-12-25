@@ -97,6 +97,13 @@ export function wikiCall(
             'answerVersion' in e.details
               ? { current: e.details }
               : {}),
+            // TOOL-9 (brief #342): an older collection refused shows what changed since the version read.
+            ...(e.code === 'CONFLICT' &&
+            e.details &&
+            typeof e.details === 'object' &&
+            'changedSince' in e.details
+              ? { changedSince: e.details.changedSince }
+              : {}),
           },
           pd,
         );

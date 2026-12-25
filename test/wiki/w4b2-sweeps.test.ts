@@ -545,8 +545,9 @@ describe('wiki_sweep handed', () => {
     expect(none.body.more).toBeUndefined();
   });
 
-  it('needs the run, and refuses a finished one', async () => {
-    expect((await sweep({ action: 'handed' })).body.error.message).toMatch(/needs the run/);
+  // TOOL-9 (brief #342): without a run, handed now lists this connection's open runs (it used to refuse).
+  it('without the run lists this connection’s open runs, and refuses a finished one', async () => {
+    expect((await sweep({ action: 'handed' })).body).toMatchObject({ runs: [], total: 0 });
     const run = (await sweep({ action: 'next', limit: 1 })).body.run as string;
     await sweep({ action: 'summary', run });
     expect((await sweep({ action: 'handed', run })).body.error.message).toMatch(/is finished/);

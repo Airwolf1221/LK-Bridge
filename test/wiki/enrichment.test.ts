@@ -1167,9 +1167,19 @@ it('FB-122 recovers only active tokens of the same principal, never by label or 
     'another connection',
   );
   await ask({ action: 'release', handout, reason: 'Busy' });
-  expect((await ask({ action: 'recover' })).body).toEqual({ project: WIKI, handouts: [] });
+  // TOOL-9 (brief #342): recover also lists the connection's open sweep runs, and says how to read one in full.
+  expect((await ask({ action: 'recover' })).body).toEqual({
+    project: WIKI,
+    handouts: [],
+    runs: [],
+    more: 'recover with handout gives one in full; wiki_revision show without revision lists your open drafts',
+  });
   vi.spyOn(svc.store, 'now').mockReturnValue(expires + 60_000);
-  expect(other.recover()).toEqual({ handouts: [] });
+  expect(other.recover()).toEqual({
+    handouts: [],
+    runs: [],
+    more: 'recover with handout gives one in full; wiki_revision show without revision lists your open drafts',
+  });
 });
 
 it('FB-122 recovers a lost handout on its deleted source for release', async () => {
