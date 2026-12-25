@@ -95,10 +95,10 @@ describe('the tool seam (requirement 14)', () => {
       const { tools } = await client.listTools();
       expect(tools.map((t) => t.name).sort()).toEqual(['bridge_info', 'echo', 'explode', 'needs_admin']);
       const echoDef = tools.find((t) => t.name === 'echo');
-      // Title and every annotation reach tools/list (follow-up item E).
+      // Title and every annotation reach tools/list (follow-up item E). TOOL-11: the title once, at the top level
+      // (MCP 2025-06-18); annotations.title, its older copy, is no longer sent.
       expect(echoDef?.title).toBe('Echo');
       expect(echoDef?.annotations).toEqual({
-        title: 'Echo',
         readOnlyHint: false,
         destructiveHint: true,
         idempotentHint: false,
@@ -107,7 +107,6 @@ describe('the tool seam (requirement 14)', () => {
       const infoDef = tools.find((t) => t.name === 'bridge_info');
       expect(infoDef?.title).toBe('Bridge information');
       expect(infoDef?.annotations).toEqual({
-        title: 'Bridge information',
         readOnlyHint: true,
         destructiveHint: false,
         idempotentHint: true,

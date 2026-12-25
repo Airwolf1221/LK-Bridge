@@ -182,7 +182,7 @@ export async function startManaged(o: ManagedOptions): Promise<Managed> {
       const lines = text.split('\n');
       let body: any;
       try {
-        body = JSON.parse(lines.slice(0, -1).join('\n'));
+        body = JSON.parse(lines.length > 1 ? lines.slice(0, -1).join('\n') : text);
       } catch {
         body = { unparsed: text };
       }

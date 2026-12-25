@@ -78,7 +78,7 @@ export function wikiFictionTools(deps: ToolDeps, kit: FictionKit): McpToolProvid
     title: 'A story in the wiki: its acts, plans and chapters (read-only)',
     access: 'read',
     description:
-      'Fiction in the wiki (wiki_guide topic fiction). Without story: the wiki’s stories and life maps, by continuity. With story: the story as acts, then each chapter position in order with its plan (planned date, Question Gate open or closed) and its chapter (dateline, status, POV, any Drafting Gate override), each by document (d_…) for wiki_read. Narrative documents are fiction, never canon evidence. Cost: none (the wiki only).',
+      'Fiction in the wiki (wiki_guide topic fiction). Without story: the wiki’s stories and life maps, by continuity. With story: the story as acts, then each chapter position in order with its plan (planned date, Question Gate open or closed) and its chapter (dateline, status, POV, any Drafting Gate override), each by document (d_…) for wiki_read. Narrative documents are fiction, never canon evidence.',
     inputSchema: z.object({
       story: storyArg.optional(),
       continuity: continuityArg,
@@ -107,7 +107,7 @@ export function wikiFictionTools(deps: ToolDeps, kit: FictionKit): McpToolProvid
     title: 'Create a story: its map and acts',
     access: 'write',
     description:
-      'Makes a story in a continuity: its Story Map (the story’s own document) and, when acts are given, an Act Map for each (Act 1 Map, Act 2 Map, …), in one revision, as narrative documents in the folder “<continuity> › <title>”. A new continuity (an AU) only when the owner has said so (newContinuity: true). New maps take the headings of the wiki’s existing maps. Then plan chapters (wiki_chapter_plan). Applied at once, revertible. Cost: none (the wiki only).',
+      'Makes a story in a continuity: its Story Map (the story’s own document) and, when acts are given, an Act Map for each (Act 1 Map, Act 2 Map, …), in one revision, as narrative documents in the folder “<continuity> › <title>”. A new continuity (an AU) only when the owner has said so (newContinuity: true). New maps take the headings of the wiki’s existing maps. Then plan chapters (wiki_chapter_plan). Applied at once, revertible.',
     inputSchema: z.object({
       continuity: text(200, 'Main CANON, or an existing AU (or a new one, with newContinuity).'),
       title: text(200, 'The story’s title.'),
@@ -143,7 +143,7 @@ export function wikiFictionTools(deps: ToolDeps, kit: FictionKit): McpToolProvid
     title: 'Create or update a chapter plan',
     access: 'write',
     description:
-      'Makes “Chapter <n> Plan” in its story (and act), or updates the plan of that number: its title, planned date, POV, Question Gate and status, and its questions for the owner. A new plan’s Question Gate starts open, and wiki_chapter_save refuses the chapter until it is closed (the Drafting Gate): the gate is the plan’s own open questions (questions here, or wiki_ask about the plan’s document), so it opens for drafting when the owner has answered them; with no questions, close it (gate: closed) once the plan is settled in conversation. Write the plan’s text with markdown (a new plan) or wiki_edit. Numbers run across the whole story; act is needed only where the number does not say which. Applied at once, revertible. Cost: none (the wiki only).',
+      'Makes “Chapter <n> Plan” in its story (and act), or updates the plan of that number: its title, planned date, POV, Question Gate and status, and its questions for the owner. A new plan’s Question Gate starts open, and wiki_chapter_save refuses the chapter until it is closed (the Drafting Gate): the gate is the plan’s own open questions (questions here, or wiki_ask about the plan’s document), so it opens for drafting when the owner has answered them; with no questions, close it (gate: closed) once the plan is settled in conversation. Write the plan’s text with markdown (a new plan) or wiki_edit. Numbers run across the whole story; act is needed only where the number does not say which. Applied at once, revertible.',
     inputSchema: z.object({
       story: storyArg,
       continuity: continuityArg,
@@ -225,7 +225,7 @@ export function wikiFictionTools(deps: ToolDeps, kit: FictionKit): McpToolProvid
     title: 'Save a chapter’s prose',
     access: 'write',
     description:
-      'Saves a chapter as a revision of its document. A new number makes “Chapter <n> - <Title>” in its story (and act), linked with its plan both ways; an existing chapter is revised IN PLACE: read it (wiki_read) and pass chapter: its d_… (else refused). The dateline is written by the tool as the first block, from inWorldDate (and place): a dateline you put first is replaced. The Drafting Gate: while the chapter’s plan has its Question Gate open (open questions on the plan, or the gate left open), the save is refused unless overrideGate: {reason}, recorded on the chapter and on Review. The prose is read back from the wiki word for word (readBack). Chapter prose is fiction: it is not held to the names check, and nothing in it becomes canon unless the owner asks (wiki_promote_from_chapter). Next: wiki_chapter_check. Cost: none (the wiki only).',
+      'Saves a chapter as a revision of its document. A new number makes “Chapter <n> - <Title>” in its story (and act), linked with its plan both ways; an existing chapter is revised IN PLACE: read it (wiki_read) and pass chapter: its d_… (else refused). The dateline is written by the tool as the first block, from inWorldDate (and place): a dateline you put first is replaced. The Drafting Gate: while the chapter’s plan has its Question Gate open (open questions on the plan, or the gate left open), the save is refused unless overrideGate: {reason}, recorded on the chapter and on Review. The prose is read back from the wiki word for word (readBack). Chapter prose is fiction: it is not held to the names check, and nothing in it becomes canon unless the owner asks (wiki_promote_from_chapter). Next: wiki_chapter_check.',
     inputSchema: z.object({
       story: storyArg,
       continuity: continuityArg,
@@ -314,7 +314,7 @@ export function wikiFictionTools(deps: ToolDeps, kit: FictionKit): McpToolProvid
     title: 'Insert a chapter and renumber the rest',
     access: 'write',
     description:
-      'Makes room for a chapter at position `at`: every chapter and plan numbered `at` or more moves up by one, in ONE revision (their names and numbers; prose never changes), and the new chapter’s plan is made at `at` (Question Gate open; write the chapter with wiki_chapter_save once it is closed). act: needed only where the position does not say which. Applied at once, revertible. Cost: none (the wiki only).',
+      'Makes room for a chapter at position `at`: every chapter and plan numbered `at` or more moves up by one, in ONE revision (their names and numbers; prose never changes), and the new chapter’s plan is made at `at` (Question Gate open; write the chapter with wiki_chapter_save once it is closed). act: needed only where the position does not say which. Applied at once, revertible.',
     inputSchema: z.object({
       story: storyArg,
       continuity: continuityArg,
@@ -343,7 +343,7 @@ export function wikiFictionTools(deps: ToolDeps, kit: FictionKit): McpToolProvid
     title: 'Move a chapter to another position or act',
     access: 'write',
     description:
-      'Moves chapter `from` (and its plan) to position `to`, renumbering every chapter and plan in between, in ONE revision (names and numbers; prose never changes), into another act when its new position (or act) says so. Applied at once, revertible. Cost: none (the wiki only).',
+      'Moves chapter `from` (and its plan) to position `to`, renumbering every chapter and plan in between, in ONE revision (names and numbers; prose never changes), into another act when its new position (or act) says so. Applied at once, revertible.',
     inputSchema: z.object({
       story: storyArg,
       continuity: continuityArg,
@@ -373,7 +373,7 @@ export function wikiFictionTools(deps: ToolDeps, kit: FictionKit): McpToolProvid
     title: 'What canon a chapter needs, as of its date (read-only)',
     access: 'read',
     description:
-      'The smallest sufficient canon for drafting a chapter, as of its in-world date (the chapter’s, else its plan’s planned date, else date): the POV, the characters present and the locations as they stood then (names held then, facts, lives, relationships, events, open questions), the dated events around it, the plan’s canon constraints and closing state with its Question Gate, and the previous chapter’s closing. Each part says whether it is canon or narrative: a plan or a chapter is never canon evidence. Cost: none (the wiki only).',
+      'The smallest sufficient canon for drafting a chapter, as of its in-world date (the chapter’s, else its plan’s planned date, else date): the POV, the characters present and the locations as they stood then (names held then, facts, lives, relationships, events, open questions), the dated events around it, the plan’s canon constraints and closing state with its Question Gate, and the previous chapter’s closing. Each part says whether it is canon or narrative: a plan or a chapter is never canon evidence.',
     inputSchema: z.object({
       ...chapterRef,
       date: text(200, 'Read canon as of this date instead (the calendar reads it).').optional(),
@@ -397,7 +397,7 @@ export function wikiFictionTools(deps: ToolDeps, kit: FictionKit): McpToolProvid
     title: 'A saved chapter against canon at its date (read-only)',
     access: 'read',
     description:
-      'Reads a SAVED chapter against canon at its in-world date. People: a character not yet born or recorded dead at the date (or possibly so, where the dates are not precise enough), each life of a person read; characters present the prose never names, and characters the prose names who are not listed present. Ages written in the prose (“aged 14”, “a 14-year-old”) against the birth recorded. Names in the prose that are no entity (new-lore candidates) or only a stub; mentions of what is gone; locations deleted. Each item is labelled Contradicts canon, Not in canon (candidate) or Unestablished in canon. It never edits anything: offer candidates to the owner with wiki_promote_from_chapter. Cost: none (the wiki only).',
+      'Reads a SAVED chapter against canon at its in-world date. People: a character not yet born or recorded dead at the date (or possibly so, where the dates are not precise enough), each life of a person read; characters present the prose never names, and characters the prose names who are not listed present. Ages written in the prose (“aged 14”, “a 14-year-old”) against the birth recorded. Names in the prose that are no entity (new-lore candidates) or only a stub; mentions of what is gone; locations deleted. Each item is labelled Contradicts canon, Not in canon (candidate) or Unestablished in canon. It never edits anything: offer candidates to the owner with wiki_promote_from_chapter.',
     inputSchema: z.object({ ...chapterRef, project: projectArg }),
     annotations: READ,
     handler: (a) =>
@@ -440,8 +440,14 @@ export function wikiFictionTools(deps: ToolDeps, kit: FictionKit): McpToolProvid
     name: 'wiki_promote_from_chapter',
     title: 'Make what a chapter invents canon, at the owner’s request',
     access: 'write',
+    // TOOL-11: explained in full on wiki_set_facts and wiki_edit; listed here without the repeat.
+    briefArgs: {
+      'items.facts': null,
+      names:
+        'Every proper name in prose you add must be a mention, or resolved here: entity, stub or notEntity, each as wiki_edit’s names explains.',
+    },
     description:
-      'ONLY when the owner has asked for it in this conversation (ownerAsked: their words): turns items of wiki_chapter_check into canon, as ONE revision of ordinary wiki writes: a new entity (as entity: type, name, facts, prose), facts of an existing one (as facts), or prose added to an existing document (as text). YOU write the canon; the chapter’s prose is never copied in as canon by itself. The names check applies to the prose (names), and the revision’s summary and each new fact’s note cite the chapter (“introduced in Chapter n of <story>”); the chapter is never a source of a deduction. Nothing in a chapter becomes canon unless this is called; silence is never acceptance. Applied at once, revertible. Cost: none (the wiki only).',
+      'ONLY when the owner has asked for it in this conversation (ownerAsked: their words): turns items of wiki_chapter_check into canon, as ONE revision of ordinary wiki writes: a new entity (as entity: type, name, facts, prose), facts of an existing one (as facts), or prose added to an existing document (as text). YOU write the canon; the chapter’s prose is never copied in as canon by itself. The names check applies to the prose (names), and the revision’s summary and each new fact’s note cite the chapter (“introduced in Chapter n of <story>”); the chapter is never a source of a deduction. Nothing in a chapter becomes canon unless this is called; silence is never acceptance. Applied at once, revertible.',
     inputSchema: z.object({
       ...chapterRef,
       ownerAsked: text(1000, 'The owner’s words asking for this, as they said them in this conversation.'),

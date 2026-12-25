@@ -54,8 +54,8 @@ describe('invisible to agents', () => {
     expect(r.body.projects.map((p: { name: string }) => p.name)).toEqual(['alpha']);
     expect(r.text).not.toContain('beta');
     expect(r.text).not.toContain(IDS.beta);
-    // The budget line is the visible project's, too.
-    expect(r.footer).toContain('budget (alpha)');
+    // TOOL-11: no budget line (nothing went to LegendKeeper), so nothing there can name a project either.
+    expect(r.footer).toBe('');
   });
 
   it('every tool treats the sandbox as unknown: the same refusal as a project that does not exist', async () => {
@@ -65,7 +65,7 @@ describe('invisible to agents', () => {
     for (const r of [hidden, byId, missing]) {
       expect(r.isError, r.text).toBe(true);
       expect(r.body.error).toMatchObject({ code: 'UNKNOWN_PROJECT', registered: ['alpha'] });
-      expect(r.footer).toContain('budget (alpha)');
+      expect(r.footer).toBe(''); // TOOL-11: no budget line on a refusal
     }
     // Word for word, apart from the name that was asked for.
     const shape = (text: string, name: string) => text.split(name).join('<asked>');

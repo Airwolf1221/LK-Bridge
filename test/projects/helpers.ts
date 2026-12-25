@@ -131,10 +131,10 @@ export async function startTwoProjects(o: TwoProjectsOptions = {}): Promise<TwoP
       const content = res.content as { type: string; text?: string }[];
       const text = content.map((c) => c.text ?? '').join('\n');
       const lines = text.split('\n');
-      const footer = lines.at(-1) ?? '';
+      const footer = lines.length > 1 ? lines.at(-1)! : ''; // TOOL-11: only some results have one
       let body: Record<string, any>;
       try {
-        body = JSON.parse(lines.slice(0, -1).join('\n')) as Record<string, any>;
+        body = JSON.parse(lines.length > 1 ? lines.slice(0, -1).join('\n') : text) as Record<string, any>;
       } catch {
         body = { unparsed: text };
       }

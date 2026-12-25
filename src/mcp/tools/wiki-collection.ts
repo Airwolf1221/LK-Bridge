@@ -36,7 +36,7 @@ export function wikiCollectionTool(
     title: 'The owner’s collections: list, read, make, change',
     access: 'write',
     description:
-      'Collections are the owner’s curated lists (entities in order, each with a note) and saved queries (Browse’s filters, read as of a date). list and read are always allowed (read: its entities with their header facts, as of asOf). make and change ONLY when the owner asked for it in this conversation: never on your own initiative, never to organise your own work. change: title, description, list (given whole, in order), query, add/remove entities, or delete. A whole list, a query or a delete needs the version you read (read or list gives it): an older one is refused, showing what changed since; add and remove need none. Each is a revision on Review with Revert; not canon. Cost: none (the wiki only).',
+      'Collections are the owner’s curated lists (entities in order, each with a note) and saved queries (Browse’s filters, read as of a date). list and read are always allowed (read: its entities with their header facts, as of asOf). make and change ONLY when the owner asked for it in this conversation: never on your own initiative, never to organise your own work. change: title, description, list (given whole, in order), query, add/remove entities, or delete. A whole list, a query or a delete needs the version you read (read or list gives it): an older one is refused, showing what changed since; add and remove need none. Each is a revision on Review with Revert; not canon.',
     inputSchema: z.object({
       action: z.enum(['list', 'read', 'make', 'change']),
       collection: ref('read, change: the collection (co_…).').optional(),

@@ -222,7 +222,7 @@ export function wikiTools(
     name: 'wiki_entity',
     title: 'An entity in the wiki (read-only)',
     access: 'read',
-    description: `An entity, found by uid, address or any name it has ever had (a former name is labelled): type, names with dates, its description (null: none), documents with scopes in the page's order (documentOrder; routing: an old [INDEX] page, last), facts as of a date (default the present) with each one's truth and reason (asOf adds nameAsOf), a person’s pronouns (null: none recorded; past its last life, that life’s: pronounsFrom), relationships, typed links, tags, unresolved points, rulings and, apart, open questions naming it. A shared name returns the matches by type with address: ask again by uid or address. An exact name wins; names only beginning with it are also. A folded, merged or deleted uid says what became of it. To follow a person's life, use life: true, not many wiki_as_of calls.${SHADOW} Cost: none.`,
+    description: `An entity, found by uid, address or any name it has ever had (a former name is labelled): type, names with dates, its description (null: none), documents with scopes in the page's order (documentOrder; routing: an old [INDEX] page, last), facts as of a date (default the present) with each one's truth and reason (asOf adds nameAsOf), a person’s pronouns (null: none recorded; past its last life, that life’s: pronounsFrom), relationships, typed links, tags, unresolved points, rulings and, apart, open questions naming it. A shared name returns the matches by type with address: ask again by uid or address. An exact name wins; names only beginning with it are also. A folded, merged or deleted uid says what became of it. To follow a person's life, use life: true, not many wiki_as_of calls.${SHADOW}`,
     inputSchema: z.object({
       entity: ref('Entity uid (e_…), address or any name, current or former.'),
       life: z
@@ -509,7 +509,7 @@ export function wikiTools(
     name: 'wiki_read',
     title: 'Read a wiki document as annotated Markdown (read-only)',
     access: 'read',
-    description: `A wiki document as annotated Markdown, paged: each block after an anchor <!-- b_… --> (its permanent uid), mentions as [[Entity|words written]], fact references as {{f_…|value}}, containers as block quotes. Name a document (d_…), an entity (its first document, or the one named by documentName), a wiki-level document (governance, guide, narrative) by name or by its link wiki:document/d_…, wiki:view/chronology (the generated chronology; page by nextFrom), or a block (b_…; with section true, that heading's section). Pages of at most ${WIKI_READ_MAX_CHARS} characters: pass nextBlock back as from to read on (with nextRow as fromRow, or nextChar as fromChar, when a large block continues; a table comes by ranges of rows under its head).${SHADOW} Cost: none.`,
+    description: `A wiki document as annotated Markdown, paged: each block after an anchor <!-- b_… --> (its permanent uid), mentions as [[Entity|words written]], fact references as {{f_…|value}}, containers as block quotes. Name a document (d_…), an entity (its first document, or the one named by documentName), a wiki-level document (governance, guide, narrative) by name or by its link wiki:document/d_…, wiki:view/chronology (the generated chronology; page by nextFrom), or a block (b_…; with section true, that heading's section). Pages of at most ${WIKI_READ_MAX_CHARS} characters: pass nextBlock back as from to read on (with nextRow as fromRow, or nextChar as fromChar, when a large block continues; a table comes by ranges of rows under its head).${SHADOW}`,
     inputSchema: z.object({
       document: ref(
         'A document uid (d_… or a wiki:document/d_… link), an entity (uid or any name), a wiki-level document’s name (governance, guide or narrative; “folder › name” where two share a name), or wiki:view/chronology (the generated chronology).',
@@ -653,7 +653,7 @@ export function wikiTools(
     name: 'wiki_search',
     title: 'Search the wiki (read-only)',
     access: 'read',
-    description: `Full-text search: passages (with block and document), facts (value, note or role: matchedIn says which, and a note or role hit has a snippet), open unresolved points (with entity and snippet), documents whose scope holds the words, and map features. Every name an entity has had counts (earlier ones marked formerly, retrospective ones so). Facts about artwork come after other facts. Each list stops at limit: \`more\` names the lists cut there and the \`offset\` of their next page; a list it does not name is complete. Never report that nothing is left from a list named in \`more\`. With \`type\` and no text: every entity of that type, by name, paged (\`after\` the last uid), optionally only those missing a field. Each result carries its entity's description, short.${SHADOW} Cost: none.`,
+    description: `Full-text search: passages (with block and document), facts (value, note or role: matchedIn says which, and a note or role hit has a snippet), open unresolved points (with entity and snippet), documents whose scope holds the words, and map features. Every name an entity has had counts (earlier ones marked formerly, retrospective ones so). Facts about artwork come after other facts. Each list stops at limit: \`more\` names the lists cut there and the \`offset\` of their next page; a list it does not name is complete. Never report that nothing is left from a list named in \`more\`. With \`type\` and no text: every entity of that type, by name, paged (\`after\` the last uid), optionally only those missing a field. Each result carries its entity's description, short.${SHADOW}`,
     inputSchema: z.object({
       text: z
         .string()
@@ -830,7 +830,7 @@ export function wikiTools(
     name: 'wiki_as_of',
     title: 'An entity as of a date (read-only)',
     access: 'read',
-    description: `An entity's state at a date (default the world's present): each fact judged true, possibly (with the reason, e.g. a fact imported without dates is possibly true before the present), unresolved or contested; the names it went by then; a person's lives; relationships with their phases; and, as "events" (each labelled kind "event", not facts), the dated events it or one of its lives took part in within the date's precision window. includeFalse adds the facts that do not hold.${SHADOW} Cost: none.`,
+    description: `An entity's state at a date (default the world's present): each fact judged true, possibly (with the reason, e.g. a fact imported without dates is possibly true before the present), unresolved or contested; the names it went by then; a person's lives; relationships with their phases; and, as "events" (each labelled kind "event", not facts), the dated events it or one of its lives took part in within the date's precision window. includeFalse adds the facts that do not hold.${SHADOW}`,
     inputSchema: z.object({
       entity: ref('Entity uid, address or any name, current or former.'),
       date: dateArg,
@@ -867,7 +867,7 @@ export function wikiTools(
     name: 'wiki_impact',
     title: 'What depends on a wiki item (read-only)',
     access: 'read',
-    description: `What depends on an entity, fact or block, to a depth (default 3): what a change to it would reach. For an entity: everything pointing at it, its documents and its incarnations (mentions, typed links, facts with it as their value, events it took part in); then, apart, "unlinked text": blocks naming it in words without linking it (full-text search; the name may be another's). "covered" says what was searched, so an empty answer never reads as "nothing depends on this".${SHADOW} Cost: none.`,
+    description: `What depends on an entity, fact or block, to a depth (default 3): what a change to it would reach. For an entity: everything pointing at it, its documents and its incarnations (mentions, typed links, facts with it as their value, events it took part in); then, apart, "unlinked text": blocks naming it in words without linking it (full-text search; the name may be another's). "covered" says what was searched, so an empty answer never reads as "nothing depends on this".${SHADOW}`,
     inputSchema: z.object({
       item: ref(
         'An entity (uid or any name), a fact (f_…), a block (b_…), or a revision (r_…): its loose ends (what still says what it corrected, and what to read).',
@@ -905,7 +905,7 @@ export function wikiTools(
     name: 'wiki_why',
     title: 'Why a wiki fact stands (read-only)',
     access: 'read',
-    description: `Why a fact stands: the rulings it cites (the owner's answers and decisions), the facts a deduction follows from, and its history (every revision that changed it; the import's are by "importer").${SHADOW} Cost: none.`,
+    description: `Why a fact stands: the rulings it cites (the owner's answers and decisions), the facts a deduction follows from, and its history (every revision that changed it; the import's are by "importer").${SHADOW}`,
     inputSchema: z.object({ fact: ref('A fact uid (f_…).'), project: projectArg }),
     annotations: READ_ANNOTATIONS,
     handler: (a) =>
@@ -924,7 +924,7 @@ export function wikiTools(
     name: 'wiki_open_questions',
     title: 'List questions and answers or mark an answer',
     access: 'read',
-    description: `Paged questions for the owner, with sides, context and named records (for unresolved points see wiki_entity). Answers include rulings, carryOut and warnings about reverted evidence. One question: question (q_…). Or choose state open (default, includes recent answers), answered, all or to_carry_out (outstanding answers, oldest first). Set answeredBefore to your run's start to exclude newer answers. To mark, send action mark, question and the listed answerVersion. For outcome carried_out cite subsequent applied revisions (r_…) that have to do with what the question lists; if none does, say why in reason and the owner sees it as an edit elsewhere. For nothing_to_change give a reason why canon already agrees. The owner can set a mark back. Marking creates no revision.${SHADOW} Cost: none.`,
+    description: `Paged questions for the owner, with sides, context and named records (for unresolved points see wiki_entity). Answers include rulings, carryOut and warnings about reverted evidence. One question: question (q_…). Or choose state open (default, includes recent answers), answered, all or to_carry_out (outstanding answers, oldest first). Set answeredBefore to your run's start to exclude newer answers. To mark, send action mark, question and the listed answerVersion. For outcome carried_out cite subsequent applied revisions (r_…) that have to do with what the question lists; if none does, say why in reason and the owner sees it as an edit elsewhere. For nothing_to_change give a reason why canon already agrees. The owner can set a mark back. Marking creates no revision.${SHADOW}`,
     inputSchema: z.object({
       action: z.enum(['list', 'mark']).optional().describe('list (the default), or mark an answer.'),
       ...questionFilters.shape,
@@ -1052,7 +1052,7 @@ export function wikiTools(
     name: 'wiki_findings',
     title: 'List findings or resolve a finding',
     access: 'read',
-    description: `List live findings by entity, kind, group, revision or state, newest first. These include facts outside a lifespan, contradictory prose, changed deduction sources, unlinked names, sweep findings and possible duplicate events. A revision can close a finding and the owner can dismiss it. To resolve a sweep finding, give action resolve, finding, reason and the revisions that fixed it. Omit revisions for a tool fix or recheck. For a same_event pair or occasion, use the reason “different events: …” without revisions. A loose_end whose words are right as they are: the reason, without revisions. The decision stands until the owner reopens it. If the events are one, use wiki_merge.${SHADOW} Cost: none.`,
+    description: `List live findings by entity, kind, group, revision or state, newest first. These include facts outside a lifespan, contradictory prose, changed deduction sources, unlinked names, sweep findings and possible duplicate events. A revision can close a finding and the owner can dismiss it. To resolve a sweep finding, give action resolve, finding, reason and the revisions that fixed it. Omit revisions for a tool fix or recheck. For a same_event pair or occasion, use the reason “different events: …” without revisions. A loose_end whose words are right as they are: the reason, without revisions. The decision stands until the owner reopens it. If the events are one, use wiki_merge.${SHADOW}`,
     inputSchema: z.object({
       action: z
         .enum(['list', 'resolve'])

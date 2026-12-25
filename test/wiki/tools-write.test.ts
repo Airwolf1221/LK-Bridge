@@ -141,7 +141,7 @@ describe('the wiki write tools', () => {
     expect(r.body.error.code).toBe('WIKI_SHADOW');
   });
 
-  it('wiki_edit: one block, applied as a revision of its own, in words, in this wiki only, ending with the footer', async () => {
+  it('wiki_edit: one block, applied as a revision of its own, in words, in this wiki only, in one line (TOOL-11: no budget line, as LegendKeeper was not used)', async () => {
     const before = await readCore();
     const p = firstParagraph(before.markdown);
     const changed = p.text.replace(/(\p{L}+)/u, 'Truly $1');
@@ -175,7 +175,7 @@ describe('the wiki write tools', () => {
     expect(r.body.changes.join('\n')).toContain('{+Truly +}');
     expect(r.body.state).toBe('verified');
     expect(Object.keys(r.body.created)).toEqual(['$archive-of-tides']);
-    expect(r.text.split('\n').at(-1)).toMatch(/^budget \(arkona\)/);
+    expect(r.text.split('\n')).toHaveLength(1);
     const rev = wiki.revisionInWords(r.body.revision);
     expect(rev.author).toBe('mcp:Claude desktop/writer');
     // Another wiki is untouched.
@@ -204,9 +204,13 @@ describe('the wiki write tools', () => {
     expect(r.body.error.message).toContain('Nobody Atall');
   });
 
-  it('lists every revision operation and its arguments on one line in both descriptions', () => {
+  // TOOL-11: renamed from "… in both descriptions". The list was sent twice (the tool's description and its operations
+  // argument); it is in the argument only now, and the description points there.
+  it('lists every revision operation and its arguments on one line in the operations argument (TOOL-11: once)', () => {
     const tool = tools.get('wiki_revision')!;
-    for (const description of [tool.description, tool.inputSchema.shape.operations!.description]) {
+    expect(tool.description).not.toContain('add_tag {');
+    expect(tool.description).toContain('Operations lists each with its arguments.');
+    for (const description of [tool.inputSchema.shape.operations!.description]) {
       const lines: string[] = description.split('\n');
       for (const { shape } of opSchema.options) {
         const line = lines.find((l) => l.startsWith(shape.op.value + ' '));
@@ -398,7 +402,9 @@ describe('the wiki write tools', () => {
     });
     expect(d.body).not.toHaveProperty('decisions');
     const shown = await call('wiki_workstream', { action: 'show', workstream: w.body.workstream });
-    expect(shown.body.decisions).toEqual(['Tarek is the elder.']);
+    // TOOL-11: each decision once, in decisionRecords (the list of bare texts beside it is gone).
+    expect(shown.body).not.toHaveProperty('decisions');
+    expect(shown.body.decisionRecords.map((r: { text: string }) => r.text)).toEqual(['Tarek is the elder.']);
     expect(shown.body.decisionRecords[0].id).toBe(d.body.decisionId);
 
     const ru = await call('wiki_ruling', {

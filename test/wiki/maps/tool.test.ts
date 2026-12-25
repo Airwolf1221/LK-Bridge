@@ -59,7 +59,8 @@ describe('wiki_map', () => {
     expect(tool.description.length).toBeLessThan(900);
     expect(tool.description).toMatch(/Never draw/);
     expect(tool.description).toMatch(/never change facts to match a map/);
-    expect(tool.description).toMatch(/Cost: none/);
+    // TOOL-11: "Cost: none" left every description; the server's instructions say only lk_read and lk_draft cost.
+    expect(tool.description).not.toMatch(/Cost:/);
   });
 
   it('sets the places on the fixture map and finds it from both pages', async () => {

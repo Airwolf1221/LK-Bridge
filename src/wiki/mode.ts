@@ -57,7 +57,7 @@ export const REPOSITORY_CONTENT_TOOLS: ReadonlySet<string> = new Set([
 
 /** The server's MCP instructions in primary mode: the wiki is the canon, and its guide says how to work in it. */
 export const WIKI_PRIMARY_INSTRUCTIONS =
-  'LK-Bridge holds the world’s canon in its wiki (list_projects shows the world). Every tool takes an optional project: leave it out unless list_projects shows more than one.\n' +
+  'LK-Bridge holds the world’s canon in its wiki (list_projects shows the world). Every tool takes an optional project: leave it out unless list_projects shows more than one (then name it on a write). Only a tool that reads or drafts in LegendKeeper spends its requests, and only its answers end with LegendKeeper’s budget line; every other tool costs nothing.\n' +
   'FIRST call wiki_guide: it is short, and it says how to find things, read before you write, edit by block or section, resolve names, and work through findings and questions.\n' +
   'The rules that matter most:\n' +
   '1. Find with wiki_search and wiki_entity (any name, as of a date); read with wiki_read; write with wiki_edit, wiki_set_facts and wiki_create, or a wiki_revision you preview first.\n' +

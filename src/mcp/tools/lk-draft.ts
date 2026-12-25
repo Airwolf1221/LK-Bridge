@@ -656,6 +656,7 @@ export function lkDraftTool(deps: ToolDeps) {
                 'lk_draft is not available to this connection. It needs write scope and a profile the bridge owner named in LK_DRAFT_PROFILES (the dashboard’s Settings page).',
             },
             pd,
+            { budget: true },
           );
         if (deps.projects.readOnly(pd.project.id))
           return errorResult(
@@ -664,6 +665,7 @@ export function lkDraftTool(deps: ToolDeps) {
               message: `The project "${pd.project.name}" is read-only (the dashboard’s Projects page).`,
             },
             pd,
+            { budget: true },
           );
         const lk = deps.projects.client(pd.project.id);
         if (!lk)
@@ -673,6 +675,7 @@ export function lkDraftTool(deps: ToolDeps) {
               message: `The project "${pd.project.name}" has no LegendKeeper connection now.`,
             },
             pd,
+            { budget: true },
           );
         const s = new Session(lk, ctx.signal);
         const answer = (body: Obj, isError = false) =>
@@ -686,6 +689,7 @@ export function lkDraftTool(deps: ToolDeps) {
             },
             pd,
             isError,
+            { budget: true },
           );
         try {
           return answer(await RUN[a.action](s, a));
