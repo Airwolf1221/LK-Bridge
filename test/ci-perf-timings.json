@@ -21,6 +21,7 @@
     "test/wiki/perf/startup.perf.ts": 17.1,
     "test/wiki/perf/store-dont-rederive.perf.ts": 3.4,
     "test/wiki/perf/sweep.perf.ts": 3.4,
+    "test/wiki/perf/tool5b.perf.ts": 8.0,
     "test/wiki/perf/w3a.perf.ts": 58.0,
     "test/wiki/perf/w3b.perf.ts": 20.6,
     "test/wiki/perf/w4a.perf.ts": 4.7,

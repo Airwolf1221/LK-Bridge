@@ -38,6 +38,7 @@
     "wiki:images": "node dist/wiki/images/cli.js",
     "wiki:roundtrip": "node dist/wiki/roundtrip.js",
     "wiki:start-empty": "node dist/wiki/installation.js",
+    "wiki:unmark-handout-edits": "node dist/wiki/enrichment-handout-edits-cli.js",
     "secrets": "node dist/secrets/cli.js",
     "build:ui": "vite build --config ui/vite.config.ts",
     "dev:ui": "vite --config ui/vite.config.ts",
