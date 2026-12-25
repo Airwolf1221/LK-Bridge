@@ -64,6 +64,7 @@ import {
 } from './runtime.js';
 import type { SecretStore } from './secrets/store.js';
 import { processActivities } from './observability/watchdog.js';
+import { closeIdleAsResponsesFinish } from './http/close-idle.js';
 import { missingWikiRefusal, readWikiRecord, recordWiki } from './wiki/installation.js';
 
 /**
@@ -236,6 +237,8 @@ export async function buildServer(
     // Chunk 8 (F-09): one compact line per request instead of Fastify's two, and scanner probes at debug only.
     logController: new CompactRequestLog(),
   });
+  // Issue #414: a keep-alive connection whose response finishes after the close began is closed then, not 72 s later.
+  closeIdleAsResponsesFinish(app);
 
   // v3 F6a.1 (ADR 0061 amendment 1): every request is registered while it runs, so the watchdog can say what is still
   // running (src/observability/watchdog.ts: method and path only, never a query string, header or body). MCP requests
