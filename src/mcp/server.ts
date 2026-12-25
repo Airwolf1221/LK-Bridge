@@ -127,11 +127,6 @@ export interface McpToolProvider<S extends z.ZodObject = z.ZodObject> {
    * `showLowLevelTools`. Hiding changes `tools/list` only: a call is still refused or allowed by policy as before.
    */
   readonly lowLevel?: boolean;
-  /**
-   * v2 E3b (ADR 0045): a retired name kept for one release. Never listed, whatever the profile; a call to it answers
-   * with a short "renamed to …" error (see `renamedTool`), so a client's cached tool list fails helpfully.
-   */
-  readonly retired?: boolean;
   /** Scopes the caller must hold (checked before the handler). Default: none beyond `/mcp` access. */
   readonly requiredScopes?: readonly string[];
   /**
@@ -419,10 +414,7 @@ export function createMcpServerFactory(
     if (!access) {
       // W6.0: without a policy layer there is no profile, so a tool kept to some profiles is not served at all.
       const served = tools.filter((t) => t.availableTo === undefined || safeAvailable(t, null));
-      const version = toolsVersionOf(
-        served.filter((t) => t.retired !== true),
-        versioning.build,
-      );
+      const version = toolsVersionOf(served, versioning.build);
       registerTools(server, { tools: served, log, toolsVersion: { version, listed: () => null } });
       observe(server, callerOf(null));
       return server;
@@ -433,7 +425,6 @@ export function createMcpServerFactory(
       tools
         .filter(
           (t) =>
-            t.retired !== true &&
             toolVisible(toolAccess(t), policy?.scope) &&
             (t.lowLevel !== true || showLow) &&
             (t.listed === undefined || safeListed(t)) &&

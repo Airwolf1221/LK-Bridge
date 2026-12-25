@@ -23,7 +23,7 @@ export type OperationKind = 'read' | 'write' | 'upload';
 export type Concurrency = 'none' | 'document' | 'resource';
 export type Risk = 'safe' | 'destructive' | 'admin';
 
-/** A JSON Schema fragment. `$ref`s point at `#/$defs/<Name>` (see registry.defs.generated.ts). */
+/** A JSON Schema fragment (as the vendored OpenAPI spec writes one). */
 export type JsonSchema = Record<string, unknown>;
 
 export interface OperationDef {
@@ -44,9 +44,4 @@ export interface OperationDef {
   /** Takes `cursor`/`limit`. */
   readonly paged: boolean;
   readonly risk: Risk;
-  /**
-   * Caller-facing input: `{ path?, query?, ifMatch?, body? }`. `projectId` and `Idempotency-Key`
-   * are excluded because the bridge supplies them.
-   */
-  readonly inputJsonSchema: JsonSchema;
 }

@@ -990,7 +990,7 @@ export class OffsiteRunner {
             ],
           });
         }
-        // OPS4 (ADR 0137): the LegendKeeper-era archive (npm run db:archive-lk), beside the backups but never among the
+        // OPS4 (ADR 0137): the LegendKeeper-era archive (made once in December 2026), beside the backups but never among the
         // database copies the sync above rotates: sent once to archives/ and kept there (copy, never sync; a file
         // removed here stays on Drive).
         if (await hasLkArchive(this.o.backupDir)) {
@@ -2402,7 +2402,7 @@ export function pidAlive(pid: number): boolean {
   return pid === process.pid || isPresent(inspectProcess(pid));
 }
 
-/** OPS4 (ADR 0137): the LegendKeeper-era archive's file name (src/db/lk-archive.ts), as rclone matches it. */
+/** OPS4 (ADR 0137): the LegendKeeper-era archive's file name (as the once-only command wrote it), as rclone matches it. */
 export const LK_ARCHIVE_PATTERN = 'lk-archive-*.db.gz';
 
 /** Whether the backup directory holds a LegendKeeper-era archive to send. */

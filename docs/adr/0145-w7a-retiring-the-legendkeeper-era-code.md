@@ -762,3 +762,14 @@ Owner approval, 20 December 2026
 Hide the settings named in W7a.5 amendment 6, plus the unused facts property, default page status and ETag version controls. Keep project identifiers, access, the file source and backup controls. Existing project settings and single-key edits survive. ADR 0135 narrows the primary dashboard. The governor, key checks, sampler and diagnostics route remain available pending W6.
 
 For E-27 the old tool and job lists are historical withdrawal checks. The providers supplied to `registerTools` in `src/mcp/server.ts` determine what runs. The temporary alias helper from ADR 0045 has no registered aliases. The nightly LegendKeeper snapshot has stopped.
+
+## Amendment of 25 December 2026 — LEFT-1: the request schemas and code nothing reaches
+
+The owner agreed on 24 December 2026 (brief #348, from the December audit of leftovers) that the generated
+LegendKeeper request schemas go: `src/lk/registry.defs.generated.ts`, the operations' input schemas in
+`src/lk/registry.generated.ts` and `operationInputSchema`. They described the inputs of the tools withdrawn in W7a.2.
+`src/lk` stays for W6 as decided above, with the operation list itself (id, method, path template, kind, costs,
+`concurrency`, `versioned`, `paged`, risk), which the governor, `lk_read` and `lk_draft` use. The schemas can be made
+again from the vendored spec (`spec/legendkeeper-openapi.json`, still checked by `npm run check:drift`) if W6 wants
+them. The same change removes code nothing running reaches (among it the unused alias helper `renamedTool` and the
+`retired` marker) and the once-only archive command `db:archive-lk`, whose archive was made and copied off-site.

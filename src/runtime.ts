@@ -119,7 +119,7 @@ export interface Runtime {
   /** v3 F6a.1: background work actions start, awaited on stop. */
   readonly background: BackgroundRunner;
   /**
-   * OPS4 (ADR 0137): the LegendKeeper-era archive (`npm run db:archive-lk`): its record, the last full snapshot kept, and
+   * OPS4 (ADR 0137): the LegendKeeper-era archive (made once in December 2026): its record, the last full snapshot kept, and
    * the answer a reader of an archived job, proposal or journal entry gives.
    */
   readonly lkArchive: LkArchiveView;
@@ -549,7 +549,6 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     listed: () =>
       tools
         .filter((t) => {
-          if (t.retired === true) return false;
           try {
             return t.listed?.() !== false;
           } catch {

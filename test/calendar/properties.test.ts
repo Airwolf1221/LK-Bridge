@@ -14,8 +14,6 @@ import {
   DEFAULT_KCY_STYLE,
   LK_DATE_STYLE,
   formatKcy,
-  kcyWrittenAlike,
-  parseKcyCell,
   type DateForm,
 } from '../../src/calendar/index.js';
 
@@ -349,7 +347,7 @@ describe('the forms that really occur', () => {
 });
 
 describe('KCY cells', () => {
-  it('formats single values, negative values and ranges in a style, and reads them back', () => {
+  it('formats single values, negative values and ranges in a style', () => {
     const s = DEFAULT_KCY_STYLE;
     expect(formatKcy({ start: 1_250_308, end: null }, s)).toBe('1,250,308');
     expect(formatKcy({ start: -1_988_119, end: null }, s)).toBe('-1,988,119');
@@ -359,50 +357,8 @@ describe('KCY cells', () => {
     expect(formatKcy({ start: 1_250_731, end: 1_250_731 }, { ...s, sameYearRange: 'range' })).toBe(
       '1,250,731 - 1,250,731',
     );
-    // Either way of writing it is accepted (never "written differently"); a different value is not.
-    const v = { start: 1_250_918, end: 1_250_918 };
-    expect(kcyWrittenAlike('1,250,918', v, s)).toBe(true);
-    expect(kcyWrittenAlike('1,250,918 - 1,250,918', v, s)).toBe(true);
-    expect(kcyWrittenAlike('1,250,918 - 1,250,918', v, { ...s, sameYearRange: 'range' })).toBe(true);
-    expect(kcyWrittenAlike('1,250,918', v, { ...s, sameYearRange: 'range' })).toBe(true);
-    expect(kcyWrittenAlike('1,250,919', v, s)).toBe(false);
-    expect(kcyWrittenAlike('1,250,918', { start: 1_250_918, end: 1_250_919 }, s)).toBe(false);
     expect(formatKcy({ start: 1_250_407, end: 1_250_409 }, { ...s, grouping: '', rangeSeparator: '-' })).toBe(
       '1250407-1250409',
-    );
-    expect(parseKcyCell('-1,988,119')).toMatchObject({
-      start: -1_988_119,
-      end: null,
-      grouping: ',',
-      minus: '-',
-    });
-    expect(parseKcyCell('1250407-1250409')).toMatchObject({
-      start: 1_250_407,
-      end: 1_250_409,
-      grouping: '',
-      rangeSeparator: '-',
-    });
-    expect(parseKcyCell('-5 - -3')).toMatchObject({ start: -5, end: -3, rangeSeparator: ' - ' });
-    expect(parseKcyCell('soon')).toBeNull();
-  });
-
-  it('round-trips any value and style (10,000 runs)', () => {
-    fc.assert(
-      fc.property(
-        fc.integer({ min: -2_000_000, max: 2_000_000 }),
-        fc.option(fc.integer({ min: -2_000_000, max: 2_000_000 }), { nil: null }),
-        fc.constantFrom(',', ''),
-        fc.constantFrom('-', '−'),
-        fc.constantFrom(' - ', '-', ' – ', ' to '),
-        (a, b, grouping, minus, rangeSeparator) => {
-          const style = { grouping, minus, rangeSeparator, sameYearRange: 'range' as const };
-          const text = formatKcy({ start: a, end: b }, style);
-          const back = parseKcyCell(text);
-          expect(back).not.toBeNull();
-          expect([back!.start, back!.end]).toEqual([a, b]);
-        },
-      ),
-      { numRuns: RUNS },
     );
   });
 });

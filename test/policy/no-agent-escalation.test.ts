@@ -143,10 +143,10 @@ async function attack(t: Target): Promise<string[]> {
         await client.callTool({ name: tool.name, arguments: args }).catch(() => undefined);
       }
     }
-    // Registered but not listed (retired names aside): called by name, with argument sets from their own schemas.
+    // Registered but not listed: called by name, with argument sets from their own schemas.
     const shown = new Set(names);
     for (const tool of t.registered ?? []) {
-      if (tool.retired === true || shown.has(tool.name)) continue;
+      if (shown.has(tool.name)) continue;
       names.push(tool.name);
       expect(tool.name).not.toMatch(/approve|reject|revoke|scope|profile|token|grant|policy|consent/i);
       for (const args of argumentSets(z.toJSONSchema(tool.inputSchema) as never, ids)) {
@@ -179,8 +179,7 @@ describe('no MCP tool can change policy, tokens or proposal decisions', () => {
       mcpUrl: `${stack.base}/mcp`,
       registered: stack.runtime.tools,
     });
-    // Retired names (v2 E3b) are registered but never listed: they answer "renamed to …" and do nothing.
-    const listed = stack.runtime.tools.filter((t) => t.retired !== true);
+    const listed = stack.runtime.tools;
     expect(names).toEqual(expect.arrayContaining(listed.map((t) => t.name)));
     expect(names).toHaveLength(listed.length);
   }, 90_000);

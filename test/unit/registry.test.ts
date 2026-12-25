@@ -1,23 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { getOperation, operationInputSchema, operations, requireOperation } from '../../src/lk/registry.js';
+import { getOperation, operations, requireOperation } from '../../src/lk/registry.js';
 
 describe('operation registry', () => {
   it('has all 89 operations with unique ids', () => {
     expect(operations).toHaveLength(89);
     expect(new Set(operations.map((o) => o.operationId)).size).toBe(89);
-  });
-
-  it('builds a zod schema for every operation', () => {
-    for (const op of operations)
-      expect(() => operationInputSchema(op.operationId), op.operationId).not.toThrow();
-  });
-
-  it('never exposes projectId or Idempotency-Key to callers', () => {
-    for (const op of operations) {
-      const props = op.inputJsonSchema.properties as Record<string, { properties?: Record<string, unknown> }>;
-      expect(props.path?.properties ?? {}, op.operationId).not.toHaveProperty('projectId');
-      expect(JSON.stringify(op.inputJsonSchema).toLowerCase(), op.operationId).not.toContain('idempotency');
-    }
   });
 
   it('classifies kinds, costs and items', () => {
@@ -78,14 +65,6 @@ describe('operation registry', () => {
     expect(requireOperation('listResources').paged).toBe(true);
     expect(requireOperation('listEvents').paged).toBe(true);
     expect(requireOperation('search').paged).toBe(false);
-  });
-
-  it('validates input through the generated schema', () => {
-    const schema = operationInputSchema('getResource');
-    expect(schema.safeParse({ path: { resourceId: 'abc' } }).success).toBe(true);
-    expect(schema.safeParse({}).success).toBe(false);
-    const many = operationInputSchema('createManyResources');
-    expect(many.safeParse({ body: { resources: 'nope' } }).success).toBe(false);
   });
 
   it('looks operations up', () => {

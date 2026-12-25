@@ -2,14 +2,14 @@
  * CI drift check (PLAN §4). Fails when:
  *  1. the installed SDK's openapi.json has operations the registry lacks (or the reverse);
  *  2. the vendored spec differs from the SDK's copy (re-vendor and regenerate); or
- *  3. the generated registry files are stale relative to the vendored spec.
+ *  3. the generated registry is stale relative to the vendored spec.
  */
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { operations } from '../src/lk/registry.generated.js';
-import { DEFS_PATH, generate, REGISTRY_PATH, SPEC_PATH } from './gen-registry.js';
+import { generate, REGISTRY_PATH, SPEC_PATH } from './gen-registry.js';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const sdkSpecPath = resolve(root, 'node_modules/@legendkeeper/sdk/openapi.json');
@@ -43,11 +43,8 @@ if (sha(sdkText) !== sha(vendoredText)) {
   );
 }
 const expected = generate(vendoredText);
-if (
-  readFileSync(REGISTRY_PATH, 'utf8') !== expected.registry ||
-  readFileSync(DEFS_PATH, 'utf8') !== expected.defs
-) {
-  problems.push('Generated registry files are stale: run npm run gen:registry');
+if (readFileSync(REGISTRY_PATH, 'utf8') !== expected.registry) {
+  problems.push('Generated registry is stale: run npm run gen:registry');
 }
 
 if (problems.length > 0) {

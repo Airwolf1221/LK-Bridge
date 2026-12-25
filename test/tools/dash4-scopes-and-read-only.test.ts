@@ -29,7 +29,7 @@ const SCOPES_TRIED = ['read', 'write', 'propose', 'admin', '', undefined] as con
 describe('DASH-4 only the write scope can write', () => {
   it('every tool with write access, against each scope, an unknown one included', async () => {
     w = await wikiUploadWorld();
-    const writers = w.stack.runtime.tools.filter((t) => t.retired !== true && toolAccess(t) === 'write');
+    const writers = w.stack.runtime.tools.filter((t) => toolAccess(t) === 'write');
     expect(writers.length).toBeGreaterThan(20);
     for (const t of writers)
       for (const scope of SCOPES_TRIED)
@@ -194,7 +194,6 @@ describe('DASH-4 read-only refuses every writing tool and the upload routes', ()
     const answered: string[] = [];
     const refused: string[] = [];
     for (const t of rt.tools) {
-      if (t.retired === true) continue;
       const js = z.toJSONSchema(t.inputSchema) as { properties?: Record<string, { enum?: string[] }> };
       for (const action of js.properties?.action?.enum ?? [undefined]) {
         const key = `${t.name} ${action ?? '-'}`;

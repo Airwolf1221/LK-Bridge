@@ -10,7 +10,7 @@
  * session listening for it (a 2026-07-28 `subscriptions/listen` stream). A change that leaves every list as it was sends nothing.
  */
 export interface ToolListSource {
-  /** The tool names listed now for anyone (each tool's own `listed()`, retired tools left out). */
+  /** The tool names listed now for anyone (each tool's own `listed()`). */
   listed(): readonly string[];
   /** What decides a profile's list besides the tools: each profile's scope and low-level switch. */
   profiles(): readonly {
