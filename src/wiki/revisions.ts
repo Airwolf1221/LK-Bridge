@@ -64,6 +64,7 @@ import {
   addFieldSchema,
   addTypeSchema,
   applyTypeOp,
+  checkTypeVersion,
   changeFieldSchema,
   changeTypeSchema,
   convertFieldSchema,
@@ -5681,6 +5682,8 @@ class Applier {
    * first, then every fact of the field takes its entity in place (its uid, dates, status, sources and point kept).
    */
   private convertField(o: Extract<Op, { op: 'convert_field' }>): void {
+    // DASH-8 (#330): refused once the type has changed since the version the change names.
+    checkTypeVersion(this.store, this.wiki, this.rev, o);
     checkTypesExist(this.store, this.wiki, o.types);
     const f = convertibleField(this.store, this.wiki, o.type, o.field);
     const facts = factsToConvert(this.store, this.wiki, o.type, f);

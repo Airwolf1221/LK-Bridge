@@ -422,6 +422,8 @@ describe('the event categories on the Types page', () => {
         op: 'change_field',
         type: 'event',
         field: 'category',
+        // DASH-8 (#330): every change names the type's version.
+        version: expect.any(Number) as number,
         addValues: ['Natural'],
         colours: { Natural: '#3d7a8a' },
       },
