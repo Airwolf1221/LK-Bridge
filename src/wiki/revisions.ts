@@ -3377,7 +3377,7 @@ class Applier {
         this.settlePoint(
           p.id,
           o.settlement.trim(),
-          o.ruling !== undefined ? this.store.rulingId(this.u(o.ruling)) : null,
+          o.ruling !== undefined ? this.citedRuling(o.ruling) : null,
         );
         return;
       }
@@ -3390,7 +3390,7 @@ class Applier {
           );
         if (!this.db.prepare(`SELECT 1 FROM questions q WHERE q.id = ? AND ${OPEN_QUESTION}`).get(q.id))
           throw new WikiError('INVALID', `Question ${q.uid} is already answered or withdrawn.`);
-        const ruling = o.ruling !== undefined ? this.store.rulingId(this.u(o.ruling)) : null;
+        const ruling = o.ruling !== undefined ? this.citedRuling(o.ruling) : null;
         if (o.settles) {
           if (q.point_id === null)
             throw new WikiError(
@@ -3551,6 +3551,14 @@ class Applier {
     });
     this.refuseWithdrawnRulings(out, had);
     return out;
+  }
+
+  /** WRITE-4 (ADR 0169): one ruling cited (a point's settlement, a question's answer), by id; a withdrawn one refused. */
+  private citedRuling(r: string): number {
+    const u = this.u(r);
+    const id = this.store.rulingId(u);
+    this.refuseWithdrawnRulings([u], []);
+    return id;
   }
 
   /**

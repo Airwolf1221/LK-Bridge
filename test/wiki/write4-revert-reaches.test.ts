@@ -137,6 +137,29 @@ describe('WRITE-4 1. reverting an answer withdraws its ruling', () => {
     });
   });
 
+  it('WRITE-4 a withdrawn ruling is refused when settling an unresolved point', () => {
+    const w = freshWiki(19);
+    const x = answered(w);
+    w.revert(WIKI, x.answer, OWNER);
+    const p = (
+      w.edit(WIKI, OWNER, [
+        { op: 'record_point', ref: '$p', entity: x.m, text: 'What colour were her eyes?' },
+      ]).refs as { $p: string }
+    ).$p;
+    expect(() =>
+      w.edit(WIKI, OWNER, [{ op: 'settle_point', point: p, settlement: 'Blue.', ruling: x.ruling }]),
+    ).toThrow(new RegExp(`Ruling ${x.ruling} was withdrawn by r_\\w+ .*it can't be cited`));
+  });
+
+  it('WRITE-4 a withdrawn ruling is refused when answering a question', () => {
+    const w = freshWiki(20);
+    const x = answered(w);
+    w.revert(WIKI, x.answer, OWNER);
+    expect(() =>
+      w.edit(WIKI, OWNER, [{ op: 'answer_question', question: x.q, answer: 'Blue.', ruling: x.ruling }]),
+    ).toThrow(new RegExp(`Ruling ${x.ruling} was withdrawn by r_\\w+ .*it can't be cited`));
+  });
+
   it('WRITE-4 is shown as withdrawn, and no longer holds up deleting a page in its scope', () => {
     const w = freshWiki(16);
     const x = answered(w, 'Blue', 'place');
