@@ -7,6 +7,7 @@
 import { WIKI_DASHES } from './dash-repair.js';
 import { SideEffects } from './side-effects.js';
 import { ENRICHMENT_INFERRED } from './enrichment-inference.js';
+import { ENRICHMENT_CITATIONS_MARKED } from './enrichment-citations.js';
 import {
   ENRICHMENT_CHECKS_REDERIVED,
   ENRICHMENT_CHECKS_REAL_CHANGES,
@@ -1854,6 +1855,8 @@ export const UPGRADES: Upgrade[] = [
   IMAGE_ARTISTS_FROM_TITLES,
   // CAL-1 (ADR 0163): Highsun and Redfall given thirty days.
   KUMIKAN_768_DAY_YEAR,
+  // TOOL-5: the revisions past enrichment records cite are enrichment.
+  ENRICHMENT_CITATIONS_MARKED,
 ];
 
 /** Runs each upgrade the file has not had yet, in order, each in its own transaction; returns those run now. */

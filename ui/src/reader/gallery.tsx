@@ -28,7 +28,7 @@ import {
   type MouseEvent,
   type PointerEvent,
 } from 'react';
-import { apiConfig, dashboardWrite } from '../api';
+import { ApiError, apiConfig, dashboardWrite } from '../api';
 import { Empty, ErrorNote, Loading, RefreshError, useToast } from '../components';
 import type { Resource } from '../hooks';
 import { includes, touches, useLiveApi } from './live';
@@ -106,6 +106,8 @@ interface Note {
   text: string;
   canon: boolean | null;
   rulings: number;
+  /** DASH-8 (#330): the note's version, sent back with a change so one made meanwhile is not undone. */
+  version: string;
 }
 
 interface ImageData extends Tile {
@@ -673,11 +675,17 @@ function NoteForm({
   busy,
 }: {
   initial: { text: string; canon: boolean | null };
-  onSave: (text: string, canon: boolean | null) => void;
+  /**
+   * The note's words and canon mark as the owner leaves them, and (DASH-8, #330) which of the two they changed from
+   * what the form opened on.
+   */
+  onSave: (text: string, canon: boolean | null, changed: { text: boolean; canon: boolean }) => void;
   onCancel: () => void;
   onDelete?: () => void;
   busy: boolean;
 }) {
+  // DASH-8 (#330): what the form opened on, kept while the note is read again behind it.
+  const [start] = useState(initial);
   const [text, setText] = useState(initial.text);
   const [canon, setCanon] = useState<string>(
     initial.canon === null ? 'note' : initial.canon ? 'canon' : 'not',
@@ -693,7 +701,9 @@ function NoteForm({
       className="note-form"
       onSubmit={(e) => {
         e.preventDefault();
-        if (text.trim()) onSave(text.trim(), canon === 'note' ? null : canon === 'canon');
+        const c = canon === 'note' ? null : canon === 'canon';
+        if (text.trim())
+          onSave(text.trim(), c, { text: text.trim() !== start.text, canon: c !== start.canon });
       }}
     >
       <label>
@@ -754,8 +764,22 @@ function NoteEditor({ page, writable }: { page: ImageData; writable: boolean }) 
       ? rectOf(drawing.from, drawing.to)
       : null;
 
+  // DASH-8 (#330): a note's version from a refusal, which says what the note says now.
+  const [seen, setSeen] = useState<Record<string, string>>({});
+  // The page read again carries each note's version as it is now.
+  useEffect(() => setSeen({}), [page]);
   const save = (body: Record<string, unknown>, done: string) =>
-    out.run(() => api.post<Revised>('note', { image: page.uid, ...body }), done);
+    out.run(async () => {
+      try {
+        return await api.post<Revised>('note', { image: page.uid, ...body });
+      } catch (e) {
+        const d = e instanceof ApiError && e.code === 'CONFLICT' ? e.extra.details : undefined;
+        const v = d && typeof d === 'object' ? (d as { note?: unknown; version?: unknown }) : null;
+        if (v && typeof v.note === 'string' && typeof v.version === 'string')
+          setSeen((m) => ({ ...m, [v.note as string]: v.version as string }));
+        throw e;
+      }
+    }, done);
 
   const onDown = (e: PointerEvent<SVGSVGElement>) => {
     if (!drawing) {
@@ -786,8 +810,10 @@ function NoteEditor({ page, writable }: { page: ImageData; writable: boolean }) 
     } else if (drag) {
       const region = moved[drag.uid];
       setDrag(null);
+      // DASH-8 (#330): with the note's version, so a move never puts an older place back over a newer one.
+      const version = seen[drag.uid] ?? page.notes.find((n) => n.uid === drag.uid)?.version;
       if (region && JSON.stringify(region) !== JSON.stringify(drag.region))
-        void save({ note: drag.uid, region }, 'The note was moved.');
+        void save({ note: drag.uid, region, ...(version ? { version } : {}) }, 'The note was moved.');
     }
   };
   const finishPolygon = () => {
@@ -925,12 +951,15 @@ function NoteEditor({ page, writable }: { page: ImageData; writable: boolean }) 
           initial={sel}
           busy={out.busy}
           onCancel={() => setSelected(null)}
-          onSave={(text, canon) =>
+          onSave={(text, canon, changed) =>
+            // DASH-8 (#330): only what the owner changed, with the version it was made from (a refusal's, once
+            // the owner has seen what the note says now), so correcting the words leaves the canon mark alone.
             void save(
               {
                 note: sel.uid,
-                ...(text !== page.notes.find((n) => n.uid === sel.uid)?.text ? { text } : {}),
-                canon,
+                version: seen[sel.uid] ?? sel.version,
+                ...(changed.text ? { text } : {}),
+                ...(changed.canon ? { canon } : {}),
               },
               'The note was changed.',
             ).then((ok) => ok && setSelected(null))

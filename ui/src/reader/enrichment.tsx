@@ -9,7 +9,7 @@ import type { Reason, Check, EnrichmentCounts } from '../../../src/wiki/enrichme
 
 interface Page {
   entity: string;
-  state: 'due' | 'never' | 'enriched' | 'inProgress';
+  state: 'due' | 'never' | 'enriched' | 'waiting' | 'inProgress';
   connection?: string;
   until?: number;
   last: number | null;
@@ -96,6 +96,7 @@ export function TypeStatus({ counts: t }: { counts: EnrichmentCounts }) {
       </Link>
       {' · '}
       {t.enriched} enriched · {t.never} never
+      {!!t.waiting && <> · {t.waiting} waiting</>}
       {!!t.inProgress && <> · {t.inProgress} in progress</>}
       {' · '}
       <Link to={'/enrichment?checks=' + encodeURIComponent(t.type)}>checks: {t.checks}</Link>
@@ -116,6 +117,12 @@ export function Status({ page, compact = true }: { page: Page | undefined; compa
         <>
           <Badge tone="ok">Enriched</Badge> {fmtTime(page.last)}
         </>
+      ) : page.state === 'waiting' ? (
+        // TOOL-5: still due, but skipped or partly done and unchanged since; next hands it out again with retry.
+        <span title="Skipped or partly done, and nothing about it has changed since. Still due.">
+          <Badge>Waiting</Badge>
+          {!compact && <> (skipped or partly done; back when something about it changes)</>}
+        </span>
       ) : never ? (
         <Badge>Never enriched</Badge>
       ) : (

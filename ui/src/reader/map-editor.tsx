@@ -148,7 +148,9 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 /** A date as written (kept as typed in the form; trimmed when sent). */
 const written = (d: string | null) => d?.trim() || null;
 
-const FIELDS = ['geometry', 'name', 'style', 'group', 'entity', 'meaning', 'period', 'hidden'] as const;
+const FIELDS = ['geometry', 'name', 'style', 'group', 'entity', 'meaning', 'hidden'] as const;
+/** DASH-8 (#330): a feature's dates are three fields, each kept or carried over on its own. */
+const PERIOD = ['start', 'end', 'certainty'] as const;
 
 /**
  * The drafts carried onto the server's features as they are now (after a reload): each change keeps only the fields
@@ -177,6 +179,10 @@ export function rebased(
     }
     const f: Record<string, unknown> = { ...n };
     for (const key of FIELDS) if (!same(d.f[key], d.was[key])) f[key] = d.f[key];
+    // DASH-8 (#330): the owner's new end never takes back an agent's new start (or certainty), nor the other way.
+    const period: Record<string, unknown> = { ...n.period };
+    for (const key of PERIOD) if (d.f.period[key] !== d.was.period[key]) period[key] = d.f.period[key];
+    f.period = period;
     const g = f as unknown as MapFeature;
     out.set(k, { kind: 'change', f: { ...g, bounds: boundsOf(g.geometry) }, was: n });
   }

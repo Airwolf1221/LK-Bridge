@@ -92,8 +92,24 @@ export const addTypeSchema = z
  * or when whoever makes it asks for that here. Kept with the change in the journal (`type_changes.enrich_again`).
  */
 const enrichAgain = z.boolean().optional();
+/**
+ * DASH-8 (#330): the type's version the change was made from (the Types page's, or `wiki_guide` topic types'). Given,
+ * the change is refused (`CONFLICT`) once the type has changed since; left out, it applies to the type as it is.
+ */
+const version = z
+  .number()
+  .int()
+  .positive()
+  .optional()
+  .describe('The type’s version you read (wiki_guide topic types): refused if the type has changed since.');
 export const addFieldSchema = z
-  .object({ op: z.literal('add_field'), type: z.string().min(1), field: typeFieldInputSchema, enrichAgain })
+  .object({
+    op: z.literal('add_field'),
+    type: z.string().min(1),
+    field: typeFieldInputSchema,
+    enrichAgain,
+    version,
+  })
   .strict();
 export const changeFieldSchema = z
   .object({
@@ -117,10 +133,11 @@ export const changeFieldSchema = z
     /** FB-135: the label its facts are listed under on the page they point at; empty: not listed there. */
     inverse: z.string().max(80).optional(),
     enrichAgain,
+    version,
   })
   .strict();
 export const removeFieldSchema = z
-  .object({ op: z.literal('remove_field'), type: z.string().min(1), field: key, enrichAgain })
+  .object({ op: z.literal('remove_field'), type: z.string().min(1), field: key, enrichAgain, version })
   .strict();
 export const changeTypeSchema = z
   .object({
@@ -138,6 +155,7 @@ export const changeTypeSchema = z
       .max(CHECKLIST_MAX, `A checklist is at most ${CHECKLIST_MAX.toLocaleString('en-GB')} characters.`)
       .optional(),
     enrichAgain,
+    version,
   })
   .strict();
 
@@ -168,6 +186,7 @@ export const convertFieldSchema = z
       .max(1000)
       .optional(),
     enrichAgain,
+    version,
   })
   .strict();
 
@@ -503,7 +522,45 @@ function commit(
   writeType(store, wikiId, rev, type, parsed, enrichAgain);
 }
 
+/**
+ * DASH-8 (#330): a change naming the type's version it was made from is refused once the type has changed since, saying
+ * what it holds now (its label, line, stages and checklist, and its version), so the form can show both and the agent
+ * can read it again. The version is the type's before this revision: an earlier change of the same revision to it
+ * (adding a life-level field writes `incarnation` too) does not count.
+ */
+export function checkTypeVersion(
+  store: WikiStore,
+  wikiId: number,
+  rev: number,
+  op: { type: string; version?: number | undefined },
+): void {
+  if (op.version === undefined) return;
+  const now = store.typeVersion(wikiId, op.type);
+  if (now === null) return; // typeOf says there is no such type
+  const own =
+    store.db
+      .prepare<[number, string], { n: number }>(
+        'SELECT COUNT(*) AS n FROM type_changes WHERE revision_id = ? AND type_key = ? AND after IS NOT NULL',
+      )
+      .get(rev, op.type)?.n ?? 0;
+  if (now - own === op.version || now === op.version) return;
+  const def = store.typeDef(wikiId, op.type)!;
+  throw new WikiError(
+    'CONFLICT',
+    `Not changed: the type ${op.type} has changed since version ${op.version} was read (it is at version ${now}). Read it again (wiki_guide topic types, type ${op.type}) and make the change on what it says now.`,
+    {
+      type: op.type,
+      version: now,
+      label: def.label,
+      ...(def.about ? { about: def.about } : {}),
+      lifecycle: def.lifecycle ?? [],
+      checklist: def.checklist ?? '',
+    },
+  );
+}
+
 export function applyTypeOp(store: WikiStore, wikiId: number, rev: number, op: TypeOp): void {
+  if (op.op !== 'add_type') checkTypeVersion(store, wikiId, rev, op);
   // FB-145: a new type has no pages to enrich again.
   const again = op.op !== 'add_type' && op.enrichAgain === true;
   switch (op.op) {
@@ -935,6 +992,8 @@ export interface TypeFieldRow {
 
 export interface TypesPageType {
   readonly key: string;
+  /** DASH-8 (#330): its version, which every change the page makes names. */
+  readonly version: number;
   readonly label: string;
   readonly about?: string;
   /** E1 (ADR 0146): the owner's enrichment checklist, when it has one. */
@@ -1050,6 +1109,7 @@ export function typesPage(
     return [
       {
         key,
+        version: store.typeVersion(wikiId, key) ?? 1,
         label: def.label,
         ...(def.about ? { about: def.about } : {}),
         ...(def.checklist ? { checklist: def.checklist } : {}),
