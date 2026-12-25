@@ -120,7 +120,7 @@ export function startCheckpointer(db: Db, options: CheckpointerOptions = {}): Ch
         workerData: { file, module: createRequire(import.meta.url).resolve('better-sqlite3') },
       });
       w.unref();
-      w.on('error', (e) => fallback(`checkpoint worker failed: ${e.message}`));
+      w.on('error', (e: Error) => fallback(`checkpoint worker failed: ${e.message}`));
       w.on('exit', (code) => {
         if (worker === w) fallback(`checkpoint worker stopped (exit ${code})`);
       });
