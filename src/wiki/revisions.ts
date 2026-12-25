@@ -6544,13 +6544,16 @@ class Applier {
       };
       this.checkStatus(next);
       this.imageFactRules(next, cur);
+      const written = this.dashes.fact(next, this.store.entity(next.subject).type_key === IMAGE_TYPE);
+      const oldTitle = this.eventNameRules(written, { id: f.id, state: cur }, o);
       this.store.writeFact(
         this.wiki,
         this.rev,
         f.id,
-        this.dashes.fact(next, this.store.entity(next.subject).type_key === IMAGE_TYPE),
+        oldTitle === null ? written : { ...written, start: null, end: null },
         this.touched,
       );
+      if (oldTitle !== null) this.aliasOldEventTitle(written.subject, oldTitle);
       this.bind(o.ref, 'fact', f.uid);
       return;
     }
@@ -6576,6 +6579,7 @@ class Applier {
     };
     this.checkStatus(s);
     this.imageFactRules(s, null);
+    this.eventNameRules(s, null, o);
     this.fresh('fact', o.uid);
     const subject = this.store.entity(s.subject);
     const eventDate = o.property === 'date' && subject.type_key === EVENT_TYPE;
@@ -6590,6 +6594,74 @@ class Applier {
     );
     if (eventDate) this.newEventDates.add(f.id);
     this.bind(o.ref, 'fact', f.uid);
+  }
+
+  /**
+   * FB-144b (issue #391; the owner's #270 decision): an event's title is a catalogue title, so `set_fact` may no more
+   * date it than a rename may. A lived name fact on an event (not a retrospective one, not one marked alias) given a
+   * date, or made lived with one, is refused in the rename's words; a second lived name is refused, saying that former
+   * or other names are aliases. A change to the title's words is a retitling: returns the old words (the caller clears
+   * the title's dates and keeps them as an alias); otherwise null. The import, reverts and the bridge's own passes are
+   * not checked.
+   */
+  private eventNameRules(
+    next: FactState,
+    prev: { id: number; state: FactState } | null,
+    o: { start?: unknown; end?: unknown },
+  ): string | null {
+    const lived = (f: FactState) =>
+      f.property === 'name' && !f.deleted && f.role !== 'alias' && f.role !== RETROSPECTIVE;
+    if (!lived(next)) return null;
+    if (
+      this.row.author === UNCHECKED_AUTHOR ||
+      this.row.reverts !== null ||
+      this.row.author.startsWith('bridge (')
+    )
+      return null;
+    const e = this.store.entity(next.subject);
+    if (e.type_key !== EVENT_TYPE) return null;
+    const wasLived = prev !== null && prev.state.subject === next.subject && lived(prev.state);
+    const datesGiven = (o.start !== undefined && o.start !== null) || (o.end !== undefined && o.end !== null);
+    if ((next.start || next.end) && (datesGiven || !wasLived))
+      throw new WikiError('INVALID', EVENT_TITLE_UNDATED);
+    if (!wasLived) {
+      const title = this.db
+        .prepare<[number, number], { uid: string; text: string | null }>(
+          `SELECT uid, value_text AS text FROM facts WHERE subject_id = ? AND property = 'name' AND deleted = 0
+              AND ifnull(role, '') NOT IN ('alias', '${RETROSPECTIVE}') AND id <> ? ORDER BY id LIMIT 1`,
+        )
+        .get(e.id, prev?.id ?? -1);
+      if (title)
+        throw new WikiError(
+          'INVALID',
+          `${e.display_name} (${e.uid}) already has its title, “${title.text ?? ''}” (fact ${title.uid}): an event has one title, a catalogue title, not a name it bore in the world. A former or other name is an alias: wiki_set_facts, property alias, with start and end if the event was known by that name for a time. To change the title itself: wiki_rename with no from, or set_fact with fact ${title.uid} and the new words (the old title is kept as an alias). Nothing was changed.`,
+          { event: e.uid, title: title.uid },
+        );
+      return null;
+    }
+    const was = prev.state.value.kind === 'text' ? prev.state.value.text : null;
+    const now = next.value.kind === 'text' ? next.value.text : null;
+    return was && now !== null && now !== was ? was : null;
+  }
+
+  /** FB-144b: an event's title retitled through `set_fact` keeps its old words as an alias, as a rename does. */
+  private aliasOldEventTitle(subject: string, oldTitle: string): void {
+    const e = this.store.entity(subject);
+    const def = this.store.typeDef(this.wiki, e.type_key);
+    if (!def?.fields.some((f) => f.key === 'alias')) return;
+    const known = this.db
+      .prepare<[number, string], { n: number }>(
+        "SELECT count(*) AS n FROM facts WHERE subject_id = ? AND property = 'alias' AND deleted = 0 AND value_text = ?",
+      )
+      .get(e.id, oldTitle)!.n;
+    if (known) return;
+    this.store.writeFact(
+      this.wiki,
+      this.rev,
+      null,
+      this.newFact(e.uid, 'alias', { kind: 'text', text: oldTitle }),
+      this.touched,
+    );
   }
 
   /** TOOL-2: an event's live dates (an explicitly unresolved one is not counted: it is not a date the event has). */
