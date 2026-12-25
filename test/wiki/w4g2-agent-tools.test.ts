@@ -175,12 +175,15 @@ it('attributes the owner’s actions and keeps retired decisions apart in show i
   ]);
   const tool = async (action: string, extra = {}) =>
     (await call('wiki_workstream', { action, workstream: uid, ...extra })).body;
-  expect(await tool('show')).toMatchObject({ decisions: ['Keep the quay.'], retiredDecisions: [{ id: 2 }] });
+  // TOOL-11: each decision once, in decisionRecords (the list of bare texts beside it is gone).
+  expect(await tool('show')).toMatchObject({
+    decisionRecords: [{ text: 'Keep the quay.' }],
+    retiredDecisions: [{ id: 2 }],
+  });
   await tool('decide', { decision: 'A lighthouse.' });
   await tool('retire', { decisionId: 3 });
   expect(await tool('show')).toMatchObject({
-    decisions: ['A lighthouse.'],
-    decisionRecords: [{ author: 'mcp:Claude desktop/writer' }],
+    decisionRecords: [{ text: 'A lighthouse.', author: 'mcp:Claude desktop/writer' }],
     retiredDecisions: [{ id: 2 }, { id: 3, retired: { author: 'mcp:Claude desktop/writer' } }],
   });
   expect((await call('wiki_workstream', { action: 'retire', workstream: uid, decisionId: 3 })).isError).toBe(

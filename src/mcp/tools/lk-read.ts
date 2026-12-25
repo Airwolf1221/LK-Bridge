@@ -915,10 +915,14 @@ export function lkReadTool(deps: ToolDeps) {
   // -------------------------------------------------------------------------------------------- the handler
 
   const answer = (pd: ProjectDeps, r: Reader, body: Obj): McpToolResult =>
-    render({ notice: LK_READ_NOTICE, project: pd.project.name, ...body, requests: r.requests }, pd);
+    render({ notice: LK_READ_NOTICE, project: pd.project.name, ...body, requests: r.requests }, pd, false, {
+      budget: true,
+    });
 
   const failure = (pd: ProjectDeps, r: Reader, error: Obj): McpToolResult =>
-    render({ notice: LK_READ_NOTICE, project: pd.project.name, error, requests: r.requests }, pd, true);
+    render({ notice: LK_READ_NOTICE, project: pd.project.name, error, requests: r.requests }, pd, true, {
+      budget: true,
+    });
 
   return defineTool({
     name: 'lk_read',
@@ -991,6 +995,7 @@ export function lkReadTool(deps: ToolDeps) {
                 'lk_read is not available to this connection’s profile. The bridge owner decides which profiles may read LegendKeeper (LK_READ_PROFILES, on the dashboard’s Settings page).',
             },
             pd,
+            { budget: true },
           );
         }
         const lk = deps.projects.client(pd.project.id);
@@ -1001,6 +1006,7 @@ export function lkReadTool(deps: ToolDeps) {
               message: `The project "${pd.project.name}" has no LegendKeeper connection now.`,
             },
             pd,
+            { budget: true },
           );
         const r = new Reader(lk, ctx.signal, `lkb.read.${now().toString(36)}`);
         try {

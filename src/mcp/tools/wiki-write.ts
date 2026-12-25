@@ -384,9 +384,9 @@ export function wikiWriteTools(
       ...(restored ? { restored } : {}),
       // W4a (ADR 0119, L3): a revert of several together is one revision; these are what it reverted.
       ...(r.revert?.together ? { revertedTogether: r.revert.together } : {}),
-      ...(r.findings?.length
+      ...(findingsBesideOverlaps(r).length
         ? {
-            findings: r.findings.map((f) => ({ finding: f.uid, kind: f.kind, text: f.text })),
+            findings: findingsBesideOverlaps(r).map((f) => ({ finding: f.uid, kind: f.kind, text: f.text })),
             findingsNote:
               'Live checks found these after it applied: put them right with another revision, or ask the owner.',
           }
@@ -418,7 +418,8 @@ export function wikiWriteTools(
     return {
       marks: shown,
       ...(m.marks.length > shown.length ? { moreMarks: m.marks.length - shown.length } : {}),
-      marksNote: `In a further edit from the same read, send these with their mark (a block's anchor as <!-- b_… @${m.mark} -->): what this changed is then compared with what it says now.`,
+      // TOOL-11: shorter (it was about 40 tokens on every write); wiki_guide topic markdown says how an anchor's @N works.
+      marksNote: `Editing again from the same read: anchor these <!-- b_… @${m.mark} --> (compared with what they say now).`,
     };
   };
 
@@ -681,16 +682,30 @@ export function wikiWriteTools(
         }
       : {}),
     ...alsoUnlinkedOf(r),
-    ...(r.findings?.length ? { findings: r.findings.map((f) => `${f.kind}: ${f.text}`) } : {}),
+    ...(findingsBesideOverlaps(r).length
+      ? { findings: findingsBesideOverlaps(r).map((f) => `${f.kind}: ${f.text}`) }
+      : {}),
     ...overlapsOf(r),
   });
+
+  /**
+   * TOOL-11: an overlap is said once. The overlap finding the live checks raise for an overlapWarning (the same words)
+   * is left out of findings, and the warning carries its uid as `finding`.
+   */
+  const overlapFinding = (r: ApplyResult, text: string) =>
+    r.findings?.find((f) => f.kind === 'overlap' && f.text === text);
+  const findingsBesideOverlaps = (r: ApplyResult) =>
+    (r.findings ?? []).filter((f) => !(f.kind === 'overlap' && r.overlaps?.some((o) => o.text === f.text)));
 
   /** W4d.1 (ADR 0128, item 5): one-at-a-time facts left overlapping: a warning, never a refusal. */
   const overlapsOf = (r: ApplyResult) => ({
     ...(r.replacements ? { replacements: r.replacements } : {}),
     ...(r.overlaps?.length
       ? {
-          overlapWarnings: r.overlaps.map((o) => ({ facts: o.facts, days: o.days, text: o.text })),
+          overlapWarnings: r.overlaps.map((o) => {
+            const f = overlapFinding(r, o.text);
+            return { facts: o.facts, days: o.days, text: o.text, ...(f?.uid ? { finding: f.uid } : {}) };
+          }),
         }
       : {}),
     // WRITE-2: a document or question named for a page merged away, put on the page that survives.
@@ -775,9 +790,13 @@ export function wikiWriteTools(
     name: 'wiki_revision',
     title: 'A revision of the wiki: open, add, preview, apply',
     access: 'write',
+    // TOOL-11: names is explained in full on wiki_edit.
+    briefArgs: {
+      names:
+        'Every proper name in prose you add must be a mention, or resolved here: entity, stub or notEntity, each as wiki_edit’s names explains.',
+    },
     description:
-      'A revision groups changes so they apply together or not at all. action open (summary, workstream) gives a draft; add puts operations or annotated Markdown edits in it (each checked as it is added; the other write tools take revision too, and return the $ref of what they create, which later calls in the draft can name, as can its name); remove takes operation index out, replace puts operations in its place; preview says in words what it would do, what it would change and what depends on it, keeping nothing; apply applies it (refused, naming the one block or fact and showing it now, if another change touched what it read); abandon gives it up; show reads any revision (a draft: its operations, numbered; none: your drafts). A draft is its connection’s (takeOver). A single change needs none of this: the write tools apply it at once. Cost: none (the wiki only).\n' +
-      operationGuide,
+      'A revision groups changes so they apply together or not at all. action open (summary, workstream) gives a draft; add puts operations or annotated Markdown edits in it (each checked as it is added; the other write tools take revision too, and return the $ref of what they create, which later calls in the draft can name, as can its name); remove takes operation index out, replace puts operations in its place; preview says in words what it would do, what it would change and what depends on it, keeping nothing; apply applies it (refused, naming the one block or fact and showing it now, if another change touched what it read); abandon gives it up; show reads any revision (a draft: its operations, numbered; none: your drafts). A draft is its connection’s (takeOver). A single change needs none of this: the write tools apply it at once. Operations lists each with its arguments.',
     inputSchema: z.object({
       action: z.enum(['open', 'add', 'remove', 'replace', 'preview', 'apply', 'abandon', 'show']),
       revision: ref('The revision (r_…); every action but open.').optional(),
@@ -965,7 +984,7 @@ export function wikiWriteTools(
     title: 'Edit a wiki document as annotated Markdown or change tags',
     access: 'write',
     description:
-      'Edits a document by sending back annotated Markdown as wiki_read gave it: one block, a run of blocks, a section (section: its heading) or the whole document (section: the document). Kept anchors are edits, blocks without one inserts, a new order moves, and in a section edit a left-out block is deleted. A mention names its entity by any name it has had; a name that means more than one entity, or none, is refused with the candidates (write the uid). To link names only, leave markdown out and give names with blocks. To write a description, give entity and description text, or give description as the entity and markdown as its whole text (at most 1,000 characters). documentOrder sets an entity’s document order or returns it to automatic, only when the owner asked. Applied at once as a revision of its own unless revision is given. Cost: none (the wiki only).',
+      'Edits a document by sending back annotated Markdown as wiki_read gave it: one block, a run of blocks, a section (section: its heading) or the whole document (section: the document). Kept anchors are edits, blocks without one inserts, a new order moves, and in a section edit a left-out block is deleted. A mention names its entity by any name it has had; a name that means more than one entity, or none, is refused with the candidates (write the uid). To link names only, leave markdown out and give names with blocks. To write a description, give entity and description text, or give description as the entity and markdown as its whole text (at most 1,000 characters). documentOrder sets an entity’s document order or returns it to automatic, only when the owner asked. Applied at once as a revision of its own unless revision is given.',
     inputSchema: markdownEdit.extend({
       // R2.2 (ADR 0152): a description is named by its entity instead.
       document: markdownEdit.shape.document.optional(),
@@ -1152,7 +1171,7 @@ export function wikiWriteTools(
     title: 'Set facts of a wiki entity',
     access: 'write',
     description:
-      'Sets, changes or retracts facts of one entity: each with its property, value (text, number, {entity}, {date}, or {recurring}: “every year on Azah 16th”, “every 13 years in Azah”, or “every year in Azah” when the day is not known), role (and a participant’s side: words or {entity}), the dates it holds from and until, and its canon (established, a deduction citing its sources, or unresolved citing an unresolved point: point, or pointText to record one). Dates are written in the world’s calendar. Applied at once unless revision is given. Cost: none (the wiki only).',
+      'Sets, changes or retracts facts of one entity: each with its property, value (text, number, {entity}, {date}, or {recurring}: “every year on Azah 16th”, “every 13 years in Azah”, or “every year in Azah” when the day is not known), role (and a participant’s side: words or {entity}), the dates it holds from and until, and its canon (established, a deduction citing its sources, or unresolved citing an unresolved point: point, or pointText to record one). Dates are written in the world’s calendar. Applied at once unless revision is given.',
     inputSchema: z.object({
       entity: ref('The entity (uid, address or name) the new facts are about.'),
       facts: z.array(factArg).min(1).max(100),
@@ -1170,8 +1189,14 @@ export function wikiWriteTools(
     name: 'wiki_create',
     title: 'Create a wiki entity',
     access: 'write',
+    // TOOL-11: explained in full on wiki_set_facts and wiki_edit; listed here without the repeat.
+    briefArgs: {
+      facts: 'The facts, each as wiki_set_facts’ facts takes them (it explains every field).',
+      names:
+        'Every proper name in prose you add must be a mention, or resolved here: entity, stub or notEntity, each as wiki_edit’s names explains.',
+    },
     description:
-      'Creates an entity of a type (character, place, polity, event, …) with its name (and when it was first so called), optionally its description (what it is, in one to three sentences), facts and documents (each written as annotated Markdown without anchors). A character gets its first life. Applied at once unless revision is given; created gives the new uids. Cost: none (the wiki only).',
+      'Creates an entity of a type (character, place, polity, event, …) with its name (and when it was first so called), optionally its description (what it is, in one to three sentences), facts and documents (each written as annotated Markdown without anchors). A character gets its first life. Applied at once unless revision is given; created gives the new uids.',
     inputSchema: z.strictObject({
       type: z.string().min(1).max(60),
       name: z.string().min(1).max(300),
@@ -1290,7 +1315,7 @@ export function wikiWriteTools(
     title: 'Rename a wiki entity from a date, or a document',
     access: 'write',
     description:
-      'Gives an entity a new name from a date in the world (entity, name, from): the name in use ends there and nothing earlier is rewritten (its old names still find it). retrospective: true for a name others gave later (a posthumous regnal number, “Mehrana I al-Khalid”): dated from when it came into use, never a name lived under, ending none. correction: true corrects the current name in place, for a name that was never an in-world name (an imported page title, a typo): no from, no new name, the old words kept as neither a former name nor an alias; a real change of name still needs from. An image’s or an event’s name is a catalogue title: no from, no name history; the old title becomes an alias. Or renames a document (document, name): a title, not dated. Applied at once unless revision is given. Cost: none (the wiki only).',
+      'Gives an entity a new name from a date in the world (entity, name, from): the name in use ends there and nothing earlier is rewritten (its old names still find it). retrospective: true for a name others gave later (a posthumous regnal number, “Mehrana I al-Khalid”): dated from when it came into use, never a name lived under, ending none. correction: true corrects the current name in place, for a name that was never an in-world name (an imported page title, a typo): no from, no new name, the old words kept as neither a former name nor an alias; a real change of name still needs from. An image’s or an event’s name is a catalogue title: no from, no name history; the old title becomes an alias. Or renames a document (document, name): a title, not dated. Applied at once unless revision is given.',
     inputSchema: z.object({
       entity: ref('The entity (uid, address or name).').optional(),
       document: ref('Or the document (d_…, or a $ref made earlier in the draft) to retitle.').optional(),
@@ -1386,7 +1411,7 @@ export function wikiWriteTools(
     title: 'Move a wiki document to another entity',
     access: 'write',
     description:
-      'Moves a document to another entity, keeping its uid; to may be an existing entity (in a draft, also one created earlier in it, by its $ref or name) or a new one ({type, name}: created in the same revision, as when a region is split out of a polity; a name the draft already creates is that entity, not a second one). facts: the facts the document owns move with it (move, the default) or stay with the entity they describe (keep). The entity it leaves keeps its tags, links and questions: to fold a whole entity in as documents, use wiki_merge as documents. Into a new entity, the result lists (toLink) the mentions and unlinked text that name it. Revertible. Cost: none (the wiki only).',
+      'Moves a document to another entity, keeping its uid; to may be an existing entity (in a draft, also one created earlier in it, by its $ref or name) or a new one ({type, name}: created in the same revision, as when a region is split out of a polity; a name the draft already creates is that entity, not a second one). facts: the facts the document owns move with it (move, the default) or stay with the entity they describe (keep). The entity it leaves keeps its tags, links and questions: to fold a whole entity in as documents, use wiki_merge as documents. Into a new entity, the result lists (toLink) the mentions and unlinked text that name it. Revertible.',
     inputSchema: z.object({
       document: ref('The document (d_…).'),
       to: z.union([
@@ -1450,7 +1475,7 @@ export function wikiWriteTools(
     title: 'Merge one wiki entity into another, or fold it in as documents',
     access: 'write',
     description:
-      'as entity (the default) merges from into into: two records of one thing. Its documents (a clashing name is told apart), facts (duplicates collapse; two different values of a one-at-a-time field are contested, never chosen), names (aliases of into unless already its own), references with their words, links, tags, depictions, relationship participation, and question and ruling scope; from becomes a redirect. Different types only with allowTypeChange. as documents folds from in: it was a part of into, not another name for it (a polity’s government pages). Its documents move, each titled by from’s name less into’s, with its facts; references, links, tags and questions follow; its uid and addresses redirect to into, but its names are not added to into’s. Any types; check wiki_impact or preview first. Revertible (wiki_revert restores both, later edits kept). Cost: none (the wiki only).',
+      'as entity (the default) merges from into into: two records of one thing. Its documents (a clashing name is told apart), facts (duplicates collapse; two different values of a one-at-a-time field are contested, never chosen), names (aliases of into unless already its own), references with their words, links, tags, depictions, relationship participation, and question and ruling scope; from becomes a redirect. Different types only with allowTypeChange. as documents folds from in: it was a part of into, not another name for it (a polity’s government pages). Its documents move, each titled by from’s name less into’s, with its facts; references, links, tags and questions follow; its uid and addresses redirect to into, but its names are not added to into’s. Any types; check wiki_impact or preview first. Revertible (wiki_revert restores both, later edits kept).',
     inputSchema: z.object({
       from: ref('The entity merged or folded away (uid, address or name; in a draft also its $ref).'),
       into: ref('The entity that remains.'),
@@ -1517,7 +1542,7 @@ export function wikiWriteTools(
     title: 'Delete an emptied wiki entity, or retire a document',
     access: 'write',
     description:
-      'Only when the owner has said so in this conversation. Delete an entity after rehoming, folding or retiring its documents; its description, facts and points go with it (check others’ points with wiki_impact). References to it need redirect (to another entity) or plainText (mentions kept as words). Retire a document (preview first: what it changes, what only it reaches); history kept; typed links follow redirect, facts go to factsTo or the entity. Images (images, or an image as entity) go to the bin: taken off everything that uses them, deleted for good when the wait ends; they need ownerWords, the owner’s words asking; preview first; a map’s base image is refused. Retire art no longer canon instead. Revertible (an image until it goes). Cost: none (the wiki only).',
+      'Only when the owner has said so in this conversation. Delete an entity after rehoming, folding or retiring its documents; its description, facts and points go with it (check others’ points with wiki_impact). References to it need redirect (to another entity) or plainText (mentions kept as words). Retire a document (preview first: what it changes, what only it reaches); history kept; typed links follow redirect, facts go to factsTo or the entity. Images (images, or an image as entity) go to the bin: taken off everything that uses them, deleted for good when the wait ends; they need ownerWords, the owner’s words asking; preview first; a map’s base image is refused. Retire art no longer canon instead. Revertible (an image until it goes).',
     inputSchema: z.object({
       entity: ref(
         'The entity (uid, address or name); with documentName, the entity whose document is retired.',
@@ -1723,7 +1748,7 @@ export function wikiWriteTools(
     title: 'Revert a wiki revision',
     access: 'write',
     description:
-      'Reverts an applied revision (a revert too: reverting a revert is safe, and brings entities back with their uids): a new revision that puts back what it changed, keeping later edits where they touched other words; where a later edit changed the same thing, an open question with both versions is left for the owner, naming the later revision in the way. together reverts those as well, newest first, all or none, as one revision (one entry on Review, reverted back as a unit). The result says what it restored. Cost: none (the wiki only).',
+      'Reverts an applied revision (a revert too: reverting a revert is safe, and brings entities back with their uids): a new revision that puts back what it changed, keeping later edits where they touched other words; where a later edit changed the same thing, an open question with both versions is left for the owner, naming the later revision in the way. together reverts those as well, newest first, all or none, as one revision (one entry on Review, reverted back as a unit). The result says what it restored.',
     inputSchema: z.object({
       revision: ref('The applied revision (r_…).'),
       together: z
@@ -1752,7 +1777,7 @@ export function wikiWriteTools(
     title: 'A workstream: the hand-off of a piece of work',
     access: 'write',
     description:
-      'A workstream holds a piece of work across conversations: list them (state open, the default, closed or all; most recently active first, paged: each with its id, name, revision count and last activity), open one (title), record a creative decision agreed in conversation (decide), show it (current decisionRecords with ids, retiredDecisions separately, revisions and hand-off), retire a decision on the owner’s instruction (retire, decisionId from show), close it when its work is done (close, with a hand-off summary: what was done, what is left, its last verified revision), or reopen it on purpose (reopen). A closed workstream takes no new revision until reopened. Cost: none (the wiki only).',
+      'A workstream holds a piece of work across conversations: list them (state open, the default, closed or all; most recently active first, paged: each with its id, name, revision count and last activity), open one (title), record a creative decision agreed in conversation (decide), show it (current decisionRecords with ids, retiredDecisions separately, revisions and hand-off), retire a decision on the owner’s instruction (retire, decisionId from show), close it when its work is done (close, with a hand-off summary: what was done, what is left, its last verified revision), or reopen it on purpose (reopen). A closed workstream takes no new revision until reopened.',
     inputSchema: z.object({
       action: z.enum(['list', 'open', 'decide', 'retire', 'show', 'close', 'reopen']),
       state: z
@@ -1868,7 +1893,7 @@ export function wikiWriteTools(
     title: 'Ask the owner a question',
     access: 'write',
     description:
-      'Leaves the owner an open question (on the dashboard’s Wiki questions page, where they answer it; the answer comes back in wiki_open_questions): the question (at most 200 characters), the sides to choose between (each at most 80), and the context they need (at most 300), naming the entities, facts or blocks it is about. Ask rather than guess. A question is for what the owner must decide; what is merely not established is an unresolved point (record_point). When the work needs a point settled, ask about it (point): the owner’s answer can settle it. The same question about the same pages is refused while one is open, and once answered (with the answer) unless context says what has changed since. Cost: none (the wiki only).',
+      'Leaves the owner an open question (on the dashboard’s Wiki questions page, where they answer it; the answer comes back in wiki_open_questions): the question (at most 200 characters), the sides to choose between (each at most 80), and the context they need (at most 300), naming the entities, facts or blocks it is about. Ask rather than guess. A question is for what the owner must decide; what is merely not established is an unresolved point (record_point). When the work needs a point settled, ask about it (point): the owner’s answer can settle it. The same question about the same pages is refused while one is open, and once answered (with the answer) unless context says what has changed since.',
     inputSchema: z.object({
       question: z.string().min(1).max(200),
       sides: z.array(z.string().min(1).max(80)).max(6).optional(),
@@ -1931,7 +1956,7 @@ export function wikiWriteTools(
     title: 'Record the owner’s ruling',
     access: 'write',
     description:
-      'Records a ruling the owner made in this conversation: what was decided (summary), the owner’s own words, the day, and its scope (entities and facts); a later ruling may supersede an earlier one. Only for the owner’s explicit decisions, never an inference. Cost: none (the wiki only).',
+      'Records a ruling the owner made in this conversation: what was decided (summary), the owner’s own words, the day, and its scope (entities and facts); a later ruling may supersede an earlier one. Only for the owner’s explicit decisions, never an inference.',
     inputSchema: z.object({
       summary: z.string().min(1).max(300),
       words: z.string().min(1).max(2000).describe('The owner’s words, as they said them.'),
@@ -1972,7 +1997,7 @@ export function wikiWriteTools(
     title: 'How to write to the wiki (read-only)',
     access: 'read',
     description:
-      'The short wiki guide: finding, reading before writing, editing by block or section, resolving names, revisions and $ refs, regrouping (rehome, merge, fold-in), canon statuses, dates and time, findings and questions, workstreams, the order of enrichment (with type: that type’s checklist and fields), the nightly sweep, fiction (stories and chapters), the wiki’s types with their fields (types), identifying art (gallery), importing and placing it (art), timelines (timelines), likely duplicate events (same-event), and maps (maps). Start with overview. Cost: none.',
+      'The short wiki guide: finding, reading before writing, editing by block or section, resolving names, revisions and $ refs, regrouping (rehome, merge, fold-in), canon statuses, dates and time, findings and questions, workstreams, the order of enrichment (with type: that type’s checklist and fields), the nightly sweep, fiction (stories and chapters), the wiki’s types with their fields (types), identifying art (gallery), importing and placing it (art), timelines (timelines), likely duplicate events (same-event), and maps (maps). Start with overview.',
     inputSchema: z.object({
       topic: z.enum(['types', ...Object.keys(WIKI_GUIDE)]).optional(),
       type: z

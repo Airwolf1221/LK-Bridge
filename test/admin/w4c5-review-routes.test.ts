@@ -227,8 +227,9 @@ it('the owner opens, renames, decides, retires, closes with a hand-off and reope
   });
   const d = await change({ action: 'decide', decision: 'Keep the bay.' });
   expect(d.decisionRecords).toMatchObject([{ author: 'owner', text: 'Keep the bay.' }]);
+  // TOOL-11: decisions once, in decisionRecords (the list of bare texts is gone).
   expect(await change({ action: 'retire', decisionId: d.decisionRecords[0].id })).toMatchObject({
-    decisions: [],
+    decisionRecords: [],
     retiredDecisions: [{ retired: { author: 'owner' } }],
   });
   expect((await stack.post(page, { action: 'close', summary: '  ' })).status).toBe(400);

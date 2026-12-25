@@ -99,9 +99,9 @@ export const projectArg = z
   .min(1)
   .max(64)
   .optional()
-  .describe(
-    'Project name or id. Optional: leave it out unless list_projects shows more than one project (then name it on a write).',
-  );
+  // TOOL-11: a few words on each tool; the rule (leave it out unless list_projects shows several; then name it on a
+  // write) is in the server's instructions.
+  .describe('Optional project name or id (see the server’s instructions).');
 
 /**
  * Resolves the call's `project` and runs `fn` with deps bound to it. An unknown project, a write with no project while
@@ -119,19 +119,17 @@ export function withProject(
   return fn({ ...deps, project: sel.project });
 }
 
-/** The refusal of a `project` argument, with the default project's budget line (it is where a read would go). */
-export function selectionError(deps: ToolDeps, error: ProjectSelectionError): McpToolResult {
+/**
+ * The refusal of a `project` argument. TOOL-11: no budget line (nothing was sent to LegendKeeper); it was the default
+ * project's before.
+ */
+export function selectionError(_deps: ToolDeps, error: ProjectSelectionError): McpToolResult {
   const hint =
     error.code === 'PROJECT_REQUIRED'
       ? 'Pass project with one of the names in registered (list_projects shows them all).'
       : 'Call list_projects to see the projects you may use.';
-  const text = `${JSON.stringify({ error: { ...error, hint } })}\n${defaultFooter(deps)}`;
+  const text = JSON.stringify({ error: { ...error, hint } });
   return { content: [{ type: 'text', text }], isError: true };
-}
-
-function defaultFooter(deps: Pick<ToolDeps, 'projects'>): string {
-  const d = deps.projects.agentDefault();
-  return footerFor(deps, d.id, d.name);
 }
 
 /** The budget line of one project (each has its own governor), naming it. */
@@ -142,20 +140,32 @@ export function footerFor(deps: Pick<ToolDeps, 'projects'>, projectId: string | 
 
 // ------------------------------------------------------------------------------------------------ rendering
 
+/** TOOL-11: how a result is rendered. */
+export interface RenderOptions {
+  /**
+   * Whether the result ends with the project's LegendKeeper budget line. TOOL-11: only on a call that used
+   * LegendKeeper (lk_read, lk_draft); every other reply leaves it out, as its numbers did not move.
+   */
+  readonly budget?: boolean;
+}
+
 /**
- * Compact JSON, then the budget footer on its own last line. Every result names the project it used (v2 A1): an
- * object body gets `project` (the name) unless it already says, and the footer is that project's, naming it.
+ * Compact JSON, and the budget footer on its own last line when the call used LegendKeeper (TOOL-11). Every result
+ * names the project it used (v2 A1): an object body gets `project` (the name) unless it already says, and the footer
+ * is that project's, naming it.
  */
 export function render(
   body: unknown,
   deps: Pick<ProjectDeps, 'projects' | 'project'>,
   isError = false,
+  o: RenderOptions = {},
 ): McpToolResult {
   const named =
     body !== null && typeof body === 'object' && !Array.isArray(body) && !('project' in body)
       ? { project: deps.project.name, ...(body as Record<string, unknown>) }
       : body;
-  const text = `${JSON.stringify(named)}\n${footerFor(deps, deps.project.id, deps.project.name)}`;
+  const json = JSON.stringify(named);
+  const text = o.budget === true ? `${json}\n${footerFor(deps, deps.project.id, deps.project.name)}` : json;
   return { content: [{ type: 'text', text }], ...(isError ? { isError: true } : {}) };
 }
 
@@ -168,6 +178,7 @@ export interface ToolErrorBody {
 export function errorResult(
   error: ToolErrorBody,
   deps: Pick<ProjectDeps, 'projects' | 'project'>,
+  o: RenderOptions = {},
 ): McpToolResult {
-  return render({ error }, deps, true);
+  return render({ error }, deps, true, o);
 }

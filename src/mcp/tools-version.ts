@@ -21,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 import * as z from 'zod';
 import type { Db } from '../db/open.js';
 import type { McpToolProvider } from './server.js';
+import { LIST_FORM } from './list-form.js';
 import { newestOf } from './tool-stages.js';
 
 /** A connection's tools version: the hash of its tools, how many, and the build. */
@@ -61,6 +62,9 @@ export function toolFingerprint(t: McpToolProvider): string {
         schema,
         annotations: t.annotations ?? null,
         meta: t.meta ?? null,
+        // TOOL-11: the list's form, which changes what is advertised without changing the tools.
+        brief: t.briefArgs ?? null,
+        form: LIST_FORM,
       }),
     )
     .digest('hex');
@@ -183,10 +187,12 @@ export class ToolListStore {
   }
 }
 
+const OLDER = 'YOUR TOOL LIST IS OLDER';
+
 /** The budget line's short form of the version, and the notice for a connection whose list is older. */
 export function versionStamp(v: ToolsVersion, listed: string | null): string {
   return listed !== null && listed !== v.id
-    ? ` · tools ${v.id} · YOUR TOOL LIST IS OLDER (${listed}): ask the person to refresh this connector’s tools in their app (ChatGPT: the connector’s Refresh; Claude: reconnect it, or start a new chat), then use the new list`
+    ? ` · tools ${v.id} · ${OLDER} (${listed}): ask the person to refresh this connector’s tools in their app (ChatGPT: the connector’s Refresh; Claude: reconnect it, or start a new chat), then use the new list`
     : ` · tools ${v.id}`;
 }
 
@@ -219,8 +225,10 @@ export function versionReport(v: ToolsVersion, listed: string | null) {
 }
 
 /**
- * Ends the budget line (the last line of the result's last text block, `budget …`) with the stamp. A result without
- * one is left as it is.
+ * Ends the budget line (the last line of the result's last text block, `budget …`) with the stamp. TOOL-11: only
+ * LegendKeeper calls have a budget line now, so a result without one gets a line of its own only when the stamp
+ * carries the notice that the connection's list is older (`tools … · YOUR TOOL LIST IS OLDER …`); a current list
+ * adds nothing there, as `bridge_info` states the version.
  */
 export function stampResult<R extends { readonly content: readonly unknown[] }>(result: R, stamp: string): R {
   const content = result.content as readonly { type?: unknown; text?: unknown }[];
@@ -228,9 +236,10 @@ export function stampResult<R extends { readonly content: readonly unknown[] }>(
     const c = content[i]!;
     if (c.type !== 'text' || typeof c.text !== 'string') continue;
     const at = c.text.lastIndexOf('\n') + 1;
-    if (!c.text.startsWith('budget', at)) return result;
+    const budgetLine = at > 0 && c.text.startsWith('budget', at);
+    if (!budgetLine && !stamp.includes(OLDER)) return result;
     const next = [...content];
-    next[i] = { ...c, text: c.text + stamp };
+    next[i] = { ...c, text: budgetLine ? c.text + stamp : `${c.text}\n${stamp.replace(/^ · /, '')}` };
     return { ...result, content: next };
   }
   return result;

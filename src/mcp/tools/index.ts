@@ -18,7 +18,7 @@ export { createUploadTransport } from './upload-http.js';
  * `WIKI_PRIMARY_INSTRUCTIONS` (src/wiki/mode.ts).
  */
 export const BRIDGE_INSTRUCTIONS =
-  'LK-Bridge holds a copy of the world in its wiki (list_projects shows the world). Every tool takes an optional project: leave it out unless list_projects shows more than one.\n' +
+  'LK-Bridge holds a copy of the world in its wiki (list_projects shows the world). Every tool takes an optional project: leave it out unless list_projects shows more than one (then name it on a write). Only a tool that reads or drafts in LegendKeeper spends its requests, and only its answers end with LegendKeeper’s budget line; every other tool costs nothing.\n' +
   'FIRST call wiki_guide: it says how to find and read things. Here the wiki is a shadow of LegendKeeper and takes no writes.\n' +
   'Find with wiki_search and wiki_entity (any name, as of a date); read with wiki_read. bridge_info says what you may do.';
 

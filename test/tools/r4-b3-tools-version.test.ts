@@ -41,7 +41,10 @@ const until = async (ok: () => boolean, ms = 10_000) => {
 };
 
 describe('the tools version (R4 B3)', () => {
-  it('bridge_info states it with the build; every budget line ends with its short form', async () => {
+  // TOOL-11: renamed from "…; every budget line ends with its short form". Only LegendKeeper calls have a budget line
+  // now (none in this stack), so a reply with a current list carries no version line; bridge_info states the version,
+  // and an older list is still told on every reply (the next test).
+  it('bridge_info states it with the build; a reply with a current list adds no version line (TOOL-11)', async () => {
     const c = await s.connect();
     await c.listTools();
     const info = await s.call(c, 'bridge_info');
@@ -53,11 +56,10 @@ describe('the tools version (R4 B3)', () => {
     expect(tools.version).toMatch(/^[0-9a-f]{8}$/);
     expect(tools.build).toMatch(/^\d+\.\d+\.\d+(\+[0-9a-f]{9})?$/);
     expect(tools.tools).toBeGreaterThanOrEqual(4); // W7a.2: no wiki in this stack, so the bridge's own tools
-    expect(info.footer).toMatch(/^budget \(test\): .* · tools [0-9a-f]{8}$/);
-    expect(info.footer.endsWith(` · tools ${String(tools.version)}`)).toBe(true);
+    expect(info.footer).toBe('');
+    expect(info.text.split('\n')).toHaveLength(1);
     // W7a.2 (ADR 0145): get_bridge_guide is withdrawn; wiki_guide is the guide.
-    // Every tool's result, not only bridge_info.
-    expect((await s.call(c, 'list_projects')).footer).toMatch(/ · tools [0-9a-f]{8}$/);
+    expect((await s.call(c, 'list_projects')).footer).toBe('');
   });
 
   it('a list older than the bridge’s (a changed description) is told on every result until it is listed again', async () => {
@@ -69,8 +71,11 @@ describe('the tools version (R4 B3)', () => {
     expect(stale.body.tools).toMatchObject({ lastFetched: before, lastFetchedIsCurrent: false });
     expect(reportOf(stale.body).version).not.toBe(before);
     expect(reportOf(stale.body).note).toMatch(/older than the bridge’s: ask the person to refresh/);
+    // TOOL-11: on a line of its own after the JSON, as there is no budget line to end.
     expect(stale.footer).toMatch(
-      new RegExp(`YOUR TOOL LIST IS OLDER \\(${before}\\): ask the person to refresh this connector’s tools`),
+      new RegExp(
+        `^tools ${reportOf(stale.body).version} · YOUR TOOL LIST IS OLDER \\(${before}\\): ask the person to refresh this connector’s tools`,
+      ),
     );
     expect((await s.call(c, 'list_projects')).footer).toMatch(/YOUR TOOL LIST IS OLDER/);
     await c.listTools();

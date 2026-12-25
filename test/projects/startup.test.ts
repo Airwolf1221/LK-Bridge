@@ -150,7 +150,7 @@ describe('the single-project env form (backwards compatible)', () => {
       const list = await t.call(client, 'list_projects');
       expect(list.body).toMatchObject({ count: 1, default: 'test', writesNeedProject: false });
       expect(list.body.projects[0]).toMatchObject({ name: 'test', id: IDS.alpha, available: true });
-      expect(list.footer).toMatch(/^budget \(test\): /);
+      expect(list.footer).toBe(''); // TOOL-11: no budget line on a reply that sent nothing to LegendKeeper
       expect((await t.admin.get('/projects')).json).toMatchObject({
         singleProjectForm: true,
         default: 'test',

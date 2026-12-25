@@ -13,15 +13,7 @@ import { LK_DRAFT_SENTENCE, mayDraftInLegendKeeper } from './lk-draft-access.js'
 import { LK_READ_SENTENCE, mayReadLegendKeeper } from './lk-read-access.js';
 import { followBatch } from './wiki-art.js';
 import { lkHistoryNote, snapshotStoppedNote } from '../../db/lk-archive-record.js';
-import {
-  errorResult,
-  footerFor,
-  projectArg,
-  render,
-  withProject,
-  type ProjectDeps,
-  type ToolDeps,
-} from './shape.js';
+import { errorResult, projectArg, render, withProject, type ProjectDeps, type ToolDeps } from './shape.js';
 
 const iso = (ms: number | null | undefined) =>
   ms === null || ms === undefined ? null : new Date(ms).toISOString();
@@ -34,7 +26,7 @@ function infoTool(deps: ToolDeps) {
     title: 'Bridge information',
     access: 'read',
     description:
-      'Shows the bridge version, the tools version (a hash of the tools you are shown, with the build; the bridge knows only the list this connection last fetched, not this chat’s: `tools.lastFetchedIsCurrent` false means that list is older, and `tools.newest` names the newest tools and options, so if your list lacks one, ask the person to refresh this connector’s tools), the project, who YOU are (your profile and your live scope: read, propose or write), and, with the wiki on, the wiki’s state (live, primary, writable) apart from LegendKeeper’s (frozen in primary). Use it to learn what you may do. Cost: none.',
+      'Shows the bridge version, the tools version (a hash of the tools you are shown, with the build; the bridge knows only the list this connection last fetched, not this chat’s: `tools.lastFetchedIsCurrent` false means that list is older, and `tools.newest` names the newest tools and options, so if your list lacks one, ask the person to refresh this connector’s tools), the project, who YOU are (your profile and your live scope: read, propose or write), and, with the wiki on, the wiki’s state (live, primary, writable) apart from LegendKeeper’s (frozen in primary). Use it to learn what you may do.',
     inputSchema: z.object({ project: projectArg }),
     annotations: READ_ANNOTATIONS,
     handler: ({ project: asked }, ctx) =>
@@ -146,7 +138,7 @@ function listProjectsTool(deps: ToolDeps) {
     title: 'List projects',
     access: 'read',
     description:
-      'Lists the projects you may use: name (pass it as `project`), id, which is the default (calls without `project` use it) and whether it is read-only. Usually there is just one, and `project` can be left out everywhere; name one only when this lists more than one (a write then must). Cost: none.',
+      'Lists the projects you may use: name (pass it as `project`), id, which is the default (calls without `project` use it) and whether it is read-only. Usually there is just one, and `project` can be left out everywhere; name one only when this lists more than one (a write then must).',
     inputSchema: z.object({}),
     annotations: READ_ANNOTATIONS,
     handler: () => {
@@ -170,7 +162,8 @@ function listProjectsTool(deps: ToolDeps) {
           ...(p.status !== 'active' && p.reason ? { reason: p.reason } : {}),
         })),
       };
-      const text = `${JSON.stringify(body)}\n${footerFor(deps, def.id, def.name)}`;
+      // TOOL-11: no budget line (nothing was sent to LegendKeeper).
+      const text = JSON.stringify(body);
       return { content: [{ type: 'text' as const, text }] };
     },
   });
@@ -202,7 +195,7 @@ function jobStatusTool(deps: ToolDeps) {
     title: 'Job status',
     access: 'read',
     description:
-      'Follows work that runs on after its call returned: an image import (wiki_image import gives its batch, ib_…). Shows its status, progress and, once `done` is true, its result. Pass `wait_seconds` (1 to 25) to wait for it to finish first: use that instead of polling in a loop, and call again if `done` is false. Only your own work is visible. Cost: none.',
+      'Follows work that runs on after its call returned: an image import (wiki_image import gives its batch, ib_…). Shows its status, progress and, once `done` is true, its result. Pass `wait_seconds` (1 to 25) to wait for it to finish first: use that instead of polling in a loop, and call again if `done` is false. Only your own work is visible.',
     inputSchema: z.object({
       jobId: z.string().min(1).max(100).describe('The batch (ib_…) a result gave you.'),
       wait_seconds: z
@@ -243,7 +236,7 @@ function errorsRecentTool(deps: ToolDeps) {
     title: 'Recent errors',
     access: 'read',
     description:
-      'Lists your own recent failed calls, grouped by tool and error code (or one row each), newest first. Use it to report a failure to the owner, not to retry; a tool that misbehaves is reported with wiki_feedback. Cost: none.',
+      'Lists your own recent failed calls, grouped by tool and error code (or one row each), newest first. Use it to report a failure to the owner, not to retry; a tool that misbehaves is reported with wiki_feedback.',
     inputSchema: z.object({
       grouped: z.boolean().optional().describe('Default true: one row per tool and code, with a count.'),
       limit: z.number().int().min(1).max(100).optional().describe('Default 20.'),

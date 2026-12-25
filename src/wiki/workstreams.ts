@@ -277,7 +277,7 @@ export function workstreamView(
     openedBy: row.opened_by,
     connection: actor(row.opened_by),
     openedAt: row.created_at,
-    decisions: decisionRecords.map((d) => d.text),
+    // TOOL-11: each decision once, in decisionRecords (its text, id and author); the bare list of texts is gone.
     decisionRecords,
     retiredDecisions: entries.filter((e) => e.retired),
     history,

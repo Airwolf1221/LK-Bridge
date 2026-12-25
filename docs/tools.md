@@ -4,7 +4,7 @@ LK-Bridge gives Claude, Claude Code and ChatGPT the world's wiki as a set of MCP
 five of the bridge's own (`bridge_info`, `list_projects`, `bridge_job_status`, `bridge_errors_recent` and
 `calendar_date`). The wiki holds the canon (primary since 14 December 2026, [ADR 0121](adr/0121-w4b2-primary-and-nightly-sweeps.md));
 LegendKeeper is frozen, and its tools were withdrawn in W7a.2 ([ADR 0145](adr/0145-w7a-retiring-the-legendkeeper-era-code.md)).
-Every result ends with a one-line budget footer.
+Only an answer that used LegendKeeper (`lk_read`, `lk_draft`) ends with its one-line budget footer (TOOL-11).
 
 Since W6.0 ([ADR 0166](adr/0166-w6-0-reading-legendkeeper-again.md)) a connection on a profile that `LK_READ_PROFILES`
 names (default `Claude`) is also shown `lk_read`, a temporary, read-only tool for reading the owner's LegendKeeper
@@ -45,16 +45,29 @@ owner's own LegendKeeper pages stay frozen for writing.
 
 ## How results look
 
-Every result is one text block: compact JSON naming the project, then that project's budget footer on the last line.
-Since R4 B3 the footer ends with the tools version, `· tools 3f9a2c1b`: a hash of the tools the connection is shown
-(each one's name, title, description, input schema, annotations and `_meta`; src/mcp/tools-version.ts), so it moves
-when a deploy changes a tool or the connection's scope changes. When the connection's last `tools/list` gave it an older
-version (kept in the `mcp_tool_lists` table, migration 5110, so a list from before a deploy counts), the footer goes on:
-`· YOUR TOOL LIST IS OLDER (<its version>): ask the person to refresh this connector’s tools in their app (…)`, on
-every result until the connection lists its tools again; a client listening for it is also sent
+Every result is one text block: compact JSON naming the project, on one line. Since TOOL-11 (#344) only an answer of
+`lk_read` or `lk_draft`, which use LegendKeeper, has a second line: that project's budget footer; no other answer moves
+its numbers. The footer ends with the tools version, `· tools 3f9a2c1b` (R4 B3): a hash of the tools the connection is
+shown (each one's name, title, description, input schema, annotations, `_meta` and the list's form;
+src/mcp/tools-version.ts), so it moves when a deploy changes a tool or the connection's scope changes. `bridge_info`
+states it too. When the connection's last `tools/list` gave it an older version (kept in the `mcp_tool_lists` table,
+migration 5110, so a list from before a deploy counts), the footer goes on:
+`· YOUR TOOL LIST IS OLDER (<its version>): ask the person to refresh this connector’s tools in their app (…)`; an
+answer with no footer gets the line `tools <version> · YOUR TOOL LIST IS OLDER …` of its own. That is on every result
+until the connection lists its tools again; a client listening for it is also sent
 `notifications/tools/list_changed` once. A deploy that changes no tool leaves the version as it was. W7a.2 changed the
 list, so every connection is told once.
 
+- **The list's form (TOOL-11, `src/mcp/list-form.ts`).** `tools/list` leaves out what tells an agent nothing; every
+  call is still checked against the full schema, and a refusal names the limit it broke. Left out: `$schema` (MCP
+  takes JSON Schema 2020-12 when it is absent), `minLength: 1`, the safe-integer bounds of whole numbers,
+  `maxLength` on ids, names and dates (under 500 characters, except `summary`, `title`, `text`, `label`, `note` and
+  `question`) and on Markdown (10,000 or more), `annotations.title` (the top-level `title` stays; a 2025-03-26 client
+  shows the name) and "Cost: none" (the server's instructions say only LegendKeeper reads and drafts cost). An argument
+  another tool explains in full is listed briefly and points there (`briefArgs`): `facts` on `wiki_create` and
+  `wiki_promote_from_chapter` (see `wiki_set_facts`), `names` on `wiki_create`, `wiki_revision` and
+  `wiki_promote_from_chapter` (see `wiki_edit`). `wiki_revision` lists its operations once, on `operations`.
+  `additionalProperties: false`, item counts and prose limits stay advertised.
 - **Typed errors.** A failure is `{ "error": { "code", "message", … } }` with `isError: true`. Codes include the
   wiki's (below), `INVALID_ARGUMENTS`, `READ_ONLY`, `POLICY_DENIED`, `JOB_NOT_FOUND` and the project codes
   `UNKNOWN_PROJECT`, `PROJECT_REQUIRED` and `PROJECT_UNAVAILABLE` (each with `registered`, the project names).
@@ -91,9 +104,8 @@ agents see one world, Arkona (the test world is a sandbox kept in the background
 **`list_projects`** `{}`: the projects an agent may use: `name` (pass it as `project`), LegendKeeper `id`,
 `displayName`, `default`, `readOnly`, `available` (with `reason` when not), and `writesNeedProject`. Never a key.
 
-```json
+```text
 {"project":"arkona","count":1,"default":"arkona","writesNeedProject":false,"projects":[{"name":"arkona","id":"lkp_…","displayName":"Arkona","default":true,"readOnly":false,"available":true}]}
-budget (arkona): writes 0/120·min …
 ```
 
 ## Tool reference
@@ -125,7 +137,7 @@ tools sends a request to LegendKeeper.
 
 ## The bridge's own tools
 
-**`bridge_info`** `{ project? }`: the bridge's version; `tools`, the tools version (`version`, the hash the budget line
+**`bridge_info`** `{ project? }`: the bridge's version; `tools`, the tools version (`version`, the hash a budget line
 ends with; `build`; `tools`, how many this connection is shown; `lastFetched` and `lastFetchedIsCurrent`; `knows`: the
 bridge knows only the list this connection last fetched, shared by every chat on it; `newest`, the newest tools and
 options it is shown, with `newestStage`); the project; `legendKeeper` (`state: "frozen"`, `canWrite: false` and a note
@@ -242,7 +254,7 @@ LegendKeeper request. They write to the wiki, and are refused (`WIKI_SHADOW`) wh
 ([ADR 0114](adr/0114-w3b-live-checks-names-questions-and-the-switch-over.md)). The prose tools take `names`: each proper
 name in new prose linked (`entity`), made a stub (`stub`: a type) or marked `notEntity` with the reason. In a draft the
 tools return the local refs of what they create (`$archive-of-tides`), which later calls take by ref or by name. A change is a revision applied at once, or added to a draft with `revision`.
-Results are short (the revision, its changes in words, the uids it created) and end with the budget line. Authors are recorded as `mcp:<connection>/<profile>`.
+Results are short (the revision, its changes in words, the uids it created) with no budget line (TOOL-11). Authors are recorded as `mcp:<connection>/<profile>`.
 
 | Tool              | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

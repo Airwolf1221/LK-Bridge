@@ -3,6 +3,7 @@ import { McpServer, type CallToolResult, type McpServerFactory } from '@modelcon
 import type { FastifyBaseLogger } from 'fastify';
 import * as z from 'zod';
 import type { CallerIdentity } from '../auth/bearer.js';
+import { listedTool } from './list-form.js';
 import type { Principal } from '../policy/principal.js';
 import {
   stampResult,
@@ -105,7 +106,7 @@ export interface McpToolAnnotations {
 export interface McpToolProvider<S extends z.ZodObject = z.ZodObject> {
   /** Tool name: 1-64 of `A-Z a-z 0-9 _ -`. Unique across providers. */
   readonly name: string;
-  /** Human-readable name shown in client UIs (`title`, and `annotations.title` for older clients). */
+  /** Human-readable name shown in client UIs (`title`; TOOL-11: no longer also `annotations.title`). */
   readonly title?: string;
   /** Shown to the model. State the rate cost and risk (PLAN §7). */
   readonly description: string;
@@ -142,6 +143,12 @@ export interface McpToolProvider<S extends z.ZodObject = z.ZodObject> {
    * answered (the tool itself refuses a project its pack is not attached to).
    */
   readonly listed?: () => boolean;
+  /**
+   * TOOL-11 (#344): arguments another tool explains in full. In `tools/list` each (a dot-separated path of property
+   * names) loses the descriptions inside it and is described by the words given (null: its own description stays).
+   * Only the list changes: a call is checked as before.
+   */
+  readonly briefArgs?: Readonly<Record<string, string | null>>;
   /**
    * W6.0 (ADR 0166): asked with the caller's profile (its name; null for an unknown caller) at every `tools/list` and
    * every call. While it answers false the tool is neither listed nor callable: unlike `listed` and `lowLevel`, hiding
@@ -217,7 +224,7 @@ const HINTS = ['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHi
 
 export class ToolRegistrationError extends Error {}
 
-/** The annotations object sent in `tools/list`: only the known hints, plus the title. */
+/** The annotations object sent in `tools/list`: only the known hints (TOOL-11: not the title). */
 function toolAnnotations(tool: McpToolProvider): Record<string, string | boolean> | undefined {
   const out: Record<string, string | boolean> = {};
   for (const hint of HINTS) {
@@ -229,7 +236,8 @@ function toolAnnotations(tool: McpToolProvider): Record<string, string | boolean
   if (out.readOnlyHint === true && out.destructiveHint === true) {
     throw new ToolRegistrationError(`${tool.name}: a read-only tool cannot also be destructive`);
   }
-  if (tool.title !== undefined) out.title = tool.title;
+  // TOOL-11: the title is sent once, as the tool's own `title` (MCP 2025-06-18, which every client the bridge serves
+  // reads first); `annotations.title`, its copy for 2025-03-26 clients, is left out (such a client shows the name).
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
@@ -441,7 +449,9 @@ export function createMcpServerFactory(
     const toolsVersion = { version, listed };
     // Every tool is registered, so a direct call to a hidden write tool gets the clear read-only refusal (from
     // registerTools) rather than "not found"; tools/list then shows only the visible ones.
-    if (hideFromList(server, visible, () => registerTools(server, { tools, log, policy, toolsVersion }))) {
+    if (
+      hideFromList(server, visible, () => registerTools(server, { tools, log, policy, toolsVersion }), tools)
+    ) {
       // The tool-call log records at the SDK's own tools/call handler, so a call the SDK refuses (an unknown tool,
       // arguments that do not validate: an assistant inventing arguments) is in the log too.
       observe(server, callerOf(policy));
@@ -556,19 +566,32 @@ function safeAvailable(t: McpToolProvider, profile: string | null): boolean {
 type RequestHandler = (request: unknown, ctx: unknown) => Promise<unknown>;
 
 /**
- * Registers the tools (`register`), then wraps the SDK's own `tools/list` handler so it returns only `visible`.
+ * Registers the tools (`register`), then wraps the SDK's own `tools/list` handler so it returns only `visible`, each in
+ * the list's form (TOOL-11, src/mcp/list-form.ts; `providers` gives each tool's `briefArgs`).
  * Uses the SDK's request-handler map (pinned SDK version; test/tools/policy-e2e.test.ts covers it). Returns false
  * when that map or handler is not where it is expected; the caller then serves a server with visible tools only.
  */
-export function hideFromList(server: McpServer, visible: ReadonlySet<string>, register: () => void): boolean {
+export function hideFromList(
+  server: McpServer,
+  visible: ReadonlySet<string>,
+  register: () => void,
+  providers: readonly McpToolProvider[] = [],
+): boolean {
   const handlers = (server.server as unknown as { _requestHandlers?: unknown })._requestHandlers;
   if (!(handlers instanceof Map)) return false;
   register();
   const inner = handlers.get('tools/list') as RequestHandler | undefined;
   if (typeof inner !== 'function') return false;
+  const brief = new Map(providers.flatMap((p) => (p.briefArgs ? [[p.name, p.briefArgs] as const] : [])));
   handlers.set('tools/list', async (request: unknown, ctx: unknown) => {
-    const result = (await inner(request, ctx)) as { tools?: { name: string }[] };
-    return { ...result, tools: (result.tools ?? []).filter((t) => visible.has(t.name)) };
+    const result = (await inner(request, ctx)) as { tools?: { name: string; inputSchema?: unknown }[] };
+    // TOOL-11: in the list's own form (src/mcp/list-form.ts): what tells an agent nothing is left out.
+    return {
+      ...result,
+      tools: (result.tools ?? [])
+        .filter((t) => visible.has(t.name))
+        .map((t) => listedTool(t, brief.get(t.name))),
+    };
   });
   return true;
 }

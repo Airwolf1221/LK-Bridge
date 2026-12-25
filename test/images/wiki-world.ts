@@ -167,11 +167,17 @@ export async function wikiUploadWorld(
     const lines = text.split('\n');
     let body: Record<string, unknown>;
     try {
-      body = JSON.parse(lines.slice(0, -1).join('\n')) as Record<string, unknown>;
+      body = JSON.parse(lines.length > 1 ? lines.slice(0, -1).join('\n') : text) as Record<string, unknown>;
     } catch {
       body = { unparsed: text };
     }
-    return { body, text, footer: lines.at(-1) ?? '', isError: res.isError === true, parts: parts.length };
+    return {
+      body,
+      text,
+      footer: lines.length > 1 ? lines.at(-1)! : '',
+      isError: res.isError === true,
+      parts: parts.length,
+    };
   };
 
   const post: WikiUploadWorld['post'] = (path, p = {}) => {

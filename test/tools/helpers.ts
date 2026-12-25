@@ -221,8 +221,9 @@ export async function startStack(o: StackOptions = {}): Promise<Stack> {
       const content = res.content as { type: string; text?: string }[];
       const text = content.map((c) => c.text ?? '').join('\n');
       const lines = text.split('\n');
-      const footer = lines.at(-1) ?? '';
-      const json = lines.slice(0, -1).join('\n');
+      // TOOL-11: the budget line (or the older-list notice) follows the JSON only on some results.
+      const footer = lines.length > 1 ? lines.at(-1)! : '';
+      const json = lines.length > 1 ? lines.slice(0, -1).join('\n') : text;
       const body = parseBody(json, text);
       return { body, text, footer, isError: res.isError === true };
     },
