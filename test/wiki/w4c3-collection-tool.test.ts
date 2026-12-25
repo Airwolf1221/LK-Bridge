@@ -94,7 +94,9 @@ describe('wiki_collection', () => {
     const q = await call({ action: 'make', title: 'Characters', query: { type: 'character' } });
     const quid = q.body.created.$collection as string;
     expect((await call({ action: 'read', collection: quid })).body.words).toBe('Character');
-    const gone = await call({ action: 'change', collection: quid, delete: true });
+    // TOOL-9 (brief #342): a delete names the version read.
+    const version = (await call({ action: 'read', collection: quid })).body.version as number;
+    const gone = await call({ action: 'change', collection: quid, delete: true, version });
     expect(gone.body.changes).toEqual(['deletes the collection “Characters”']);
     expect((await call({ action: 'list' })).body.collections.map((c: any) => c.uid)).toEqual([uid]);
   });

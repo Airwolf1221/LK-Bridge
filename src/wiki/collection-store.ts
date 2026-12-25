@@ -229,6 +229,52 @@ export function revertCollections(store: WikiStore, rev: number, target: number)
 }
 
 /**
+ * TOOL-9 (brief #342): what changed in a collection since the version an agent read, so a change sent on that version
+ * can be refused showing it: the revisions since (newest last, at most 10 named) and, for a list, the entities put in
+ * and taken out since. Each version step is one kept change, so the last `now - version` changes are those since; the
+ * state the agent read is the first one's `before`.
+ */
+export function collectionChangedSince(store: WikiStore, row: CollectionRow, version: number) {
+  const steps = Math.max(0, row.version - version);
+  const rows = steps
+    ? store.db
+        .prepare<[number, number], { uid: string; summary: string; before: string | null }>(
+          `SELECT r.uid, r.summary, c.before FROM collection_changes c JOIN revisions r ON r.id = c.revision_id
+            WHERE c.collection_id = ? ORDER BY COALESCE(r.application_seq, r.id) DESC, c.seq DESC LIMIT ?`,
+        )
+        .all(row.id, steps)
+        .reverse()
+    : [];
+  const was = rows[0]?.before ? (JSON.parse(rows[0].before) as CollectionState) : null;
+  const now = stateOf(row);
+  const ids = (x: CollectionState | null) => new Set((x?.items ?? []).map((i) => i.entity));
+  const before = ids(was);
+  const after = ids(now);
+  const revisions = [...new Map(rows.map((r) => [r.uid, r.summary])).entries()];
+  const named = (uids: string[]) =>
+    uids.map((entity) => {
+      try {
+        return { entity, name: store.entity(entity).display_name };
+      } catch {
+        return { entity };
+      }
+    });
+  return {
+    read: version,
+    now: row.version,
+    revisions: revisions.slice(-10).map(([revision, summary]) => ({ revision, summary })),
+    ...(was && now.kind === 'list'
+      ? {
+          addedSince: named([...after].filter((e) => !before.has(e))),
+          removedSince: named([...before].filter((e) => !after.has(e))),
+        }
+      : {}),
+    ...(was && was.title !== now.title ? { titleWas: was.title } : {}),
+    ...(was && was.kind !== now.kind ? { kindWas: was.kind } : {}),
+  };
+}
+
+/**
  * What a revision did to collections, in words for Review (collections keep no `changes` rows): made, deleted, brought
  * back, renamed, described, entities added or taken out, reordered, notes, a query changed.
  */

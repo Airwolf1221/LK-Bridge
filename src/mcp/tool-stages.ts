@@ -85,6 +85,7 @@ export const STAGES = [
   'FB-147',
   'TOOL-5',
   'WRITE-6',
+  'TOOL-9',
 ] as const;
 
 export type Stage = (typeof STAGES)[number];
@@ -301,6 +302,17 @@ export const LATER_OPTIONS: readonly {
     words:
       'allowTypeChange on wiki_edit and wiki_revision (a heading made a passage, or a passage a heading)',
     stage: 'WRITE-6',
+  },
+  // TOOL-9 (brief #342): an older whole list is refused, and a stale draft is taken over by saying so.
+  {
+    tool: 'wiki_collection',
+    words: 'wiki_collection version (a whole list, a query or a delete names the version read)',
+    stage: 'TOOL-9',
+  },
+  {
+    tool: 'wiki_revision',
+    words: 'wiki_revision takeOver (another connection’s stale draft carried on)',
+    stage: 'TOOL-9',
   },
 ];
 

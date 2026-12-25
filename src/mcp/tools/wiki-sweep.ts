@@ -8,7 +8,7 @@ import * as z from 'zod';
 import type { McpToolProvider } from '../server.js';
 import { Sweeps } from '../../wiki/sweep.js';
 import { WikiError } from '../../wiki/store.js';
-import { authorOf } from './wiki-write.js';
+import { authorOf, authorshipOf } from './wiki-write.js';
 import { defineTool } from './define.js';
 import { projectArg, type ToolDeps } from './shape.js';
 import type { FictionKit } from './wiki-fiction.js';
@@ -25,11 +25,11 @@ export function wikiSweepTool(
     title: 'The nightly sweep: the next entities to review, each review, the night’s summary',
     access: 'write',
     description:
-      'Nightly review (wiki_guide topic nightly). Omit run to start, then keep its uid. next hands out pages up to the nightly cap, changed first, with description (null if absent), facts and documents including lives. Continue with wiki_read using document, nextBlock as from and any nextChar as fromChar or nextRow as fromRow. record one page as clean, fixed (your applied revisions), asked (questions raised with wiki_ask for canon conflicts) or left (a finding after one retry). Credit stays at handout unless your cited fixes cover every intervening edit. Unseen edits keep priority. If you lose a handout, handed lists it again: what the run handed out and has not recorded, as next gave it, handing out nothing new. summary closes the run and returns its report. Read it again to retry. Cost: none.',
+      'Nightly review (wiki_guide topic nightly). Omit run to start, then keep its uid. next hands out pages up to the nightly cap, changed first, with description (null if absent), facts and documents including lives. Continue with wiki_read using document, nextBlock as from and any nextChar as fromChar or nextRow as fromRow. record one page as clean, fixed (your applied revisions), asked (questions raised with wiki_ask for canon conflicts) or left (a finding after one retry). Credit stays at handout unless your cited fixes cover every intervening edit. Unseen edits keep priority. If you lose a handout, handed lists it again: what the run handed out and has not recorded, as next gave it, handing out nothing new; without run, your open runs. A run is its connection’s. summary closes the run and returns its report. Read it again to retry. Cost: none.',
     inputSchema: z.object({
       action: z.enum(['next', 'handed', 'record', 'summary']),
       run: ref(
-        'The night’s run (sw_…), as next returned it. next without it starts a new run; handed, record and summary need it.',
+        'The night’s run (sw_…), as next returned it. next without it starts a new run; record and summary need it; handed without it lists your open runs.',
       ).optional(),
       limit: z
         .number()
@@ -67,13 +67,16 @@ export function wikiSweepTool(
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     handler: (a, ctx) =>
       kit.write(a, (c) => {
-        const s = new Sweeps(c.svc, c.slug, authorOf(ctx));
+        const s = new Sweeps(c.svc, c.slug, authorOf(ctx), authorshipOf(ctx).principalId);
         if (a.action === 'next')
           return s.next({
             ...(a.run ? { run: a.run } : {}),
             ...(a.limit ? { limit: a.limit } : {}),
             cap: cap(),
           });
+        // TOOL-9 (brief #342): a run id lost when the chat was shortened is found again here.
+        if (a.action === 'handed' && !a.run)
+          return { ...s.openRuns(), next: 'handed with one of these runs lists what it handed out' };
         if (!a.run) throw new WikiError('INVALID', `${a.action} needs the run (sw_…) next returned.`);
         if (a.action === 'summary') return s.summary(a.run);
         if (a.action === 'handed') return s.handed({ run: a.run, ...(a.limit ? { limit: a.limit } : {}) });

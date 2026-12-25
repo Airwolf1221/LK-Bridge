@@ -1,7 +1,8 @@
 import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import { DRAFT_STALE_MS } from '../../src/wiki/holders.js';
 import { loadMigrations, runMigrations } from '../../src/db/migrate.js';
 import { wikiMigrationsDir } from '../../src/wiki/db.js';
 import { reviewList } from '../../src/wiki/review.js';
@@ -76,16 +77,33 @@ it('takes identity from the tool context through draft, preview, apply and rever
   );
   await invoke('wiki_revision', { ...args, action: 'preview' }, 'other-family', 'other-token');
   expect(read()).toMatchObject({ mixed_authorship: 0, applying_principal: null, state: 'draft' });
-  await invoke(
-    'wiki_revision',
-    { ...args, action: 'replace', index: 1, operations: [{ ...operation, name: 'More notes' }] },
-    'other-family',
-    'other-token',
-  );
-  await invoke('wiki_revision', { ...args, action: 'apply' }, 'applying-family', 'applying-token');
+  // TOOL-9 (brief #342, ADR 0170): another connection may carry a draft on only once it is stale, by saying so (it
+  // used to change and apply anyone's draft freely). The creator stays the creator; the contribution is still recorded.
+  const replace = {
+    ...args,
+    action: 'replace',
+    index: 1,
+    operations: [{ ...operation, name: 'More notes' }],
+  };
+  const refused = await tools
+    .get('wiki_revision')!
+    .handler(tools.get('wiki_revision')!.inputSchema.parse(replace), {
+      caller: {
+        kind: 'oauth',
+        clientId: 'other-client',
+        principalId: 'other-family',
+        tokenId: 'o',
+        scopes: ['write'],
+      },
+    } as never);
+  expect((refused.content[0] as { text: string }).text).toContain('ANOTHER_CONNECTION');
+  let t = svc.store.now() + DRAFT_STALE_MS;
+  vi.spyOn(svc.store, 'now').mockImplementation(() => (t += 1000));
+  await invoke('wiki_revision', { ...replace, takeOver: true }, 'other-family', 'other-token');
+  await invoke('wiki_revision', { ...args, action: 'apply' }, 'other-family', 'applying-token');
   expect(read()).toMatchObject({
     creator_principal: 'first-family',
-    applying_principal: 'applying-family',
+    applying_principal: 'other-family',
     mixed_authorship: 1,
   });
   const revert = await invoke('wiki_revert', args, 'other-family', 'other-token');
@@ -97,7 +115,7 @@ it('takes identity from the tool context through draft, preview, apply and rever
   await invoke('wiki_revision', { ...args, action: 'show' }, 'first-family', 'refreshed-token');
   expect(read()).toMatchObject({
     creator_principal: 'first-family',
-    applying_principal: 'applying-family',
+    applying_principal: 'other-family',
     mixed_authorship: 1,
   });
   const redo = await invoke('wiki_revert', { revision: revert.revision }, 'first-family', 'refreshed-token');
