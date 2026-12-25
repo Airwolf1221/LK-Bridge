@@ -123,6 +123,29 @@ export function checkCanonDocuments(
       )
     : undefined;
   const patternVersion = hasApprovals ? canonPatternVersion(phrasePatterns) : '';
+  // TOOL-8 (brief #341): what the owner dismissed under a document's key, by passage and words. A dismissal covers what
+  // its finding listed (its details); a dismissal with no listing (none is known) covers everything, as before.
+  const dismissedKey = store.db.prepare<[number, string], { key: string }>(
+    'SELECT key FROM finding_dismissals WHERE wiki_id = ? AND key = ?',
+  );
+  const dismissedRows = store.db.prepare<[number, string], { details: string }>(
+    "SELECT details FROM findings WHERE wiki_id = ? AND key = ? AND state = 'dismissed'",
+  );
+  const notDismissed = (key: string, hits: readonly Hit[]): { hits: Hit[]; left: number } => {
+    if (!hits.length || !dismissedKey.get(wikiId, key)) return { hits: [...hits], left: 0 };
+    const covered = new Set<string>();
+    let listedAny = false;
+    for (const r of dismissedRows.all(wikiId, key)) {
+      const d = JSON.parse(r.details) as { found?: Hit[] };
+      for (const h of d.found ?? []) {
+        listedAny = true;
+        covered.add(`${h.block}\u0000${h.text}`);
+      }
+    }
+    if (!listedAny) return { hits: [], left: hits.length };
+    const kept = hits.filter((h) => !covered.has(`${h.block}\u0000${h.text}`));
+    return { hits: kept, left: hits.length - kept.length };
+  };
   // PERF-4: what each passage's words give is remembered, by the calendar and the settings it was read with.
   const context = passageContext(cal, eraMap, headingPatterns, phrasePatterns);
   const readPassage = (type: string, text: string): PassageHits => {
@@ -185,23 +208,38 @@ export function checkCanonDocuments(
         for (const h of hits.dates) dates.push({ block: b.uid, ...h });
       }
       const where = `${label}’s ${doc.name}`;
-      if (dates.length)
+      // TOOL-8 (brief #341): a dismissal covers the passages and words it listed, and no more.
+      const datesKey = `prose:${doc.uid}:dates`;
+      const historyKey = `prose:${doc.uid}:design-history`;
+      const newDates = notDismissed(datesKey, dates);
+      const newHistory = notDismissed(historyKey, history);
+      if (newDates.hits.length)
         found.push({
           kind: 'prose',
-          key: `prose:${doc.uid}:dates`,
+          key: datesKey,
           entity,
           item: null,
-          text: `${where} writes ${count(dates.length, 'date')} the calendar cannot read as written: ${quote(dates)}. Write each as the calendar has it.`,
-          details: { document: doc.uid, check: 'dates', ...listed(dates) },
+          text: `${where} writes ${count(newDates.hits.length, 'date')} the calendar cannot read as written: ${quote(newDates.hits)}. Write each as the calendar has it.${newDates.left ? DISMISSED_NOTE(newDates.left) : ''}`,
+          details: {
+            document: doc.uid,
+            check: 'dates',
+            ...listed(newDates.hits),
+            ...(newDates.left ? { beyondDismissal: true, dismissedLeftOut: newDates.left } : {}),
+          },
         });
-      if (history.length)
+      if (newHistory.hits.length)
         found.push({
           kind: 'prose',
-          key: `prose:${doc.uid}:design-history`,
+          key: historyKey,
           entity,
           item: null,
-          text: `${where} holds design history in current canon (${count(history.length, 'passage')}): ${quote(history)}. Current canon says how things stand, not how the design changed.`,
-          details: { document: doc.uid, check: 'design-history', ...listed(history) },
+          text: `${where} holds design history in current canon (${count(newHistory.hits.length, 'passage')}): ${quote(newHistory.hits)}. Current canon says how things stand, not how the design changed.${newHistory.left ? DISMISSED_NOTE(newHistory.left) : ''}`,
+          details: {
+            document: doc.uid,
+            check: 'design-history',
+            ...listed(newHistory.hits),
+            ...(newHistory.left ? { beyondDismissal: true, dismissedLeftOut: newHistory.left } : {}),
+          },
         });
     }
   }
@@ -492,6 +530,8 @@ function sentences(text: string): string[] {
     .filter(Boolean);
 }
 
+const DISMISSED_NOTE = (n: number) =>
+  ` (${n} the owner dismissed before ${n === 1 ? 'is' : 'are'} left out.)`;
 const clip = (s: string) => (s.length > 160 ? `${s.slice(0, 157)}…` : s);
 const count = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 /** The most passages and blocks a finding's details list (a generated ledger can hold thousands). */

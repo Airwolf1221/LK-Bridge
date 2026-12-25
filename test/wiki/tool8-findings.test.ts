@@ -110,3 +110,83 @@ describe('TOOL-8 findings close once they are put right', () => {
     expect(after()).toEqual(['resolved']);
   });
 });
+
+describe('TOOL-8 dismissing one bad date mutes only that one', () => {
+  const open = (w: ReturnType<typeof world>['w']) =>
+    w.db
+      .prepare<[], { uid: string; text: string; details: string }>(
+        "SELECT uid, text, details FROM findings WHERE key LIKE 'prose:%' AND state = 'open' ORDER BY id",
+      )
+      .all();
+
+  it('TOOL-8 a new bad date after a dismissal is raised, listing only what was not dismissed', () => {
+    const { w, r } = world();
+    const b = w.edit(WIKI, AGENT, [
+      { op: 'insert_block', ref: '$b', document: r.$d!, content: p('The kingdom fell on Camue 51st, 4A 300.') },
+    ]).refs.$b!;
+    w.dismissFinding(WIKI, open(w)[0]!.uid, 'a scribal joke');
+    expect(open(w)).toEqual([]);
+    const b2 = w.edit(WIKI, AGENT, [
+      { op: 'insert_block', ref: '$b', document: r.$d!, content: p('Its king died on Isar 47th, 4A 310.') },
+    ]).refs.$b!;
+    const [f, ...rest] = open(w);
+    expect(rest).toEqual([]);
+    expect(f!.text).toContain(`“Isar 47th, 4A 310”`);
+    expect(f!.text).toContain(b2);
+    expect(f!.text).not.toContain('Camue 51st');
+    expect(f!.text).toContain('1 the owner dismissed before is left out');
+    expect((JSON.parse(f!.details) as { blocks: string[] }).blocks).toEqual([b2]);
+    expect(b).not.toBe(b2);
+  });
+
+  it('TOOL-8 the same bad date again stays dismissed', () => {
+    const { w, r } = world();
+    const b = w.edit(WIKI, AGENT, [
+      { op: 'insert_block', ref: '$b', document: r.$d!, content: p('The kingdom fell on Camue 51st, 4A 300.') },
+    ]).refs.$b!;
+    w.dismissFinding(WIKI, open(w)[0]!.uid);
+    // The passage edited, its bad date kept as it was.
+    w.edit(WIKI, AGENT, [{ op: 'edit_block', block: b, content: p('The old kingdom fell on Camue 51st, 4A 300.') }]);
+    w.edit(WIKI, AGENT, [{ op: 'insert_block', document: r.$d!, content: p('Nothing else happened that year.') }]);
+    expect(open(w)).toEqual([]);
+  });
+
+  it('TOOL-8 an old dismissal still covers what it listed, and no more', () => {
+    const { w, r } = world();
+    w.edit(WIKI, AGENT, [
+      { op: 'insert_block', document: r.$d!, content: p('The kingdom fell on Camue 51st, 4A 300.') },
+      { op: 'insert_block', document: r.$d!, content: p('Its king died on Isar 47th, 4A 310.') },
+    ]);
+    // Dismissed before this change: the row and its details are as the old code left them.
+    w.dismissFinding(WIKI, open(w)[0]!.uid);
+    w.edit(WIKI, AGENT, [{ op: 'insert_block', document: r.$d!, content: p('Nothing else happened that year.') }]);
+    expect(open(w)).toEqual([]);
+    w.edit(WIKI, AGENT, [
+      { op: 'insert_block', document: r.$d!, content: p('A comet came on Zahras 40th, 4A 320.') },
+    ]);
+    const [f, ...rest] = open(w);
+    expect(rest).toEqual([]);
+    expect(f!.text).toContain('Zahras 40th');
+    expect(f!.text).not.toMatch(/Camue 51st|Isar 47th/u);
+  });
+
+  it('TOOL-8 dismissing design history mutes only the passages dismissed', () => {
+    const { w, r } = world();
+    w.edit(WIKI, AGENT, [
+      { op: 'insert_block', document: r.$d!, content: p('This account was superseded by the current canon in the second draft.') },
+    ]);
+    const first = open(w);
+    expect(first.map((f) => JSON.parse(f.details) as { check: string })).toMatchObject([
+      { check: 'design-history' },
+    ]);
+    w.dismissFinding(WIKI, first[0]!.uid);
+    w.edit(WIKI, AGENT, [
+      { op: 'insert_block', document: r.$d!, content: p('The harbour story was superseded by the current canon in the rewrite.') },
+    ]);
+    const [f, ...rest] = open(w);
+    expect(rest).toEqual([]);
+    expect(f!.text).toContain('harbour');
+    expect(f!.text).not.toContain('second draft');
+  });
+});
+

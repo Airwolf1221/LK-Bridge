@@ -158,7 +158,8 @@ export class Findings {
         });
         continue;
       }
-      if (dismissed.get(wikiId, f.key)) continue;
+      // TOOL-8 (brief #341): a check that leaves out what a dismissal covered raises what is left (`beyondDismissal`).
+      if (dismissed.get(wikiId, f.key) && f.details?.beyondDismissal !== true) continue;
       if (f.kind === 'same_event' && isDistinct(f.key)) continue;
       const id = Number(
         this.db
