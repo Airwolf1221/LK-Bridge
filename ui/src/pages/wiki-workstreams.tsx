@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { ApiError } from '../api';
 import { Badge, Button, Empty, ErrorNote, Loading, PageHeader, useAction, RefreshError } from '../components';
 import { fmtAgo, fmtTime } from '../format';
 import { useNow } from '../hooks';
@@ -33,6 +34,8 @@ interface RecordLine extends Stamp {
 }
 interface Detail extends Opening {
   title: string;
+  /** DASH-8b (#394): the title's version, sent back with a rename. */
+  titleVersion?: string;
   state: 'active' | 'closed';
   writable: boolean;
   history: (RecordLine & { kind: 'rename' | 'close' | 'reopen' })[];
@@ -204,6 +207,9 @@ function Workstream({ uid }: { uid: string }) {
   const { busy, run } = useAction();
   const [edit, setEdit] = useState<'rename' | 'close' | 'decide' | null>(null);
   const [text, setText] = useState('');
+  // DASH-8b (#394): the title's version the rename form was opened on, and the title there now once one is refused.
+  const [base, setBase] = useState<string | undefined>(undefined);
+  const [now, setNow] = useState<{ title: string; version: string } | null>(null);
   const path = '/wiki' + address(uid);
   const page = useLiveApi<Detail>(
     path,
@@ -231,15 +237,35 @@ function Workstream({ uid }: { uid: string }) {
   const lastClose = closed ? d.history.findLast((h) => h.kind === 'close') : undefined;
   const begin = (kind: typeof edit) => {
     setText(kind === 'rename' ? d.title : '');
+    setBase(kind === 'rename' ? d.titleVersion : undefined);
+    setNow(null);
     setEdit(kind);
   };
   async function save(action: object) {
-    if (await run(() => api.post(path, action))) {
+    const done = await run(async () => {
+      try {
+        return await api.post(path, action);
+      } catch (e) {
+        // DASH-8b (#394): renamed meanwhile; the form keeps the owner's title and shows the one there now.
+        const t = e instanceof ApiError && e.code === 'CONFLICT' ? e.extra.details : undefined;
+        const v = t && typeof t === 'object' ? (t as { title?: unknown; version?: unknown }) : null;
+        if (v && typeof v.title === 'string' && typeof v.version === 'string') {
+          setNow({ title: v.title, version: v.version });
+          page.reload();
+          return undefined;
+        }
+        throw e;
+      }
+    });
+    if (done) {
       setEdit(null);
       setText('');
+      setNow(null);
       page.reload();
     }
   }
+  const rename = (version: string | undefined) =>
+    void save({ action: 'rename', title: text, ...(version ? { version } : {}) });
   const label = edit === 'rename' ? 'Title' : edit === 'close' ? 'Hand-off note' : 'Decision';
   return (
     <div className="workstreams" ref={root}>
@@ -275,15 +301,26 @@ function Workstream({ uid }: { uid: string }) {
           className="card stack"
           onSubmit={(e) => {
             e.preventDefault();
-            void save(
-              edit === 'rename'
-                ? { action: edit, title: text }
-                : edit === 'close'
-                  ? { action: edit, summary: text }
-                  : { action: edit, decision: text },
-            );
+            if (edit === 'rename') return rename(base);
+            void save(edit === 'close' ? { action: edit, summary: text } : { action: edit, decision: text });
           }}
         >
+          {edit === 'rename' && now && (
+            <div className="note note-warn" role="group" aria-label="The title was changed meanwhile">
+              <p>
+                The title was changed while you were editing. Yours is still in the box below; the one there
+                now is “{now.title}”.
+              </p>
+              <p>
+                <Button busy={busy} onClick={() => rename(now.version)}>
+                  Save mine over it
+                </Button>{' '}
+                <Button disabled={busy} onClick={() => begin(null)}>
+                  Keep the one there now
+                </Button>
+              </p>
+            </div>
+          )}
           <label>
             {label}
             {edit === 'rename' ? (
@@ -299,7 +336,12 @@ function Workstream({ uid }: { uid: string }) {
             )}
           </label>
           <div className="row">
-            <Button type="submit" variant="primary" busy={busy} disabled={!text.trim()}>
+            <Button
+              type="submit"
+              variant="primary"
+              busy={busy}
+              disabled={!text.trim() || (edit === 'rename' && !!now)}
+            >
               {edit === 'rename' ? 'Save title' : edit === 'close' ? 'Close with note' : 'Save decision'}
             </Button>
             <Button disabled={busy} onClick={() => begin(null)}>

@@ -1,6 +1,7 @@
 /** ADR 0155. Service shared by the owner's desk and wiki_workstream.
  * The journal is append-only. Its one-based positions are stable decision ids,
  * including for old decisions without a recorded author. */
+import { createHash } from 'node:crypto';
 import { Dashes } from './dashes.js';
 import { wikiChanged } from './events.js';
 import { entryName, shownStatus } from './feedback.js';
@@ -70,8 +71,16 @@ export function openWorkstream(
   return uid;
 }
 
+/**
+ * DASH-8b (#394): the version of a workstream's title, as the dashboard's rename form sends it back: a fingerprint of
+ * the title (workstreams keep no version column), so a rename made from an older title is refused.
+ */
+export function workstreamTitleVersion(title: string): string {
+  return createHash('sha256').update(title).digest('hex').slice(0, 16);
+}
+
 export type WorkstreamAction =
-  | { action: 'rename'; title: string }
+  | { action: 'rename'; title: string; version?: string | undefined }
   | { action: 'decide'; decision: string }
   | { action: 'retire'; decisionId: number }
   | { action: 'close' | 'reopen'; summary?: string };
@@ -89,10 +98,18 @@ export function changeWorkstream(
     const dashes = new Dashes();
     const at = svc.store.now();
     switch (action.action) {
-      case 'rename':
+      case 'rename': {
+        // DASH-8b (#394): renamed from a title changed since; an agent's rename names no version, and applies as before.
+        if (action.version !== undefined && action.version !== workstreamTitleVersion(r.title))
+          throw new WikiError(
+            'CONFLICT',
+            `Not renamed: the title was changed to “${r.title}” since you opened the form.`,
+            { title: r.title, version: workstreamTitleVersion(r.title) },
+          );
         r.title = words(action.title, 200, dashes, uid);
         entries.push({ kind: 'rename', text: r.title, author, at });
         break;
+      }
       case 'decide':
         entries.push({ text: words(action.decision, 1000, dashes, uid), author, at });
         break;

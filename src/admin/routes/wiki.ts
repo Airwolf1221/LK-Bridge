@@ -37,6 +37,7 @@ import {
 } from '../../wiki/checks/source-approvals.js';
 import { wikiChanged } from '../../wiki/events.js';
 import { WikiError } from '../../wiki/store.js';
+import { workstreamTitleVersion } from '../../wiki/workstreams.js';
 import {
   markAllReviewed,
   markReviewed,
@@ -61,6 +62,10 @@ export const registerWikiReview: Register = (api, ctx) => {
         e.code === 'NOT_FOUND' ? 404 : e.code === 'CONFLICT' ? 409 : 400,
         e.code,
         e.message,
+        // DASH-8b (#394): a refused change says what it holds now.
+        e.code === 'CONFLICT' && e.details && typeof e.details === 'object'
+          ? { details: e.details }
+          : undefined,
       );
     throw e;
   };
@@ -330,7 +335,9 @@ export const registerWikiReview: Register = (api, ctx) => {
   api.get('/wiki/workstreams/:uid', (req) => {
     const t = target(req.query as { project?: string });
     try {
-      return { writable: isWritable(), ...t.svc.workstreamView(t.slug, (req.params as { uid: string }).uid) };
+      const view = t.svc.workstreamView(t.slug, (req.params as { uid: string }).uid);
+      // DASH-8b (#394): the title's version, which the rename form sends back.
+      return { writable: isWritable(), ...view, titleVersion: workstreamTitleVersion(view.title) };
     } catch (e) {
       return wikiFail(e);
     }
@@ -349,7 +356,11 @@ export const registerWikiReview: Register = (api, ctx) => {
   });
 
   const action = z.discriminatedUnion('action', [
-    z.strictObject({ action: z.literal('rename'), title: z.string() }),
+    z.strictObject({
+      action: z.literal('rename'),
+      title: z.string(),
+      version: z.string().min(1).max(64).optional(),
+    }),
     z.strictObject({ action: z.literal('decide'), decision: z.string() }),
     z.strictObject({ action: z.literal('retire'), decisionId: z.number().int().positive() }),
     z.strictObject({ action: z.literal('close'), summary: z.string() }),
