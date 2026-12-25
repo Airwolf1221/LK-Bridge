@@ -2970,7 +2970,8 @@ export class WikiService {
   addOperations(
     revision: string,
     ops: readonly unknown[],
-    o: { validate?: boolean; principalId?: string | undefined } = {},
+    /** WRITE-6 (issue #304): `guardTypes`, an agent's: a heading swapped for a passage, or back, by mistake is refused. */
+    o: { validate?: boolean; principalId?: string | undefined; guardTypes?: boolean } = {},
   ) {
     return this.revisions.add(revision, ops, { ...o, validate: o.validate ?? true });
   }
@@ -2982,9 +2983,10 @@ export class WikiService {
     index: number,
     replacement: readonly unknown[] | null,
     principalId?: string,
+    guardTypes = false,
   ) {
     this.revisionOf(wiki, revision);
-    return this.revisions.change(revision, index, replacement, principalId);
+    return this.revisions.change(revision, index, replacement, principalId, guardTypes);
   }
 
   /**
@@ -3889,9 +3891,9 @@ export class WikiService {
     };
   }
 
-  apply(revision: string, principalId?: string): ApplyResult {
+  apply(revision: string, principalId?: string, guardTypes = false): ApplyResult {
     try {
-      return this.revisions.apply(revision, principalId);
+      return this.revisions.apply(revision, principalId, guardTypes);
     } catch (e) {
       throw this.explainConflict(e);
     }
@@ -3964,12 +3966,18 @@ export class WikiService {
   }
 
   /** A change wrapped in a revision of its own, applied at once (design 5D: "a single edit is wrapped automatically"). */
-  edit(wiki: string, o: Authorship, ops: readonly unknown[]): ApplyResult {
+  edit(
+    wiki: string,
+    o: Authorship,
+    ops: readonly unknown[],
+    /** WRITE-6 (issue #304): an agent's edit: a heading swapped for a passage, or back, by mistake is refused. */
+    guardTypes = false,
+  ): ApplyResult {
     // A single edit announces its applied revision, without a separate draft event.
     const rev = this.revisions.open(this.wiki(wiki).id, o);
     try {
       this.addOperations(rev, ops, { validate: false, principalId: o.principalId });
-      return this.apply(rev, o.principalId);
+      return this.apply(rev, o.principalId, guardTypes);
     } catch (e) {
       this.db.prepare("UPDATE revisions SET state = 'abandoned' WHERE uid = ? AND state = 'draft'").run(rev);
       throw e;

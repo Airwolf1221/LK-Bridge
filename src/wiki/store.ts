@@ -95,7 +95,9 @@ export type WikiErrorCode =
   /** FB-140 (ADR 0162): a revert that would bring back an image deleted for good. */
   | 'IMAGE_DELETED'
   /** FB-148: an image's title that holds the artist (the artist goes in its credits). */
-  | 'ARTIST_IN_TITLE';
+  | 'ARTIST_IN_TITLE'
+  /** WRITE-6 (issue #304): an agent's edit swaps a heading for a passage, or a passage for a heading (allowTypeChange). */
+  | 'TYPE_CHANGE';
 
 export class WikiError extends Error {
   constructor(
